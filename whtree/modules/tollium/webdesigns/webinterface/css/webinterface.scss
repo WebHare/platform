@@ -6,6 +6,14 @@
   color-scheme: only light;
 }
 
+@media (prefers-reduced-motion: no-preference)
+{
+  @view-transition
+  {
+    navigation: auto;
+  }
+}
+
 html
 {
   height: 100dvh;
