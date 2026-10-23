@@ -293,8 +293,10 @@ test.runTests(
         test.eq(Math.ceil(burgerbuttonrect.right), Math.ceil(burgermenurect.right), "burgermenu should right align with button");
         test.eq(Math.ceil(burgerbuttonrect.bottom), Math.ceil(burgermenurect.top), "burgermenu should open below the button");
 
-        test.click(test.getCurrentScreen().getNode()!, { x: 0, y: 0 });
-        test.assert(!burgerbutton.classList.contains("active"));
+        test.eq("auto", topmenu.getAttribute("popover"));
+        test.assert(burgerbutton.classList.contains("button--active"));
+        topmenu.hidePopover(); //like a light dismiss. our close events follow with the (asynchronous) toggle event
+        await test.wait(() => !burgerbutton.classList.contains("button--active"));
         test.assert(!test.getOpenMenu());
 
       }
@@ -379,6 +381,39 @@ test.runTests(
       test.eq([buttonBounds.left, buttonBounds.top], [upMenu.getBoundingClientRect().left, upMenu.getBoundingClientRect().bottom], "menu opened up should end at the top of its element");
       tolliumMenu.closeAll();
       button.remove();
+    },
+
+    'menu hover and event routing',
+    async function () {
+      //Hovering items of a plain menu (eg the RTE context menu) selects them
+      const plainMenu = createTestMenu(3);
+      tolliumMenu.openAt(plainMenu, { pageX: 10 + window.scrollX, pageY: 10 + window.scrollY, target: null });
+      const secondItem = plainMenu.children[1] as HTMLLIElement;
+      secondItem.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      test.assert(secondItem.classList.contains("selected"), "hovering an item of a plain menu should select it");
+      tolliumMenu.closeAll();
+      test.assert(!plainMenu.isConnected, "closing a menu we inserted should remove it");
+
+      //A light dismissed menu must send its close events to its own opener, even if another menu opened in the meantime
+      const openerA = document.createElement("button");
+      const openerB = document.createElement("button");
+      document.body.append(openerA, openerB);
+      const closedOn: Array<{ opener: string; menu: HTMLElement }> = [];
+      for (const [name, opener] of [["A", openerA], ["B", openerB]] as const)
+        opener.addEventListener("wh:menu-closed", evt => closedOn.push({ opener: name, menu: (evt as CustomEvent<{ menu: HTMLElement }>).detail.menu }));
+
+      const menuA = createTestMenu(3);
+      const menuB = createTestMenu(3);
+      tolliumMenu.openAt(menuA, openerA);
+      menuA.hidePopover(); //what a light dismiss does: hidden now, the toggle event follows asynchronously
+      tolliumMenu.openAt(menuB, openerB);
+      test.eq([{ opener: "A", menu: menuA }], closedOn);
+      test.assert(menuB.matches(":popover-open"), "menu B should still be open");
+
+      tolliumMenu.closeAll();
+      test.eq([{ opener: "A", menu: menuA }, { opener: "B", menu: menuB }], closedOn);
+      openerA.remove();
+      openerB.remove();
     },
 
     async function () {

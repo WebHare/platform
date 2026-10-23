@@ -72,35 +72,20 @@ function getParents(node: HTMLElement) {
 
 let tookfocus = false;
 
-// Node that was responsible for opening the first menu (and will receive the events)
-let eventnode: HTMLElement | null = null;  //
+/* Open menus, root menu first. We track these ourselves instead of querying :popover-open, because a light dismissed
+   popover is hidden before its (asynchronous) toggle event lets us clean up and send its close events */
+const activeMenus: MenuList[] = [];
 
-function getActiveMenus(): MenuList[] {
-  const menus: MenuList[] = [];
-  for (const node of document.querySelectorAll<HTMLUListElement>(".wh-menulist:popover-open")) {
-    const menu = (node as MenuCandidateElement)[MenuController];
-    if (menu)
-      menus.push(menu);
-  }
-  return menus;
-}
-
-function _gotGlobalMouseDown(htmlevent: Event) {
-  if (htmlevent.target) {
-    //as a global handler we *cannot* assume the event.target to be a HTMLElement - it can be window!
-    const menu = getActiveMenus().find(openmenu => openmenu.isInMenu(htmlevent.target));
-    if (debugFlags.men)
-      console.log('[men] globalMouseDown handler captured mousedown (semifocus) and detected menu: ', menu, htmlevent);
-
-    if (menu)
-      return true; //inside our menus. let it pass
-  }
-  closeAll();
-}
+//Whether a pointer button is down
+let pointerIsDown = false;
 
 function _gotGlobalKeyPressed(htmlevent: KeyboardEvent) {
-  const activeMenus = getActiveMenus();
-  if (!activeMenus.length)
+  //A menu removed from the DOM while open is hidden without a toggle event, so clean it up here
+  for (const menu of activeMenus.filter(openMenu => !openMenu.el.isConnected))
+    menu._closeMenu();
+
+  const menus = [...activeMenus]; //copy, handling the key may close menus
+  if (!menus.length)
     return;
 
   const key = htmlevent.key;
@@ -118,10 +103,10 @@ function _gotGlobalKeyPressed(htmlevent: KeyboardEvent) {
     return;
   }
 
-  for (let i = activeMenus.length - 1; i >= 0; --i) {
-    if (activeMenus[i]._handleKey(htmlevent, i === 0)) {
+  for (let i = menus.length - 1; i >= 0; --i) {
+    if (menus[i]._handleKey(htmlevent, i === 0)) {
       if (debugFlags.men)
-        console.log("[men] globalKeyDown handler captured keyboard event that was handled by a menu, cancelling the event", activeMenus[i], htmlevent);
+        console.log("[men] globalKeyDown handler captured keyboard event that was handled by a menu, cancelling the event", menus[i], htmlevent);
 
       htmlevent.stopPropagation();
       htmlevent.preventDefault();
@@ -138,6 +123,11 @@ function _gotGlobalKeyPressed(htmlevent: KeyboardEvent) {
 }
 
 window.addEventListener("keydown", _gotGlobalKeyPressed, true);
+window.addEventListener("pointerdown", () => pointerIsDown = true, true);
+window.addEventListener("pointerup", () => pointerIsDown = false, true);
+window.addEventListener("pointercancel", () => pointerIsDown = false, true);
+//Focus moving into an iframe (or out of the window) doesn't light dismiss our popovers, so close them ourselves
+window.addEventListener("blur", () => closeAll());
 
 // ---------------------------------------------------------------------------
 //
@@ -165,49 +155,38 @@ function releaseSemiFocus() {
   tookfocus = false;
 }
 
-function updateGlobalMenuEventListeners(menu: MenuList, active: boolean) {
-  const activeMenus = getActiveMenus();
-  if (activeMenus.length !== 1 || activeMenus[0] !== menu)
-    return;
-
-  if (active) {
-    window.addEventListener("mousedown", _gotGlobalMouseDown, true); //capture if possible
-
-    if (document.activeElement?.nodeName === 'IFRAME') {
-      //note: IE ingnores 'blur' and firefox seems to have problems with window.focus
-      (document.activeElement as HTMLIFrameElement).blur();//remove focus from iframe
-      if (!document.activeElement || document.activeElement.nodeName === 'IFRAME')
-        window.focus();
-    }
-
-    window.addEventListener('blur', _gotGlobalMouseDown, false);
-    window.addEventListener("touchstart", _gotGlobalMouseDown, true);
-  } else {
-    window.removeEventListener("mousedown", _gotGlobalMouseDown, true);
-
-    window.removeEventListener('blur', _gotGlobalMouseDown, false);
-    window.removeEventListener("touchstart", _gotGlobalMouseDown, true);
-
-    if (tookfocus)
-      releaseSemiFocus();
-  }
-}
-
-function getEventNode() {
-  if (eventnode)
-    return eventnode;
-  return document.documentElement;
-}
-
 export function closeAll() {
-  let activeMenus = getActiveMenus();
   if (activeMenus.length)
     activeMenus[0]._selectItem(null);
 
-  while ((activeMenus = getActiveMenus()).length)
+  while (activeMenus.length)
     activeMenus[0]._closeMenu();
+}
 
-  eventnode = null;
+/** Keep a root menu open when the pointer button that's down while it opens is released.
+
+    That release would light dismiss it: the browser only records where a pointerdown happened if a popover was open
+    at the time, so for a menu opened by that pointerdown (eg. a context menu on macOS, which opens on mousedown) it
+    treats the pointerup as a click outside the menu. The dismissal happens before the pointerup is dispatched, so we can
+    simply show the menu again. */
+function keepOpenAfterPointerUp(menu: MenuList) {
+  const done = new AbortController();
+  const onEnd = (event: PointerEvent) => {
+    done.abort();
+    if (event.type === "pointerup" && menu.active && !menu.el.matches(":popover-open"))
+      menu.el.showPopover();
+  };
+  window.addEventListener("pointerup", onEnd, { capture: true, signal: done.signal });
+  window.addEventListener("pointercancel", onEnd, { capture: true, signal: done.signal });
+}
+
+/** Move focus out of an iframe, so the keyboard events reach the menu */
+function releaseIframeFocus() {
+  if (document.activeElement?.nodeName === 'IFRAME') {
+    (document.activeElement as HTMLIFrameElement).blur();
+    if (!document.activeElement || document.activeElement.nodeName === 'IFRAME')
+      window.focus();
+  }
 }
 
 function openSubMenu(parentmenu: MenuList, li: HTMLLIElement): MenuList | null {
@@ -219,6 +198,7 @@ function openSubMenu(parentmenu: MenuList, li: HTMLLIElement): MenuList | null {
     return null;
 
   const submenu = ensureSubMenu(ul as MenuCandidateElement);
+  submenu.eventnode = parentmenu.eventnode;
   if (!submenu._fireOpenCloseEvent(true))
     return null;
 
@@ -229,14 +209,18 @@ function openSubMenu(parentmenu: MenuList, li: HTMLLIElement): MenuList | null {
 }
 
 /** Open an anchored menu. */
-function openAsList(submenu: MenuList, anchor: MenuPositionAnchor, preferreddirection: PreferredDirection, preferredalign: PreferredDirection, exitdirection: ExitDirection, owner?: HTMLLIElement) {
+function openAsList(submenu: MenuList, eventnode: HTMLElement, anchor: MenuPositionAnchor, preferreddirection: PreferredDirection, preferredalign: PreferredDirection, exitdirection: ExitDirection, owner?: HTMLLIElement) {
   if (debugFlags.men)
     console.log("[men] openAsList called");
+  submenu.eventnode = eventnode;
   if (!submenu._fireOpenCloseEvent(true))
     return;
 
   closingmenus = []; //if we're back to opening menus, forget about the close list
+  releaseIframeFocus();
   submenu._openMenu(anchor, preferreddirection, null, preferredalign, exitdirection, owner);
+  if (pointerIsDown)
+    keepOpenAfterPointerUp(submenu);
   takeSemiFocus();
 }
 
@@ -263,6 +247,8 @@ class MenuList {
   private menuAnchor: MenuAnchorState | null = null;
   removeOnClose = false;
   preferreddirection: PreferredDirection = '';
+  /// Node that opened the root menu, receives the open and close events of this menu and its submenus
+  eventnode: HTMLElement = document.documentElement;
 
   constructor(el: HTMLElement) {
     this.currentalign = '';
@@ -280,9 +266,13 @@ class MenuList {
     this.el.addEventListener("mousemove", event => this._onMouseMove(event));
     this.el.addEventListener("click", event => this._closeAfterClick(event), true); //capture
     this.el.addEventListener("contextmenu", event => this._onContextMenu(event));
+    this.el.addEventListener("toggle", () => {
+      //Toggle events are asynchronous and coalesced: one may report "closed" for a menu that has been reopened since
+      if (this.active && !this.el.matches(":popover-open"))
+        this._closeMenu();
+    });
 
     this.el.classList.add("wh-menulist");
-    this.el.setAttribute("popover", "manual");
   }
 
   isInMenu(node: EventTarget | null) {
@@ -384,7 +374,7 @@ class MenuList {
 
   _fireOpenCloseEvent(isopen: boolean) {
     const eventname = isopen ? "wh:menu-open" : "wh:menu-close";
-    const cureventnode = getEventNode();
+    const cureventnode = this.eventnode;
     if (debugFlags.men)
       console.log("[men] dispatching " + eventname + " for ", this.el, " to ", cureventnode, " tree ", getParents(cureventnode));
     return dompack.dispatchCustomEvent(cureventnode, eventname, { bubbles: true, cancelable: isopen, detail: { menu: this.el, depth: this.depth } });
@@ -648,31 +638,43 @@ class MenuList {
     else
       this.setMenuAnchor(anchor.element, preferreddirection, preferredalign);
 
+    /* Only the root menu light dismisses. An auto submenu would also be dismissed by a click on its parent item, as that
+       item is outside the submenu. Manual submenus are closed by their parent menu */
+    this.el.setAttribute("popover", parentmenu ? "manual" : "auto");
     this.el.showPopover();
 
-    updateGlobalMenuEventListeners(this, true);
     this.active = true;
+    if (!activeMenus.includes(this))
+      activeMenus.push(this);
 
     this._handleMenuOpen();
   }
 
   _closeMenu() {
+    if (!this.active)
+      return;
+
     this._fireOpenCloseEvent(false);
     this.active = false;
+    const activeIdx = activeMenus.indexOf(this);
+    if (activeIdx >= 0)
+      activeMenus.splice(activeIdx, 1);
 
-    updateGlobalMenuEventListeners(this, false);
     this._selectItem(null);
 
     closingmenus.push(this.el);
     setTimeout(cleanClosingMenus, 0);
 
-    const cureventnode = getEventNode();
+    const cureventnode = this.eventnode;
     if (debugFlags.men)
       console.log("[men] dispatching wh-menu-closed for menu ", this.el, " to ", cureventnode, " in tree ", getParents(cureventnode));
     dompack.dispatchCustomEvent(cureventnode, "wh:menu-closed", { bubbles: true, cancelable: false, detail: { menu: this.el } });
 
-    this.el.hidePopover();
+    if (this.el.matches(":popover-open"))
+      this.el.hidePopover();
     this.clearMenuAnchor();
+    if (!activeMenus.length && tookfocus)
+      releaseSemiFocus();
 
     if (this.substitutionnode) {
       this.substitutionnode.replaceWith(this.el);
@@ -715,13 +717,10 @@ export function openAt(el: HTMLElement, at: Pick<MouseEvent, "pageX" | "pageY" |
       options!.eventnode = opener as HTMLElement;
   }
 
-  const cureventnode = options!.eventnode;
-
   const ml = ensureSubMenu(el as MenuCandidateElement);
   closeAll();
 
-  eventnode = cureventnode || null;
-  openAsList(ml, anchor, options!.direction || "", options!.align || '', options!.exitdirection as ExitDirection, owner);
+  openAsList(ml, options!.eventnode || document.documentElement, anchor, options!.direction || "", options!.align || '', options!.exitdirection as ExitDirection, owner);
 
   return ml;
 }
