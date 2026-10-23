@@ -1,11 +1,22 @@
 import * as test from '@mod-tollium/js/testframework';
 import * as tt from '@mod-webhare_testsuite/js/tolliumtest-wts';
+import * as tolliumMenu from '@mod-tollium/web/ui/components/basecontrols/menu';
 import type { IndyShell } from '@mod-tollium/web/ui/js/shell';
 import type { ObjFrame } from '@mod-tollium/webdesigns/webinterface/components/frame/frame';
 
 
 function getDividers(menu: ParentNode): HTMLLIElement[] {
   return Array.from(menu.querySelectorAll<HTMLLIElement>("li.divider")).filter(el => el.offsetHeight > 0);
+}
+
+function createTestMenu(numItems: number): HTMLUListElement {
+  const menu = document.createElement("ul");
+  for (let index = 0; index < numItems; ++index) {
+    const item = document.createElement("li");
+    item.textContent = `Item ${index}`;
+    menu.append(item);
+  }
+  return menu;
 }
 
 let lastcustomactioninfo: { action: string; screen: ObjFrame } | null = null;
@@ -287,6 +298,87 @@ test.runTests(
         test.assert(!test.getOpenMenu());
 
       }
+    },
+
+    'anchored menu overflow',
+    function () {
+      const anchor = document.createElement("button");
+      anchor.style.position = "fixed";
+      anchor.style.right = "4px";
+      anchor.style.bottom = "4px";
+      anchor.style.width = "20px";
+      anchor.style.height = "20px";
+      anchor.style.opacity = "0";
+      document.body.append(anchor);
+
+      const overflowmenu = document.createElement("ul");
+      for (let index = 0; index < 60; ++index) {
+        const item = document.createElement("li");
+        item.textContent = index === 0 ? `Very long menu item ${"label ".repeat(20)}` : `Item ${index}`;
+        overflowmenu.append(item);
+      }
+
+      tolliumMenu.openAt(overflowmenu, anchor, { direction: "down", align: "right", eventnode: anchor });
+      const bounds = overflowmenu.getBoundingClientRect();
+      test.assert(bounds.left >= 0 && bounds.right <= window.innerWidth, "oversized menu should stay within the viewport horizontally");
+      test.assert(bounds.top >= 0 && bounds.bottom <= window.innerHeight, "oversized menu should stay within the viewport vertically");
+      test.assert(overflowmenu.clientHeight > 0 && overflowmenu.scrollHeight > overflowmenu.clientHeight, "oversized menu should scroll when it cannot fit beside its anchor");
+
+      tolliumMenu.closeAll();
+      anchor.remove();
+
+      const pointMenu = document.createElement("ul");
+      const pointMenuItem = document.createElement("li");
+      pointMenuItem.textContent = "Point anchored menu";
+      pointMenu.append(pointMenuItem);
+      const pointX = window.innerWidth - 4;
+      const pointY = window.innerHeight - 4;
+      tolliumMenu.openAt(pointMenu, {
+        pageX: pointX + window.scrollX,
+        pageY: pointY + window.scrollY,
+        target: null
+      });
+
+      const pointMenuBounds = pointMenu.getBoundingClientRect();
+      test.assert(pointMenuBounds.left >= 0 && pointMenuBounds.right <= window.innerWidth, "point-anchored menu should stay within viewport width");
+      test.assert(pointMenuBounds.top >= 0 && pointMenuBounds.bottom <= window.innerHeight, "point-anchored menu should flip into the viewport");
+      tolliumMenu.closeAll();
+
+      //A menu that doesn't fit above or below a point halfway down the viewport must still stay inside it
+      const tallMenu = createTestMenu(Math.ceil(window.innerHeight * 0.75 / 20));
+      for (const item of tallMenu.children)
+        (item as HTMLElement).style.height = "20px";
+      tolliumMenu.openAt(tallMenu, { pageX: 10 + window.scrollX, pageY: window.innerHeight / 2 + window.scrollY, target: null });
+      const tallMenuBounds = tallMenu.getBoundingClientRect();
+      test.assert(tallMenuBounds.height > window.innerHeight / 2, "test menu should be higher than the space on either side of its anchor");
+      test.assert(tallMenuBounds.top >= 0 && tallMenuBounds.bottom <= window.innerHeight, "tall point-anchored menu should stay within the viewport");
+      test.assert(tallMenuBounds.left >= 10, "tall point-anchored menu should not cover its anchor");
+      tolliumMenu.closeAll();
+
+      //These run in the test runner's own (small) viewport, so keep the menus small enough to fit where they're expected
+      const button = document.createElement("button");
+      button.style.cssText = "position: fixed; left: 10px; top: 2px; width: 20px; height: 4px; padding: 0; border: 0";
+      document.body.append(button);
+      const createSmallMenu = () => {
+        const menu = createTestMenu(1);
+        (menu.firstElementChild as HTMLElement).style.cssText = "height: 8px; line-height: 8px; font-size: 6px";
+        return menu;
+      };
+
+      //Without a direction, a menu opens over its element, starting at its top left corner
+      const overMenu = createSmallMenu();
+      tolliumMenu.openAt(overMenu, button);
+      let buttonBounds = button.getBoundingClientRect();
+      test.eq([buttonBounds.left, buttonBounds.top], [overMenu.getBoundingClientRect().left, overMenu.getBoundingClientRect().top], "menu without direction should open over its element");
+      tolliumMenu.closeAll();
+
+      button.style.top = "20px";
+      const upMenu = createSmallMenu();
+      tolliumMenu.openAt(upMenu, button, { direction: "up" });
+      buttonBounds = button.getBoundingClientRect();
+      test.eq([buttonBounds.left, buttonBounds.top], [upMenu.getBoundingClientRect().left, upMenu.getBoundingClientRect().bottom], "menu opened up should end at the top of its element");
+      tolliumMenu.closeAll();
+      button.remove();
     },
 
     async function () {
