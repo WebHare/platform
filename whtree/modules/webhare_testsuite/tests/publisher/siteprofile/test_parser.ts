@@ -311,6 +311,34 @@ apply:
     - type: atype
 `));
 
+  // Test alternateLanguages baseProp
+  const altLangResult = await parseSP(`---
+apply:
+- to: all
+  baseProps:
+    alternateLanguages: [ en, nl ]
+`);
+  test.eqPartial({
+    applyrules: [
+      {
+        baseproperties: { alternatelanguages: ["en", "nl"], haslist: ["ALTERNATELANGUAGES"] }
+      }
+    ]
+  }, altLangResult);
+  test.eq([], altLangResult.messages.filter(m => m.message.includes("baseProps")));
+
+  // Language codes must be language tags in their canonical casing
+  const badAltLangResult = await parseSP(`---
+apply:
+- to: all
+  baseProps:
+    alternateLanguages: [ en_US, EN, nl ]
+`);
+  test.eq([
+    { type: "error", message: /Invalid language code 'en_US'/ },
+    { type: "error", message: /Invalid language code 'EN'/ }
+  ], badAltLangResult.messages.filter(m => m.message.includes("alternateLanguages")).map(m => ({ type: m.type, message: m.message })));
+
   // Array form of baseProps should warn about upcoming deprecation
   const arrayFormResult = await parseSP(`---
 apply:
