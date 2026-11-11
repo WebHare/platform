@@ -1,10 +1,8 @@
 // @webhare/cli: Manage WebHare file system (WHFS)
 
 import { createWHFSExportZip, describeWHFSType, importIntoWHFS, lookupURL, openFileOrFolder, openSite, pruneWHFSImport, storeWHFSExport, type ExportWHFSOptions, type WHFSFile } from '@webhare/whfs';
-import { CLIRuntimeError, CLISyntaxError, enumOption, floatOption, intOption, runCli, type CLIArgumentType } from "@webhare/cli";
-import { countWHFSTypeUsage, describeContentType, findContentType, getAllContentTypes, getTypeName, listContentTypes, metaTypeCategories, type DescribedWHFSType, type ListedWHFSType } from '@mod-platform/js/cli/whfs-types';
-import type { CSPContentType } from '@webhare/whfs/src/siteprofiles';
-import { getBestMatch } from "@webhare/js-api-tools";
+import { CLIRuntimeError, CLISyntaxError, enumOption, floatOption, intOption, runCli } from "@webhare/cli";
+import { countWHFSTypeUsage, describeContentType, getAllContentTypes, getTypeName, listContentTypes, metaTypeCategories, whfsTypeOption, whfsTypeOrMaskOption, type DescribedWHFSType, type ListedWHFSType } from '@mod-platform/js/cli/whfs-types';
 import { formatTable } from "@mod-platform/js/cli/output";
 import { storeDiskFile } from "@webhare/system-tools";
 import type { PlatformDB } from '@mod-platform/generated/db/platform';
@@ -13,6 +11,7 @@ import { selectFSWHFSPath } from '@webhare/whdb/src/functions';
 import { whconstant_whfsid_versions, whconstant_whfsid_whfs_snapshots } from '@mod-system/js/internal/webhareconstants';
 import { applyWHFSObjectUpdates, exportWHSFObject } from '@mod-platform/openapi/api/whfs';
 import YAML from 'yaml';
+import { runFindInstances } from '@mod-platform/js/cli/whfs-find';
 import { commonFlags, commonOptions, readArgFile, resolveWHFSPathArgument, resolveWHFSPathArrayArgument } from '@mod-platform/js/cli/cli-tools';
 import { loadlib } from '@webhare/harescript';
 import { join } from 'path';
@@ -165,20 +164,6 @@ async function displayUsage(opts: { threshold: number; maxDepth?: number; versio
   else
     console.log(JSON.stringify(toPrint, null, 2));
 }
-
-const whfsTypeOption: CLIArgumentType<CSPContentType> = {
-  parseValue(input: string) {
-    const type = findContentType(input);
-    if (type)
-      return type;
-    const bestMatch = getBestMatch(input, getAllContentTypes().map(getTypeName));
-    throw new CLISyntaxError(`No such WHFS type '${input}'${bestMatch ? `, did you mean '${bestMatch}'?` : ""}`);
-  },
-  autoComplete(startsWith: string): readonly string[] {
-    return getAllContentTypes().map(getTypeName).filter(name => name.startsWith(startsWith)).sort();
-  },
-  description: "WHFS type, by scoped type (eg platform:filetypes.richdocument), namespace or id",
-};
 
 runCli({
   description: '',
@@ -380,6 +365,41 @@ runCli({
         else
           process.stdout.write(YAML.stringify(description));
       }
+    },
+    "find-instances": {
+      shortDescription: "Find files and folders using a WHFS type, optionally filtered by its data",
+      description: `Find files and folders using a WHFS type: objects of that type, objects with instance data of that type and objects embedding it (eg. widgets inside rich text). Use --where to filter by the data, eg:
+
+  wh whfs find-instances platform:filetypes.form --where '$.maxsignups > 0' --select maxsignups
+
+The expression receives the instance data as '$' and information about the object (type, id, whfsPath, link, name, isFolder, objectType, siteId, source, embeddedIn) as 'obj'. Reading a member the type doesn't have from '$' is an error. For embedded instances, embeddedIn lists the types and members containing it, outermost first, eg. 'platform:filetypes.richdocument#data/mymodule:mywidget#text' for a widget inside the rich text of another widget. By default objects in the recycle bin and in the versions and drafts storage are ignored.
+
+The type can also be a mask to look for multiple types at once, optionally limited to some kinds of types using --kind. The expression is then evaluated for each type separately, so use '?.' to access members that not all of these types have. Reading a member none of these types have is an error.
+
+Use --count to only count the matches, eg:
+
+  wh whfs find-instances --count 'webhare_testsuite:*' --kind widget --start-folder /webhare-tests/
+
+This shows per type the number of files and folders of that type (objects), with instance data of that type but not of that type themselves (instances), the number of times it's embedded (embedded, eg. a document with three of the same widget counts as 3) and the number of distinct files and folders using it in any of these ways (total).`,
+      flags: {
+        "all": "Also include objects in the recycle bin, versions and drafts",
+        "ids": "Only print the ids of the found objects, one per line",
+        "republish": "Schedule the found objects for republishing, and for widgets also the objects referring to them. For a found folder, the files directly inside it are republished, not its subfolders",
+        "count": "Only count the found objects, per type",
+      },
+      options: {
+        "where": { description: "JavaScript expression the instance must satisfy. '$' contains the instance data, 'obj' the object info" },
+        "select": { description: "Member to show (repeatable), '*' to show all members. With a mask the member needs to exist in only one of the types", multiple: true },
+        "start-folder": { description: "Only find objects inside this folder (path or id, repeatable)", multiple: true },
+        "kind": {
+          description: "Only look for types of this kind (repeatable). 'file' includes pages, uploads and data files, 'instance' types are not a file, folder or widget",
+          type: enumOption(metaTypeCategories),
+          multiple: true
+        },
+        ...commonOptions.resources
+      },
+      arguments: [{ name: "<type>", description: "WHFS type (scoped type, namespace or id), or a mask matching multiple types (eg 'platform:*')", type: whfsTypeOrMaskOption }],
+      main: ({ opts, args }) => runFindInstances(args.type, opts)
     },
     "get-preview-link": {
       arguments: [{ name: "<path>", description: "File path" }],
