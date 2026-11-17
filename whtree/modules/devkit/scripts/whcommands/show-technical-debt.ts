@@ -13,10 +13,10 @@
 
 import { ESLint } from "eslint";
 import { buildRelaxedConfig } from "@webhare/eslint-config";
-import { backendConfig, resolveResource, toFSPath, toResourcePath } from "@webhare/services";
+import { backendConfig, toFSPath, toResourcePath } from "@webhare/services";
 import { runCli } from "@webhare/cli";
 import { globSync, readFileSync } from "node:fs";
-import { getAllModuleYAMLs } from "@webhare/services/src/moduledefparser";
+import { getAllModuleYAMLs, getModuleFileTypes } from "@webhare/services/src/moduledefparser";
 import { decodeYAML, TrackedYAML } from "@mod-platform/js/devsupport/yaml";
 
 type Hit = { file: string; line?: number; detail?: string };
@@ -101,10 +101,10 @@ function findDeprecatedProperties(root: SchemaNode, schema: SchemaNode, data: un
 }
 
 async function findDeprecatedYAML(root: string): Promise<Hit[]> {
-  const validators = (await getAllModuleYAMLs()).flatMap(mod => (mod.moduleFileTypes ?? []).map(type => ({
+  const validators = getModuleFileTypes(await getAllModuleYAMLs()).map(type => ({
     resourceMask: new RegExp(type.resourceMask, "i"),
-    schema: resolveResource(mod.baseResourcePath, type.schema)
-  })));
+    schema: type.schema
+  }));
   const schemas = new Map<string, SchemaNode>();
   const hits: Hit[] = [];
 

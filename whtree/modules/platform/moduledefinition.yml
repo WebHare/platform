@@ -111,7 +111,7 @@ webFeatures:
   identityprovider:
     siteProfile: webfeatures/identityprovider/identityprovider.siteprl.xml
 
-moduleFileTypes: #adding new types may require an update to addons/vscode-extension/src/yaml.ts
+moduleFileTypes:
   - tsType: ModuleDefinition
     schema: data/schemas/moduledefinition.schema.yml
     resourceMask: ^mod::[^/]+/moduledefinition\.yml$

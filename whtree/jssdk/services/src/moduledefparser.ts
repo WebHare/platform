@@ -1,4 +1,5 @@
 import { backendConfig, toFSPath } from "./services";
+import { resolveResource } from "./resources";
 import YAML from "yaml";
 import type { ModuleDefinition } from "@mod-platform/generated/schema/moduledefinition";
 import { readFile } from "fs/promises";
@@ -37,4 +38,26 @@ export async function getAllModuleYAMLs(): Promise<ModDefYML[]> { //not promisin
     }
   }
   return defs;
+}
+
+/** A moduleFileTypes registration, with its schema and content validator resolved to resource paths */
+export interface ModuleFileTypeRegistration {
+  /** Module that registered the file type */
+  module: string;
+  /** Regular expression (to be matched case insensitively) against the resource path of a file */
+  resourceMask: string;
+  /** Resource path of the JSON schema */
+  schema: string;
+  /** Content validator, resolved against the module definition */
+  contentValidator: string;
+}
+
+/** Get the moduleFileTypes registered by the given module definitions */
+export function getModuleFileTypes(mods: ModDefYML[]): ModuleFileTypeRegistration[] {
+  return mods.flatMap(mod => (mod.moduleFileTypes ?? []).map(type => ({
+    module: mod.module,
+    resourceMask: type.resourceMask,
+    schema: resolveResource(mod.baseResourcePath, type.schema),
+    contentValidator: resolveResource(mod.baseResourcePath, type.contentValidator || '')
+  })));
 }

@@ -14,11 +14,12 @@ import type {
   TextDocumentChangeEvent,
   WorkspaceEdit,
 } from "vscode-languageserver";
-import type { StackTraceParams, StackTraceResponse } from "@webhare/lsp-types";
+import type { ModuleFileTypesResponse, StackTraceParams, StackTraceResponse } from "@webhare/lsp-types";
 
 import { connection, connectionConfig, documents } from "./connection";
 
-import { toFSPath, toResourcePath } from "@webhare/services";
+import { backendConfig, toFSPath, toResourcePath } from "@webhare/services";
+import { getAllModuleYAMLs, getModuleFileTypes } from "@webhare/services/src/moduledefparser";
 import { readFile } from "node:fs/promises";
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import { doExecuteCommand, doReformat, doStackTraceRequest, getCodeActions, getDefinitions, getHover } from "./lsp-services";
@@ -91,6 +92,25 @@ export async function toFSPathRequest(params: string): Promise<string | null> {
 export async function webHareResourceRequest(params: string): Promise<string | null> {
   const path = toFSPath(params, { allowUnmatched: true });
   return path ? readFile(path, 'utf-8') : null;
+}
+
+/** File types per module as last returned by moduleFileTypesRequest */
+const lastModuleFileTypes = new Map<string, ModuleFileTypesResponse["fileTypes"]>();
+
+export async function moduleFileTypesRequest(): Promise<ModuleFileTypesResponse> {
+  const mods = await getAllModuleYAMLs();
+  const fileTypes: ModuleFileTypesResponse["fileTypes"] = [];
+  for (const name of Object.keys(backendConfig.module)) {
+    const mod = mods.find(_ => _.module === name);
+    /* getAllModuleYAMLs skips a module whose moduledefinition.yml doesn't parse, eg. while it's being edited. Keep its
+       last known file types, or a syntax error in the platform's moduledefinition.yml would lose the schema needed to
+       report it */
+    const types = mod ? getModuleFileTypes([mod]).map(type => ({ resourceMask: type.resourceMask, schema: type.schema })) : lastModuleFileTypes.get(name) ?? [];
+    lastModuleFileTypes.set(name, types);
+    fileTypes.push(...types);
+  }
+  const modules = Object.entries(backendConfig.module).map(([name, config]) => ({ name, root: config.root }));
+  return { modules, fileTypes };
 }
 
 async function beginWorkDoneProgress(message: string): Promise<WorkDoneProgressServerReporter | null> {

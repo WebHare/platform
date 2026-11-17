@@ -7,7 +7,7 @@
 import { backendConfig, getResourceEventMasks, importJSFunction, isAbsoluteResource, resolveResource, ResourceDescriptor, toResourcePath, type WebHareBlob } from "@webhare/services";
 import { pick, regExpFromWildcards, throwError } from "@webhare/std";
 import { getAjvForSchema, knownJSONSchemaMetaSchemas, type AjvValidateFunction, type JSONSchemaObject } from "@webhare/test/src/ajv-wrapper";
-import { getAllModuleYAMLs } from "@webhare/services/src/moduledefparser";
+import { getAllModuleYAMLs, getModuleFileTypes } from "@webhare/services/src/moduledefparser";
 import { validateCompiledSiteProfile } from "./siteprofiles";
 import { validateMCPToolNames } from "./moduledefinition";
 import { buildGeneratorContext } from "@mod-system/js/internal/generation/generator";
@@ -114,18 +114,11 @@ async function getValidators(): Promise<Array<{
 
   compiledSchemaValidator?: AjvValidateFunction;
 }>> {
-  const retval = [];
-
-  for (const mod of await getAllModuleYAMLs()) {
-    for (const validator of mod.moduleFileTypes || []) {
-      const resourceMask = new RegExp(validator.resourceMask, 'i');
-      const schema = resolveResource(mod.baseResourcePath, validator.schema);
-      const contentValidator = resolveResource(mod.baseResourcePath, validator.contentValidator || '');
-      retval.push({ resourceMask, schema, contentValidator });
-    }
-  }
-
-  return retval;
+  return getModuleFileTypes(await getAllModuleYAMLs()).map(type => ({
+    resourceMask: new RegExp(type.resourceMask, 'i'),
+    schema: type.schema,
+    contentValidator: type.contentValidator
+  }));
 }
 
 export async function runJSBasedValidator(content: WebHareBlob, resource: string, options?: ValidationOptions): Promise<ValidationResult> {
