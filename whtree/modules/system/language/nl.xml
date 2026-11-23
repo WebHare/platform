@@ -1173,6 +1173,8 @@
         <text tid="security">Beveiliging</text>
         <text tid="server">Server</text>
         <text tid="servername">Servernaam</text>
+        <text tid="serverroles">Serverrollen</text>
+        <text tid="serverroles-env">De serverrollen worden ingesteld door de host (WEBHARE_SERVERROLES) en kunnen hier niet gewijzigd worden.</text>
         <text tid="servertype">Servertype (OTAP)</text>
         <text tid="servertype-acceptance">Acceptatie</text>
         <text tid="servertype-development">Ontwikkeling</text>
