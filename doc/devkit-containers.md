@@ -66,6 +66,10 @@ can't interact with it should pass `--no-tty`.
 - Modules passed with `--module` are mounted in `/opt/whmodules/<module>`, where WebHare finds them through
   `WEBHARE_MODULEPATHS`. Pass a path to the module, or the name of a module installed in the WebHare you run
   `wh devkit:container` from to mount that module's directory. Repeat the option to mount several modules
+- `--ci` sets `WEBHARE_CI=1` in the container. When WebHare first initializes its database it then sets up a backend
+  at `http://127.0.0.1/` (only reachable inside the container) and prepares for the testsuite, as in CI. Tests that
+  use the `webhare_testsuite` test sites (eg. `wh webhare_testsuite:reset` or the WRD test schema) need this. It only
+  takes effect for a new database, so `remove` the container (without `--keep-volumes`) and `create` it again to add it
 - Git submodules are initialized on the host when the container is created. The container has no credentials to clone
   them, and a submodule cloned inside the container records paths that don't work on the host
 - Each container gets its own volume, `wh-devcontainer-<name>`. Its subfolders are mounted as `/opt/whdata` (database
