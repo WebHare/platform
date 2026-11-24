@@ -1,8 +1,8 @@
 ---
-# yaml-language-server: $schema=https://json-schema.org/draft/2019-09/schema
+# yaml-language-server: $schema=https://json-schema.org/draft/2020-12/schema
 # (To update derived the TypeScript interfaces: wh apply config)
 # TODO we leave some parts open now to allow for custom elements... but we should be able to compile to a complete schema allowing only supported elements
-"$schema": https://json-schema.org/draft/2019-09/schema
+"$schema": https://json-schema.org/draft/2020-12/schema
 title: Site profile
 type: object
 additionalProperties: false
