@@ -1067,7 +1067,7 @@ function getUnifiedCacheURL(dataType: number, metadata: Pick<ResourceMetadata, "
 
   if (!options?.fileName) { //filename was derived from metadata, not explicitly set
     //drop any image extensions, we don't want goldfish-png.webp
-    if (useextension && ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tiff', '.webp', '.avif'].includes(extname(filename).toLowerCase()))
+    if (useextension && ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tif', '.tiff', '.webp', '.avif'].includes(extname(filename).toLowerCase()))
       filename = basename(filename, extname(filename));
 
     filename = slugify(filename) ?? (options?.method ? 'image' : 'file'); //then sanitize it
