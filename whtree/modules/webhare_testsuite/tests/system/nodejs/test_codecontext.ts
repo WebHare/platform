@@ -7,6 +7,7 @@ import { getModulePublicAssetBase, registerDebugConfigChangedCallback, updateDeb
 import { getAssetBase } from "@webhare/env";
 import noAuthJSService from '@mod-webhare_testsuite/js/jsonrpc/client';
 import { spawnSync } from "child_process";
+import { getConnection } from "@webhare/whdb/src/impl";
 
 const nonExistingDebugFlag = `nonexisting-flag-${crypto.randomUUID()}`;
 const nonExistingGlobalFlag = `nonexisting-global-${crypto.randomUUID()}`;
@@ -167,11 +168,185 @@ async function testGlobalDebugFlags() {
   await test.wait(async () => !(await noAuthJSService.describeMyRequest()).debugFlags.includes(nonExistingGlobalFlag));
 }
 
+// Closing a context must run all close listeners and disposers, even if some of them fail
+async function testContextCloseFailures() {
+  ////////////////////////////////////////////////////////////////
+  // STORY: A failing disposer doesn't prevent later disposers from running inside the context
+  {
+    const context = new CodeContext("test_codecontext:failing disposer");
+    const failure = new Error("first disposer failure");
+    const disposed: string[] = [];
+    context.setScopedResource("actor", "actor-A");
+    context.ensureScopedResource("first", () => true, () => { disposed.push("first"); throw failure; });
+    context.ensureScopedResource("second", () => true, async () => {
+      await Promise.resolve();
+      test.eq(context, getCodeContext(), "Disposers run inside the context being closed");
+      test.eq("actor-A", context.getScopedResource("actor"), "Disposers can still access the other resources");
+      disposed.push("second");
+    });
+
+    await test.throws(error => error === failure, context.close());
+    test.eq(["first", "second"], disposed);
+    test.eq(0, context.storage.size);
+    test.throws(/closed CodeContext/, () => context.getScopedResource("actor"));
+    test.throws(/closed CodeContext/, () => context.ensureScopedResource("late", () => true));
+    await test.throws(error => error === failure, context.close(), "Closing again reports the same failure");
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A failing close listener doesn't prevent the other close listeners or resource disposal
+  {
+    const context = new CodeContext("test_codecontext:failing close listener");
+    const failure = new Error("close listener failure");
+    let notified = false, disposed = false;
+    context.on("close", () => { throw failure; });
+    context.on("close", () => { notified = true; });
+    context.ensureScopedResource("owned", () => true, () => { disposed = true; });
+
+    await test.throws(error => error === failure, context.close());
+    test.eq(true, notified);
+    test.eq(true, disposed);
+    test.throws(/closed CodeContext/, () => context.setScopedResource("late", true));
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Multiple failures are reported as an AggregateError, in the order they happened
+  {
+    const context = new CodeContext("test_codecontext:multiple failures");
+    const failures = [new Error("cleanup A"), new Error("cleanup B")];
+    context.ensureScopedResource("first", () => true, () => { throw failures[0]; });
+    context.ensureScopedResource("second", () => true, async () => { throw failures[1]; });
+
+    await test.throws(error => error instanceof AggregateError && error.errors.length === 2
+      && error.errors[0] === failures[0] && error.errors[1] === failures[1], context.close());
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Resources a disposer adds with ensureScopedResource while the context closes are disposed too
+  {
+    const context = new CodeContext("test_codecontext:resource added while closing");
+    let lateDisposed = false;
+    context.ensureScopedResource("first", () => true, async () => {
+      await Promise.resolve();
+      context.ensureScopedResource("late", () => true, () => { lateDisposed = true; });
+    });
+
+    await context.close();
+    test.eq(true, lateDisposed);
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A disposer that needs an already disposed resource gets a fresh one, which is disposed too
+  {
+    const context = new CodeContext("test_codecontext:disposed resource needed again");
+    const disposed: string[] = [];
+    let version = 0;
+    const ensureShared = () => context.ensureScopedResource("shared", () => `shared v${++version}`, value => { disposed.push(value); });
+    ensureShared();
+    let sharedInUserDisposer: string | undefined;
+    context.ensureScopedResource("user", () => true, () => {
+      sharedInUserDisposer = ensureShared();
+      disposed.push("user");
+    });
+
+    await context.close();
+    test.eq("shared v2", sharedInUserDisposer);
+    test.eq(["shared v1", "user", "shared v2"], disposed);
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Disposers that need each other's resources can re-create them only once, so the close still ends
+  {
+    const context = new CodeContext("test_codecontext:disposers needing each other");
+    const disposed: string[] = [];
+    const versions = { a: 0, b: 0 };
+    const ensure = (name: "a" | "b"): string => context.ensureScopedResource(name, () => `${name} v${++versions[name]}`, value => {
+      disposed.push(value);
+      ensure(name === "a" ? "b" : "a");
+    });
+    ensure("a");
+    ensure("b");
+
+    await test.throws(/Cannot re-create scoped resource 'a' again/, context.close());
+    test.eq(["a v1", "b v1", "a v2", "b v2"], disposed);
+    test.eq(0, context.storage.size);
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A context that failed to close is still marked closed, so code still running in it can't open a database connection
+  {
+    const context = new CodeContext("test_codecontext:late database use");
+    const failure = new Error("disposer failure before late database use");
+    context.ensureScopedResource("fails", () => true, () => { throw failure; });
+    const release = Promise.withResolvers<void>();
+    const late = context.run(async () => {
+      await release.promise;
+      return getConnection();
+    });
+
+    await test.throws(error => error === failure, context.close());
+    release.resolve();
+    await test.throws(/closed CodeContext/, late);
+  }
+}
+
+// A failing disposer must not leave a database transaction open
+async function testContextCloseRollsBackWork() {
+  ////////////////////////////////////////////////////////////////
+  // STORY: The database connection's disposer still rolls back after an earlier disposer failed
+  // (resources are disposed in the order they were added, so 'fails' is disposed first)
+  const context = new CodeContext("test_codecontext:rollback after failure");
+  const failure = new Error("disposer failure before database cleanup");
+  context.ensureScopedResource("fails", () => true, () => { throw failure; });
+  const connection = context.run(() => getConnection());
+  await context.run(() => connection.beginWork());
+  test.eq(true, connection.isWorkOpen());
+
+  await test.throws(error => error === failure, context.close());
+  test.eq(false, connection.isWorkOpen());
+}
+
+// Concurrent close() calls share a single close, and all wait for it to finish
+async function testConcurrentContextClose() {
+  ////////////////////////////////////////////////////////////////
+  // STORY: A second close() while the first is disposing joins it, and a close listener can't start another one
+  const context = new CodeContext("test_codecontext:concurrent close");
+  const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  let notifications = 0, disposals = 0;
+  context.on("close", () => {
+    ++notifications;
+    void context.close(); //a close listener closing its own context must not start a second close
+  });
+  context.ensureScopedResource("held", () => true, async () => {
+    ++disposals;
+    entered.resolve();
+    await gate.promise;
+  });
+
+  const first = context.close();
+  await entered.promise;
+  const second = context.close();
+  test.assert(first === second, "All close() calls should share the same promise");
+  test.eq(false, await Promise.race([second.then(() => true), test.sleep(10).then(() => false)]), "close() must wait for the running disposal");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: After the close finished, close() doesn't notify or dispose again
+  gate.resolve();
+  await second;
+  await context.close();
+  test.eq(1, notifications);
+  test.eq(1, disposals);
+}
+
 test.runTests([
   testContextSetup,
   testContextStorage,
   testAssetBase,
   testContextHSVM,
   testDebugRegistry,
-  testGlobalDebugFlags
+  testGlobalDebugFlags,
+  testContextCloseFailures,
+  testContextCloseRollsBackWork,
+  testConcurrentContextClose,
 ]);

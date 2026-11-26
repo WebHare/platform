@@ -11,6 +11,7 @@ import { type DebugFlags, registerDebugConfigChangedCallback, setDebugFlagsOverr
 import type { ConsoleLogItem } from "@webhare/env/src/concepts";
 import * as async_hooks from "node:async_hooks";
 import { registerAsNonReloadableLibrary } from "@webhare/services/src/hmrinternal";
+import { ErrorCollector } from "@webhare/std";
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -79,6 +80,9 @@ export class CodeContext extends EventSource<CodeContextEvents> implements Async
   readonly metadata: CodeContextMetadata;
   readonly storage = new Map<string | symbol, { resource: unknown; dispose?: (x: unknown) => void | Promise<void> }>();
   private closed = false;
+  private closePromise?: Promise<void>;
+  /** Keys of resources that were already re-created while closing, and can't be re-created again */
+  private finalResourceKeys?: Set<string | symbol>;
   readonly consoleLog: ConsoleLogItem[] = [];
   readonly allPromises = new Map<number, PromiseAdminData>;
   readonly mutexes: Set<string> = new Set;
@@ -137,6 +141,8 @@ export class CodeContext extends EventSource<CodeContextEvents> implements Async
   ensureScopedResource<ValueType>(key: string | symbol, createcb: (context: CodeContext) => ValueType, dispose?: (val: ValueType) => void | Promise<void>): ValueType {
     let retval = this.getScopedResource<ValueType>(key);
     if (retval === undefined) {
+      if (this.finalResourceKeys?.has(key))
+        throw new Error(`Cannot re-create scoped resource '${String(key)}' again while CodeContext '${this.id}' is closing`);
       retval = createcb(this);
       this.storage.set(key, {
         resource: retval,
@@ -166,21 +172,57 @@ export class CodeContext extends EventSource<CodeContextEvents> implements Async
     });
   }
 
-  async close() {
-    if (debugFlags.cclifecycle)
+  /** Close the context, disposing all its scoped resources. All callers share the same close, which rejects if any
+   * close listener or resource disposer failed (but only after all of them have run). Rejections of async close
+   * listeners aren't seen, as their promises aren't awaited.
+   *
+   * Async close listeners keep running while the disposers run, and can't use the context's resources anymore once
+   * it's marked closed after the last disposer.
+   *
+   * A close listener or disposer must not await close() of its own context: it would wait for itself. A disposer can
+   * re-create a resource that was already disposed, but only once: re-creating it again throws, so disposers that need
+   * each other's resources can't keep re-creating them.
+   */
+  close(): Promise<void> {
+    if (!this.closePromise && debugFlags.cclifecycle)
       console.trace(`[${this.id}] CodeContext closing`);
 
+    // Start the close in a microtask, so closePromise is set before any close listener or disposer runs
+    return this.closePromise ??= Promise.resolve().then(() => this.internalClose());
+  }
+
+  private async internalClose() {
+    const errors = new ErrorCollector;
     /// Need to run the close event within this CodeContext, so cleanup can access it.
     await this.run(async () => {
-      this.emit("close", {});
-      for (const [, resource] of this.storage)
-        await resource.dispose?.(resource.resource);
+      try {
+        this.emit("close", {}, { errorCollector: errors });
+        // A resource with a disposer is removed before it's disposed, so a later disposer that needs it again creates
+        // a fresh one instead of getting the disposed one. The live Map iteration visits such resources (and any other
+        // resources the close listeners and disposers add) too, as they get a new entry at the end of the Map.
+        // Resources without a disposer stay available to the disposers until the context is closed
+        const disposedKeys = new Set<string | symbol>();
+        for (const [key, { resource, dispose }] of this.storage) {
+          if (!dispose)
+            continue;
+          this.storage.delete(key);
+          if (disposedKeys.has(key)) // Disposing a re-created resource. Don't allow another one
+            (this.finalResourceKeys ??= new Set).add(key);
+          disposedKeys.add(key);
+          await errors.attempt(() => dispose(resource));
+        }
+      } finally {
+        // Mark the context closed right after the last disposer, so no resource can be added that won't be disposed.
+        // In a finally, so the context is closed and cleared even if a step above unexpectedly throws
+        this.closed = true;
+        this.storage.clear();
+      }
     });
-    this.storage.clear();
-    this.closed = true;
 
     if (debugFlags.retainers)
       showDanglingPromises(this);
+
+    errors.throwIfAny(`Failed to close CodeContext '${this.id}'`);
   }
 
   [Symbol.asyncDispose]() {

@@ -543,6 +543,8 @@ const workqueuesymbol = Symbol("WorkQueueSymbol");
 
 export function getConnection(): WHDBConnection {
   return ensureScopedResource(connsymbol, () => new WHDBConnectionImpl, async (conn) => {
+    // While the code context closes, the connection is already removed from it when this runs. So an onFinishWork
+    // handler run by this rollback that calls getConnection() (eg. through db() or isWorkOpen()) gets a fresh connection
     if (conn.isWorkOpen())
       await conn.rollbackWork();
 
