@@ -920,6 +920,37 @@ async function testPromises() {
   test.eq(null, await std.attempt(() => Promise.reject(new Error("this is rejected")), null));
   test.eq(42, await std.attempt(() => Promise.resolve(42), null));
 
+  // A callback that throws before returning its promise gives the fallback directly
+  const throwsBeforePromise = (): Promise<number> => { throw new Error("thrown before returning a promise"); };
+  test.eq(null, std.attempt(throwsBeforePromise, null));
+  test.eq(undefined, std.attempt(throwsBeforePromise));
+
+  // The return types include the fallback (or undefined) for every way the attempt can fail
+  const syncAttempt = std.attempt(() => 1);
+  const syncFallbackAttempt = std.attempt(() => 1, null);
+  const asyncFallbackAttempt = std.attempt(async () => 1, null);
+  const promiseFallbackAttempt = std.attempt(Promise.resolve(1), null);
+  test.typeAssert<test.Equals<number | undefined, typeof syncAttempt>>();
+  test.typeAssert<test.Equals<number | null, typeof syncFallbackAttempt>>();
+  test.typeAssert<test.Equals<Promise<number | null> | null, typeof asyncFallbackAttempt>>();
+  test.typeAssert<test.Equals<Promise<number | null>, typeof promiseFallbackAttempt>>();
+  // A fallback that may be undefined keeps undefined in the result type
+  const maybeUndefinedFallback = Math.random() > 2 ? "never" : undefined;
+  const maybeUndefinedAttempt = std.attempt(throwsBeforePromise, maybeUndefinedFallback);
+  test.typeAssert<test.Equals<Promise<number | "never" | undefined> | "never" | undefined, typeof maybeUndefinedAttempt>>();
+  test.eq(undefined, maybeUndefinedAttempt);
+  // An untyped argument gives an untyped result, as the old overloads did
+  const untypedPromise: any = Promise.resolve({ value: 1 });
+  const untypedAttempt = std.attempt(untypedPromise);
+  test.typeAssert<test.Equals<any, typeof untypedAttempt>>();
+  // An overloaded function is typed by its last signature. If that one takes arguments, the result type is unknown
+  test.typeAssert<test.Equals<unknown, std.AttemptReturn<{ (): number; (x: string): Promise<string> }>>>();
+  test.eq(1, (await untypedAttempt).value);
+  test.eq(1, syncAttempt);
+  test.eq(1, syncFallbackAttempt);
+  test.eq(1, await asyncFallbackAttempt);
+  test.eq(1, await promiseFallbackAttempt);
+
   //test maybePromiseAll
   test.eq([], std.maybePromiseAll([]));
   test.eq([2], std.maybePromiseAll([2]));

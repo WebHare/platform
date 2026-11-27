@@ -162,6 +162,23 @@ export function serialize<RetVal>(fn: (...args: unknown[]) => Promise<RetVal>, c
   return wrapSerialized(fn, undefined);
 }
 
+/** Return type of {@link attempt} for T, a promise or a callback, and F, the type of the fallback (undefined if no
+ * fallback is passed).
+ * - A promise gives a promise that resolves to the fallback if it rejects.
+ * - A callback gives its return value, or the fallback if it throws. If it returns a promise, that promise resolves to
+ *   the fallback if it rejects. As a callback that returns a promise can still throw before returning it (only async
+ *   functions can't, but the types can't tell them apart), the result can then be the fallback itself too.
+ * - Unions (eg. a callback returning either a promise or a plain value) give the union of their results. */
+export type AttemptReturn<T, F = undefined> =
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- an argument of type any could be a promise or a callback returning anything, so its result is any too
+  0 extends (1 & T) ? any :
+  (T extends Promise<infer U> ?
+    Promise<U | F> :
+    (T extends () => infer R ?
+      F | (R extends Promise<infer U> ? Promise<U | F> : R) :
+      // Eg. an overloaded function whose last signature takes arguments: we can't tell what it returns
+      unknown));
+
 /** Attempt to run code that may throw. If it throws anything, the fallback is returned
 
    This allows you to replace:
@@ -170,27 +187,29 @@ export function serialize<RetVal>(fn: (...args: unknown[]) => Promise<RetVal>, c
      try {
     url = new URL(inurl);
   } catch (e) {
-    return null;
+    url = null;
   }```
 
   with
 
   ```
-  const url = attempt(() => new URL(inurl));
+  const url = attempt(() => new URL(inurl), null);
   ```
-*/
-export function attempt<T>(toTry: Promise<T> | (() => Promise<T>)): Promise<T | undefined>;
-export function attempt<T, F>(toTry: Promise<T> | (() => Promise<T>), fallback: F): Promise<T | F>;
-export function attempt<T>(toTry: () => T): T | undefined;
-export function attempt<T, F>(toTry: () => T, fallback: F): T | F;
 
-export function attempt<T, F>(toTry: (() => T) | Promise<T> | (() => Promise<T>), fallback?: F): T | F | Promise<T | F> {
+  A promise, or a callback that returns one, gives a promise that resolves to the fallback if it rejects. A callback that
+  isn't async can still throw before returning its promise, and then gives the fallback directly, so `await` the result
+  instead of calling `.then()` on it. See {@link AttemptReturn}
+*/
+export function attempt<T extends Promise<unknown> | (() => unknown)>(toTry: T): AttemptReturn<T>;
+export function attempt<T extends Promise<unknown> | (() => unknown), F>(toTry: T, fallback: F): AttemptReturn<T, F>;
+
+export function attempt(toTry: Promise<unknown> | (() => unknown), fallback?: unknown): unknown {
   try {
     const retval = typeof toTry === "function" ? toTry() : toTry;
     if (isPromise(retval))
-      return (retval as Promise<T>).catch(() => fallback as F);
-    return retval as T;
+      return retval.catch(() => fallback);
+    return retval;
   } catch (e) {
-    return fallback as F;
+    return fallback;
   }
 }
