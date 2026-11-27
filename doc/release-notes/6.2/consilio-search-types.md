@@ -17,6 +17,9 @@ strictly:
 
 `wh checkmodule` may now report type errors in code that searches a catalog, eg. for a misspelled field, a field that
 is missing from `DocType`, or a field that wasn't selected. Add missing fields to `DocType` and fix the misspelled ones.
+Fields that Consilio adds itself to the documents in a managed catalog (eg. `groupid` and `body`) are available as the
+types `ManagedCatalogDocument` and `SiteContentDocument` (for catalogs that index sites), which you can combine with
+your own fields, eg. `openCatalog<SiteContentDocument & MyFields>()`.
 
 Code that is generic over the document type (eg. a function taking a `Catalog<T>`) can't have its field names checked
 and gets type errors for them. Pass the type of the hits explicitly there, eg. `search<T>(...)`: `hit._source` is then

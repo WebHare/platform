@@ -1,4 +1,4 @@
-import { createCatalog, openCatalog, isValidIndexName, isValidIndexSuffix, type BulkUploadError, type Catalog } from "@webhare/consilio";
+import { createCatalog, openCatalog, isValidIndexName, isValidIndexSuffix, type BulkUploadError, type Catalog, type SiteContentDocument } from "@webhare/consilio";
 import * as test from "@webhare/test-backend";
 import { beginWork, commitWork } from "@webhare/whdb";
 import { prepConsilioTests, type TestIndexDocType, type TestSuffixedTestType } from "./testhelpers";
@@ -162,7 +162,7 @@ async function testCatalogAPI() {
 }
 
 /** Type checks on Catalog.search() requests. Only type checked, never run. Returns the results whose types are checked, so they count as used */
-async function checkSearchRequestTypes(cat: Catalog<TestIndexDocType>, pxl: Catalog<PxlDocType>, withUserId: boolean) {
+async function checkSearchRequestTypes(cat: Catalog<TestIndexDocType>, pxl: Catalog<PxlDocType>, site: Catalog<SiteContentDocument & { pageheading: string }>, withUserId: boolean) {
   //Unknown fields are rejected in _source and in match queries, also inside bool clauses and post_filter
   // @ts-expect-error -- 'titel' is not a field of TestIndexDocType
   await cat.search({ body: { _source: ["titel"] } });
@@ -194,7 +194,11 @@ async function checkSearchRequestTypes(cat: Catalog<TestIndexDocType>, pxl: Cata
   const conditional = await pxl.search({ body: { _source: ["event", ...(withUserId ? ["userid"] : [])] } });
   test.typeAssert<test.Equals<Partial<Omit<PxlDocType, "_id">>, TestHitSource<typeof conditional>>>();
 
-  return [noFields, pxlHits, conditional];
+  //The fields Consilio adds to site content can be combined with a module's own fields
+  const siteHits = await site.search({ body: { _source: ["body", "pageheading"], query: { match: { groupid: "123" } } } });
+  test.typeAssert<test.Equals<{ body?: string; pageheading?: string }, TestHitSource<typeof siteHits>>>();
+
+  return [noFields, pxlHits, conditional, siteHits];
 }
 
 /** Type checks on the search() overload for an explicit type, and on catalogs whose document type is a union. Only type checked, never run */
