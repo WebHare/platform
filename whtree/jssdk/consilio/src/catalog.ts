@@ -52,30 +52,103 @@ type BaseQueryContainer = NonNullable<NonNullable<OpenSearchAPI.Search_Request["
 type BaseBool = NonNullable<BaseQueryContainer["bool"]>;
 type BaseMatchQuery = NonNullable<BaseQueryContainer["match"]>;
 
-type ExtendQueryContainer<TDocument> = BaseQueryContainer & {
+/** Names of the fields declared by a document type, leaving out the `string` index signature added by OpenSearchDocument,
+ *  and `_id` as it's not stored in the document's `_source`. For a union, the fields of all its members */
+type DeclaredFieldName<TDocument> = TDocument extends unknown
+  ? Exclude<keyof { [K in keyof TDocument as string extends K ? never : number extends K ? never : K]: unknown } & string, "_id">
+  : never;
+
+/** Fields that can be selected from a document: its declared fields, or any name if the catalog has no document type */
+type FieldName<TDocument> = [DeclaredFieldName<TDocument>] extends [never] ? string : DeclaredFieldName<TDocument>;
+
+/** Fields that can be selected in `_source`: also allows paths into the declared fields, eg. `user_agent.os` */
+type FieldPath<TDocument> = FieldName<TDocument> | `${FieldName<TDocument>}.${string}`;
+
+/** Fields that can be queried: like FieldPath, but `_id` can be queried too */
+type QueryFieldPath<TDocument> = FieldPath<TDocument> | "_id";
+
+/** The field a path in `_source` selects from the document, eg. `user_agent` for `user_agent.os` */
+type TopLevelField<Path extends string> = Path extends `${infer Field}.${string}` ? Field : Path;
+
+/** The type of `_source` in the request. If the field list isn't a literal (eg. a `string[]` variable), any field name is accepted */
+type SourceFieldList<TDocument, Fields extends string> = Array<string extends Fields ? string : ValidSourceField<TDocument, Fields>>;
+
+/** Keeps the selected fields that are valid, and replaces invalid ones by the list of valid fields so the error message lists those */
+type ValidSourceField<TDocument, Fields extends string> = Fields extends FieldPath<TDocument> ? Fields : FieldPath<TDocument>;
+
+/** The selected fields of a document type, all optional. For a union, this is done for each member separately, and selected
+ *  fields that a member doesn't have are added to it as `?: never`, so they can be read without narrowing the union first */
+type PickSelectedFields<TDocument, Selected extends string> = TDocument extends unknown
+  ? [Exclude<Selected, DeclaredFieldName<TDocument>>] extends [never]
+  ? Partial<Pick<TDocument, Extract<Selected, DeclaredFieldName<TDocument>>>>
+  : Partial<Pick<TDocument, Extract<Selected, DeclaredFieldName<TDocument>>>> & { [K in Exclude<Selected, DeclaredFieldName<TDocument>>]?: never }
+  : never;
+
+/** The type of `_source` in the hits of a catalog without a document type: the selected fields (if we know which those are), untyped */
+type UntypedSelectedSource<Fields extends string> = string extends Fields
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- without a document type, the fields stay untyped as they always were
+  ? Partial<Record<string, any>>
+  : [Fields] extends [never]
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- without a document type, the fields stay untyped as they always were
+  ? Partial<Record<string, any>>
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- without a document type, the fields stay untyped as they always were
+  : Partial<Record<TopLevelField<Fields>, any>>;
+
+/** The type of `_source` in the hits, narrowed to the fields that were selected (if we know which those are). No fields at all
+ *  (`_source: []`) means the whole document, just like listing all fields does */
+type SelectedSource<TDocument, Fields extends string> = string extends FieldName<TDocument>
+  ? UntypedSelectedSource<Fields>
+  : string extends Fields
+  ? PickSelectedFields<TDocument, DeclaredFieldName<TDocument>>
+  : [Fields] extends [never]
+  ? PickSelectedFields<TDocument, DeclaredFieldName<TDocument>>
+  : [FieldName<TDocument>] extends [Fields]
+  ? PickSelectedFields<TDocument, DeclaredFieldName<TDocument>>
+  : PickSelectedFields<TDocument, Extract<TopLevelField<Fields>, DeclaredFieldName<TDocument>>>;
+
+/** `never` if T is `never` (a homomorphic mapped type maps `never` to `never`), otherwise an object without required members.
+ *  Makes the search() overload for an explicitly specified type unusable when no type was specified, so a request with an
+ *  error doesn't silently fall through to it */
+type RequireExplicitType<T> = { [K in keyof T]?: unknown };
+
+/** A query, with the field names in `match` checked against the document type */
+type ExtendQueryContainer<TDocument> = Omit<BaseQueryContainer, "bool" | "match"> & {
   bool?: ExtendBool<TDocument>;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- this any was copied from the opensearch definitions
-  match?: Record<keyof TDocument, BaseMatchQuery | any>;
+  match?: Partial<Record<QueryFieldPath<TDocument>, BaseMatchQuery | any>>;
 };
 
-type ExtendBool<TDocument> = BaseBool & {
-  must?: ExtendQueryContainer<TDocument> | Array<ExtendQueryContainer<TDocument>>;
+type ExtendQueryClause<TDocument> = ExtendQueryContainer<TDocument> | Array<ExtendQueryContainer<TDocument>>;
+
+type ExtendBool<TDocument> = Omit<BaseBool, "must" | "should" | "filter" | "must_not"> & {
+  must?: ExtendQueryClause<TDocument>;
+  should?: ExtendQueryClause<TDocument>;
+  filter?: ExtendQueryClause<TDocument>;
+  must_not?: ExtendQueryClause<TDocument>;
 };
 
-export type SearchRequest<TDocument> = OpenSearchAPI.Search_Request & {
-  body?: {
-    _source?: boolean | (TDocument extends object ? Array<keyof TDocument> : string[]);
+/** A search request
+ * @typeParam TDocument - The catalog's document type
+ * @typeParam Fields - The fields selected in `_source`
+ * @typeParam SourceFlag - The value of `_source` if it's a boolean, so `_source: false` can be recognized
+ */
+export type SearchRequest<TDocument, Fields extends string = FieldPath<TDocument>, SourceFlag extends boolean = boolean> = Omit<OpenSearchAPI.Search_Request, "body"> & {
+  body?: Omit<NonNullable<OpenSearchAPI.Search_Request["body"]>, "_source" | "query" | "post_filter"> & {
+    _source?: SourceFlag | SourceFieldList<TDocument, Fields>;
     query?: ExtendQueryContainer<TDocument>;
+    post_filter?: ExtendQueryContainer<TDocument>;
   };
 };
 
-export type SearchResultHit<TDocument> = OpenSearchAPI.Search_ResponseBody["hits"]["hits"][number] & {
+type OpenSearchHits = OpenSearchAPI.Search_ResponseBody["hits"];
+
+export type SearchResultHit<TDocument> = Omit<OpenSearchHits["hits"][number], "_source"> & {
   //fields: SearchDocument; // FIXME the typings are not an exact match.., eg some fields come out as an array[]
-  _source?: Partial<TDocument>;
+  _source?: TDocument;
 };
 
-export type SearchResult<TDocument> = OpenSearchAPI.Search_ResponseBody & {
-  hits: {
+export type SearchResult<TDocument> = Omit<OpenSearchAPI.Search_ResponseBody, "hits"> & {
+  hits: Omit<OpenSearchHits, "hits"> & {
     hits: Array<SearchResultHit<TDocument>>;
   };
 };
@@ -331,9 +404,31 @@ class CatalogObj<TDocument extends OpenSearchDocument = OpenSearchDocument> {
   }
 
   /** Search, routing it to the proper index
-   * @typeParam SearchDocument - The type of the document we expect to be returned. Defaults to an Optional of the catalog's document class (as we don't known which fields you selected)
-  */
-  async search<SearchDocument = Partial<TDocument>>(req: SearchRequest<SearchDocument>, options?: { printRequest?: boolean }): Promise<SearchResult<SearchDocument>> {
+   *
+   * Field names in `_source` and in `match` queries directly in `query` or `post_filter`, or in (nested) `bool` clauses there,
+   * are checked against the catalog's document type. Other queries, eg. `term`, `range` or a `match` inside `nested`, aren't checked.
+   * `_source` in the returned hits is the catalog's document type, narrowed to the fields selected in `_source`. Fields are always
+   * optional, as OpenSearch leaves out fields missing from the stored document. With `_source: false`, the hits have no `_source`.
+   * @typeParam Fields - The fields selected in `_source`, inferred from the request
+   * @typeParam SourceFlag - The value of `_source` if it's a boolean, inferred from the request
+   */
+  search<const Fields extends string = FieldPath<TDocument>, SourceFlag extends boolean = true>(
+    req: SearchRequest<NoInfer<TDocument>, Fields, SourceFlag>,
+    options?: { printRequest?: boolean }
+  ): Promise<SearchResult<[SourceFlag] extends [false] ? never : SelectedSource<TDocument, Fields>>>;
+
+  /** Search, routing it to the proper index, with an explicitly specified type for the hits. Use this where field names can't be
+   * checked against the catalog's document type, eg. in code that is generic over the document type.
+   * @typeParam SearchDocument - The type of `_source` in the returned hits. Its fields are optional, other fields are `any`.
+   *   The request isn't checked against it.
+   */
+  search<SearchDocument extends object = never>(
+    req: SearchRequest<unknown> & NoInfer<RequireExplicitType<SearchDocument>>,
+    options?: { printRequest?: boolean }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- an explicitly specified type doesn't restrict the other fields
+  ): Promise<SearchResult<Partial<SearchDocument> & Record<string, any>>>;
+
+  async search(req: SearchRequest<unknown>, options?: { printRequest?: boolean }): Promise<SearchResult<never>> {
     if (req.index)
       throw new Error("Don't specify the index in the search request, it's automatically set by the catalog");
 
@@ -342,7 +437,7 @@ class CatalogObj<TDocument extends OpenSearchDocument = OpenSearchDocument> {
       //We can't grab the exact syntax from OpenSearch api I think?  but we can simulate it:
       console.log(`GET /${indexName + suffix}/_search\n${JSON.stringify(req.body, null, 2)}`);
     }
-    return (await client.search({ ...req, index: indexName + suffix })).body as SearchResult<SearchDocument>;
+    return (await client.search({ ...req, index: indexName + suffix })).body as SearchResult<never>;
   }
 
   /** Delete a document by id */
