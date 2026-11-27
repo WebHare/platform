@@ -143,29 +143,34 @@ export function setFlagInPublished(published: number, flag_to_set: number, setfl
 }
 
 /** Get all ids from a specific starting point
-    @param basefolder - Starting folder
+    @param basefolder - Starting folder (0 for the WHFS root)
     @param maximumdepth - Maximum depth. Depth=1 only gets the direct subfolders. Suggested
     @param returnfolders - Return folders too
-    @returns The descendants - does not include the basefolders themselves */
+    @returns The descendants, each only once - does not include the basefolders themselves, even if a basefolder is
+             inside another basefolder */
 export async function getWHFSDescendantIds(basefolders: number[], returnfolders: boolean, returnfiles: boolean, maximumdepth = 32) {
   if (!returnfiles && !returnfolders)
     return [];
 
   const allsubs: number[] = [];
-  let currentlevel = [...basefolders];
+  //Overlapping basefolders would otherwise return (and query) the overlapping part twice
+  const seen = new Set(basefolders);
+  let currentlevel = [...seen];
   if (maximumdepth > 32)
     maximumdepth = 32; //safety against corrupted databases
 
   while (maximumdepth >= 1 && currentlevel.length > 0) {
-    //If we're not returning files, don't even get them
-    const currentsubsSQL = db<PlatformDB>().selectFrom("system.fs_objects").select(["id", "isfolder"])
-      .where("parent", "in", currentlevel);
-    if (!returnfiles)
-      currentsubsSQL.where("isfolder", "=", true);
-
-    const currentsubs = await currentsubsSQL.execute();
-    currentlevel = currentsubs.filter(sub => sub.isfolder).map(sub => sub.id);
-    appendToArray(allsubs, currentsubs.filter(sub => returnfolders || !sub.isfolder).map(sub => sub.id));
+    //Objects directly below the root have no parent. If we're not returning files, don't even get them
+    const parents = currentlevel;
+    const currentsubs = await db<PlatformDB>().selectFrom("system.fs_objects").select(["id", "isfolder"])
+      .where(qb => parents.includes(0) ? qb.or([qb("parent", "in", parents), qb("parent", "is", null)]) : qb("parent", "in", parents))
+      .$if(!returnfiles, qb => qb.where("isfolder", "=", true))
+      .execute();
+    const newsubs = currentsubs.filter(sub => !seen.has(sub.id));
+    for (const sub of newsubs)
+      seen.add(sub.id);
+    currentlevel = newsubs.filter(sub => sub.isfolder).map(sub => sub.id);
+    appendToArray(allsubs, newsubs.filter(sub => returnfolders || !sub.isfolder).map(sub => sub.id));
     --maximumdepth;
   }
   return allsubs;
