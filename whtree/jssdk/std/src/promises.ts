@@ -162,8 +162,8 @@ export function serialize<RetVal>(fn: (...args: unknown[]) => Promise<RetVal>, c
   return wrapSerialized(fn, undefined);
 }
 
-/** Return type of {@link attempt} for T, a promise or a callback, and F, the type of the fallback (undefined if no
- * fallback is passed).
+/** Return type of {@link attempt} and {@link ErrorCollector.attempt} for T, a promise or a callback, and F, the type of
+ * the fallback (undefined if no fallback is passed).
  * - A promise gives a promise that resolves to the fallback if it rejects.
  * - A callback gives its return value, or the fallback if it throws. If it returns a promise, that promise resolves to
  *   the fallback if it rejects. As a callback that returns a promise can still throw before returning it (only async
@@ -204,12 +204,67 @@ export function attempt<T extends Promise<unknown> | (() => unknown)>(toTry: T):
 export function attempt<T extends Promise<unknown> | (() => unknown), F>(toTry: T, fallback: F): AttemptReturn<T, F>;
 
 export function attempt(toTry: Promise<unknown> | (() => unknown), fallback?: unknown): unknown {
-  try {
-    const retval = typeof toTry === "function" ? toTry() : toTry;
-    if (isPromise(retval))
-      return retval.catch(() => fallback);
-    return retval;
-  } catch (e) {
-    return fallback;
+  // Share the implementation with ErrorCollector, discarding the error it records
+  return new ErrorCollector().attempt(toTry, fallback);
+}
+
+/** Collects errors from callbacks so they can all run before the errors are reported. Useful in cleanup code where
+ * one failure shouldn't prevent the remaining cleanup steps from running.
+ *
+ * @example
+ * ```
+ * const errors = new ErrorCollector;
+ * for (const resource of resources)
+ *   await errors.attempt(() => resource.close());
+ * errors.throwIfAny("Failed to close resources");
+ * ```
+ */
+export class ErrorCollector {
+  private readonly collected: unknown[] = [];
+
+  /** The errors collected so far, in the order they were thrown */
+  get errors(): readonly unknown[] {
+    return this.collected;
+  }
+
+  /** Invoke a callback or handle a promise, recording an error instead of throwing it. This doesn't wait for a promise:
+   * await the result before calling {@link throwIfAny}, or the promise's rejection isn't recorded yet. Returns undefined
+   * if the callback throws or the promise rejects. Pass a fallback to return something else
+   * @param toTry - Promise to handle, or callback to invoke. If the callback returns a promise, a rejection of that promise is recorded too
+   * @returns The callback's return value or the promise's result, or undefined if it threw or rejected. For async callbacks,
+   *   `await` the result (instead of calling `.then()` on it) to handle both. See {@link AttemptReturn}
+   */
+  attempt<T extends Promise<unknown> | (() => unknown)>(toTry: T): AttemptReturn<T>;
+  /** Invoke a callback or handle a promise, recording an error instead of throwing it. This doesn't wait for a promise:
+   * await the result before calling {@link throwIfAny}, or the promise's rejection isn't recorded yet
+   * @param toTry - Promise to handle, or callback to invoke. If the callback returns a promise, a rejection of that promise is recorded too
+   * @param fallback - Value to return if the callback throws or the promise rejects
+   * @returns The callback's return value or the promise's result, or the fallback if it threw or rejected. A promise result
+   *   resolves to the fallback on rejection, but a callback that throws before returning its promise gives the fallback directly.
+   *   For async callbacks, `await` the result (instead of calling `.then()` on it) to handle both. See {@link AttemptReturn}
+   */
+  attempt<T extends Promise<unknown> | (() => unknown), F>(toTry: T, fallback: F): AttemptReturn<T, F>;
+
+  attempt(toTry: Promise<unknown> | (() => unknown), fallback?: unknown): unknown {
+    try {
+      const retval = typeof toTry === "function" ? toTry() : toTry;
+      if (isPromise(retval))
+        return retval.catch(e => { this.collected.push(e); return fallback; });
+      return retval;
+    } catch (e) {
+      this.collected.push(e);
+      return fallback;
+    }
+  }
+
+  /** Throw the collected errors, if any. A single error is rethrown as-is, multiple errors are thrown as an AggregateError.
+   * The errors stay collected, so calling this again (eg. after more attempts) throws them again
+   * @param message - Message for the AggregateError. Not used if there's only one error
+   */
+  throwIfAny(message = "Multiple errors occurred"): void {
+    if (this.collected.length === 1)
+      throw this.collected[0];
+    if (this.collected.length > 1)
+      throw new AggregateError(this.collected, message);
   }
 }

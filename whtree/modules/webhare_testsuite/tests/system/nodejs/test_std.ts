@@ -963,6 +963,129 @@ async function testPromises() {
   test.eq("c1", std.mapMaybePromise(maybeC, x => x + "1"));
 }
 
+async function testErrorCollector() {
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without errors, attempt() passes on return values and throwIfAny() does nothing
+  {
+    const errors = new std.ErrorCollector;
+    test.eq(42, errors.attempt(() => 42));
+    test.eq("async", await errors.attempt(async () => "async"));
+    test.eq([], errors.errors);
+    errors.throwIfAny();
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A single error, sync or async, is rethrown as-is
+  {
+    const syncErrors = new std.ErrorCollector;
+    const syncFailure = new Error("sync failure");
+    test.eq(undefined, syncErrors.attempt(() => { throw syncFailure; }));
+    test.throws(error => error === syncFailure, () => syncErrors.throwIfAny());
+
+    const asyncErrors = new std.ErrorCollector;
+    const asyncFailure = new Error("async failure");
+    test.eq(undefined, await asyncErrors.attempt(async () => { throw asyncFailure; }));
+    test.throws(error => error === asyncFailure, () => asyncErrors.throwIfAny());
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A promise can be passed directly instead of a callback
+  {
+    const errors = new std.ErrorCollector;
+    const failure = new Error("rejected promise");
+    test.eq(42, await errors.attempt(Promise.resolve(42)));
+    test.eq(undefined, await errors.attempt(Promise.reject(failure)));
+    test.throws(error => error === failure, () => errors.throwIfAny());
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A callback returning a promise can still throw before returning it, which gives undefined directly
+  {
+    const errors = new std.ErrorCollector;
+    const failure = new Error("thrown before returning a promise");
+    const returnsPromise = (fail: boolean): Promise<number> => {
+      if (fail)
+        throw failure;
+      return Promise.resolve(42);
+    };
+    const failed = errors.attempt(() => returnsPromise(true));
+    test.eq(undefined, failed);
+    test.eq(42, await errors.attempt(() => returnsPromise(false)));
+    test.throws(error => error === failure, () => errors.throwIfAny());
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The return type of attempt() covers every way it can fail
+  {
+    const errors = new std.ErrorCollector;
+    const always = (): never => { throw new Error("always"); };
+    const syncOrAsync = (): number | Promise<string> => 1;
+    const syncResult = errors.attempt(() => 1);
+    const asyncResult = errors.attempt(async () => 1);
+    const promiseResult = errors.attempt(Promise.resolve(1));
+    const mixedResult = errors.attempt(syncOrAsync);
+    const neverResult = errors.attempt(always);
+    const pickArgument = (): Promise<number> | (() => string) => () => "picked";
+    const unionResult = errors.attempt(pickArgument());
+    test.typeAssert<test.Equals<number | undefined, typeof syncResult>>();
+    test.typeAssert<test.Equals<Promise<number | undefined> | undefined, typeof asyncResult>>();
+    test.typeAssert<test.Equals<Promise<number | undefined>, typeof promiseResult>>();
+    test.typeAssert<test.Equals<number | Promise<string | undefined> | undefined, typeof mixedResult>>();
+    test.typeAssert<test.Equals<undefined, typeof neverResult>>();
+    test.typeAssert<test.Equals<Promise<number | undefined> | string | undefined, typeof unionResult>>();
+    test.typeAssert<test.Equals<Promise<number | undefined> | undefined, std.AttemptReturn<() => Promise<number>>>>();
+    test.typeAssert<test.Equals<Promise<number | undefined> | Promise<string | undefined>, std.AttemptReturn<Promise<number> | Promise<string>>>>();
+    test.typeAssert<test.Equals<Promise<number | undefined> | string | undefined, std.AttemptReturn<Promise<number> | (() => string)>>>();
+    test.eq(1, syncResult);
+    test.eq(1, await asyncResult);
+    test.eq(1, await promiseResult);
+    test.eq(1, mixedResult);
+    test.eq(undefined, neverResult);
+    test.eq("picked", unionResult);
+    test.eq(1, errors.errors.length);
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A fallback replaces undefined as the result of a failed attempt, and the error is still collected
+  {
+    const errors = new std.ErrorCollector;
+    const failures = [new Error("sync"), new Error("async"), new Error("promise"), new Error("before promise")];
+    const syncFallback = errors.attempt((): number => { throw failures[0]; }, null);
+    const asyncFallback = errors.attempt(async (): Promise<number> => { throw failures[1]; }, null);
+    const promiseFallback = errors.attempt(Promise.reject(failures[2]) as Promise<number>, null);
+    const beforePromiseFallback = errors.attempt((): Promise<number> => { throw failures[3]; }, null);
+    test.typeAssert<test.Equals<number | null, typeof syncFallback>>();
+    test.typeAssert<test.Equals<Promise<number | null> | null, typeof asyncFallback>>();
+    test.typeAssert<test.Equals<Promise<number | null>, typeof promiseFallback>>();
+    test.typeAssert<test.Equals<Promise<number | null> | null, typeof beforePromiseFallback>>();
+    const maybeUndefinedFallback = Math.random() > 2 ? "never" : undefined;
+    const maybeUndefinedResult = errors.attempt((): number => 1, maybeUndefinedFallback);
+    test.typeAssert<test.Equals<number | "never" | undefined, typeof maybeUndefinedResult>>();
+    test.eq(1, maybeUndefinedResult);
+    test.eq(null, syncFallback);
+    test.eq(null, await asyncFallback);
+    test.eq(null, await promiseFallback);
+    test.eq(null, beforePromiseFallback, "A callback that throws before returning its promise gives the fallback directly");
+    test.eq(42, errors.attempt(() => 42, null), "A successful attempt ignores the fallback");
+    test.eq(4, errors.errors.length);
+    // The synchronous failures are collected immediately, the rejections only once they happen
+    const expectedOrder = [failures[0], failures[3], failures[1], failures[2]];
+    test.assert(expectedOrder.every((failure, idx) => errors.errors[idx] === failure), "Errors should be collected in the order they happened");
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Multiple errors are thrown as an AggregateError, in the order they were collected
+  {
+    const errors = new std.ErrorCollector;
+    const failures = [new Error("failure A"), new Error("failure B")];
+    errors.attempt(() => { throw failures[0]; });
+    test.eq(1, errors.attempt(() => 1), "Later attempts still run after a failure");
+    await errors.attempt(() => Promise.reject(failures[1]));
+    test.throws(error => error instanceof AggregateError && error.message === "Cleanup failed"
+      && error.errors[0] === failures[0] && error.errors[1] === failures[1], () => errors.throwIfAny("Cleanup failed"));
+  }
+}
+
 async function testMutex() {
   const m = new std.LocalMutex();
   const l1 = await m.lock();
@@ -1207,6 +1330,7 @@ test.runTests([
   testSortedSetMap,
   "Promises",
   testPromises,
+  testErrorCollector,
   "Mutex",
   testMutex,
   "BigInt",
