@@ -70,17 +70,12 @@ struct TCPIPContext
         /** @short Make an opened TCP connection secure */
         bool CreateSecureSocket(int connectionid, bool initiate, std::string const &ciphersuite, std::string const &hostname, int securitylevel, uint64_t ssloptions);
 
-        void DestroySecureSocket(int connectionid);
-
         bool SetSecureSocketCertificate(int connectionid, Blex::Stream &str);
 
         bool GetPeerCertificateChain(int connectionid, std::string *dest);
 
         /** @short Shutdown a TCP connection (partly) */
         void ShutdownSocket(int connectionid, bool sread, bool swrite);
-
-        /** @short Shutdown a SSL connection */
-        void ShutdownSSL(int connectionid);
 
         /** @short Close an existing connection and destroy the socket */
         void CloseSocket(int connectionid);
@@ -599,7 +594,6 @@ struct SystemContextData
 
         private:
         friend void PrintTo(VarId id_set,VirtualMachine *vm);
-        friend void SendBlobTo(VarId id_set,VirtualMachine *vm);
         friend class HareScript::OutputObject;
 };
 

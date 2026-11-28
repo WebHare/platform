@@ -77,11 +77,6 @@ PGSQLNativeTransactionDriver::~PGSQLNativeTransactionDriver()
         PQfinish(conn);
 }
 
-std::pair< ConnStatusType, PGTransactionStatusType > PGSQLNativeTransactionDriver::GetStatus()
-{
-        return std::make_pair(PQstatus(conn), PQtransactionStatus(conn));
-}
-
 int PGSQLNativeTransactionDriver::GetBackendPid()
 {
         return PQbackendPID(conn);
@@ -627,23 +622,6 @@ void PGSQL_Connect(HSVM *hsvm, HSVM_VariableId id_set)
         HSVM_IntegerSet(hsvm, HSVM_RecordCreate(hsvm, id_set, HSVM_GetColumnId(hsvm, "PID")), pid);
 }
 
-void PGSQL_GetStatus(HSVM *hsvm, HSVM_VariableId id_set)
-{
-        int32_t transid = HSVM_IntegerGet(hsvm, HSVM_Arg(0));
-        auto driver = dynamic_cast< PGSQLNativeTransactionDriver *>(GetVirtualMachine(hsvm)->GetSQLSupport().GetTransaction(transid));
-        if (!driver)
-        {
-                HSVM_ThrowException(hsvm, "The specified transaction is not a PostgreSQL transaction");
-                return;
-        }
-
-        auto status = driver->GetStatus();
-
-        HSVM_SetDefault(hsvm, id_set, HSVM_VAR_Record);
-        HSVM_SetIntegerCell(hsvm, id_set, HSVM_GetColumnId(hsvm, "STATUS"), status.first);
-        HSVM_SetIntegerCell(hsvm, id_set, HSVM_GetColumnId(hsvm, "TRANSACTIONSTATUS"), status.second);
-}
-
 } // End of namespace PGSQL
 } // End of namespace SQLLib
 } // End of namespace HareScript
@@ -660,7 +638,6 @@ BLEXLIB_PUBLIC int PGSQLEntryPoint(HSVM_RegData *regdata,void*)
         PGSQLRegisterSharedFunctions(regdata);
 
         HSVM_RegisterFunction(regdata, "__PGSQL_CONNECT::R:RAB", PGSQL_Connect);
-        HSVM_RegisterFunction(regdata, "__PGSQL_GETSTATUS::R:I", PGSQL_GetStatus);
 
         return 1;
 }

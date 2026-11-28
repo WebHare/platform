@@ -321,20 +321,6 @@ void HS_ToMoney(VarId id_set, VirtualMachine *vm)
             throw VMRuntimeError (Error::CannotConvertType, HareScript::GetTypeName((VariableTypes::Type)type), HareScript::GetTypeName(VariableTypes::Money));
 }
 
-/** FLOAT ToFloat(VARIANT val) : casts val to type FLOAT, when val is of type INTEGER or MONEY */
-void HS_ToFloat(VarId id_set, VirtualMachine *vm)
-{
-        int type=HSVM_GetType(*vm, HSVM_Arg(0));
-        if (type == VariableTypes::Integer)
-            vm->GetStackMachine().SetFloat(id_set, static_cast<F64>(HSVM_IntegerGet(*vm, HSVM_Arg(0))));
-        else if (type == VariableTypes::Integer64)
-            vm->GetStackMachine().SetFloat(id_set, static_cast<F64>(vm->GetStackMachine().GetInteger64(HSVM_Arg(0))));
-        else if (type == VariableTypes::Money)
-            vm->GetStackMachine().SetFloat(id_set, Blex::MoneyToFloat(vm->GetStackMachine().GetMoney(HSVM_Arg(0))));
-        else
-            throw VMRuntimeError (Error::CannotConvertType, HareScript::GetTypeName((VariableTypes::Type)type), HareScript::GetTypeName(VariableTypes::Float));
-}
-
 void HS_GetRawMoney(VarId id_set, VirtualMachine *vm)
 {
         HSVM_Integer64Set(*vm, id_set, HSVM_MoneyGet(*vm, HSVM_Arg(0)));
@@ -1548,7 +1534,6 @@ void InitTypes(BuiltinFunctionsRegistrator &bifreg)
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("TOINTEGER64::6:S6I",ToInteger64));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_TOINTEGER::I:V",HS_ToInteger));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_TOMONEY::M:V",HS_ToMoney));
-        bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_TOFLOAT::F:V",HS_ToFloat));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_MONEYTOSTRING::S:M",HS_MoneyToString));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_FLOATTOSTRING::S:FI",HS_FloatToString));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_STRINGTOFLOAT::F:SF",HS_StringToFloat));
@@ -1604,7 +1589,6 @@ void InitTypes(BuiltinFunctionsRegistrator &bifreg)
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__INTERNAL_DEBUGCOPYOBJECTTORECORD::R:O", DebugCopyObjectToRecord));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__INTERNAL_DEBUGGETOBJECTWEB::RA:B", DebugGetObjectWeb));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__INTERNAL_DEBUGGETBLOBREFERENCES::R:B", DebugGetBlobReferences));
-        bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__INTERNAL_DEBUGGETCOMPLEXFSSTATS::R:", DebugGetComplexFSStats));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_GETPRIVATEMEMBER::V:OS", ObjectGetMemberPrivate));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_SETPRIVATEMEMBER:::OSV", ObjectSetMemberPrivate));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("GETOBJECTMETHODPTR::P:OS", GetObjectMethodPtr));

@@ -1318,21 +1318,6 @@ void GetUTCOffset(HSVM *hsvm, HSVM_VariableId id_set)
         HSVM_IntegerSet(hsvm, id_set, offset);
 }
 
-void TimeZoneUsesDST(HSVM *hsvm, HSVM_VariableId id_set)
-{
-        ICUContextData &context = *static_cast<ICUContextData *>(HSVM_GetContext(hsvm, ContextId, true));
-
-        HSVM_SetDefault(hsvm, id_set, HSVM_VAR_Boolean);
-
-        UnicodeString zoneid = HSVM_StringGetUnicode(hsvm, HSVM_Arg(1));
-        TimeZone const *zone = getTimeZone(context, zoneid);
-        // The return value is guaranteed to be non-NULL, check id to see if the unknown zone is returned
-        if (zone->getID(zoneid) == UCAL_UNKNOWN_ZONE_ID)
-            return;
-
-        HSVM_BooleanSet(hsvm, id_set, zone->useDaylightTime());
-}
-
 void IsLocalTimeDST(HSVM *hsvm, HSVM_VariableId id_set)
 {
         ICUContextData &context = *static_cast<ICUContextData *>(HSVM_GetContext(hsvm, ContextId, true));
@@ -1463,7 +1448,6 @@ BLEXLIB_PUBLIC int ICUEntryPoint(HSVM_RegData *regdata, void *)
         HSVM_RegisterFunction(regdata, "__ICU_UTCTOLOCAL::D:DS", HareScript::ICU::UTCToLocal);
         HSVM_RegisterFunction(regdata, "__ICU_LOCALTOUTC::D:DS", HareScript::ICU::LocalToUTC);
         HSVM_RegisterFunction(regdata, "__ICU_GETUTCOFFSET::I:DS", HareScript::ICU::GetUTCOffset);
-        HSVM_RegisterFunction(regdata, "__ICU_TIMEZONEUSESDST::B:DS", HareScript::ICU::TimeZoneUsesDST);
         HSVM_RegisterFunction(regdata, "__ICU_ISLOCALTIMEDST::B:DS", HareScript::ICU::IsLocalTimeDST);
         HSVM_RegisterFunction(regdata, "__ICU_ISWEEKEND::B:DS", HareScript::ICU::IsWeekend);
         HSVM_RegisterFunction(regdata, "__ICU_GETSYSTEMTIMEZONE::S:", HareScript::ICU::GetSystemTimeZone);

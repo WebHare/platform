@@ -1663,16 +1663,6 @@ int Socket::ReceiveDatagram(void *buf,unsigned maxbuflen,SocketAddress *remotead
         return a;
 }
 
-void Socket::SendSSLShutdown()
-{
-        if(!sslconn.get())
-            return;
-
-        SOCKETFAILURE("SSL connection shutting down on " << sock << " for " << localaddress << " <=> " << remoteaddress);
-        sslconn->Shutdown();
-        SSLDoSomething();
-}
-
 std::string Socket::GetSSLError() const
 {
         return sslconn.get() ? sslconn->ssl_broken_error : std::string();
@@ -2033,11 +2023,6 @@ SocketError::Errors DebugSocket::Accept(Socket *accepton) const
             SOCKETPRINT("Accept returned. New connection FD is " << accepton->GetFd() << " local " << accepton->GetLocalAddress() << " remote " << accepton->GetRemoteAddress());
 
         return retval;
-}
-
-void DebugSocket::SendSSLShutdown()
-{
-        debuggedsocket.SendSSLShutdown();
 }
 
 SocketError::Errors DebugSocket::Shutdown(bool sread, bool swrite)

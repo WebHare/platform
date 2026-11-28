@@ -2556,33 +2556,6 @@ void DecodeQP(VarId id_set, VirtualMachine *vm)
         }
 }
 
-void ExtractTable(HSVM *vm, HSVM_VariableId receiver, MessageData const *tableptr)
-{
-        HSVM_ColumnId col_id = HSVM_GetColumnId(vm, "ID");
-        HSVM_ColumnId col_text = HSVM_GetColumnId(vm, "TEXT");
-        HSVM_SetDefault(vm, receiver, HSVM_VAR_RecordArray);
-
-        for(;tableptr->text;++tableptr)
-        {
-                HSVM_VariableId newrow = HSVM_ArrayAppend(vm, receiver);
-                HSVM_IntegerSet(vm, HSVM_RecordCreate(vm, newrow, col_id), tableptr->number);
-                HSVM_StringSetSTD(vm, HSVM_RecordCreate(vm, newrow, col_text), tableptr->text);
-        }
-}
-
-void HS_ConstantsDump(VarId id_set, VirtualMachine *vm)
-{
-        HSVM_ColumnId col_errors = HSVM_GetColumnId(*vm, "ERRORS");
-        HSVM_ColumnId col_warnings = HSVM_GetColumnId(*vm, "WARNINGS");
-
-        HSVM_SetDefault(*vm, id_set, HSVM_VAR_Record);
-        HSVM_VariableId errorlist = HSVM_RecordCreate(*vm, id_set, col_errors);
-        ExtractTable(*vm, errorlist, errors);
-
-        HSVM_VariableId warninglist = HSVM_RecordCreate(*vm, id_set, col_warnings);
-        ExtractTable(*vm, warninglist, warnings);
-}
-
 void GetAuthenticationRecord(VarId id_set, VirtualMachine *vm)
 {
         HSVM_SetDefault(*vm, id_set, HSVM_VAR_Record);
@@ -2737,59 +2710,6 @@ void RepeatText(VarId id_set, VirtualMachine *vm)
         {
               std::copy(base.begin, base.end, newstr.first);
               newstr.first += strsize;
-        }
-}
-
-void GetInstructionNameMap(VarId id_set, VirtualMachine *vm)
-{
-        StackMachine &stackm = vm->GetStackMachine();
-
-        stackm.InitVariable(id_set, VariableTypes::RecordArray);
-        auto map = GetInstructionCodeNameMap();
-        for (auto &itr: map)
-        {
-                VarId elt = stackm.ArrayElementAppend(id_set);
-                stackm.InitVariable(elt, VariableTypes::Record);
-
-                stackm.SetInteger(stackm.RecordCellCreate(elt, vm->cn_cache.col_code), itr.first);
-                stackm.SetSTLString(stackm.RecordCellCreate(elt, vm->cn_cache.col_name), itr.second);
-
-                unsigned len;
-                switch (itr.first)
-                {
-                case InstructionSet::CALL:
-                case InstructionSet::JUMP:
-                case InstructionSet::JUMPC:
-                case InstructionSet::JUMPC2:
-                case InstructionSet::JUMPC2F:
-                case InstructionSet::LOADS:
-                case InstructionSet::STORES:
-                case InstructionSet::LOADSD:
-                case InstructionSet::DESTROYS:
-                case InstructionSet::COPYS:
-                case InstructionSet::LOADG:
-                case InstructionSet::STOREG:
-                case InstructionSet::LOADGD:
-                case InstructionSet::RECORDCELLGET:
-                case InstructionSet::RECORDCELLSET:
-                case InstructionSet::RECORDCELLCREATE:
-                case InstructionSet::RECORDCELLDELETE:
-                case InstructionSet::RECORDCELLUPDATE:
-                case InstructionSet::LOADTYPEID:
-                case InstructionSet::INITVAR:
-                case InstructionSet::CAST:
-                        len = 5; break;
-                case InstructionSet::OBJMETHODCALL:
-                case InstructionSet::OBJMETHODCALLTHIS:
-                case InstructionSet::OBJMETHODCALLNM:
-                case InstructionSet::OBJMETHODCALLTHISNM:
-                case InstructionSet::CASTPARAM:
-                        len = 9; break;
-                default:
-                        len = 1;
-                }
-
-                stackm.SetInteger(stackm.RecordCellCreate(elt, vm->cn_cache.col_length), len);
         }
 }
 
@@ -3484,7 +3404,6 @@ void RegisterDeprecatedBaseLibs(BuiltinFunctionsRegistrator &bifreg, Blex::Conte
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_FATALERROR:::ISS",HS_FatalError));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_SILENTTERMINATE:::",HS_SilentTerminate));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("GETHARESCRIPTMESSAGETEXT::S:BISS",HS_FormatMessage));
-        bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_CONSTANTSDUMP::R:",HS_ConstantsDump));
 
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_MARSHALWRITETO:::IV", MarshalWriteTo));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_MARSHALPACKETWRITETO:::IV", MarshalPacketWriteTo));
@@ -3516,7 +3435,6 @@ void RegisterDeprecatedBaseLibs(BuiltinFunctionsRegistrator &bifreg, Blex::Conte
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("ISWEBHAREPASSWORDHASHSTILLSECURE::B:S", IsWebHarePasswordHashSecure));
 
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_INTERNAL_CALCULATEVARIABLEHASH::S:V", CalculateVariableHash));
-        bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_GETINSTRUCTIONNAMEMAP:::RA", GetInstructionNameMap));
 
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_INTERNAL_SUSPENDABLEFUNCTIONCONTROLLER#INITSTATE:::OB", GeneratorInitialize));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_INTERNAL_SUSPENDABLEFUNCTIONCONTROLLER#HANDLERESUME::R:OIV", GeneratorHandleResume));
@@ -3525,7 +3443,6 @@ void RegisterDeprecatedBaseLibs(BuiltinFunctionsRegistrator &bifreg, Blex::Conte
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_INTERNAL_ASYNCCONTEXT#INITSTATE:::OI", AsyncContextInit));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_INTERNAL_ADDASYNCCONTEXT:::OI", PushAsyncContext));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_INTERNAL_REMOVEASYNCCONTEXT:::", PopAsyncContext));
-        bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_INTERNAL_GETASYNCSTACKTRACE::RA:", GetAsyncStackTrace));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_INTERNAL_LISTHANDLES::R:", ListHandles));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_INTERNAL_SETDEBUGGINGTAGS:::SA", SetDebuggingTags));
 

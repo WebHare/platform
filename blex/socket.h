@@ -284,8 +284,6 @@ class BLEXLIB_PUBLIC Socket : public Blex::Stream
 
         SocketError::Errors Shutdown(bool sread, bool swrite);
 
-        void SendSSLShutdown();
-
         //Returns false if the close fails (unless you force it to close)
         //See Accept for more information
         SocketError::Errors Close();
@@ -423,7 +421,6 @@ class BLEXLIB_PUBLIC DebugSocket : public Blex::Stream
         SocketAddress const& GetRemoteAddress() const { return debuggedsocket.GetRemoteAddress(); }
         Socket::Protocols GetProtocol() const { return debuggedsocket.GetProtocol(); }
         SocketError::Errors SetSecure(SSLContext *context);
-        void SendSSLShutdown();
 
         inline SocketError::Errors Accept(DebugSocket *accept_on) const
         {
