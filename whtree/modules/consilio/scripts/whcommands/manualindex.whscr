@@ -104,7 +104,6 @@ IF(NOT RecordExists(args))
 STRING contentsourcemask := args.contentsourcemask ?? "*";
 setlimit := ToInteger(args."limit",0);
 
-DATETIME start := GetCurrentDateTime();
 OpenPrimary();
 
 RECORD ARRAY matchcatalogs := SELECT * FROM ListConsilioCatalogs() WHERE ToUppercase(tag) LIKE ToUppercase(args.catalogmask);

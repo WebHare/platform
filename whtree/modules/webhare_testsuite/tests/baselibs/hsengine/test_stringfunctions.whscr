@@ -5,7 +5,6 @@ LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::files.whlib";
 LOADLIB "wh::javascript.whlib";
 
-RECORD ARRAY errors;
 RECORD result;
 
 // Numbers between [brackets] refer to the corresponding page in the HareScript
@@ -32,12 +31,6 @@ MACRO TestHtml(STRING intext, STRING outtext, BOOLEAN encode_only DEFAULTSTO FAL
 
   STRING fromtext := DecodeHTML(outtext);
   TestEq(intext, fromtext);
-}
-
-MACRO TestHtmlDecode(STRING intext, STRING outtext)
-{
-  STRING to := DecodeHTML(intext);
-  TestEq(outtext,to);
 }
 
 MACRO TestValue(STRING intext, STRING outtext, BOOLEAN encode_only DEFAULTSTO FALSE)

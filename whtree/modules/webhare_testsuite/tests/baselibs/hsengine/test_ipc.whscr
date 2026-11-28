@@ -8,8 +8,6 @@ LOADLIB "wh::internal/interface.whlib";
 LOADLIB "wh::javascript.whlib";
 
 
-OBJECT localeventmgr;
-
 OBJECTTYPE MyException EXTEND Exception
 < PUBLIC STRING extra;
   MACRO NEW(STRING what, STRING extra)

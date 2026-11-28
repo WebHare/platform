@@ -13,7 +13,7 @@ LOADLIB "mod::system/lib/internal/moduleimexport.whlib";
 */
 
 // Dirs
-STRING moduleroot, archiveroot;
+STRING archiveroot;
 
 //moduleroot := GetWebHareConfiguration().varroot  || "installedmodules";
 archiveroot := GetWebHareConfiguration().varroot || "archivedmodules";
@@ -102,7 +102,7 @@ MACRO RemoveObsoleteModules()
   }
 }
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 
 ArchiveOldModuleVersions();
 RemoveObsoleteModules();

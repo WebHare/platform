@@ -3,7 +3,6 @@
     @topic siteprofiles/rtd
 */
 
-LOADLIB "wh::internet/mime.whlib";
 LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::files.whlib";
 LOADLIB "wh::filetypes/html.whlib";
@@ -38,18 +37,6 @@ RTE
 - Is er 1 RTE type, of mag je eigen extra RTE types aanmaken en kun je op een of andere manier aangeven
   dat die door deze processor heenlopen? Of regel je dat maar lekker in je template?
 */
-
-RECORD ARRAY FUNCTION AnalyzeSubparts(BLOB indata, RECORD ARRAY parts)
-{
-  //Grab content-locations. ADDME mime API should just return part headers instead of trying to decode 'm all itself
-  FOREVERY(RECORD part FROM parts)
-  {
-    RECORD ARRAY hdrs := DecodeMIMEHeader(blobtostring(makeslicedblob(indata, part.ofs_partstart, part.ofs_bodystart-part.ofs_partstart),65536));
-    STRING location := SELECT AS STRING value FROM hdrs WHERE ToUppercase(field)="CONTENT-LOCATION";
-    INSERT CELL location := location INTO parts[#part];
-  }
-  RETURN parts;
-}
 
 PUBLIC STATIC OBJECTTYPE RichDocument <
   RECORD ARRAY embeddedfiles;

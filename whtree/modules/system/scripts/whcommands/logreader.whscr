@@ -93,22 +93,6 @@ STRING FUNCTION ParseContextInfo(RECORD data)
   }
 }
 
-STRING FUNCTION FormatJavascriptErrorCause(RECORD error)
-{
-  STRING retval;
-  IF (CellExists(error, "CAUSE") AND RecordExists(error.cause))
-  {
-    retval := `Cause: ${error.cause.error}\n`;
-    FOREVERY (RECORD t FROM error.cause.trace)
-    {
-      STRING func := CellExists(t, "FUNCTION") AND t."function" != "" ? t."function" : CellExists(t, "FUNC") ? t.func : "";
-      retval := retval || "At " || t.filename || "(" || (CellExists(t, "LINE") ? t.line : 1) || "," || (CellExists(t, "COL") ? t.col : CellExists(t, "COLUMN") ? t."column" : 1) || ")" || (func = "" ? "" : " (" || func || ")") || "\n";
-    }
-    retval := retval || FormatJavascriptErrorCause(error.cause);
-  }
-  RETURN retval;
-}
-
 RECORD info := ParseArguments(GetConsoleArguments(),
                               [ [ name := "format", type := "stringopt" ]
                               , [ name := "output", type := "stringopt" ]

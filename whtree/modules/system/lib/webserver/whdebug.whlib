@@ -9,7 +9,6 @@ LOADLIB "mod::system/lib/webserver.whlib";
 LOADLIB "mod::system/lib/internal/cluster/secrets.whlib";
 LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
 
-BOOLEAN outputtoolsactive;
 BOOLEAN didsetupprofiling;
 
 MACRO ProcessWHDebugVariables(BOOLEAN skipchecks)

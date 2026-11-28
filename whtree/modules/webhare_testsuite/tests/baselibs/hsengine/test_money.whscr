@@ -9,7 +9,6 @@
 LOADLIB "wh::internal/hsselftests.whlib";
 LOADLIB "wh::money.whlib";
 RECORD ARRAY errors;
-RECORD result;
 
 // Numbers between [brackets] refer to the corresponding page in the HareScript
 // Reference.

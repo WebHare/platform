@@ -15,15 +15,6 @@ LOADLIB "mod::wrd/lib/imexport.whlib";
 LOADLIB "mod::wrd/lib/api.whlib";
 
 
-STRING tempstring := "0123456789ABCDEF";
-
-STRING FUNCTION GetStringOfLength(INTEGER l)
-{
-  WHILE (LENGTH(tempstring) < l)
-    tempstring := tempstring || tempstring;
-  RETURN Left(tempstring, l);
-}
-
 OBJECT wrd_person;
 OBJECT linkfile;
 

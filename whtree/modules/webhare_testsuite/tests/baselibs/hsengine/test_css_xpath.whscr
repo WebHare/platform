@@ -262,11 +262,6 @@ MACRO TestRewriteDomStyles()
 }
 
 
-STRING ARRAY FUNCTION GetNodeTexts(OBJECT ARRAY nodes)
-{
-  RETURN SELECT AS STRING ARRAY node->textcontent FROM ToRecordArray(nodes, "node");
-}
-
 RECORD ARRAY FUNCTION ParseTestXML(STRING resource)
 {
   OBJECT testdoc := MakeXMLDocument(OpenTestFile(resource));

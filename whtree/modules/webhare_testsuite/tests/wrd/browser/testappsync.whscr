@@ -12,8 +12,6 @@ LOADLIB "mod::wrd/lib/api.whlib";
 
 LOADLIB "mod::webhare_testsuite/lib/internal/wrdtesthelpers.whlib";
 
-OBJECT announcemententity;
-
 ASYNC MACRO TestWRDSync() {
   testfw->BeginWork();
   OBJECT wrdschema1 := CreateWRDSchema("webhare_testsuite:schema1", [ initialize := TRUE

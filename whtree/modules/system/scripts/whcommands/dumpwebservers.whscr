@@ -14,7 +14,7 @@ RECORD args := ParseArguments(GetConsoleArguments(),
     , [ name := "accessrules", type := "stringopt" ]
     ]);
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 
 RECORD data := DownloadWebserverConfig();
 RECORD checkdata := data;

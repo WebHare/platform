@@ -6,9 +6,6 @@ LOADLIB "wh::files.whlib";
 LOADLIB "wh::os.whlib";
 LOADLIB "wh::datetime.whlib";
 
-RECORD ARRAY errors;
-RECORD result;
-
 MACRO WaitForMultipleTest()
 {
   OpenTest("TestOS: WaitForMultiple");

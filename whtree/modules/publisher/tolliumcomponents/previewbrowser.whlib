@@ -13,19 +13,10 @@ LOADLIB "mod::publisher/lib/database.whlib";
 LOADLIB "mod::publisher/lib/publisher.whlib";
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
 LOADLIB "mod::publisher/lib/internal/siteprofiles/cache.whlib";
-LOADLIB "mod::publisher/lib/internal/siteprofiles/structuredef.whlib";
 
 LOADLIB "mod::tollium/lib/componentbase.whlib";
 LOADLIB "mod::tollium/lib/gettid.whlib";
 LOADLIB "mod::tollium/lib/screenbase.whlib";
-
-
-BOOLEAN FUNCTION IsPreviewableWidget(INTEGER widgetid)
-{
-  //Only preview widgets that have a RTDTYPE
-  RECORD settings := GetRTDSettingsForFile(widgetid);
-  RETURN settings.namespace != "";
-}
 
 
 PUBLIC STATIC OBJECTTYPE PreviewBrowser EXTEND TolliumFragmentBase <

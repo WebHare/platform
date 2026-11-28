@@ -49,7 +49,6 @@ WHILE(TRUE)
 IF(showinfo)
   Print("We have a database!\n");
 
-DATETIME start := GetCurrentDatetime();
 SetWHServiceState("startup");
 
 // WH5.3 prestart fix: move system.webharebackend to path under output/

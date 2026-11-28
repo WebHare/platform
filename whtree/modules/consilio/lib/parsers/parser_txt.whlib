@@ -5,9 +5,6 @@ LOADLIB "wh::files.whlib";
 LOADLIB "mod::consilio/lib/internal/support.whlib";
 LOADLIB "mod::consilio/lib/parsers/parser_support.whlib";
 
-// Maximum length of plain text file title
-INTEGER max_title_length := 80;
-
 /** @short Parse a plain text document
     @param data The document to parse
     @return Information for the document

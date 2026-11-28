@@ -42,8 +42,6 @@ LOADLIB "mod::tollium/lib/internal/support.whlib";
 //we're not using this text yet, but prevent it from being deleted. can't mark individual tids as 'keep'
 CONSTANT STRING wildcard_is_required_text := /*tid*/"publisher:site.forms.starsrequired";
 
-OBJECT defaultrenderer;
-
 OBJECTTYPE FormsFeedbackObject EXTEND FeedbackObjectBase
 <
   OBJECT form;

@@ -37,7 +37,6 @@ MACRO __SYSTEM_SETSYSTEMCONFIG(RECORD data) __ATTRIBUTES__(EXTERNAL);
 // Variables
 //
 
-RECORD ARRAY testdefs;
 BOOLEAN print_output;
 BOOLEAN print_errors;
 BOOLEAN quiet_mode;

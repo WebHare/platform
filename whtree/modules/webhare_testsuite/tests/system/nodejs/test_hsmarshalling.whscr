@@ -8,15 +8,6 @@ LOADLIB "wh::javascript.whlib";
 LOADLIB "mod::system/lib/tasks.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 
-BLOB FUNCTION ParseBufferRecord(RECORD res)
-{
-  TestEQ(res.type, "Buffer");
-  INTEGER s := CreateStream();
-  FOREVERY (INTEGER i FROM res.data)
-    PrintTo(s, ByteToString(i));
-  RETURN MakeBlobFromStream(s);
-}
-
 BLOB FUNCTION CreateMarshalData(VARIANT data)
 {
   INTEGER str := CreateStream();

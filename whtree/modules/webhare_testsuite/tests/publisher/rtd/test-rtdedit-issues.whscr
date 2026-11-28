@@ -16,10 +16,6 @@ LOADLIB "mod::tollium/lib/testframework.whlib";
 LOADLIB "mod::webhare_testsuite/lib/system/tests.whlib";
 
 
-OBJECT FUNCTION RTE() {
-  RETURN TT("doceditor")->contents->rte;
-}
-
 ASYNC MACRO TestScheduleFile()
 {
   testfw->BeginWork();

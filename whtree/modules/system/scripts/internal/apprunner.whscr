@@ -17,7 +17,6 @@ LOADLIB "mod::system/lib/internal/whconfig.whlib";
 LOADLIB "mod::system/lib/internal/services/apprunner.whlib";
 
 
-INTEGER restart_wait := 50; // Restart wait, in milliseconds
 INTEGER restart_longwait := 1000; // Long restart wait, in milliseconds (when app has crashed 5 times in the last 10 seconds)
 BOOLEAN debug;
 OBJECT theapprunner;

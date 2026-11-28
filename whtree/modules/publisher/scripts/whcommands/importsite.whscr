@@ -172,13 +172,3 @@ STRING FUNCTION GetFirstPathElement(STRING path)
     path := LEFT(path, pos);
   RETURN path;
 }
-
-STRING FUNCTION RemoveFirstPathElement(STRING path)
-{
-  INTEGER pos := SearchSubString(path, "/");
-  IF (pos != -1)
-    path := SubString(path, pos + 1);
-  ELSE
-    path := "";
-  RETURN path;
-}

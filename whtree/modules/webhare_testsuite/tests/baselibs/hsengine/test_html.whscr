@@ -240,13 +240,6 @@ MACRO TestNodeContentsParse()
   CloseTest("TestNodeContentsParse");
 }
 
-STRING FUNCTION RewriteImage(STRING addsubdomain, STRING data)
-{
-  IF (data LIKE "http://*example.com/*")
-    RETURN Left(data, 7) || addsubdomain || "." || SubString(data, 7);
-  RETURN data;
-}
-
 MACRO TestDocumentMode()
 {
   OpenTest("TestDocumentMode");

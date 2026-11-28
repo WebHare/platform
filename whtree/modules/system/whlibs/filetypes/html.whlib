@@ -7,7 +7,6 @@
     @topic file-formats/html
 */
 
-LOADLIB "wh::internal/xml.whlib";
 LOADLIB "wh::filetypes/xml.whlib";
 LOADLIB "wh::files.whlib";
 LOADLIB "wh::internal/html.whlib";
@@ -22,7 +21,6 @@ STRING ARRAY blocklevel_elements := [
   "P", "H1", "H2", "H3", "H4", "H5", "H6", "PRE", "OL", "UL", "DL", "DIV",
   "NOSCRIPT", "BLOCKQUOTE", "FORM", "HR", "TABLE", "FIELDSET", "ADDRESS"
 ];
-STRING ARRAY elementstack;
 
 RECORD ARRAY FUNCTION GetRewriteList()
 {
@@ -396,154 +394,6 @@ STRING FUNCTION RewriteCSSUrls(STRING style, STRING baseurl, FUNCTION PTR imager
     rewritten := rewritten || "'" || EncodeJava(data.url) || "')";
   }
   RETURN rewritten;
-}
-
-//ADDME: This must be tested by harescript tests
-MACRO RewriteElementStart(RECORD callbacks, STRING name, RECORD ARRAY attrs)
-{
-  RECORD taginfo := SELECT * FROM htmltags WHERE ToUppercase(VAR name) = COLUMN tag;
-  IF (RecordExists(taginfo)) //we might understand this tag
-  {
-    IF(CellExists(taginfo,"IMGS"))
-    {
-      IF(CellExists(callbacks,"imageurlrewrite") AND callbacks.imageurlrewrite != DEFAULT MACRO PTR)
-        UPDATE attrs SET value := callbacks.imageurlrewrite(attrs.value) WHERE ToUppercase(attrs.field) IN taginfo.imgs;
-
-      IF(CellExists(callbacks,"globallinkrewrite") AND callbacks.globallinkrewrite != DEFAULT MACRO PTR)
-        UPDATE attrs SET value := callbacks.globallinkrewrite(attrs.value, "image") WHERE ToUppercase(attrs.field) IN taginfo.imgs;
-    }
-    IF(CellExists(taginfo,"HYPERLINKS"))
-    {
-      IF(CellExists(callbacks,"hyperlinkurlrewrite") AND callbacks.hyperlinkurlrewrite != DEFAULT MACRO PTR)
-        UPDATE attrs SET value := callbacks.hyperlinkurlrewrite(attrs.value) WHERE ToUppercase(attrs.field) IN taginfo.hyperlinks;
-
-      IF(CellExists(callbacks,"globallinkrewrite") AND callbacks.globallinkrewrite != DEFAULT MACRO PTR)
-        UPDATE attrs SET value := callbacks.globallinkrewrite(attrs.value, "hyperlink") WHERE ToUppercase(attrs.field) IN taginfo.hyperlinks;
-    }
-    IF(CellExists(taginfo,"LINKS"))
-    {
-      IF(CellExists(callbacks,"globallinkrewrite") AND callbacks.globallinkrewrite != DEFAULT MACRO PTR)
-        UPDATE attrs SET value := callbacks.globallinkrewrite(attrs.value, "other") WHERE ToUppercase(attrs.field) IN taginfo.links;
-    }
-  }
-
-  IF(CellExists(callbacks,"IMAGEURLREWRITE") OR CellExists(callbacks,"GLOBALLINKREWRITE"))
-  {
-    FOREVERY(RECORD rec FROM attrs)
-      IF (ToUppercase(rec.field)="STYLE")
-      {
-        STRING value := rec.value;
-        IF(CellExists(callbacks,"IMAGEURLREWRITE"))
-          value := RewriteCSSUrls(value, "", callbacks.imageurlrewrite);
-        IF(CellExists(callbacks,"GLOBALLINKREWRITE"))
-          value := RewriteCSSUrls(value, "", callbacks.globallinkrewrite);
-        attrs[#rec].value := value;
-      }
-  }
-
-  IF (CellExists(callbacks,"beforestartelement"))
-    callbacks.beforestartelement(name, attrs);
-
-  IF(callbacks.fixietags)
-    name := FixIETags(name);
-
-  IF(CanRenderContents(callbacks) AND (NOT CellExists(callbacks,'tagfilter') OR ToLowercase(name) IN callbacks.tagfilter))
-  {
-    IF(callbacks.fragmentlevel = "inlineelements" AND ToUppercase(name) IN blocklevel_elements) //AKA convert ALL block elements to br
-    {
-      //mooooo (nothing to do)
-    }
-    ELSE
-    {
-      Print('<' || name);
-      FOREVERY(RECORD att FROM attrs)
-      {
-        Print(' ' || att.field || '="' || EncodeValue(att.value) || '"');
-      }
-      IF (ToUppercase(name) IN html_empty_elements)
-        Print(' /');
-      Print('>');
-    }
-  }
-  INSERT ToUppercase(name) INTO elementstack AT END;
-
-  IF (CellExists(callbacks,"afterstartelement"))
-    callbacks.afterstartelement(name, attrs);
-}
-MACRO RewriteElementEnd(RECORD callbacks, STRING name)
-{
-  IF(callbacks.fixietags)
-    name := FixIETags(name);
-
-  DELETE FROM elementstack AT Length(elementstack)-1;
-
-  IF (CellExists(callbacks,"beforeendelement"))
-    callbacks.beforeendelement(name);
-
-  IF(CanRenderContents(callbacks))
-  {
-    IF(callbacks.fragmentlevel = "inlineelements" AND ToUppercase(name) IN blocklevel_elements) //AKA convert ALL block elements to br
-    {
-      Print("<br />");
-    }
-    ELSE IF(NOT CellExists(callbacks,'tagfilter') OR ToLowercase(name) IN callbacks.tagfilter)
-    {
-      IF (ToUppercase(name) NOT IN html_empty_elements)
-        Print('</' || name || '>');
-    }
-  }
-
-  IF (CellExists(callbacks,"afterendelement"))
-    callbacks.afterendelement(name);
-}
-STRING FUNCTION EncodeRewrittenValue(STRING text)
-{
-  text:=EncodeValue(text);
-  text:=Substitute(text,"&#13;",'\r');
-  text:=Substitute(text,"&#10;",'\n');
-  text:=Substitute(text,"&#9;",'\t');
-  RETURN text;
-}
-MACRO RewriteText(RECORD callbacks, STRING text)
-{
-  IF(CanRenderContents(callbacks))
-  {
-    IF("SCRIPT" IN elementstack)
-      Print(text);
-    ELSE
-      Print(EncodeRewrittenValue(text));
-  }
-}
-MACRO RewriteComment(RECORD callbacks, STRING text)
-{
-  IF(CanRenderContents(callbacks))
-  {
-    Print('<!-- ' || text || ' -->');
-  }
-}
-MACRO RewritePI(RECORD callbacks, STRING target, STRING data)
-{
-  IF(target="xml")
-    RETURN;
-
-  IF(CanRenderContents(callbacks))
-  {
-    Print('<?' || target || ' ' || data || '>');
-  }
-}
-BOOLEAN FUNCTION CanRenderContents(RECORD callbacks)
-{
-  IF(callbacks.fragmentlevel IN ["blockelements","inlineelements"] AND "BODY" NOT IN elementstack)
-    RETURN FALSE;
-  RETURN TRUE;
-}
-STRING FUNCTION FixIETags(STRING name)
-{
-  IF(ToUppercase(name)="STRONG")
-    RETURN "b";
-  IF(ToUppercase(name)="EM")
-    RETURN "i";
-  RETURN ToLowercase(name);
 }
 
 /** @short Convert a HTML blob to plain text

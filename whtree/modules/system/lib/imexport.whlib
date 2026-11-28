@@ -161,76 +161,6 @@ RECORD ARRAY FUNCTION ApplyBulkTranslateFunction(STRING cellname, RECORD ARRAY i
   RETURN inrows;
 }
 
-MACRO CreateXMLSchema(INTEGER outputid, RECORD schema_rec, STRING schema_owner)
-{
-  PrintTo(outputid, '\n<schema schema_owner="' || schema_owner || '" '
-                           || 'xmlns="http://www.webhare.net/xmlns/hs/metadata" '
-                           || '>\n');
-}
-MACRO FinishXMLSchema(INTEGER outputid)
-{
-  PrintTo(outputid, '</schema>\n');
-}
-MACRO CreateXMLSchemaTable(INTEGER outputid, RECORD table_rec)
-{
-  PrintTo(outputid, '  <table table_name="' || table_rec.table_name || '" '
-                          || 'read_access_manager="' || table_rec.read_access_manager || '" '
-                          || 'write_access_manager="' || table_rec.write_access_manager || '" '
-                          || '>\n');
-}
-MACRO FinishXMLSchemaTable(INTEGER outputid)
-{
-  PrintTo(outputid, '  </table>\n');
-}
-MACRO AddXMLSchemaTableColumn(INTEGER outputid, RECORD column_rec)
-{
-  STRING data_type := column_rec.data_type;
-  PrintTo(outputid, '    <column column_name="' || column_rec.column_name || '" '
-                             || 'data_type="' || data_type || '" '
-                             || 'character_octet_length="' || column_rec.character_octet_length || '" '
-                             || 'is_primary="' || (column_rec.is_primary ? "yes" : "no") || '" '
-                             || 'autonumber_start="' || column_rec.autonumber_start || '" '
-                             || 'internal_column_name="' || column_rec.internal_column_name || '" '
-                             || 'unique="' || (column_rec."unique" ? "yes" : "no") || '" '
-                             || 'noupdate="' || (column_rec.noupdate ? "yes" : "no") || '" '
-                             || 'not_null="' || (column_rec.not_null ? "yes" : "no") || '" '
-                             || 'referenced_table_schema="' || (column_rec.referenced_table_schema_id != column_rec.table_schema_id ? column_rec.referenced_table_schema : "") || '" '
-                             || 'referenced_table_name="' || column_rec.referenced_table_name || '" '
-                             || 'on_delete="' || column_rec.on_delete || '" '
-                             || '/>\n');
-}
-MACRO AddXMLSchemaIndex(INTEGER outputid, RECORD index_rec)
-{
-  PrintTo(outputid, '  <index index_name="' || index_rec.index_name || '" '
-                          || 'table_name="' || index_rec.table_name || '" '
-                          || 'column_name="' || index_rec.column_name || '" '
-                          || 'is_unique="' || (index_rec.is_unique ? "yes" : "no") || '" '
-                          || 'is_uppercase="' || (index_rec.is_uppercase ? "yes" : "no") || '" '
-                          || 'ordering="' || index_rec.ordering || '" '
-                          || '/>\n');
-}
-MACRO AddXMLSchemaRole(INTEGER outputid, RECORD role_rec)
-{
-  PrintTo(outputid, '  <role role_name="' || role_rec.role_name || '" '
-                         || '/>\n');
-}
-MACRO AddXMLSchemaRoleGrant(INTEGER outputid, RECORD grant_rec)
-{
-  PrintTo(outputid, '  <rolegrant role="' || grant_rec.role || '" '
-                              || 'grantor_schema="' || (grant_rec.grantor_schema_id != grant_rec.role_schema_id ? grant_rec.grantor_schema : "") || '" '
-                              || 'grantor="' || grant_rec.grantor || '" '
-                              || 'grantee_schema="' || (grant_rec.grantee_schema_id != grant_rec.role_schema_id ? grant_rec.grantee_schema : "") || '" '
-                              || 'grantee="' || grant_rec.grantee || '" '
-                              || 'with_admin="' || (grant_rec.with_admin ? "yes" : "no") || '" '
-                              || '/>\n');
-}
-MACRO AddXMLMappedColumn(INTEGER outputid, STRING table_name, STRING column_name)
-{
-  PrintTo(outputid, '<mappedcolumn table_name="' || table_name || '" '
-                               || 'column_name="' || column_name || '" '
-                               || '/>\n');
-}
-
 STRING whdb_xml_curtable := "";
 INTEGER whdb_xml_outputid;
 BOOLEAN whdb_xml_writtenstructure;
@@ -445,11 +375,6 @@ BLOB FUNCTION CreateXMLDatabaseArchiveInternal(BLOB xmlfile, RECORD ARRAY outofl
     archive->AddFile("hsxml/blob." || blobrec.code, blobrec.data, now);
 
   RETURN archive->MakeBlob();
-}
-
-BLOB FUNCTION CreateXMLDatabaseArchive(BLOB str, RECORD ARRAY blobs)
-{
-  RETURN CreateXMLDatabaseArchiveInternal(str, DEFAULT RECORD ARRAY, blobs);
 }
 
 /////////////////////////////////////////////////////////////////////

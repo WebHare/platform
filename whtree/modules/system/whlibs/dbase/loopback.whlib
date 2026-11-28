@@ -521,12 +521,6 @@ RECORD ARRAY FUNCTION WLT___GetTableTypeInfoCols(INTEGER transid, TABLE tbl, STR
   RETURN GetTransObject(transid)->__GetTableTypeInfoCols(tbl, cols);
 }
 
-RECORD FUNCTION OpenCursorForRecordInterface(INTEGER trans, RECORD dbquery, STRING type)
-{
-  OBJECT recursor := GetTransObject(trans)->OpenCursor(dbquery, type);
-  RETURN GetCursorRecordInterface(recursor);
-}
-
 PUBLIC RECORD FUNCTION GetTransactionFLTRecordInterface(OBJECT transaction)
 {
   IF (NOT ObjectExists(transaction))

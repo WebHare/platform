@@ -25,8 +25,6 @@ LOADLIB "mod::tollium/lib/componentbase.whlib";
 LOADLIB "mod::tollium/lib/internal/screenparser.whlib";
 LOADLIB "mod::tollium/lib/internal/support.whlib";
 
-BOOLEAN debugrtddirty;
-
 CONSTANT STRING ARRAY videowidgettypes := ["http://www.webhare.net/xmlns/publisher/embedvideo", "platform:widgets.video"];
 
 STRING FUNCTION RewriteCSSURL(STRING cssurl, STRING url)
@@ -52,20 +50,6 @@ STRING FUNCTION RewriteCSSDataFileURL(STRING basefilename, STRING url)
     }
   }
   RETURN url;
-}
-
-STRING FUNCTION GetStyleForSelector(STRING indata, STRING selector)
-{
-  //FIXME don't fall for ".wh-rtd h1.heading a" etc, only strictly accept the above selectors
-  INTEGER stylepos := SearchSubstring(indata,selector);
-  IF(stylepos=-1)
-    RETURN "";
-
-  INTEGER startstyle := SearchSubstring(indata, '{', stylepos);
-  INTEGER endstyle := SearchSubstring(indata, '}', stylepos);
-  IF(startstyle=-1 OR endstyle=-1 OR endstyle < startstyle)
-    RETURN "";
-  RETURN TrimWhitespace(NormalizeWhitespace(Substring(indata, startstyle + 1, endstyle - startstyle - 2)));
 }
 
 RECORD FUNCTION GetCacheableCSSFile(STRING path, BLOB data)

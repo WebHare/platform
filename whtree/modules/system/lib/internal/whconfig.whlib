@@ -396,30 +396,6 @@ PUBLIC MACRO UpdateSystemConfigurationRecord(RECORD updates DEFAULTSTO DEFAULT R
   cacheddtapstage := "";
 }
 
-ASYNC FUNCTION ReadWholeProcessOutput(OBJECT process)
-{
-  RECORD retval :=
-      [ output :=   ""
-      , errors :=   ""
-      , exitcode := -1
-      ];
-
-  OBJECT itr := MakeProcessAsyncIterator(process, [ autoclose := FALSE ]);
-  WHILE (TRUE)
-  {
-    RECORD rec := AWAIT itr->Next();
-    IF (rec.done)
-      BREAK;
-    SWITCH (rec.value.type)
-    {
-      CASE "output"   { retval.output := retval.output || rec.value.line || "\n"; }
-      CASE "error"    { retval.errors := retval.errors || rec.value.line || "\n"; }
-      CASE "close"    { retval.exitcode := rec.value.exitcode; }
-    }
-  }
-  RETURN retval;
-}
-
 PUBLIC MACRO UpdateDebugSettings(RECORD newsettings, RECORD options DEFAULTSTO DEFAULT RECORD) {
   //FIXME this may still be dangerous, we should go through the service to update config files
   CallJS("@mod-system/js/internal/generation/generator.ts#updateDebugSettings", newsettings, CELL[ verbose := IsDebugTagEnabled("startup"), ...options ]);

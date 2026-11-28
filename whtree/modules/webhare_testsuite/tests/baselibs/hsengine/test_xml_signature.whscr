@@ -103,7 +103,6 @@ xmlns:w3c="http://www.w3.org">
 }
 
 
-STRING ns_saml20_assertion := "urn:oasis:names:tc:SAML:2.0:assertion";
 //STRING ns_saml20_metadata := "urn:oasis:names:tc:SAML:2.0:metadata";
 //STRING ns_xmldsig := "http://www.w3.org/2000/09/xmldsig#";
 

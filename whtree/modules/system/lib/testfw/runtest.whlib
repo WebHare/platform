@@ -22,22 +22,11 @@ PUBLIC RECORD basetestsettings :=
  [ tags := DEFAULT STRING ARRAY
  ];
 
-RECORD ARRAY modulevalidationconfigcache;
-
 RECORD FUNCTION ApplyTestSettings(RECORD settings, OBJECT elt)
 {
   IF(elt->HasAttribute("tags"))
     settings.tags := ParseXSList(elt->GetAttribute("tags"));
   RETURN settings;
-}
-
-RECORD FUNCTION GetCachedModuleValidationConfig(STRING modulename)
-{
-  RECORD pos := RecordLowerBound(modulevalidationconfigcache, CELL[ modulename ], [ "MODULENAME" ]);
-  IF (NOT pos.found)
-    INSERT CELL[ modulename, ...GetModuleValidationConfig(modulename) ] INTO modulevalidationconfigcache AT pos.position;
-
-  RETURN modulevalidationconfigcache[pos.position];
 }
 
 STRING ARRAY FUNCTION UpdateDebugFlags(STRING ARRAY baseflags, STRING ARRAY updates) {

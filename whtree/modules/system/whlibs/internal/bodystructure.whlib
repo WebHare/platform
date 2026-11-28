@@ -13,12 +13,6 @@ STRING FUNCTION AddSubSection(STRING basesection, STRING subsection)
     RETURN basesection || "." || subsection;
 }
 
-MACRO AbortHere(INTEGER minpos)
-{
-  IF (parsepos >= minpos)
-    abort(parsepos || ':' || substring(bodystruct, parsepos, length(bodystruct)));
-}
-
 INTEGER FUNCTION NextID()
 {
   INTEGER thisid := partnr;

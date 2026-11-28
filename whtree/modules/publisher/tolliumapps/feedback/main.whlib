@@ -15,7 +15,6 @@ LOADLIB "mod::wrd/lib/api.whlib";
 LOADLIB "mod::wrd/lib/screenbase.whlib";
 
 
-CONSTANT FLOAT maxscreenshotsize := 640;
 OBJECT issuewitty := LoadWittyLibrary(Resolve("issues.witty"), "HTML-NI");
 
 PUBLIC STATIC OBJECTTYPE Main EXTEND TolliumScreenBase

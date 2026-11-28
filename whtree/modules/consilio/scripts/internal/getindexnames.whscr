@@ -8,7 +8,7 @@ LOADLIB "mod::system/lib/database.whlib";
 
 // helper for wh consilio:watchindexrpc
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 
 STRING findtag := PickFirst(GetConsoleArguments());
 RECORD ARRAY candidates := SELECT * FROM ListConsilioCatalogs() WHERE ToUppercase(tag) LIKE ToUppercase(findtag);

@@ -18,8 +18,6 @@ LOADLIB "mod::system/lib/internal/tasks/queuemgr.whlib";
 LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
 LOADLIB "mod::system/lib/services.whlib";
 
-CONSTANT INTEGER restartdelay := 1000;
-
 INTEGER restart_workers_after := 15 * 60 * 1000; //restart workers after
 INTEGER nextworkeruid := 0;
 BOOLEAN debug, profileworkers;

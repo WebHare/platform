@@ -44,7 +44,6 @@ STRING betabaseurl;
 STRING betabaseurl_lowercase;
 STRING testfile_webpath;
 STRING testfile_webpath_ipv6;
-STRING tracked_testfile_webpath;
 
 /////////////////////////////////////////////////////////////////////
 //

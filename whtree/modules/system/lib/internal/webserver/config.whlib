@@ -151,11 +151,6 @@ PUBLIC RECORD ARRAY FUNCTION AddVaryCookieHeader(RECORD ARRAY headers)
   RETURN headers;
 }
 
-STRING ARRAY FUNCTION ParseCommaList(STRING list)
-{
-  RETURN list = "" ? STRING[] : Tokenize(list, ",");
-}
-
 STATIC OBJECTTYPE WebConfigBuilder <
   STRING baseoutputpath;
   INTEGER nextruleid;

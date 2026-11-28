@@ -50,15 +50,6 @@ STRING FUNCTION RewriteXMLFile(STRING infile, BLOB indata, STRING mode, STRING f
   RETURN ReformatXML(xmldoc, infile, debug);
 }
 
-CONSTANT STRING ARRAY rewrite_formats := [ "http://www.webhare.net/xmlns/tollium/screens#screens"
-                                         , "http://www.webhare.net/xmlns/publisher/siteprofile#siteprofile"
-                                         , "http://www.webhare.net/xmlns/publisher/forms#formdefinitions"
-                                         , "http://www.webhare.net/xmlns/wrd/schemadefinition#schemadefinition"
-                                         , "http://www.webhare.net/xmlns/system/moduledefinition#module"
-                                         , "http://www.webhare.net/xmlns/system/testinfo#group"
-                                         //TODO move to module based registry:
-                                         , "http://www.webhare.net/xmlns/webshop/extensions#webshop"
-                                         ];
 CONSTANT STRING ARRAY potential_formats := [ "http://www.w3.org/2001/XMLSchema#schema" ];
 
 PUBLIC STRING FUNCTION GetXMLFileFormat(OBJECT doc)

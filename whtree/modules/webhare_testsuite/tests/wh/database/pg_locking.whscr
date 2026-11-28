@@ -194,14 +194,6 @@ PUBLIC MACRO TestChaseWorker(RECORD options, INTEGER runnerarg, STRING portname)
   remotelink := DEFAULT OBJECT;
 }
 
-OBJECT port;
-OBJECT ARRAY FUNCTION CreateLinkPair() {
-  IF (NOT ObjectExists(port))
-    port := CreateIPCPort(GenerateTemporaryIPCPortName());
-  OBJECT link := ConnectToIPCPort(port->name);
-  RETURN [ link, port->Accept(MAX_DATETIME) ];
-}
-
 STATIC OBJECTTYPE TestRunner <
   /// Ports for the runners to connect to
   PUBLIC OBJECT ARRAY ports;

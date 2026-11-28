@@ -3,6 +3,6 @@
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/internal/reporting/gdprscan.whlib";
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 PrintGDPRScanReport(GetGDPRScanReport());
 

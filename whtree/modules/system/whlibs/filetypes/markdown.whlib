@@ -2519,32 +2519,6 @@ STRING FUNCTION RenderToTextInternal(RECORD rec, RECORD renderoptions)
 }
 
 
-/** Renders inline text nodes to text, used for image alt text
-    @param rec Inline node to render
-    @return Rendered text
-*/
-STRING FUNCTION RenderInlineToTextForImageAltText(RECORD rec)
-{
-  SWITCH (rec.type)
-  {
-    CASE "normaltext"                 { RETURN rec.text; }
-    CASE "codespan"                   { RETURN rec.rawtext; }
-    CASE "htmltag"                    { RETURN rec.htmltag; }
-    CASE "hardenter"                  { RETURN " "; }
-    CASE "emphasisdelimiter"          { RETURN ""; }
-    CASE "autolink"                   { RETURN rec.link; }
-    CASE "emphasis", "strongemphasis", "image", "link"
-    {
-      STRING childtext;
-      FOREVERY (RECORD child FROM rec.children)
-        childtext := childtext || RenderInlineToTextForImageAltText(child);
-      RETURN childtext;
-    }
-    CASE "webhare_symbolreference"    { RETURN rec.reference; }
-    DEFAULT                           { THROW NEW Exception(`Rendering to text not implemented for type '${rec.type}'`); }
-  }
-}
-
 /** Renders a markdown node
     @param node Node to render
     @param renderoptions Render options, see RenderMarkdownToHTML

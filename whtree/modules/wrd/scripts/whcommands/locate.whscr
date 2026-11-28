@@ -20,7 +20,7 @@ IF(NOT RecordExists(cmdargs))
   TerminateScriptWithError("Invalid syntax");
 }
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 
 FOREVERY (STRING guid FROM cmdargs.wrdguid)
 {

@@ -7,10 +7,7 @@ LOADLIB "mod::publisher/lib/internal/siteprofiles/reader.whlib";
 LOADLIB "mod::publisher/lib/common-v2.whlib";
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
 
-OBJECT uplink := publishingbackendlink;
 RECORD publishfile := file;
-RECORD publishfolder := folder;
-RECORD publishsite := site;
 BOOLEAN opened_firstpage;
 INTEGER outputid;
 

@@ -8,9 +8,6 @@ LOADLIB "wh::crypto.whlib";
 LOADLIB "wh::internal/testfuncs.whlib";
 
 
-RECORD ARRAY errors;
-RECORD result;
-
 MACRO MimeDecodeTest()
 {
   INTEGER mimeid;

@@ -22,7 +22,7 @@ RECORD args := ParseArguments(GetConsoleArguments(),
 
 BOOLEAN debug := args.debug;
 
-OBJECT trans := OpenPrimary( [ waituntil := AddTimeToDate(60*1000, GetCurrentDatetime()) ]);
+OpenPrimary( [ waituntil := AddTimeToDate(60*1000, GetCurrentDatetime()) ]);
 
 INTEGER maxworkerruntime := 60*60*1000;
 INTEGER maxworkertasks := 100;

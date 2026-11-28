@@ -530,48 +530,6 @@ PUBLIC STRING ARRAY FUNCTION RetokenizeEmailAddresses(STRING ARRAY addresslists)
 
 
 
-/** @short This function will decode an 8 bit message
-    @param charset Charset of the encoded message
-    @param message Encoded message
-    @return String with encoded data decoded */
-STRING FUNCTION Decode8Bit(STRING charset, STRING message)
-{
-  // FIXME: Add support for other encodings then ISO-8859-1
-  STRING newmessage;
-  FOR (INTEGER i := 0; i < Length(message); i := i + 1)
-  {
-    INTEGER charcode := GetByteValue(SubString(message, i, 1));
-    IF (charcode > 127)
-      newmessage := newmessage || UCToString(charcode);
-    ELSE
-      newmessage := newmessage || ByteToString(charcode);
-  }
-  RETURN newmessage;
-}
-
-
-
-/** @short This function will decode an 8 bit message
-    @param charset Charset of the encoded message
-    @param message Encoded message
-    @return String with encoded data decoded */
-STRING FUNCTION Encode8Bit(STRING charset, STRING message)
-{
-  // FIXME: Add support for other encodings then ISO-8859-1
-  STRING newmessage;
-  FOR (INTEGER i := 0; i < Length(message); i := i + 1)
-  {
-    INTEGER charcode := GetByteValue(SubString(message, i, 1));
-    IF (charcode > 127)
-      newmessage := newmessage || UCToString(charcode);
-    ELSE
-      newmessage := newmessage || ByteToString(charcode);
-  }
-  RETURN newmessage;
-}
-
-
-
 /** @short This function will create a new boundary
     @param lastpart Integer that will be attached to boundary (this way the boundary is not only depedent on datetime)
     @return String with created boundary */
@@ -834,15 +792,6 @@ MACRO MIMEEncodeBase64(STRING data, MACRO PTR receivefunction)
   FOR (INTEGER pos := 0; pos < datasize; pos := pos + 57) //57 bytes fit on a Base64 line
     receivefunction(EncodeBase64(Substring(data,pos,57) ));
 }
-
-
-/** @short Decode a RFC822/MIME structured field */
-STRING FUNCTION DecodeStructuredField(STRING field)
-{
-  RETURN TrimWhitespace(DecodeMIMEEncodedWords(field));
-}
-
-
 
 
 /** @short Decode a mime header

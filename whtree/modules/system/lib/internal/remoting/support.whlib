@@ -188,11 +188,6 @@ PUBLIC RECORD FUNCTION DoCheckedVarArgsCall(FUNCTION PTR v, VARIANT ARRAY args, 
 }
 
 
-MACRO LogPrint(INTEGER loglevel, STRING line)
-{
-  PrintTo(1, line || "\n");
-}
-
 PUBLIC RECORD FUNCTION GetServiceDebugRecord(STRING modulename, STRING servicename)
 {
   STRING confkey := "system.remoting.services." || modulename || ":" || servicename;

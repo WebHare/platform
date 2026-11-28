@@ -15,9 +15,6 @@ LOADLIB "mod::wrd/lib/database.whlib";
 LOADLIB "mod::wrd/lib/internal/legacy-wrdtype.whlib";
 LOADLIB "mod::wrd/lib/internal/wrdschema.whlib";
 
-STRING schemadatans := "http://www.webhare.net/xmlns/wrd/schemadata"; //FIXME obsolete and merge into schemadefinition info
-STRING ns_schemadef := "http://www.webhare.net/xmlns/wrd/schemadefinition";
-
 PUBLIC OBJECTTYPE LegacyWRDSchema EXTEND WRDSchemaBase
 < // ---------------------------------------------------------------------------
   //

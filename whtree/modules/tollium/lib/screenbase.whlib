@@ -23,12 +23,6 @@ LOADLIB "mod::tollium/lib/internal/screenparser.whlib";
 /// Counter for screen ids
 INTEGER screencounter;
 
-//ADDME MOve to separate file
-MACRO Builtin_NotImplemented(OBJECT screen)
-{
-  screen->RunSimpleScreen("info", GetTid("tollium:commondialogs.messageboxes.notimplemented"));
-}
-
 STRING FUNCTION FixupLocalTid(STRING localtid)
 {
   IF(Left(localtid,1) != '.') //older WebHares allowed this, even though we've been warning for some time. we now reject this duringtests..

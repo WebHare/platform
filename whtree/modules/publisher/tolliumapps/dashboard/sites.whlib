@@ -18,7 +18,6 @@ LOADLIB "mod::tollium/lib/screenbase.whlib";
 
 
 INTEGER max_publishers_at_once := 10;
-INTEGER max_tabs_at_once := 20;
 
 
 PUBLIC STATIC OBJECTTYPE Sites EXTEND DashboardPanelBase

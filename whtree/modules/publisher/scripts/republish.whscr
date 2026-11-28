@@ -16,7 +16,7 @@ IF(NOT RecordExists(info))
   RETURN;
 }
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 
 IF(Length(info.torepub)=0)
 {

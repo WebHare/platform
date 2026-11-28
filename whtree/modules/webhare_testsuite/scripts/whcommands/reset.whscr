@@ -10,7 +10,6 @@ LOADLIB "wh::os.whlib";
 LOADLIB "wh::internet/urls.whlib";
 
 LOADLIB "mod::publisher/lib/control.whlib";
-LOADLIB "mod::publisher/lib/siteapi.whlib";
 
 LOADLIB "mod::system/lib/services.whlib";
 LOADLIB "mod::system/lib/tasks.whlib";
@@ -19,7 +18,6 @@ LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
-LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
 LOADLIB "mod::system/lib/internal/resourcemanager.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 
@@ -36,8 +34,6 @@ WaitForPromise(assetpackservice->WaitForCompile("webhare_testsuite:basetestjs"))
 OBJECT trans := OpenPrimary();
 
 trans->BeginWork();
-
-OBJECT backendsite := OpenSite(whconstant_whfsid_webharebackend);
 
 OBJECT testsite_hs := EnsureTestSite("webhare_testsuite.testsite", [ recyclecontents := TRUE
                                                                    , webdesign := "webhare_testsuite:basetest"

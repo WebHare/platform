@@ -8,11 +8,6 @@ LOADLIB "mod::system/lib/logging.whlib";
 LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/internal/whconfig.whlib";
 
-/** Keep the last 16 messages for a script
-*/
-INTEGER keep_messages := 16;
-
-
 /** Nr of milliseconds to wait between crashes before restarting an alwayson script
 */
 INTEGER crash_retry_space := 2000;

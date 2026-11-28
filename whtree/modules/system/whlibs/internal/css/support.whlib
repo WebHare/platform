@@ -1085,15 +1085,6 @@ PUBLIC RECORD ARRAY FUNCTION ParseCSSRuleForEvaluation(STRING selectors, BOOLEAN
   RETURN parsed;
 }
 
-STRING FUNCTION GetPartStartPoint(RECORD part)
-{
-  STRING starts := "always";
-  FOREVERY (RECORD rec FROM part.compoundselector.selectors)
-    IF (rec.type = ":" AND (rec.name = "root" OR rec.name = "scope"))
-      starts := rec.name;
-  RETURN starts;
-}
-
 /** Evaluate CSS selectors
     @param doc Document
     @param scope Scope (set to DEFAULT OBJECT if no explicit scope is present)

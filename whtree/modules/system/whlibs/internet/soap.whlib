@@ -22,10 +22,6 @@ LOADLIB "wh::internal/soap/support.whlib" EXPORT WSDLModifications;
 STRING ns_xsd2001 := "http://www.w3.org/2001/XMLSchema";
 STRING ns_xsd2001_instance := "http://www.w3.org/2001/XMLSchema-instance";
 STRING ns_xmlns := "http://www.w3.org/2000/xmlns/";
-STRING ns_soap11 := "http://schemas.xmlsoap.org/wsdl/soap/";
-STRING ns_soap11httptransport := "http://schemas.xmlsoap.org/soap/http";
-
-STRING trans_http := "http://schemas.xmlsoap.org/soap/http";
 
 BOOLEAN registered_soap_binding_interpreter;
 

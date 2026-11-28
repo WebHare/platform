@@ -59,29 +59,6 @@ STRING bgdoc := `<!DOCTYPE html>
   </body>
 </html>`;
 
-STRING doc2 := `<!DOCTYPE html>
-<html>
-  <head>
-    <meta name="wh-chromepdf-margin-top" value="1cm" />
-    <meta name="wh-chromepdf-margin-left" value="2.3cm" />
-    <meta name="wh-chromepdf-margin-right" value="2.8cm" />
-    <meta name="wh-chromepdf-margin-bottom" value="2cm" />
-    <meta name="wh-chromepdf-width" value="10cm" /></head>
-    <meta name="wh-chromepdf-height" value="10cm" /></head>
-    <template name="wh-chromepdf-headertemplate"><div style="width:100%; text-align:right; font-size:12px;">HEADER: <span class='pageNumber'></span>/<span class='totalPages'></span></div></template>
-    <template name="wh-chromepdf-footertemplate"><div style="width:100%; text-align:right; font-size:12px;">FOOTER: <span class='pageNumber'></span>/<span class='totalPages'></span></div></template>
-    <style>
-      html,body { background-color: transparent; }
-      html { font: 45px Arial; color: #000000; }
-    </style>
-  </head>
-  <body>
-    NOT A TEAPOT.
-    <script src="${GetprimaryWebHareInterfaceURL()}.webhare_testsuite/tests/system/printertest.js"></script>
-  </body>
-</html>`;
-
-
 MACRO TestPDFs()
 {
   RECORD result := GeneratePDF( [ body := PTR Print(doc)

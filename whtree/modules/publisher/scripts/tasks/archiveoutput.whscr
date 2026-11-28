@@ -12,7 +12,7 @@ RECORD args;
 STRING ARRAY basedirs;
 RECORD ARRAY allsites;
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 
 args := ParseArguments(GetConsoleArguments(), [ [ name := "debug", type := "switch" ]
                                               ]);

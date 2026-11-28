@@ -34,9 +34,6 @@ LOADLIB "mod::system/lib/internal/whfs/support.whlib";
 LOADLIB "mod::tollium/lib/dialogs.whlib";
 LOADLIB "mod::tollium/lib/screenbase.whlib";
 
-// Initial maximum number of trash search results
-INTEGER searchlimit := 100;
-
 STRING FUNCTION GetPathForAppURL(INTEGER objid)
 {
   STRING path := SELECT AS STRING whfspath FROM system.fs_objects WHERE id = objid;

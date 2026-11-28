@@ -4,7 +4,6 @@ LOADLIB "wh::promise.whlib";
 LOADLIB "wh::internal/hsselftests.whlib";
 
 RECORD returns;
-INTEGER gotreturns;
 
 MACRO ResetReturns()
 {
