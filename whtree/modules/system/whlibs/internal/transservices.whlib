@@ -94,8 +94,6 @@ PUBLIC OBJECT FUNCTION GetPrimaryWebhareTransactionObject()
   RETURN primarytrans = 0 ? DEFAULT OBJECT : GetTransactionObjectByIdInternal(primarytrans);
 }
 
-RECORD ARRAY FUNCTION GetStackTrace() __ATTRIBUTES__(EXTERNAL);
-
 /** Sets the primary WeHhare transaction
     @param transid Id of the transaction to use
     @topic database/webharedb
