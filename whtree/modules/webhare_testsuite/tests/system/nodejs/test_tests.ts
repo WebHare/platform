@@ -6,6 +6,7 @@ import * as std from '@webhare/std';
 // import * as util from 'node:util';
 import * as child_process from 'node:child_process';
 import { parseDocAsXML } from '@mod-system/js/internal/generation/xmlhelpers';
+import { testInvoke } from '@mod-system/js/internal/tests/helpers';
 
 import { YAML as YAMLThroughDeps } from "@webhare/deps";
 import YAMLDirectly from "wh-internal:/yaml";
@@ -372,6 +373,21 @@ async function runWHTest(testname: string): Promise<string> {
     }));
 }
 
+async function testInvokeTS() {
+  //test.invoke() of a TypeScript library goes through testInvoke, which must pass exactly the given arguments and keep the result's types
+  const lib = "@mod-webhare_testsuite/tests/system/nodejs/data/testinvoke-lib.ts#echo";
+  const result = std.parseTyped(await testInvoke(lib, [std.stringify([1, "two", new Date("2026-01-02T03:04:05Z")], { typed: true })]));
+  test.eq({
+    args: [1, "two", new Date("2026-01-02T03:04:05Z")],
+    date: new Date("2026-11-29T12:34:56.789Z"),
+    money: new std.Money("12.50")
+  }, result);
+  test.assert(result.date instanceof Date);
+  test.assert(result.money instanceof std.Money);
+
+  await test.throws(/No such testInvokeApi 'noSuchFunction'/, () => testInvoke("@mod-webhare_testsuite/tests/system/nodejs/data/testinvoke-lib.ts#noSuchFunction", ["[]"]));
+}
+
 async function checkTestFailures() {
   test.eq(/test\.assert failed.*metatest_shouldfail.ts line 4.*Offending test: test\.assert\(Math\.random\(\) === 42\);/s, await runWHTest("system.nodejs.meta.metatest_shouldfail"));
 }
@@ -383,5 +399,6 @@ test.runTests([
   testTestMonitoring,
   testWaits,
   testLoadTypes,
+  testInvokeTS,
   checkTestFailures
 ]);
