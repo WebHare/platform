@@ -7,6 +7,15 @@ Devkit containers are managed with `wh devkit:container` from your own (host) We
 `addons/docker-build/run-devcontainer.sh` they keep running in podman until you stop them, and they keep their database,
 build directory and `node_modules` in a volume, so rebuilds are incremental.
 
+The devkit module is enabled in these containers (they set `WEBHARE_ENABLE_DEVKIT=1`), so devkit commands such as
+`wh devkit:lintchanged` work in them. Containers created before this was added don't have the variable: podman fixes a
+container's environment at `create`, so recreate them to pick it up. `remove --keep-volumes` keeps the build and database:
+
+```bash
+wh devkit:container remove --keep-volumes <name>
+wh devkit:container create <name> <checkout> # with the same --module options as before
+```
+
 ## Requirements
 - [podman](https://podman.io/), with a running podman machine on macOS
 - The devcontainer image. Build it from your checkout with `addons/docker-build/build-devcontainer.sh`, and rebuild it

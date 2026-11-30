@@ -71,6 +71,21 @@ STRING FUNCTION FindGitRoot(STRING path)
   RETURN path;
 }
 
+/* Lists the files git reports as changed in rootpath. Inside a devkit container, git can't resolve the submodule
+   .git files of a worktree (they hold host-relative paths, see doc/devkit-containers.md), which fails the diff. Submodule
+   changes aren't lint targets, so ignore them. core.safecrlf=false silences the CRLF warnings git prints on stderr,
+   which ExecuteGitCommand would otherwise return as if they were file names. */
+RECORD FUNCTION GetGitChangedFiles(STRING rootpath, STRING ARRAY extraargs) {
+  RECORD res := ExecuteGitCommand(
+      [ "-c", "core.safecrlf=false", "diff", "--name-only", "--ignore-submodules=all", ...extraargs ],
+      [ workingdir := rootpath ]);
+
+  IF (res.exitcode != 0)
+    TerminateScriptWithError(`git diff failed in ${rootpath} with exit code ${res.exitcode}: ${res.output}`);
+
+  RETURN res;
+}
+
 // When checking platform, also check webhare_testsuite and devkit, as wh checkmodule doesn't check when checking platform.
 STRING ARRAY allmodules := [ argmodule ];
 IF ("platform" IN allmodules) {
@@ -95,10 +110,10 @@ FOREVERY (STRING checkmodule FROM allmodules)
   // Unstaged changes
   RECORD res := args.onlystaged
       ? [ output := "" ]
-      : ExecuteGitCommand([ "diff", "--name-only" ], [ workingdir := rootpath ]);
+      : GetGitChangedFiles(rootpath, STRING[]);
 
   // Staged changes
-  RECORD stagedres := ExecuteGitCommand([ "diff", "--name-only", "--staged" ], [ workingdir := rootpath ]);
+  RECORD stagedres := GetGitChangedFiles(rootpath, [ "--staged" ]);
 
   STRING ARRAY changed := GetSortedSet(ArrayDelete(Tokenize(res.output || stagedres.output, "\n"), [ "" ]));
 

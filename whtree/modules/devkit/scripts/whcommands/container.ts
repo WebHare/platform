@@ -214,6 +214,8 @@ runCli({
           "--label", `${labelPrefix}.modules=${JSON.stringify(modules)}`,
           "--security-opt", "label=disable",
           "-e", "WEBHARE_RESCUEPORT_BINDIP=0.0.0.0",
+          // Containers don't activate the devkit module by default (see enableDevKit()), but this container is a dev environment
+          "-e", "WEBHARE_ENABLE_DEVKIT=1",
           "-p", `127.0.0.1:${hostPort}:13679`,
           "-v", `${checkout}:${sourceRootInContainer}`,
           ...(gitCommonDir ? ["-v", `${gitCommonDir}:${gitCommonDir}${opts.writableGit ? "" : ":ro"}`] : []),
