@@ -240,6 +240,67 @@ test.runTests(
     },
 
     {
+      name: 'insertcolumn keeps table within editor',
+      test: async function () {
+        const rte = test.getWin().rte.getEditor();
+        const longtext = "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua";
+        rte.setContentsHTML('<table class="table"><tbody>'
+          + `<tr> <td><p class="normal">${longtext}</p></td> <td><p class="normal">${longtext}</p></td> </tr>`
+          + `<tr> <td><p class="normal">${longtext}</p></td> <td><p class="normal">${longtext}</p></td> </tr>`
+          + '</tbody></table>');
+
+        const getTable = () => rte.getBody().querySelector('table'); //undo/redo may replace the table node
+        const getAvailableWidth = () => { //measure like TableEditor._getSizes does
+          const table = getTable();
+          const tempdiv = table.ownerDocument.createElement("div");
+          table.before(tempdiv);
+          const width = tempdiv.offsetWidth - (table.offsetLeft - tempdiv.offsetLeft);
+          tempdiv.remove();
+          return width;
+        };
+        const availablewidth = getAvailableWidth();
+        const initialwidth = getTable().offsetWidth;
+        test.assert(initialwidth >= availablewidth - 2, "long content should make the table fill the editor");
+        //the table may already stick out a pixel because of its border, but adding columns shouldn't make it any wider
+        const maxwidth = Math.max(initialwidth, availablewidth);
+
+        for (const action of ['table-addcolumn-after', 'table-addcolumn-before', 'table-addcolumn-after']) {
+          rte.setCursor(rte.getBody().querySelectorAll('td > p')[1], 0);
+          await rtetest.runWithUndo(rte, () => rte.executeAction(action));
+          test.assert(getTable().offsetWidth <= maxwidth, `table should still fit in the editor after ${action}`);
+        }
+
+        const table = getTable();
+        const cols = table.querySelectorAll('col');
+        test.eq(5, cols.length);
+        test.eq(5, table.rows[0].cells.length);
+        for (const col of cols)
+          test.assert(parseInt(col.style.width) >= 8, "columns should keep a minimum width");
+      }
+    },
+
+    {
+      name: 'insertcolumn keeps column widths of a table that fits',
+      test: async function () {
+        const rte = test.getWin().rte.getEditor();
+        rte.setContentsHTML('<table class="table"><tbody>'
+          + '<tr> <td><p class="normal">A</p></td> <td><p class="normal">B</p></td> </tr>'
+          + '<tr> <td><p class="normal">C</p></td> <td><p class="normal">D</p></td> </tr>'
+          + '</tbody></table>');
+
+        const getCellWidths = () => Array.from(rte.getBody().querySelector('table').rows[0].cells).map(cell => cell.offsetWidth);
+        const initialwidths = getCellWidths();
+
+        rte.setCursor(rte.getBody().querySelectorAll('td > p')[1], 0);
+        await rtetest.runWithUndo(rte, () => rte.executeAction('table-addcolumn-after'));
+
+        const widths = getCellWidths();
+        test.eq(3, widths.length);
+        test.eq(initialwidths, widths.slice(0, 2), "columns of a table that still fits shouldn't shrink");
+      }
+    },
+
+    {
       name: 'mergetoright',
       test: async function () {
         const rte = test.getWin().rte.getEditor();
