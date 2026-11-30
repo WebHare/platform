@@ -272,6 +272,41 @@ test.runTests(
         //Verify no box-in-box
         test.eq(1, rte.qSA("div.wh-rtd-embeddedobject__box").length);
       }
-    }
+    },
 
+    "Edit an object's properties while a script rewrites the document",
+    async function () {
+      await tt.loadWTSTestScreen("tests/richdoc.main");
+      test.clickTolliumLabel("Tab with Structured RTE");
+      await test.waitForUI();
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: Open an object's properties, then rewrite the document's HTML while the dialog is open
+      const rte = rtetest.getRTE(test.getWin(), 'structured');
+      const objselector = testblock ? "div.wh-rtd-embeddedobject" : "span.wh-rtd-embeddedobject";
+      const origobj = rte.qS(objselector);
+      test.click(origobj.querySelector("[data-rte-subaction=edit]"));
+      await test.waitForUI();
+      test.eq(2, test.getCurrentApp().getNumOpenScreens());
+
+      //A script or browser extension rewriting the document's HTML (eg. to translate it) recreates every node
+      rte.getBody().innerHTML = rte.getBody().innerHTML;
+      test.assert(!origobj.isConnected);
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: The dialog's result is applied to the object now in the document
+      test.fill(test.compByName("fragment1!html").querySelector("textarea"), "<b>after rewrite</b>");
+      test.clickTolliumButton("OK");
+      await test.waitForUI();
+
+      test.eq(1, test.getCurrentApp().getNumOpenScreens());
+      test.eq(1, rte.qSA(objselector).length);
+      test.eq("<b>after rewrite</b>", rte.qS(objselector + " .wh-rtd__preview__htmlcode").textContent);
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: The editor still accepts changes afterwards
+      rtetest.setStructuredContent(rte, '<h2 class="heading2">"(*0*)still editable"</h2>');
+      await rtetest.runWithUndo(rte.getEditor(), () => test.pasteHTML("<p>pasted</p>"), { waits: 'ui' });
+      test.eq(1, rte.qSA("p").filter(p => p.textContent === "pasted").length);
+    }
   ]);
