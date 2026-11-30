@@ -347,19 +347,6 @@ void TCPIPContext::ShutdownSocket(int connectionid, bool sread, bool swrite)
         info->lasterror = info->socket.Shutdown(sread, swrite);
         return;
 }
-void TCPIPContext::ShutdownSSL(int connectionid)
-{
-        SocketInfo *info = GetSocket(connectionid);
-        if (info == NULL || !info->sslcontext.get())
-            return;
-
-        TC_PRINT("{" << info->GetId() << "} Shutdown SSL");
-
-        //FIXME: Accepting SSL connections are broken (we should set up a private key!)
-        info->socket.SendSSLShutdown();
-        return;
-}
-
 bool TCPIPContext::SetSecureSocketCertificate(int connectionid, Blex::Stream &str)
 {
         SocketInfo *info = GetSocket(connectionid);
@@ -411,18 +398,6 @@ bool TCPIPContext::CreateSecureSocket(int connectionid, bool initiate, std::stri
 
         //FIXME: Accepting SSL connections are broken (we should set up a private key!)
         return info->socket.SetSecure(info->sslcontext.get()) == Blex::SocketError::NoError;
-}
-
-void TCPIPContext::DestroySecureSocket(int connectionid)
-{
-        SocketInfo *info = GetSocket(connectionid);
-        if (info == NULL)
-            return;
-
-        TC_PRINT("{" << info->GetId() << "} Destroy Secure socket");
-
-        info->socket.SetSecure(NULL);
-        info->sslcontext.reset();
 }
 
 void TCPIPContext::SetSocketTimeout(int connectionid, int timeout)
@@ -656,23 +631,10 @@ void HS_TCPIP_CreateSecureSocket(HareScript::VarId id_set, HareScript::VirtualMa
                                                                       , ssloptions));
 }
 
-void HS_TCPIP_DestroySecureSocket(HareScript::VirtualMachine *vm)
-{
-        // Open tcp/ip interface
-        Baselibs::SystemContext context(vm->GetContextKeeper());
-        context->tcpip.DestroySecureSocket(HSVM_IntegerGet(*vm, HSVM_Arg(0)));
-}
-
 void HS_TCPIP_ShutdownSocket(HareScript::VirtualMachine *vm)
 {
         Baselibs::SystemContext context(vm->GetContextKeeper());
         context->tcpip.ShutdownSocket(HSVM_IntegerGet(*vm, HSVM_Arg(0)), HSVM_BooleanGet(*vm, HSVM_Arg(1)), HSVM_BooleanGet(*vm, HSVM_Arg(2)));
-}
-
-void HS_TCPIP_ShutdownSSL(HareScript::VirtualMachine *vm)
-{
-        Baselibs::SystemContext context(vm->GetContextKeeper());
-        context->tcpip.ShutdownSSL(HSVM_IntegerGet(*vm, HSVM_Arg(0)));
 }
 
 void HS_TCPIP_Close(HareScript::VirtualMachine *vm)
@@ -1037,9 +999,7 @@ void InitTCPIP(BuiltinFunctionsRegistrator &bifreg)
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_TCPIP_SETCERT::B:IX",HS_TCPIP_SetSecureSocketCertificate));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_TCPIP_SETSECURECONNECTION::B:IBSSISA",HS_TCPIP_CreateSecureSocket));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_TCPIP_GETPEERCERTIFICATECHAIN::S:I",HS_TCPIP_GetPeerCertificateChain));
-        bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("DESTROYSECURECONNECTION:::I",HS_TCPIP_DestroySecureSocket));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("SHUTDOWNSOCKET:::IBB",HS_TCPIP_ShutdownSocket));
-        bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("SHUTDOWNSSL:::I",HS_TCPIP_ShutdownSSL));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("CLOSESOCKET:::I",HS_TCPIP_Close));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("LISTENONTCPSOCKET::B:I",HS_TCPIP_Listen));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("__HS_TCPIP_GETLASTERROR::R:I",HS_TCPIP_GetLastError));

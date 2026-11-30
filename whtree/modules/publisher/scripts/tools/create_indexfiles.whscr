@@ -49,9 +49,6 @@ IF(NOT path->isfolder)
   RETURN;
 }
 
-//ADDME: configurable owner
-INTEGER owner := 1;
-BOOLEAN anychange;
 IF(info.overwrite OR path->indexdoc = 0)
 {
   AddDefaultIndexToFolder(path->id);

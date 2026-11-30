@@ -193,16 +193,6 @@ OBJECTTYPE recsetter
   PUBLIC PROPERTY x(getter, setter);
 >;
 
-STRING FUNCTION GetStringMember(OBJECT obj)
-{
-  RETURN obj->stringmember;
-}
-
-MACRO SetStringMember(OBJECT obj, STRING newval)
-{
-  obj->stringmember := newval;
-}
-
 OBJECTTYPE dyn_ex_base
 < PUBLIC STRING setby;
   PUBLIC STRING FUNCTION SI_ex1()
@@ -1317,15 +1307,6 @@ OBJECTTYPE b2 EXTEND s2
     EXTEND this BY s1;
   }
 >;
-
-MACRO DoStaticMemberInsert(OBJECT o)
-{
-  INSERT PUBLIC MEMBER b := "b" INTO __HS_INTERNAL_MakeObjectReferencePrivileged(o);
-}
-MACRO DoDynamicMemberInsert(OBJECT o)
-{
-  MemberInsert(o, "b", TRUE, "b");
-}
 
 MACRO StaticObjectTypesTest()
 {

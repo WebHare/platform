@@ -43,10 +43,7 @@ INTEGER width := ToInteger(Tokenize(args.dimensions,'x')[0],0);
 INTEGER height := ToInteger(Tokenize(args.dimensions,'x')[1],0);
 INTEGER pixelratio := ToInteger(Tokenize(args.dimensions,'x')[2],0);
 
-BOOLEAN debug := TRUE;
-
 //FIXME use dimensions to determine when to switch to 4x3
-STRING flagdir := "common/countryflags/1x1/";
 STRING flagbasedir := MergePath(GetInstallationRoot(), "node_modules/flag-icons/flags/1x1/");
 RECORD ARRAY flags := SELECT name := GetBasenameFromPath(name)
                         FROM ReadDiskDirectory(flagbasedir, "*.svg")

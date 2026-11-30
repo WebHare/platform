@@ -283,26 +283,6 @@ OBJECT FUNCTION FindSigNode(OBJECT ARRAY elements, OBJECT startsearch)
   RETURN DEFAULT OBJECT;
 }
 
-/** Checks a list of nodes if a reference refers to one of them
-    @param nodes Nodes to check
-    @param signatureobj Originating signature
-    @param uri URI reference
-    @return Node where the URI reference refers to, if that node exists in the nodes array
-*/
-OBJECT FUNCTION GetReferencedNode(OBJECT ARRAY nodes, OBJECT signatureobj, STRING uri)
-{
-  FOREVERY (OBJECT node FROM nodes)
-  {
-    IF (uri = ""
-            ? node->IsSameNode(signatureobj->parentnode)
-            : ("#" || node->GetAttribute("Id") = uri
-                OR "#" || node->GetAttribute("ID") = uri
-                OR "#" || node->GetAttribute("ResponseID") = uri))
-      RETURN node;
-  }
-  RETURN DEFAULT OBJECT;
-}
-
 /** Object containing functions to sign and validate XML documents with the XML Signature standard
     @public
 */

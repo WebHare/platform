@@ -50,13 +50,6 @@ RECORD FUNCTION DoReq(RECORD vars, BOOLEAN thirdparty DEFAULTSTO FALSE)
   RETURN DecodeJSONBlob(testfw->browser->content);
 }
 
-MACRO InvalidateWebhareLoginSession()
-{
-  //Invalidate the sessionid stored in the webhare login cookie. invalidating sessions may be tricky, but just randomizing the sessionid will have the same effect
-  TestEq(TRUE, testfw->browser->GetCookie("webharelogin-wrd-testschema") != "");
-  testfw->browser->SetSessionCookie("webharelogin-wrd-testschema", GenerateUFS128BitId() || " " || Tokenize(testfw->browser->GetCookie("webharelogin-wrd-testschema"),' ')[1]);
-}
-
 MACRO InvalidateExternalLoginSessions()
 {
   //Find the _e cookie
@@ -368,11 +361,6 @@ MACRO TestPersistentLogin()
 
   result := DoReq( [ action := "checkstatus-work" ]);
   TestEq(FALSE, result.isloggedin);
-}
-
-VARIANT ARRAY FUNCTION MakeVA(VARIANT ARRAY args) __ATTRIBUTES__(VARARG)
-{
-  RETURN args;
 }
 
 MACRO TestRequireExternalLoggedinUser()

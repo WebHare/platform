@@ -59,33 +59,6 @@ BOOLEAN FUNCTION ContainsWarnings(RECORD ARRAY messages)
   RETURN RecordExists(SELECT FROM messages WHERE NOT iserror);
 }
 
-RECORD ARRAY FUNCTION ParseWarningsErrors(STRING data)
-{
-  RECORD ARRAY messages;
-
-  //Parse the error messages we received
-  data := Substitute(data,"\r","");
-  FOREVERY (STRING msg FROM Tokenize(data,"\n"))
-  {
-    BOOLEAN is_error := LEFT(msg,7) = "Error: ";
-    BOOLEAN is_warning := LEFT(msg,9) = "Warning: ";
-
-    IF (NOT is_error AND NOT is_warning)
-      CONTINUE;
-
-    //Skip the filename (eat everything till the '(')
-    msg := SubString(msg,SearchSubstring(msg,'(')+1,Length(msg));
-
-    STRING line := SubString(msg,0,SearchSubstring(msg,','));
-    STRING colum := SubString(msg,SearchSubstring(msg,',')+1,255);
-    colum := SubString(colum,0,SearchSubstring(colum,')'));
-    STRING message := SubString(msg,SearchSubstring(msg,')') + 3,Length(msg));
-
-    INSERT INTO messages(iserror,line,col,message) VALUES(is_error,ToInteger(line,-1),ToInteger(colum,-1),message) AT END;
-  }
-  RETURN messages;
-}
-
 /*****************************************
  * TestCompilePrimitive, compiles a script and returns the errors it produced. Does not loadlib system.whlib.
  * @param script    piece of HareScript that should be tested

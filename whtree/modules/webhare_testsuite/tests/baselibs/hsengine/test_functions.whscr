@@ -7,7 +7,6 @@ LOADLIB "mod::webhare_testsuite/tests/baselibs/hsengine/testdata_functions_loadl
 PUBLIC STRING pubdata;
 RECORD ARRAY errors;
 RECORD result;
-STRING varesult;
 
 
 
@@ -50,26 +49,6 @@ STRING FUNCTION TestVarArg(STRING a, INTEGER b DEFAULTSTO 10, VARIANT ARRAY vara
     }
   }
   RETURN res;
-}
-STRING FUNCTION TestVA(STRING a, VARIANT ARRAY vararg) __ATTRIBUTES__(VARARG)
-{
-  STRING result := a;
-  FOREVERY (VARIANT v FROM vararg)
-    result := result || "-" || a;
-  RETURN result;
-}
-STRING FUNCTION TestVADefaults(STRING a DEFAULTSTO "a", VARIANT ARRAY vararg) __ATTRIBUTES__(VARARG)
-{
-  STRING result := a;
-  FOREVERY (VARIANT v FROM vararg)
-    result := result || "-" || a;
-  RETURN result;
-}
-MACRO TestVAMDefaults(STRING a DEFAULTSTO "a", VARIANT ARRAY vararg) __ATTRIBUTES__(VARARG)
-{
-  varesult := a;
-  FOREVERY (VARIANT v FROM vararg)
-    varesult := varesult || "-" || a;
 }
 VARIANT ARRAY FUNCTION TestVASyntax(STRING a DEFAULTSTO "a", VARIANT ARRAY ...vararg)
 {

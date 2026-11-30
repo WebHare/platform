@@ -393,14 +393,6 @@ INTEGER FUNCTION GetPassiveDataConnection(INTEGER connectionid)
 
 /** @short This function will close the data connection to the ftp server
     @param connectionid Integer id of the connection */
-MACRO ClosePassiveDataConnection(INTEGER connectionid)
-{
-  // Close the connection to the ftp server
-  CloseSocket(connectionid);
-}
-
-/** @short This function will close the data connection to the ftp server
-    @param connectionid Integer id of the connection */
 MACRO CloseDataConnection(INTEGER connectionid)
 {
   // Close the connection to the ftp server

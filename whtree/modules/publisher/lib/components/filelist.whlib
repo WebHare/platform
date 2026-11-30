@@ -8,10 +8,6 @@ LOADLIB "mod::publisher/lib/internal/support.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::tollium/lib/gettid.whlib";
 
-INTEGER showaspublishingdelay := 300; // nr of milliseconds to show stuff as publisher
-INTEGER showaspublishingrecheck := 100; // nr of milliseconds to recheck the publishing delay
-
-
 PUBLIC OBJECTTYPE DefaultContentsListHandler EXTEND ContentsListHandlerBase
 <
 >;

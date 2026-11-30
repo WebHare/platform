@@ -32,14 +32,6 @@ CONSTANT RECORD dbinfo_baserow :=
   , canpreview  := FALSE
   ];
 
-INTEGER64 FUNCTION VersionToLong(STRING version) {
-  STRING ARRAY toks := Tokenize(version, ".");
-  IF(Length(toks)=2)
-    RETURN ToInteger(toks[0], 0) * 100000 + ToInteger(toks[1], 0);
-  ELSE
-    RETURN 0;
-}
-
 STRING FUNCTION LeftPad(STRING val, INTEGER len)
 {
   RETURN Substring(RepeatText("0", len), Length(val)) || val;
@@ -307,42 +299,6 @@ RECORD ARRAY FUNCTION UnpackCTYPERichDocument(INTEGER type, RECORD rtd, OBJECT t
             , type := "array"
            ]
          ];
-}
-
-RECORD ARRAY FUNCTION UnpackCTYPEFormCondition(INTEGER type, RECORD condition, OBJECT tolliumuser, STRING mybasename, BOOLEAN canedit, BOOLEAN orphan)
-{
-  IF(CellExists(condition,'conditions'))
-  {
-    RETURN [ CELL[ ...dbinfo_baserow
-                 , name := "matchtype"
-                 , data := condition.matchtype
-                 , rowkey := mybasename || 'matchtype'
-                 , type := "array"
-                 , subnodes := (SELECT AS RECORD ARRAY UnpackCTYPEFormCondition(type, conditions, tolliumuser, `${mybasename}[${#conditions}]`, canedit, orphan)
-                                  FROM condition.conditions)
-
-                 , original := condition
-                 ]
-           ];
-  }
-
-  RETURN [ CELL[ ...dbinfo_baserow
-               , name := "field"
-               , data := CellExists(condition,'field')?condition.field : ""
-               , rowkey := mybasename || 'field'
-               , type := "string"
-               , original := CellExists(condition,'field')?condition.field : ""
-               ]
-         , CELL[ ...dbinfo_baserow
-               , name := "matchtype"
-               , data := condition.matchtype
-               , rowkey := mybasename || 'matchtype'
-               , type := "string"
-               , original := condition.matchtype
-               ]
-         ]
-         CONCAT
-         UnpackJSONToDBInfoRows(CELL[ condition.value ], mybasename, canedit, orphan);
 }
 
 RECORD ARRAY FUNCTION UnpackCTYpeRichDocumentInstances(RECORD ARRAY instances, OBJECT tolliumuser, STRING mybasename, BOOLEAN canedit, BOOLEAN orphan)
@@ -986,38 +942,6 @@ RECORD FUNCTION DeepSet(RECORD fromrecord, STRING ARRAY refptr, VARIANT newvalue
 
   RETURN CellUpdate(fromrecord, refptr[0], val);
 }
-
-RECORD FUNCTION DeepSetXSON(RECORD fromrecord, STRING ARRAY refptr, VARIANT newvalue)
-{
-  RETURN DeepSetJSON(fromrecord, refptr, newvalue);
-}
-
-RECORD FUNCTION DeepSetJSON(RECORD fromrecord, STRING ARRAY refptr, VARIANT newvalue)
-{
-  IF(NOT CellExists(fromrecord, refptr[0]))
-    THROW NEW Exception("Cannot find '" ||refptr[0] || "'");
-
-  VARIANT val := GetCell(fromrecord, refptr[0]);
-
-  IF(IsTypeidArray(TypeId(val)))
-  {
-    INTEGER rownum := ToInteger(refptr[1],-1);
-    IF(rownum < 0 OR rownum >= Length(val))
-      THROW NEW Exception("No row #" || rownum);
-
-    IF(Length(refptr)>2)
-      val[rownum] := DeepSetJSON(val[rownum], ArraySlice(refptr,2), newvalue);
-    ELSE
-      val[rownum] := newvalue;
-  }
-  ELSE IF(TypeID(val) = TypeID(RECORD))
-    val := CellUpdate(val, refptr[1], newvalue);
-  ELSE
-    val := newvalue;
-
-  RETURN CellUpdate(fromrecord, refptr[0], val);
-}
-
 
 PUBLIC OBJECTTYPE CTypeFieldEdit EXTEND TolliumScreenbase
 <

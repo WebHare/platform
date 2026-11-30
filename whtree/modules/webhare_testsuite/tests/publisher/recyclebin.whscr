@@ -3,11 +3,8 @@ LOADLIB "wh::datetime.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
-LOADLIB "mod::webhare_testsuite/lib/system/tests.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
 
-LOADLIB "mod::publisher/lib/testframework.whlib";
-LOADLIB "mod::publisher/lib/forms/api.whlib";
 LOADLIB "mod::publisher/lib/internal/actions.whlib";
 
 
@@ -328,42 +325,6 @@ MACRO RestoreStuff()
 
   //try to copy using the ObjectCopyMover
   TestObjCopyMove(TRUE);
-}
-
-OBJECT FUNCTION CreateFormWithResults(OBJECT dest, STRING filename)
-{
-  testfw->BeginWork();
-
-  // Create a form in /tmp within a folder
-  OBJECT formfile_original := OpenTestsuiteSite()->OpenByPath("webtools/form");
-  OBJECT formfile := formfile_original->CopyTo(dest, filename);
-
-  testfw->CommitWork();
-
-  testfw->WaitForPublishCompletion(OpenTestsuiteSite()->id);
-
-  TestEq(TRUE, testfw->browser->GotoWebPage(formfile->url));
-
-  OBJECT webtoolform := OpenFormFileDefinition(formfile);
-  RECORD ARRAY fields := webtoolform->ListFields();
-  OBJECT tester := OpenFormsapiFormTester(testfw->browser);
-  STRING emailfieldname := SELECT AS STRING name FROM fields WHERE title = ":Email";
-  RECORD submitrec := [ firstname := "Pietje"
-                      , upload := [ filename := "allstar.txt"
-                                  , link := "data:text/plain,someBODY"
-                                  ]
-                      , date := "2017-11-22"
-                      , checkboxes := ["copt1","copt3"]
-                      , checkboxfield := "yes"
-                      , integerfield := "42"
-                      ];
-
-  submitrec := CellInsert(submitrec, emailfieldname, "testfw+formtest@beta.webhare.net");
-
-  RECORD res := tester->SubmitForm(submitrec);
-  TestEq(TRUE, res.success);
-
-  RETURN formfile;
 }
 
 RunTestFrameworK([ PTR Setup

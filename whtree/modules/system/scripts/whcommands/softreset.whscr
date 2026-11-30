@@ -40,8 +40,6 @@ IF (args.debug)
 IF (args.color OR IsConsoleATerminal())
   SetAnsiCmdMode("enabled");
 
-DATETIME start := GetCurrentDatetime();
-
 IF (args.c OR args.p)
 {
   Print("Clearing caches\n");

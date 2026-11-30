@@ -63,13 +63,6 @@ RECORD FUNCTION GetInstructionForAppRec(STRING manualbaseurl, RECORD app)
   RETURN GetAppLaunchInstruction(app.name);
 }
 
-DATETIME FUNCTION GetMaxModificationDate(STRING path)
-{
-  RECORD ARRAY items := ReadDiskDirectory(path,"*");
-  UPDATE items SET modified := GetMaxModificationDate(path || "/" || name) WHERE type=1;
-  RETURN SELECT AS DATETIME MAX(modified) FROM items;
-}
-
 PUBLIC RECORD FUNCTION GetCacheableApplicationPortalConfigForApplyTester(OBJECT applytester)
 {
   RECORD config := CELL

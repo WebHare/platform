@@ -39,22 +39,6 @@ STRING ARRAY blacklist_paths :=
     , "*/siteprofile_newsletter.xsd" // Has incomplete import statements (libxml2 workaround)
     ];
 
-/** Parses the topic from a symbol comment
-    @param comment Comment token comments.whlib#ParseCommentToken.comment
-    @param symboltype @includecelldef comments.whlib#ParseCommentToken.options.symboltype
-    @param librarytopic Fallback topic
-    @return Topic (in the form 'name / section')
-*/
-STRING FUNCTION GetTopicStringFromToken(RECORD comment, STRING symboltype, STRING librarytopic)
-{
-  RECORD parsed_comment := ParseCommentToken(comment, CELL[ symboltype ]);
-  IF (RecordExists(parsed_comment.markedprivate))
-    RETURN ""; // no topic for symbols that have been marked private
-  IF (NOT RecordExists(parsed_comment) OR NOT RecordExists(parsed_comment.topic))
-    RETURN librarytopic;
-  RETURN `${parsed_comment.topic.name}/${parsed_comment.topic.section}`;
-}
-
 RECORD FUNCTION ParseHarescript(OBJECT source, STRING resourcename)
 {
   RECORD sourcefile := source->GetSourceFile(resourcename);

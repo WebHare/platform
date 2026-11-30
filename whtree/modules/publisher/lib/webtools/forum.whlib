@@ -9,9 +9,6 @@ LOADLIB "mod::system/lib/whfs.whlib";
 
 LOADLIB "mod::tollium/lib/gettid.whlib";
 
-STRING nsforumsettings := "http://www.webhare.net/xmlns/publisher/siteprofile";
-
-
 STATIC OBJECTTYPE ForumObject
 <
   INTEGER forumid;

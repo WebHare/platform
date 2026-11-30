@@ -529,14 +529,6 @@ PUBLIC MACRO ReportHandleList(STRING source, STRING command, RECORD options DEFA
 }
 
 
-RECORD FUNCTION GetPosition(RECORD ARRAY sourcemap, INTEGER codeptr)
-{
-  INTEGER pos := RecordUpperBound(sourcemap, [ codeptr := codeptr ], ["CODEPTR"]);
-  RECORD res := pos = 0 ? [ line := 0, col := 0 ] : sourcemap[pos-1];
-  RETURN res;
-
-}
-
 RECORD ARRAY FUNCTION DescribeMembers(RECORD ARRAY inmembers)
 {
   RECORD ARRAY res;

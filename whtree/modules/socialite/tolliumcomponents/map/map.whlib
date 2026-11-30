@@ -18,8 +18,6 @@ LOADLIB "mod::tollium/lib/internal/components.whlib"; // for StoredAttrsJSON
 CONSTANT INTEGER minzoomlevel := 0;
 // Theoretically maximum zoom level, not available for all regions/map types
 CONSTANT INTEGER maxzoomlevel := 20;
-// Supported map providers
-CONSTANT STRING ARRAY mapproviders := [ "leaflet", "googlemap" ];
 // Supported map types
 CONSTANT STRING ARRAY maptypes := [ "map", "satellite", "hybrid", "physical" ];
 // Default zoom level

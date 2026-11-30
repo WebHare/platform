@@ -5,9 +5,6 @@ LOADLIB "wh::filetypes/archiving.whlib";
 LOADLIB "wh::ipc.whlib";
 LOADLIB "wh::datetime.whlib";
 
-INTEGER max_lines_in_cache := 256;
-
-
 PUBLIC MACRO RunAsyncLineReader(OBJECT link, RECORD data)
 {
   INTEGER diskstream;

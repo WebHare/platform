@@ -7,7 +7,7 @@ LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::wrd/lib/internal/payments/poller.whlib";
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 
 RECORD args := ParseArguments(GetConsoleArguments(),
    [ [ name := "debug", type := "switch" ]

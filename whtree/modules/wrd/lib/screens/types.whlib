@@ -663,42 +663,6 @@ PUBLIC OBJECTTYPE EditAttr EXTEND TolliumScreenBase
 
 >;
 
-// Updates (inserts or deletes) the isrequired / isunique column value
-STRING FUNCTION UpdateSchemaColumn (STRING curfields, BOOLEAN newvalue, STRING http_tag)
-{
-  STRING returntext;
-
-  // Find out required / unique fields
-  STRING ARRAY cur_fields;
-  IF (curfields != "")
-    cur_fields := Tokenize(ToUpperCase(curfields),",");
-
-  // Convert to RECORD ARRAY
-  RECORD ARRAY values_array;
-  FOREVERY (STRING str FROM cur_fields)
-    INSERT INTO values_array (value) VALUES (str) AT END;
-
-  // If not required / unique, delete from record array
-  IF (NOT newvalue)
-    DELETE FROM values_array WHERE value = http_tag;
-
-  // If required / unique, and not in existing array  add it!
-  ELSE IF (newvalue AND http_tag NOT IN cur_fields)
-    INSERT INTO values_array (value) VALUES (http_tag) AT END;
-
-  // We're done: re-create the required fields field
-  FOREVERY (RECORD val FROM values_array)
-  {
-    IF (#val = 0)
-      returntext := val.value;
-    ELSE
-      returntext := returntext || "," || val.value;
-  }
-
-  RETURN returntext;
-}
-
-
 PUBLIC OBJECTTYPE DeleteType EXTEND TolliumScreenBase
 <
   OBJECT wrdtype;

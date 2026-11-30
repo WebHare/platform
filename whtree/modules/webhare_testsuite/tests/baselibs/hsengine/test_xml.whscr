@@ -12,15 +12,6 @@ LOADLIB "wh::xml/dom.whlib";
 
 LOADLIB "mod::system/lib/resources.whlib";
 
-MACRO DebugNode(OBJECT node)
-{
-  print('--\n');
-  print(node->outerxml||'\n\n');
-  forevery(object attrs from node->attributes->getcurrentnodes())
-    print(attrs->prefix || " " || attrs->namespaceuri || " " || attrs->localname || "\n");
-  print('--\n');
-}
-
 MACRO TestXML()
 {
 //  BLOB xmlblob := MakeBlobFromDiskfile(testdata_dir || "books.xml");

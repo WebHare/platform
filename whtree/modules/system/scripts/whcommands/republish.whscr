@@ -45,9 +45,6 @@ IF (NOT RecordExists(arguments))
 measure := arguments.measure;
 publishing_debug := arguments.debug;
 
-// Parse parameters
-INTEGER ARRAY my_files;
-
 OBJECT trans := OpenPrimary();
 RECORD taskinfo := SELECT * FROM GetAllTaskTypeInfo().tasktypes WHERE ephemeral = TRUE AND tasktype = "publisher:publication";
 DATETIME total_start := GetCurrentDateTime();

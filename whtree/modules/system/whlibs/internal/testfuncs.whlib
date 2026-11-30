@@ -14,13 +14,11 @@ LOADLIB "mod::platform/lib/graphics.whlib";
 LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/internal/resources.whlib";
 
-STRING  test_prefix;      // Prefix used for generating test sites/users/folders etc
 STRING  test_name;        // Name of the current test
 BOOLEAN test_open;        // Is there an open test?
 INTEGER test_errorcount;  // Number of errors in the current test
 INTEGER test_lastnumber;  // Number of the last test
 BOOLEAN expecttestexception; //allow test exceptions to come through. we need this to test the test framework
-BOOLEAN warned_testthrow, warned_testreject;
 
 PUBLIC FLOAT max_float_dev_in_recordarray := 0.0001f;
 /** Show opened tests and used test nrs.
@@ -740,14 +738,6 @@ MACRO dumpcells(RECORD expected, RECORD actual)
   PrintrecordTo(0,expected,"boxed");
   PRINT("Actual:\n");
   PrintrecordTo(0,actual,"boxed");
-}
-
-MACRO dumpcellsarray(RECORD ARRAY expected, RECORD ARRAY actual)
-{
-  PRINT("Expected:\n");
-  PrintrecordarrayTo(0,expected,"boxed");
-  PRINT("Actual:\n");
-  PrintrecordarrayTo(0,actual,"boxed");
 }
 
 // Generate random text from www.loremipsum.net standard text

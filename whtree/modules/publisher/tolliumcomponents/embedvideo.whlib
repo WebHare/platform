@@ -13,15 +13,12 @@ LOADLIB "mod::tollium/lib/screenbase.whlib";
 INTEGER resultsperpage := 25;
 
 INTEGER description_maxchars := 125;
-INTEGER description_maxlines := 3; // ADDME: not implemented truncating at X lines yet
 
 // 320 x 180
 // 240 x 135
 // 160 x  90
 INTEGER videoimage_width := 240;
 INTEGER videoimage_height := 135;
-RECORD resizespecs := [ search_thumb := [ method := "fill", setwidth := videoimage_width, setheight := videoimage_height ]
-                      ];
 
 INTEGER thumb_right_margin := 10;
 

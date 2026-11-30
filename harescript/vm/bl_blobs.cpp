@@ -90,27 +90,6 @@ void SetBlobDiskPath(VirtualMachine *vm)
         stackm.GetBlob(HSVM_Arg(0)).SetDiskPath(stackm.GetSTLString(HSVM_Arg(1)));
 }
 
-void SendBlobTo(VarId id_set, VirtualMachine *vm)
-{
-        StackMachine &stackm = vm->GetStackMachine();
-
-        int32_t print_id = stackm.GetInteger(HSVM_Arg(0));
-        HareScript::Interface::InputStream data(*vm, HSVM_Arg(1));
-
-        Blex::PodVector<uint8_t> tempbuf(16384);
-
-        bool success=true;
-        while(success)
-        {
-                unsigned bytes=data.Read(tempbuf.data(),16384);
-                if (bytes==0)
-                    break; //EOF
-
-                success=HSVM_PrintTo(*vm, print_id, bytes, tempbuf.data());
-        }
-        HSVM_BooleanSet(*vm, id_set, success);
-}
-
 
 ///////////////////////////////////////////////////////////////////////////////
 //
@@ -530,7 +509,6 @@ void CloseZlibDecompressor(VirtualMachine *vm)
 
 void InitBlob(BuiltinFunctionsRegistrator &bifreg)
 {
-        bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("SENDBLOBTO::B:IX",SendBlobTo));
 
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("CREATEZLIBCOMPRESSOR::I:ISI",CreateZlibCompressor));
         bifreg.RegisterBuiltinFunction(BuiltinFunctionDefinition("CLOSEZLIBCOMPRESSOR::R:I",CloseZlibCompressor));

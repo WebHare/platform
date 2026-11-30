@@ -29,7 +29,7 @@ IF(NOT RecordExists(cmdargs))
   RETURN;
 }
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 
 iF(cmdargs.schemaname = "") //show all
 {

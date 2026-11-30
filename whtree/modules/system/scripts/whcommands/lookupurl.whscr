@@ -23,7 +23,7 @@ IF(NOT RecordExists(args))
   TerminateScriptWithError("Invalid syntax");
 }
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 RECORD unp := UnpackURL(args.url);
 IF(unp.urlpath LIKE ".uc/*")
 {

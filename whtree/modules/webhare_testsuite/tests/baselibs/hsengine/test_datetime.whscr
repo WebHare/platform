@@ -6,8 +6,6 @@ LOADLIB "wh::internal/interface.whlib";
 LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::datetime.whlib";
 
-RECORD ARRAY errors;
-
 // Numbers between [brackets] refer to the corresponding page in the HareScript
 // Reference.
 

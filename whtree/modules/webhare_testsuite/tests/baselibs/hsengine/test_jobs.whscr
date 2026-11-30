@@ -12,13 +12,6 @@ LOADLIB "wh::internal/jobs.whlib";
 LOADLIB "wh::javascript.whlib";
 
 
-MACRO TestReadSignalledStatus(INTEGER testid, BOOLEAN expect_status, INTEGER handle)
-{
-  BOOLEAN is_signalled := WaitForMultiple([ handle ], DEFAULT INTEGER ARRAY, 0) = handle;
-
-  TestEqual(testid, expect_status, is_signalled);
-}
-
 MACRO BaseTest()
 {
   OpenTest("TestJobs: Base");

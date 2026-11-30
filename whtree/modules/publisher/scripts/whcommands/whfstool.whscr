@@ -52,7 +52,7 @@ IF(args.pin AND args.unpin)
   RETURN;
 }
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 OBJECT saveurlhistorytype := OpenWHFSType("http://www.webhare.net/xmlns/publisher/savedurlhistory");
 BOOLEAN listonly := NOT (args.pin OR args.unpin OR args.savemeta OR args.restoremeta != "" OR args.striprtdextension OR args.reindex OR args.searchurlhistory != "");
 STRING ARRAY restorefields := Tokenize(args.restoremeta, ",");

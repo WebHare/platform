@@ -13,18 +13,11 @@ LOADLIB "mod::wrd/lib/internal/psp/multisafepay.whlib";
 
 LOADLIB "mod::webhare_testsuite/lib/internal/wrdtesthelpers.whlib";
 
-STRING currenturl;
 /* Each website has it’s own API key so if you are operating multiple websites be sure to use the correct API key for each site. The API key can be found under the website settings in MultiSafepay Control.
 */
 BOOLEAN offlineonly := GetTestSecret("MULTISAFEPAY_APIKEY") = "";
 IF(offlineonly)
   Print("*** Skipping some tests as TESTSECRET_MULTISAFEPAY_APIKEY is not set\n\n");
-
-MACRO SetPage(RECORD evt)
-{
-  PRINT("** RECEIVED URL " || evt.frame.url || " **\n");
-  currenturl := evt.frame.url;
-}
 
 MACRO TestMultiSafePaySupport()
 {

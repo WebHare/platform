@@ -3,9 +3,6 @@
 LOADLIB "wh::xml/xsd.whlib";
 
 
-STRING ARRAY all_permissions := ["SELECT","INSERT","UPDATE","DELETE","REFERENCES"];
-
-
 BOOLEAN FUNCTION IsValidWHDBName(STRING indata)
 {
   RETURN indata!="" AND indata NOT LIKE "* *" AND Length(indata)<=64 AND indata=ToLowercase(indata);

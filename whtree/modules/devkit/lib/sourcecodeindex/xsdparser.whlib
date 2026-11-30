@@ -480,11 +480,6 @@ STRING FUNCTION ParseAnnotationHTML(OBJECT annotationnode)
   RETURN result;
 }
 
-RECORD FUNCTION LoadExternalSchema(STRING url, STRING id)
-{
-  RETURN WebHareDynamicLoader(url, id);
-}
-
 PUBLIC RECORD FUNCTION ParseXSD(BLOB indata, STRING name)
 {
   OBJECT xmldomimpl := NEW XMLDomImplementation;

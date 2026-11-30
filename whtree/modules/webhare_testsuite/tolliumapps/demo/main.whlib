@@ -1,16 +1,8 @@
 <?wh
 
-LOADLIB "wh::xml/dom.whlib";
-
 LOADLIB "mod::tollium/lib/screenbase.whlib";
-LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/internal/backend/apps.whlib";
 
-
-RECORD ARRAY component_demoscreens :=
-    [ [ path := "mod::webhare_testsuite/tolliumapps/demo/components/publisher.xml" ]
-    , [ path := "mod::webhare_testsuite/tolliumapps/demo/components/tollium.xml"   ]
-    ];
 
 /** apps of which the start screen matches this will automatically show up in the list of 'Demo apps'
     FIXME: alternatives would be
@@ -131,22 +123,3 @@ PUBLIC OBJECTTYPE Main EXTEND TolliumScreenBase
 
   }
 >;
-
-
-RECORD ARRAY FUNCTION GetScreensFrom(STRING screenpath)
-{
-  BLOB xmlfile := GetWebhareResource(screenpath);
-  OBJECT document := MakeXMLDocument(xmlfile);
-
-  RECORD ARRAY testscreens;
-  FOREVERY(OBJECT screen FROM document->GetElementsByTagNameNS("http://www.webhare.net/xmlns/tollium/screens", "screen")->GetCurrentElements())
-  {
-    INSERT [ resourcepath := screenpath
-           , flags      := screen->GetAttribute("flags")
-           , name       := screen->GetAttribute("name")
-           , title      := screen->GetAttribute("title")
-           ] INTO testscreens AT END;
-  }
-
-  RETURN testscreens;
-}

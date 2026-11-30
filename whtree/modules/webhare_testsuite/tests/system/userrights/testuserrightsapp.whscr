@@ -13,8 +13,6 @@ LOADLIB "mod::wrd/lib/dialogs.whlib";
 LOADLIB "mod::webhare_testsuite/lib/system/tests.whlib";
 
 
-DATETIME lastcheck;
-
 ASYNC MACRO Setup()
 {
   EnsureUserMgmtStateClean(FALSE);

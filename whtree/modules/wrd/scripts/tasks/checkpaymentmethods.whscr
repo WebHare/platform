@@ -10,7 +10,7 @@ LOADLIB "mod::wrd/lib/internal/dbschema.whlib";
 
 BOOLEAN debug;
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 RECORD ARRAY paymentproviderattrs := SELECT AS RECORD ARRAY CELL[ ...DescribeWRDAttribute(id), tag ]
                                        FROM wrd.attrs
                                       WHERE attrs.attributetype = 25;

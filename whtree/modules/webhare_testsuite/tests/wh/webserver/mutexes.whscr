@@ -4,13 +4,11 @@ LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::ipc.whlib";
 LOADLIB "wh::internet/fetch.whlib";
 
-LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/services.whlib";
 
 LOADLIB "mod::system/lib/testframework.whlib";
 
 
-STRING testfile_diskbase := GetModuleInstallationRoot("webhare_testsuite") || "web/resources/";
 STRING testfile := "tests/mutexes.shtml";
 
 MACRO WebserverMutexes()

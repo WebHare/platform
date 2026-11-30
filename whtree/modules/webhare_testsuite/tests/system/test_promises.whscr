@@ -118,7 +118,6 @@ MACRO Delay(INTEGER delay, FUNCTION PTR func)
 }
 
 MACRO ResolveAndReject(RECORD d) { d.resolve(dummy); d.reject(dummy_e); }
-MACRO RejectAndResolve(RECORD d) { d.reject(dummy_e); d.resolve(dummy); }
 
 MACRO Specify(INTEGER indent, STRING test)
 {
@@ -226,11 +225,6 @@ FUNCTION PTR FUNCTION GetSetDoneIfValueEq(VARIANT value, STRING name DEFAULTSTO 
 MACRO SetDone() // Don't PTR this one
 {
   SetDoneInternal(curtest, "", 0);
-}
-
-FUNCTION PTR FUNCTION AddSetDone(FUNCTION PTR func)
-{
-  RETURN Compose(0, func, GetSetDone());
 }
 
 MACRO DelayedSetDone(INTEGER msecs)
@@ -373,12 +367,6 @@ MACRO Test_2_1_3()
     DelayedSetDone(100);
     WaitUntilDone();
   }
-}
-
-MACRO CallCellAndSetValue(RECORD d, STRING cellname, VARIANT callparam, VARIANT value)
-{
-  GetCell(d, cellname)(callparam);
-  SetValue(value);
 }
 
 MACRO Test_2_2_2()

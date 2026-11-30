@@ -46,16 +46,6 @@ RECORD FUNCTION MakeFile(STRING contenttype)
          , imginfo := DEFAULT RECORD
          ];
 }
-STRING FUNCTION BinToStringCLSID(STRING binclsid)
-{
-  STRING clsid := EncodeBase16(binclsid);
-  clsid := "{" || Substring(clsid,6,2) || Substring(clsid,4,2) || Substring(clsid,2,2) || Substring(clsid,0,2)
-           || "-" || Substring(clsid,8,4)
-           || "-" || Substring(clsid,12,4)
-           || "-" || Substring(clsid,16,4)
-           || "-" || SubString(clsid,20,12) || "}";
-  RETURN clsid;
-}
 
 STRING FUNCTION ReadFromTIFF(INTEGER filehandle, INTEGER start, INTEGER length)
 {

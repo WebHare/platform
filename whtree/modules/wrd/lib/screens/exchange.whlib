@@ -171,71 +171,6 @@ PUBLIC OBJECTTYPE WRDImporter EXTEND TolliumBackgroundTask
   }
 >;
 
-INTEGER max_distinct_values := 50; //ADDME: Set through registry?
-RECORD FUNCTION AnalyzeHeader(RECORD ARRAY toks, INTEGER colindex, BOOLEAN have_header_line)
-{
-  STRING title;
-  INTEGER numvalues;
-  STRING example;
-  RECORD ARRAY distinct_values;
-  BOOLEAN too_many_distinct;
-
-  FOREVERY(RECORD tok FROM toks)
-  {
-    STRING thistok;
-    IF(colindex < Length(tok.tokens))
-      thistok := tok.tokens[colindex];
-
-    IF(#tok=0 AND have_header_line)
-    {
-      title := thistok;
-      CONTINUE;
-    }
-
-    IF(thistok!="")
-    {
-      IF(example="")
-        example:=thistok;
-      numvalues := numvalues + 1;
-    }
-
-    IF(NOT too_many_distinct)
-    {
-      STRING upthistok := ToUppercase(thistok);
-      INTEGER pos := -1;
-      FOREVERY(RECORD val FROM distinct_values)
-        IF(val.value = upthistok)
-        {
-          pos:=#val;
-          BREAK;
-        }
-
-      IF(pos=-1)
-      {
-        INSERT INTO distinct_values(value, title, numsofar, outvalid)
-               VALUES(upthistok, thistok, 1, 0)
-               AT END;
-
-        IF(Length(distinct_values)>max_distinct_values)
-          too_many_distinct := TRUE;
-      }
-      ELSE
-      {
-        distinct_values[pos].numsofar := distinct_values[pos].numsofar + 1;
-      }
-    }
-  }
-  distinct_values := SELECT * FROM distinct_values ORDER BY value;
-  RETURN [ id := colindex
-         , title := title
-         , numvalues := numvalues
-         , example := example
-         , distinct_values := distinct_values
-         , too_many_distinct := too_many_distinct
-         , importtag := ""
-         ];
-}
-
 PUBLIC OBJECTTYPE Import EXTEND TolliumScreenBase
 <
   PUBLIC OBJECT intype;
@@ -807,26 +742,6 @@ PUBLIC OBJECTTYPE ImportResults EXTEND TolliumScreenBase
     this->frame->SendFileToUser(this->result.invalidcsv, "text/csv", "invalid.csv", GetCurrentDatetime());
   }
 >;
-
-VARIANT FUNCTION ParseCSVVal(STRING inval, INTEGER attrtype)
-{
-  inval := TrimWhitespace(inval);
-  IF(attrtype=15)
-    RETURN ToInteger(inval,0);
-  ELSE
-    RETURN inval;
-}
-
-VARIANT FUNCTION ParseCSVDomainVal(STRING inval, INTEGER attrtype, RECORD ARRAY distinct_values)
-{
-  inval := TrimWhitespace(inval);
-  INTEGER val := SELECT AS INTEGER outvalid FROM distinct_values WHERE value = inval;
-
-  IF(attrtype=16) //boolean
-    RETURN val = 2;
-  ELSE
-    RETURN val;
-}
 
 PUBLIC OBJECTTYPE MapDomain EXTEND TolliumScreenBase
 <

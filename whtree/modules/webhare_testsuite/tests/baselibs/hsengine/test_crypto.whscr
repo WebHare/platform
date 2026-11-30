@@ -14,8 +14,6 @@ STRING FUNCTION MakePasswordUTF8Safe(STRING inpassword)
   RETURN "XSHA1:" || EncodeBase64(Substring(inpassword,6));
 }
 
-RECORD ARRAY errors;
-
 MACRO HashTest()
 {
   TestEq("D41D8CD98F00B204E9800998ECF8427E", EncodeBase16(GetMD5Hash("")));

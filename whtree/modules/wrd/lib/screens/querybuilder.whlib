@@ -1399,13 +1399,6 @@ RECORD ARRAY FUNCTION GetQueryRows(OBJECT ARRAY nodes, OBJECT root_node)
   RETURN [ RECORD(root_node->BuildQueryTree(TRUE)) ];
 }
 
-STRING FUNCTION GetSafeStringCell(RECORD rec, STRING cellname)
-{
-  IF (RecordExists(rec) AND CellExists(rec, cellname))
-    RETURN GetCell(rec, cellname);
-  RETURN "";
-}
-
 VARIANT FUNCTION ConvertToNiceType(OBJECT tolliumuser, OBJECT wrdschema, INTEGER attributetype, VARIANT value, BOOLEAN alwaystotext)
 {
   SWITCH (attributetype)

@@ -37,7 +37,6 @@ LOADLIB "mod::tollium/lib/gettid.whlib";
 
 CONSTANT STRING ARRAY allowed_embed_extensions := [".png",".jpg",".gif",".svg",".css"];
 
-RECORD ARRAY unpacked_files;
 RECORD ARRAY embedded_files;
 
 /** Returns the attachments in a body

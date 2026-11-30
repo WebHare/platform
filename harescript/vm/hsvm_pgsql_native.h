@@ -106,7 +106,6 @@ class PGSQLNativeTransactionDriver : public PGSQLTransactionDriverBase
         PGSQLNativeTransactionDriver(HSVM *vm, PGconn *conn, Options const &options);
         ~PGSQLNativeTransactionDriver();
 
-        std::pair< ConnStatusType, PGTransactionStatusType > GetStatus();
 
         int GetBackendPid();
 

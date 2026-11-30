@@ -4,7 +4,6 @@
 LOADLIB "wh::internet/tcpip.whlib";
 
 
-RECORD FUNCTION GetGeoIPCapabilities() __ATTRIBUTES__(EXTERNAL "system_geoip");
 RECORD FUNCTION __GetGeoIPCityByIP(STRING ip_addr) __ATTRIBUTES__(EXTERNAL "system_geoip");
 STRING FUNCTION __GetGeoIPCountryByIP(STRING ip_addr) __ATTRIBUTES__(EXTERNAL "system_geoip");
 

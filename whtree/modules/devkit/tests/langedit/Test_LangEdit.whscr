@@ -71,12 +71,6 @@ BLOB testdata2 := StringToBlob(
 </language>
 `);
 
-BLOB wittytest := StringToBLob(
-`Test [gettid abc]
-[gethtmltid def param1 param2]
-<span data-texttid='gettid.datatid1'></span>
-<span data-texttid="gettid.datatid2"></span>`);
-
 MACRO TestEarlyGettid()
 {
   OBJECT witty := NEW WittyTemplate("HTML");

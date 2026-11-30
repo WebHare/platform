@@ -19,7 +19,7 @@ IF(NOT RecordExists(args))
 
 BOOLEAN debug := args.debug OR IsRunningInEditor();
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 STRING outputbase := GetWebserverBaseOutputFolder();
 STRING archiveto := outputbase || ".archive";
 DATETIME deletecutoff := AddDaysToDate(-7, GetCurrentDatetime());

@@ -417,12 +417,6 @@ PUBLIC RECORD ARRAY FUNCTION GetUnitsByFilter(OBJECT controller, RECORD ARRAY fi
 // Rights querying
 //
 
-BOOLEAN FUNCTION UserHasDirectGrantFor(STRING rightname, OBJECT grantee, INTEGER objectid, BOOLEAN onlywithgrantoption)
-{
-  INTEGER ARRAY grantobjids := GetObjectIdsOfDirectGrantsTo(rightname, grantee->authobject, onlywithgrantoption);
-  RETURN (objectid IN grantobjids);
-}
-
 PUBLIC MACRO TolliumUpdateRoleGrant(OBJECT contexts, OBJECT work, STRING action, OBJECT roleobj, OBJECT ARRAY grantees, RECORD options DEFAULTSTO DEFAULT RECORD)
 {
   IF(NOT MemberExists(roleobj,"EnsureAuthObject"))

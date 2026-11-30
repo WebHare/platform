@@ -5,9 +5,6 @@ LOADLIB "wh::internal/hsselftests.whlib";
 LOADLIB "wh::util/stringparser.whlib";
 
 
-RECORD ARRAY errors;
-RECORD result;
-
 MACRO SetParserPositionEOF(OBJECT parser, INTEGER pos, BOOLEAN eof)
 {
   __HS_SetPrivateMember(parser, "pvt_pos", pos);

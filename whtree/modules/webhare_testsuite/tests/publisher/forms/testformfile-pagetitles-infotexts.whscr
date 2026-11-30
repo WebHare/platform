@@ -10,9 +10,7 @@ LOADLIB "mod::tollium/lib/testframework.whlib";
 
 LOADLIB "mod::webhare_testsuite/lib/internal/testsite.whlib";
 LOADLIB "mod::webhare_testsuite/lib/internal/rtetesthelpers.whlib";
-
 //to open: https://webhare.moe.sf.webhare.nl/?app=publisher:edit(/WebHare%20testsuite%20site/webtools/form)
-STRING emailfieldname;
 
 MACRO BuildForm()
 {

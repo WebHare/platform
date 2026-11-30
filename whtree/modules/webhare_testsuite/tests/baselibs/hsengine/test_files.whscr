@@ -14,8 +14,6 @@ LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::platform/lib/process.whlib"; //hsrun is long gone so mod:: is safe to execute in HS tests
 
-RECORD ARRAY errors;
-
 MACRO CSVTest()
 {
   OpenTest("CSVTest");

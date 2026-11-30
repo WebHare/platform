@@ -13,9 +13,6 @@ LOADLIB "mod::system/lib/whfs.whlib";
 
 LOADLIB "mod::webhare_testsuite/lib/system/tests.whlib";
 
-OBJECTTYPE FakeContext < > ;
-
-
 MACRO TestParsing()
 {
   TestEq("this_is_a_snake", ToSnakeCase("thisIsASnake"));

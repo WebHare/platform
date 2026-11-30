@@ -16,7 +16,6 @@ LOADLIB "mod::publisher/lib/siteapi.whlib";
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
 LOADLIB "mod::publisher/lib/webdesign.whlib";
 
-LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/logging.whlib";
 LOADLIB "mod::system/lib/mailer.whlib";
@@ -53,17 +52,6 @@ RECORD FUNCTION GetCacheableExternalUserAccounts(INTEGER uselist)
          , ttl := 15 * 60 * 1000
          , eventmasks := [ "system:internal.webserver.didconfigreload" ]
          ];
-}
-
-MACRO SendHTMLPage(STRING wittypath, RECORD wittydata)
-{
-  AddHTTPHeader("Content-Type","text/html;charset=utf-8",FALSE);
-  //Strip frame options that might prevent us from showing our message
-  AddHTTPHeader("X-Frame-Options", "", FALSE);
-  //Limit scripts to self AND the WebHare UI (TODO: consider allowing only webhare ui to host scripts for our pages?
-  AddHTTPHeader("Content-Security-Policy", `script-src ${UnpackURL(GetPrimaryWebhareInterfaceURL()).origin}`, FALSE);
-
-  SendWebFile(LoadWittyLibrary(wittypath,"HTML-NI")->RunToBlob(wittydata));
 }
 
 // Structure of contents of encoded wrdauth_logincontrol data

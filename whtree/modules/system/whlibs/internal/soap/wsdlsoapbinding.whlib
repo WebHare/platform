@@ -6,18 +6,8 @@ LOADLIB "wh::internal/soap/domwalker.whlib";
 /** This library contains the implementation for the WSDL SOAP binding
 */
 
-STRING ns_wsdl := "http://schemas.xmlsoap.org/wsdl/";
-STRING ns_xsd2001 := "http://www.w3.org/2001/XMLSchema";
-STRING ns_xsd2001_instance := "http://www.w3.org/2001/XMLSchema-instance";
-STRING ns_xmlns := "http://www.w3.org/2000/xmlns/";
 STRING ns_soap11 := "http://schemas.xmlsoap.org/wsdl/soap/";
 STRING ns_soap12 := "http://schemas.xmlsoap.org/wsdl/soap12/";
-STRING ns_soap11enc := "http://schemas.xmlsoap.org/soap/encoding/";
-STRING ns_soap11env := "http://schemas.xmlsoap.org/soap/envelope/";
-STRING ns_soap11httptransport := "http://schemas.xmlsoap.org/soap/http";
-
-STRING trans_http := "http://schemas.xmlsoap.org/soap/http";
-
 
 //------------------------------------------------------------------------------
 //
@@ -457,30 +447,6 @@ RECORD ARRAY FUNCTION GetOperationModifications(OBJECT mods, STRING name, STRING
         FROM mods->soapopmods
        WHERE IsMaskMatch(masks, name)
          AND (type = "input" ? toinput : tooutput);
-}
-
-RECORD FUNCTION ParseOperationSubElement(OBJECT node)
-{
-  RECORD data :=
-    [ name :=           ""
-    , faultname :=      ""
-    , message :=        ""
-    , part :=           ""
-    , parts :=          DEFAULT STRING ARRAY
-    , use :=            ""
-    , encodingstyle :=  DEFAULT STRING ARRAY
-    , namespace :=      ""
-    , faults :=         DEFAULT STRING ARRAY
-    ];
-
-  data.faultname := node->GetAttribute("name");
-  data.message := node->GetAttribute("message");
-  data.part := node->GetAttribute("part");
-  data.parts := GetTokenListFromString(node->GetAttribute("parts"));
-  data.use := node->GetAttribute("use");
-  data.encodingstyle := GetTokenListFromString(node->GetAttribute("encodingStyle"));
-  data.namespace := node->GetAttribute("namespace");
-  RETURN data;
 }
 
 /** Parses soap:body element

@@ -23,9 +23,6 @@ LOADLIB "mod::publisher/tolliumapps/editdocument/editbase.whlib";
 LOADLIB "mod::publisher/tolliumapps/filemanager/copymove.whlib";
 
 
-// By default, show version events within the last 30 days
-INTEGER default_history_range := 365;
-
 INTEGER64 FUNCTION VersionToLong(STRING version) {
   STRING ARRAY toks := Tokenize(version, ".");
   IF(Length(toks)=2)

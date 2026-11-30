@@ -680,39 +680,6 @@ PUBLIC OBJECT FUNCTION __HS_INTERNAL_RestoreJob(INTEGER jobid, STRING groupid)
   RETURN NEW Job(jobid, groupid);
 }
 
-/** Waits until any handle is read-signalled.
-    @param handles List of handles to wait on
-    @param wait_until Time to wait until. The function will not return unless either that time is
-        reached or one of the handles became signalled.
-    @param skip_zero_waits If TRUE, return -1 immediately if the wait_until has already been reached,
-        without checking the signalled status of the handles
-    @return -1 if none of the handles was signalled, otherwised the signalled handle
-*/
-INTEGER FUNCTION WaitUntilAnyHandleIsSignalled(INTEGER ARRAY handles, DATETIME wait_until, BOOLEAN skip_zero_waits)
-{
-  IF (wait_until = DEFAULT DATETIME AND skip_zero_waits)
-    RETURN -1;
-
-  WHILE (TRUE)
-  {
-    INTEGER msecs_wait := 60*60*1000; // Max an hour
-
-    RECORD diff := GetDatetimeDifference(GetCurrentDateTime(), wait_until);
-    IF (NOT RecordExists(diff) OR diff.days < 0 )
-      msecs_wait := 0;
-    ELSE IF (diff.days = 0 AND diff.msecs < msecs_wait)
-      msecs_wait := diff.msecs;
-
-    // If we are already at timeout, return that. We just did a receive and nothing was there.
-    IF (msecs_wait = 0 AND skip_zero_waits)
-      RETURN -1;
-
-    INTEGER res := WaitForMultiple(handles, DEFAULT INTEGER ARRAY, msecs_wait);
-    IF (res != -1)
-      RETURN res;
-  }
-}
-
 /** Sets the cancellbility status of this job
     @param newcancellable Whether the job can be cancelled
 */

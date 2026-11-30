@@ -936,54 +936,6 @@ void TranslateXMLNsNodesAfterValidation(xmlNodePtr node, xmlNsPtr xmlns)
 
 // Schema
 
-void XMLSchema_FindElementByName(HSVM *hsvm, HSVM_VariableId id_set)
-{
-        HSVM_SetDefault(hsvm, id_set, HSVM_VAR_Object);
-
-        XMLNodeContext::Ref xsdnode(hsvm, HSVM_Arg(0));
-        xmlSchemaPtr xsdschema = xsdnode->realdoc->GetSchemaPtr();
-
-        if(!xsdschema)
-        {
-                HSVM_ReportCustomError(hsvm, "Object is not a XML Schema");
-                return;
-        }
-
-        xmlSchemaElementPtr elem = (xmlSchemaElementPtr)xmlHashLookup(xsdschema->elemDecl, AsXmlChar(HSVM_StringGetSTD(hsvm, HSVM_Arg(1))));
-
-        if (elem)
-        {
-                if (!XML_CreateObject(hsvm, (ObjectType)elem->node->type, id_set, xsdnode->realdoc))
-                    return;
-                XMLNodeContext::AutoCreateRef xmlnode(hsvm, id_set);
-                xmlnode->node = elem->node;
-        }
-}
-
-void XMLSchema_FindTypeByName(HSVM *hsvm, HSVM_VariableId id_set)
-{
-        HSVM_SetDefault(hsvm, id_set, HSVM_VAR_Object);
-
-        XMLNodeContext::Ref xsdnode(hsvm, HSVM_Arg(0));
-        xmlSchemaPtr xsdschema = xsdnode->realdoc->GetSchemaPtr();
-
-        if(!xsdschema)
-        {
-                HSVM_ReportCustomError(hsvm, "Object is not a XML Schema");
-                return;
-        }
-
-        xmlSchemaTypePtr type = (xmlSchemaTypePtr)xmlHashLookup(xsdschema->typeDecl, AsXmlChar(HSVM_StringGetSTD(hsvm, HSVM_Arg(1))));
-
-        if (type)
-        {
-                if (!XML_CreateObject(hsvm, (ObjectType)type->node->type, id_set, xsdnode->realdoc))
-                    return;
-                XMLNodeContext::Ref xmlnode(hsvm, id_set);
-                xmlnode->node = type->node;
-        }
-}
-
 void XMLSchema_ValidateDocument(HSVM *hsvm, HSVM_VariableId id_set)
 {
         XMLNodeContext::Ref xmlschemanode(hsvm, HSVM_Arg(0));
@@ -2463,8 +2415,6 @@ int RegisterDomObjectFunctions(HSVM_RegData *regdata)
         HSVM_RegisterFunction(regdata, "XMLDOMIMPLEMENTATION#__MAKEXMLSCHEMA::O:OXSB", HareScript::Xml::XMLDOMImplementation_MakeXMLSchema);
         HSVM_RegisterFunction(regdata, "__MAKEXMLDOCUMENTFROMHTML::O:XSBB", HareScript::Xml::XMLDOMImplementation_MakeHTMLDocument);
 
-        HSVM_RegisterFunction(regdata, "XMLSCHEMA#FINDELEMENTBYNAME::O:OS", HareScript::Xml::XMLSchema_FindElementByName);
-        HSVM_RegisterFunction(regdata, "XMLSCHEMA#FINDTYPEBYNAME::O:OS", HareScript::Xml::XMLSchema_FindTypeByName);
         HSVM_RegisterFunction(regdata, "XMLSCHEMA#__VALIDATEDOCUMENT::RA:OO", HareScript::Xml::XMLSchema_ValidateDocument);
 
         HSVM_RegisterFunction(regdata, "XMLDOCUMENT#GETDOCUMENTELEMENT::O:O", HareScript::Xml::XMLDoc_GetDocumentElement);

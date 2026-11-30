@@ -9,7 +9,7 @@ LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::wrd/lib/database.whlib";
 LOADLIB "mod::wrd/lib/internal/support.whlib";
 
-OBJECT trans := OpenPrimary();
+OpenPrimary();
 STRING ARRAY errors;
 
 BOOLEAN checkdata := TRUE;
@@ -27,16 +27,6 @@ STRING FUNCTION GetEntityTypeName(INTEGER entity_type_id)
 
   RETURN schemarec.name || "." || entityrec.title;
 }
-
-/// Inefficient function to get the name of an entitytype
-STRING FUNCTION GetAttributeTypeName(INTEGER attr_type_id)
-{
-  RECORD attr := SELECT type, title FROM wrd.attrs WHERE id = attr_type_id;
-  IF (NOT RecordExists(attr))
-    RETURN "(ILLEGAL REFERENCE: ATTR #" || attr_type_id || ")";
-  RETURN GetEntityTypeName(attr.type) || "." || attr.title;
-}
-
 
 STRING FUNCTION GetTypeOfEntity(INTEGER entity_id)
 {

@@ -3,7 +3,6 @@
 LOADLIB "wh::crypto.whlib";
 LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::files.whlib";
-LOADLIB "wh::money.whlib";
 LOADLIB "wh::dbase/dynquery.whlib";
 LOADLIB "wh::util/algorithms.whlib";
 LOADLIB "wh::util/comparisons.whlib";
@@ -5188,21 +5187,6 @@ STRING FUNCTION ExplainAfterFilters(OBJECT cond, STRING indent)
   }
   RETURN res;
 }
-
-STRING FUNCTION FormatMoneyXSD(MONEY value)
-{
-  STRING str := FormatMoney(value, 5, ".", "", FALSE);
-  INTEGER len := LENGTH(str);
-  INTEGER i := 1;
-  FOR (; i <= 6; i := i + 1)
-  {
-    STRING char := SubString(str, len - i, 1);
-    IF (char != "0" AND char != ".")
-      BREAK;
-  }
-  RETURN LEFT(str, len - i + 1);
-}
-
 
 /** Split the accessors for attributes into 'base' fields and 'settings' fields
     @param wrd_type WRD type

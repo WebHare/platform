@@ -25,9 +25,6 @@ LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
 LOADLIB "mod::tollium/lib/screenbase.whlib";
 
 
-// Maximum number of characters to display on one line in search result field values
-INTEGER maxfieldlength := 80;
-
 // Maximum number of results to show initially
 INTEGER searchlimit := 100;
 

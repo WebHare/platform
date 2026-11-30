@@ -17,8 +17,6 @@ LOADLIB "mod::tollium/lib/componentbase.whlib" EXPORT TolliumComponentBase;
 LOADLIB "mod::tollium/lib/screenbase.whlib" EXPORT TolliumFragmentBase;
 
 
-OBJECT hooks;
-
 //Cache only the data needed for fast fsobject overiews
 RECORD FUNCTION GetCacheableFSObjectOverviewInfo()
 {

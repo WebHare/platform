@@ -11,9 +11,6 @@ LOADLIB "mod::system/lib/internal/resources.whlib";
 LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
 
 
-STRING module_ns := "http://www.webhare.net/xmlns/system/moduledefinition";
-
-
 RECORD FUNCTION CachedLibDump(STRING resourcename)
 {
   RECORD dump := __HS_LIBDUMP(resourcename);

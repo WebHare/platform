@@ -1,7 +1,6 @@
 ﻿<?wh
 
 LOADLIB "wh::adhoccache.whlib";
-LOADLIB "wh::util/stringparser.whlib";
 
 LOADLIB "mod::system/lib/configure.whlib";
 
@@ -11,86 +10,6 @@ LOADLIB "mod::consilio/lib/search.whlib";
 LOADLIB "mod::devkit/lib/sourcecodeindex/settings.whlib";
 
 
-
-RECORD FUNCTION GetUncachedSuggestions(OBJECT suggest, STRING item)
-{
-  STRING ARRAY items;
-  IF (item LIKE '*"*' OR LENGTH(item) <= 2 OR item LIKE "*:*")
-    items := [ Substitute(item, '"', "") ];
-  ELSE
-  {
-    items := SELECT AS STRING ARRAY text FROM suggest->GetSuggestions(item, 50);
-    IF (LENGTH(items) = 0)
-      items := [ item ];
-  }
-  RETURN
-      [ ttl :=    10 * 1000
-      , value :=  items
-      ];
-}
-
-RECORD ARRAY FUNCTION ParseQueryRecursive(OBJECT parser, BOOLEAN toplevel)
-{
-  RECORD ARRAY items;
-
-  WHILE (TRUE)
-  {
-    // Eat whitespace
-    parser->ParseWhileInSet(" ");
-
-    BOOLEAN isclose := parser->TryParse(")");
-    IF (parser->eof OR (NOT toplevel AND isclose))
-      RETURN items;
-
-    IF (isclose)
-      CONTINUE;
-
-    RECORD item :=
-        [ required :=   parser->TryParse("+")
-        , type :=       ""
-        , item :=       ""
-        , subitems :=   DEFAULT RECORD ARRAY
-        ];
-
-    parser->ParseWhileInSet(" ");
-
-    isclose := parser->TryParse(")");
-    IF (parser->eof OR (NOT toplevel AND isclose))
-      RETURN items;
-    IF (isclose)
-      CONTINUE;
-
-    IF (parser->TryParse("("))
-    {
-      item.type := "multiple";
-      item.subitems := ParseQueryRecursive(parser, FALSE);
-    }
-    ELSE
-    {
-      IF (parser->TryParse('"'))
-      {
-        item.type := "quoted";
-        item.item := parser->ParseWhileNotInSet('"');
-        parser->TryParse('"');
-      }
-      ELSE
-      {
-        item.item := parser->ParseWhileNotInSet(' +()');
-        item.type := item.item LIKE "*:*" ? "field" : "word";
-      }
-    }
-
-    INSERT item INTO items AT END;
-  }
-}
-
-RECORD ARRAY FUNCTION ParseQuery(STRING query)
-{
-  query := TrimWhitespace(NormalizeWhitespace(query));
-  OBJECT parser := NEW StringParser(query);
-
-  RETURN ParseQueryRecursive(parser, TRUE);
-}
 
 STRING FUNCTION EncodeQueryItem(RECORD item)
 {
@@ -107,45 +26,6 @@ STRING FUNCTION EncodeQuery(RECORD ARRAY items)
   FOREVERY (RECORD sub FROM items)
     INSERT EncodeQueryItem(sub) INTO result AT END;
   RETURN Detokenize(result, " ");
-}
-
-RECORD ARRAY FUNCTION HandleSuggestions(OBJECT fs, OBJECT suggest, RECORD ARRAY items)
-{
-  STRING ARRAY allsuggestions;
-
-  FOREVERY (RECORD item FROM items)
-  {
-    IF (item.type = "word")
-    {
-      STRING ARRAY suggestions := GetAdhocCached([ type := "searchsuggestion", item := item.item, fskey := fs->GetCacheKey() ], PTR GetUncachedSuggestions(suggest, item.item));
-      items[#item] :=
-          [ required := item.required
-          , type :=     "multiple"
-          , subitems := SELECT required :=  FALSE
-                             , type :=      "word"
-                             , item :=      value
-                          FROM ToRecordArray(suggestions, "VALUE")
-          ];
-
-      allsuggestions := allsuggestions CONCAT suggestions;
-    }
-    ELSE IF (item.type = "quoted" AND item.item NOT LIKE "* *")
-      INSERT item.item INTO allsuggestions AT END;
-    ELSE
-      ABORT(item);
-  }
-  IF (LENGTH(allsuggestions) != 0)
-  {
-    INSERT
-        [ required := TRUE
-        , type :=     "multiple"
-        , subitems := SELECT required :=  FALSE
-                           , type :=      "field"
-                           , item :=      "name:" || value
-                        FROM ToRecordArray(allsuggestions, "VALUE")
-        ] INTO items AT END;
-  }
-  RETURN items;
 }
 
 STRING FUNCTION GetLink(STRING docbaselink, STRING objectid)

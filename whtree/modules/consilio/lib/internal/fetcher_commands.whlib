@@ -688,19 +688,6 @@ PUBLIC MACRO ClearCaches(STRING eventname, RECORD data)
 // Consilio helper functions
 //
 
-// Get all content sources
-RECORD ARRAY FUNCTION GetAllContentSources()
-{
-  RETURN SELECT contentsources.*
-              , indexid := catalogs.id
-              , catalogs.loglevel
-           FROM consilio.contentsources
-              , consilio.catalogs
-          WHERE contentsources.status >= 0
-                AND contentsources.catalogid = catalogs.id
-                AND contentsources.tag NOT LIKE "$consilio$deleted$*";
-}
-
 // Get the content source with the given id
 RECORD FUNCTION GetContentSource(INTEGER contentsourceid)
 {
@@ -712,20 +699,6 @@ RECORD FUNCTION GetContentSource(INTEGER contentsourceid)
           WHERE contentsources.id = contentsourceid
                 AND contentsources.catalogid = catalogs.id
                 //AND contentsources.status >= 0 //if a specific ID is selected, this is an explicit CheckGroup and we should ignore the status field
-                AND contentsources.tag NOT LIKE "$consilio$deleted$*";
-}
-
-// Get all content sources for a given index
-RECORD ARRAY FUNCTION GetContentSourcesForIndex(INTEGER indexid)
-{
-  RETURN SELECT contentsources.*
-              , indexid := catalogs.id
-              , catalogs.loglevel
-           FROM consilio.contentsources
-              , consilio.catalogs
-          WHERE contentsources.catalogid = VAR indexid
-                AND contentsources.catalogid = catalogs.id
-                AND contentsources.status >= 0
                 AND contentsources.tag NOT LIKE "$consilio$deleted$*";
 }
 
@@ -761,124 +734,6 @@ OBJECT FUNCTION GetContentProviderForSource(RECORD source)
 //
 // Fetching helper functions
 //
-
-/** Returns the list of content sources that contain a specific group
-    @param indexid Constrain by this index (0 to ignore)
-    @param groupid Group to search
-    @return List of content sources that contain this group
-*/
-INTEGER ARRAY FUNCTION GetContentSourcesWithGroup(STRING groupid)
-{
-  RECORD query := CELL[ query := [ term := [ "groupid" := groupid ] ]
-                      , fields := [ "_contentsource" ]
-                      , _source := FALSE
-                      ];
-
-  INTEGER ARRAY contentsourceids;
-  FOREVERY(RECORD indexmanager FROM ListIndexManagers())
-  {
-    RECORD response := SendRawJSONToOpenSearch(indexmanager.id, "POST", "/_all/_search", query);
-    FOREVERY(RECORD hit FROM response.result.hits.hits)
-      FOREVERY(INTEGER csource FROM EnforceStructure([ _contentsource := INTEGER[] ], hit.fields)._contentsource)
-        IF(csource > 0 AND csource NOT IN contentsourceids)
-          INSERT csource INTO contentsourceids AT END;
-  }
-  RETURN contentsourceids;
-}
-
-
-/** Returns the list of content source record that may be responsible for a group
-    @param indexid
-    @param contentsourceid
-    @param groupid
-    @param is_publisher_document
-    @return List of candidate content sources (if empty, the error has already been issued)
-*/
-RECORD FUNCTION GetCandidateContentSources(INTEGER indexid, INTEGER contentsourceid, STRING groupid, BOOLEAN is_publisher_document)
-{
-  RECORD result :=
-      [ error := DEFAULT RECORD
-      , sources := DEFAULT RECORD ARRAY
-      ];
-
-  BOOLEAN ignore_nosources;
-
-  // Get a list of current content sources to add the group to
-  IF (contentsourceid != 0 OR NOT is_publisher_document)
-  {
-    // If no contentsourceid is given, the groupid should be a non-zero integer (i.e. a WebHare fs_object id)
-    IF (contentsourceid = 0)
-    {
-      result.error :=
-          [ message := "Content source unknown for groupid \"" || EncodeJava(groupid) || "\""
-          , level := 2
-          ];
-      RETURN result;
-    }
-    // We have an explicit content source
-    RECORD source := GetContentSource(contentsourceid);
-    IF (RecordExists(source))
-      INSERT source INTO result.sources AT END;
-  }
-  ELSE
-  {
-    // The contentsourceid is 0 and the groupid is a non-zero integer
-    RECORD ARRAY candidates;
-    IF (indexid != 0)
-      // Get all content sources for the given index
-      candidates := GetContentSourcesForIndex(indexid);
-    ELSE
-    {
-      // Get all content sources, not an error when we find none (republish, just checking if there are any publisher sources that contain it)
-      candidates := GetAllContentSources();
-      ignore_nosources := TRUE;
-    }
-
-    // Determine which contentsources pick up this fs_object
-    INTEGER fs_object := ToInteger(groupid, -1);
-    INTEGER ARRAY path;
-    WHILE (fs_object > 0)
-    {
-      INSERT fs_object INTO path AT 0;
-      fs_object := SELECT AS INTEGER parent FROM system.fs_objects WHERE id = fs_object;
-    }
-
-    // Also include the contentsources that already have this group
-    INTEGER ARRAY mustinclude := GetContentSourcesWithGroup(groupid);
-
-    FOREVERY (RECORD rec FROM candidates)
-    {
-      IF (rec.contentprovider != whconstant_consilio_contentprovider_site)
-        CONTINUE;
-
-      IF (rec.id IN mustinclude)
-        INSERT rec INTO result.sources AT END;
-      ELSE
-      {
-        IF (rec.fsobject NOT IN path)
-          CONTINUE;
-
-        INSERT rec INTO result.sources AT END;
-      }
-    }
-
-    // No content source was specified, so we're adding a WebHare fs_object for which only publisher content sources are needed
-    result.sources := SELECT * FROM result.sources WHERE contentprovider = VAR whconstant_consilio_contentprovider_site;
-  }
-
-  // Do we have any content sources for adding the group?
-  IF (Length(result.sources) = 0 AND NOT ignore_nosources)
-  {
-    result.error :=
-        [ message := "No relevant content sources to check group \"" || EncodeJava(groupid) || "\" for content source " || contentsourceid || " in index " || indexid
-        , level := 2
-        ];
-  }
-
-  RETURN result;
-}
-
-
 
 /** Get the list of groups for a content source
     @param contentsourceid ID of the content source

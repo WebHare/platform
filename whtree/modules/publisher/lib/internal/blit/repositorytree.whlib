@@ -174,15 +174,6 @@ STATIC OBJECTTYPE RepositoryTree EXTEND RepositoryTreeBase
   }
 >;
 
-BOOLEAN FUNCTION HaveSignificantDifferences(RECORD a, RECORD b)
-{
-  IF (RecordExists(a) != RecordExists(b))
-    RETURN TRUE;
-  IF (NOT RecordExists(a))
-    RETURN FALSE;
-  RETURN a.isfolder != b.isfolder OR (NOT a.isfolder AND a.hash != b.hash);
-}
-
 RECORD FUNCTION AddStatusRecursive(RECORD rec, STRING status)
 {
   IF (rec.isfolder)

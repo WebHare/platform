@@ -59,36 +59,6 @@ RECORD FUNCTION GetComponentsXMLSchema(OBJECT fs, STRING resourcepath)
 
 
 
-RECORD ARRAY FUNCTION GetModelGroupChoiceElements(OBJECT xsd, RECORD model_group)
-{
-  model_group := xsd->ResolveReference(model_group);
-  IF (model_group.compositor != "choice")
-    ABORT(model_group.compositor);
-
-  RECORD ARRAY elements;
-  FOREVERY (RECORD particle FROM model_group.particles)
-  {
-    RECORD term := xsd->ResolveReference(xsd->ResolveReference(particle).term);
-    IF (term.type != "element")
-      ABORT(term);
-    INSERT term INTO elements AT END;
-  }
-
-  RETURN elements;
-}
-
-RECORD FUNCTION ParseAnnotation(OBJECT comp)
-{
-  IF (LENGTH(comp->user_information) = 0)
-    RETURN GetEmptyComment();
-
-  STRING text;
-  FOREVERY (OBJECT node FROM comp->user_information)
-    text := text || node->textcontent || "\n";
-
-  RETURN ParseCommentText(text, [ symboltype := "component", line := comp->user_information[0]->linenum ]);
-}
-
 RECORD FUNCTION GetAnnotiationUserDocumentation(OBJECT node)
 {
   RECORD comment := [ line := node->source_xml_node->linenum, col := 0, text := "" ];
@@ -221,37 +191,4 @@ PUBLIC RECORD ARRAY FUNCTION GetComponentElements(OBJECT fs, STRING resourcename
       , fs := fs->GetCacheKey()
       , resourcename
       ], PTR GetCachableComponentElements(fs, resourcename));
-}
-
-RECORD FUNCTION ParseElement(OBJECT xsd, RECORD element)
-{
-  element.type_definition := xsd->ResolveReference(element.type_definition);
-
-  RECORD retval := CELL
-      [ element.name
-      , element.target_namespace
-      , parsedcomment :=    RecordExists(element.type_definition.annotations)
-                                ? element.type_definition.annotations.userdata.parsedcomment
-                                : GetEmptyComment()
-      , attributes :=     DEFAULT RECORD ARRAY
-      ];
-
-  FOREVERY (RECORD attruse FROM element.type_definition.attribute_uses)
-  {
-    attruse := xsd->ResolveReference(attruse);
-    attruse.attribute_declaration := xsd->ResolveReference(attruse.attribute_declaration);
-
-    RECORD type := xsd->ResolveReference(attruse.attribute_declaration.type_definition);
-
-    INSERT CELL
-        [ attruse.attribute_declaration.name
-        , attruse.attribute_declaration.target_namespace
-        , parsedcomment :=    RecordExists(attruse.attribute_declaration.annotations)
-                                  ? attruse.attribute_declaration.annotations.userdata.parsedcomment
-                                  : GetEmptyComment()
-        , simpletype :=       type.target_namespace = "http://www.w3.org/2001/XMLSchema" ? type.name : ""
-        ] INTO retval.attributes AT END;
-  }
-
-  RETURN retval;
 }

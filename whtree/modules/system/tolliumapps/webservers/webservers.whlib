@@ -27,19 +27,6 @@ LOADLIB "mod::wrd/lib/api.whlib";
 LOADLIB "mod::wrd/lib/screenbase.whlib";
 
 
-BOOLEAN FUNCTION IsLocalIP(STRING ip)
-{
-  INTEGER sock := CreateTCPSocket();
-  BOOLEAN canbind := BindSocket(sock, ip, 0);
-  CloseSocket(sock);
-  RETURN canbind;
-}
-
-STRING FUNCTION GetWebserverTypeTitle(INTEGER type)
-{
-  RETURN type = 1 ? GetTid("system:tolliumapps.webservers.updatewebserver.types.webhare_interface") : GetTid("system:tolliumapps.webservers.updatewebserver.types.webhare_output");
-}
-
 MACRO ValidateDirectCollisions(OBJECT feedback, OBJECT field, STRING hostname, INTEGER ignorewebserver, INTEGER ignorealias)
 {
   IF(NOT feedback->HasFailed()) //check against vhosted webserver colissions

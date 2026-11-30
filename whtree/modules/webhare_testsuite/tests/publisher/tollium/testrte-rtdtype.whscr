@@ -14,7 +14,6 @@ LOADLIB "mod::tollium/lib/testframework.whlib";
 LOADLIB "mod::webhare_testsuite/lib/internal/rtetesthelpers.whlib";
 
 INTEGER testrtdfileid, testrtd2fileid;
-STRING previewlink;
 STRING internallink_clipboard;
 
 OBJECT FUNCTION Rte()

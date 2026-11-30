@@ -18,8 +18,6 @@ LOADLIB "mod::publisher/lib/internal/siteprofiles/reader.whlib";
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
 
 OBJECT trans;
-RECORD rpc_result;
-OBJECT rpc_witty;
 INTEGER currentfileid;
 
 BOOLEAN FUNCTION AllowedToCache(RECORD rec)
