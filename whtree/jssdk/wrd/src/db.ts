@@ -89,7 +89,7 @@ function getBaseAttrsFor(type: TypeRec): AttrRec[] {
   const attrs: AttrRec[] = [
     { ...baseEmptyAttrRec, hsTag: "WRD_GUID", hsFullTag: "WRD_GUID", tag: "wrdGuid", fullTag: "wrdGuid", attributetype: WRDBaseAttributeTypeId.Base_Guid, isunique: true },
     { ...baseEmptyAttrRec, hsTag: "WRD_ID", hsFullTag: "WRD_ID", tag: "wrdId", fullTag: "wrdId", attributetype: WRDBaseAttributeTypeId.Base_Id, isunique: true }, // FIXME: make only insertable, not updatable!
-    { ...baseEmptyAttrRec, hsTag: "WRD_TYPE", hsFullTag: "WRD_TYPE", tag: "wrdType", fullTag: "wrdType", attributetype: WRDBaseAttributeTypeId.Base_Type, isreadonly: true }, // FIXME: make readonly!
+    { ...baseEmptyAttrRec, hsTag: "WRD_TYPE", hsFullTag: "WRD_TYPE", tag: "wrdType", fullTag: "wrdType", attributetype: WRDBaseAttributeTypeId.Base_Type, isreadonly: true },
     { ...baseEmptyAttrRec, hsTag: "WRD_TAG", hsFullTag: "WRD_TAG", tag: "wrdTag", fullTag: "wrdTag", attributetype: WRDBaseAttributeTypeId.Base_Tag, isunique: true },
     { ...baseEmptyAttrRec, hsTag: "WRD_CREATIONDATE", hsFullTag: "WRD_CREATIONDATE", tag: "wrdCreationDate", fullTag: "wrdCreationDate", attributetype: WRDBaseAttributeTypeId.Base_Legacy_CreationLimitDate },
     { ...baseEmptyAttrRec, hsTag: "WRD_LIMITDATE", hsFullTag: "WRD_LIMITDATE", tag: "wrdLimitDate", fullTag: "wrdLimitDate", attributetype: WRDBaseAttributeTypeId.Base_Legacy_CreationLimitDate },

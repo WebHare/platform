@@ -5,6 +5,8 @@ import { whconstant_whfsid_private } from "@mod-system/js/internal/webhareconsta
 import { whfsType, type ExportedTypedInstance, type TypedInstanceSource } from "@webhare/whfs";
 import { beginWork, commitWork } from "@webhare/whdb";
 import type { CodecExportMemberType } from "@webhare/whfs/src/codecs";
+import { CompoundDocument } from "@webhare/services/src/compound-document";
+import { WebHareBlob } from "@webhare/services/src/webhareblob";
 
 
 async function testIntExtLink() {
@@ -335,10 +337,51 @@ async function testWHFSType() {
   }));
 }
 
+async function testCompoundDocument() {
+  // A compoundDocument member with a whfs link and an instance with a whfs link, both to whfs id 10 (/webhare-private/)
+  const doc = new CompoundDocument("platform:markdown", WebHareBlob.from("text"), {
+    links: { link1: 10 },
+    instances: {
+      inst1: await buildInstance({
+        whfsType: "webhare_testsuite:global.generic_test_type",
+        data: { myWhfsRef: "x-custom::xmap9" }
+      }, {
+        unmapWhfsLink: () => 10
+      })
+    }
+  });
+
+  await beginWork();
+  const file = await (await test.getTestSiteJSTemp()).createFile("testcompounddocfile");
+  await whfsType("webhare_testsuite:global.generic_test_type").set(file.id, { aDoc: doc });
+  await commitWork();
+
+  const exported = await whfsType("webhare_testsuite:global.generic_test_type").get(file.id, {
+    export: true,
+    mapWhfsLink(data) {
+      test.eq(10, data.id);
+      test.eq("/webhare-private/", data.whfsPath);
+      return "x-custom::xmap";
+    }
+  });
+  test.eq({
+    type: "platform:markdown",
+    text: "text",
+    links: { link1: "x-custom::xmap" },
+    instances: {
+      inst1: {
+        whfsType: "webhare_testsuite:global.generic_test_type",
+        data: { myWhfsRef: "x-custom::xmap" }
+      }
+    }
+  }, exported.aDoc);
+}
+
 test.runTests([
   testIntExtLink,
   testInstance,
   testRtd,
   test.resetWTS,
   testWHFSType,
+  testCompoundDocument,
 ]);

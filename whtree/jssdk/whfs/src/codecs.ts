@@ -723,7 +723,7 @@ export const codecs = {
       return decodeCompoundDocument(settings, type, context);
     },
     exportValue(value: CompoundDocument | null, member, afterDecode, options): MaybePromise<ExportedCompoundDocument | null> {
-      return value ? value.export() : null;
+      return value ? value.export(options) : null;
     },
     importValue(value: CompoundDocument | ExportedCompoundDocument | null, member, beforeEncode, options): MaybePromise<CompoundDocument | null> {
       if (value && !isCompoundDocument(value)) //looks like an ExportedCompoundDocument

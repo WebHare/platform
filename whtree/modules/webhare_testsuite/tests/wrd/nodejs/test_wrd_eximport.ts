@@ -194,6 +194,28 @@ async function testExport() { //  tests
     })
   }, await wrdschema.getFields("wrdPerson", testPersonId, ["testinstance"], { export: true }));
 
+  // Export options must reach the instances and RTDs nested inside an instance: the whfs link in the embedded widget must be mapped
+  test.eq({
+    testinstance: test.expectInstanceExport("http://www.webhare.net/xmlns/publisher/widgets/twocolumns", {
+      rtdleft: [
+        {
+          widget: test.expectInstanceExport("http://www.webhare.net/xmlns/beta/embedblock1", {
+            fsref: "x-custom::xmap",
+            styletitle: "Test style",
+            id: "TestInstance-2"
+          })
+        }
+      ],
+      rtdright: [{ items: [{ text: "Right column" }], tag: "p" }],
+    })
+  }, await wrdschema.getFields("wrdPerson", testPersonId, ["testinstance"], {
+    export: true,
+    mapWhfsLink({ whfsPath }) {
+      test.eq("/webhare-private/", whfsPath);
+      return "x-custom::xmap";
+    }
+  }));
+
   const attached = await wrdschema.insert("personattachment", {
     wrdLeftEntity: nextWrdId, attachfree: "text"
   });
