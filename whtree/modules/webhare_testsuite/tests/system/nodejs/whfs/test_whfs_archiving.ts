@@ -3,7 +3,7 @@ import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { buildRTD, ResourceDescriptor, toFSPath } from "@webhare/services";
 import { beginWork, commitWork, rollbackWork } from "@webhare/whdb";
 import { importIntoWHFS, openFolder, pruneWHFSImport, storeWHFSExport, whfsType, type ImportWHFSAction, type ImportWHFSOptions, type ImportWHFSProgress, type PruneWHFSImportOptions, type WHFSFolder } from "@webhare/whfs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, readFileSync } from 'node:fs';
@@ -253,6 +253,36 @@ async function testWHFSImportFolderCase() {
   test.eq(["Case-Source", "Case-Source/Mixed-Case", "Case-Source/Mixed-Case/index"], caseResult.actions.map(action => action.subPath));
   await commitWork();
   test.eq(["Case-Source/Mixed-Case", "Case-Source/Mixed-Case/index", "Case-Source"].sort(), (await caseTarget.listRecursive()).map(entry => entry.path).sort());
+}
+
+async function testWHFSImportDataInMetadata() {
+  const workdir = await mkdtemp(join(tmpdir(), "whfs-import-data."));
+  const metadata = (title: string, file: Record<string, unknown>) => YAML.stringify({
+    type: "platform:filetypes.plaintext",
+    instances: [{ whfsType: "platform:virtual.objectdata", data: { title, data: { file } } }]
+  });
+  const fromMetadata = { base64: Buffer.from("From metadata\n").toString("base64") };
+  await writeFile(join(workdir, "inline.txt.whfs.yml"), metadata("Inline", fromMetadata));
+  await writeFile(join(workdir, "both.txt.whfs.yml"), metadata("Both", fromMetadata));
+  await writeFile(join(workdir, "both.txt"), "From data file\n");
+  //The data in the metadata isn't even resolved if there's a data file, so it can't fail the import
+  await writeFile(join(workdir, "unresolvable.txt.whfs.yml"), metadata("Unresolvable", { fetch: "https://www.example.net/unresolvable.txt" }));
+  await writeFile(join(workdir, "unresolvable.txt"), "From data file\n");
+
+  await beginWork();
+  const importTarget = await (await test.getTestSiteJSTemp()).createFolder("data-in-metadata");
+  const result = await importIntoWHFS(workdir, importTarget);
+  test.eq([], result.messages);
+  await commitWork();
+
+  const inline = await importTarget.openFile("inline.txt");
+  test.eq("Inline", inline.title);
+  test.eq("From metadata\n", await inline.data?.resource.text());
+  test.eq("text/plain", inline.data?.mediaType);
+
+  //A separate data file takes precedence
+  test.eq("From data file\n", await (await importTarget.openFile("both.txt")).data?.resource.text());
+  test.eq("From data file\n", await (await importTarget.openFile("unresolvable.txt")).data?.resource.text());
 }
 
 // Verifies dry runs, the reported actions, the 'modified' option, pruning, importing onto a folder, the 'subPath' option and instance filters of importIntoWHFS
@@ -586,6 +616,7 @@ test.runTests([
   testWHFSExportWithResourceLinks,
   testRTDImageRoundTrip,
   testWHFSImportFolderCase,
+  testWHFSImportDataInMetadata,
   testWHFSImportActionsAndPrune,
   testWHFSExportOptions,
 ]);

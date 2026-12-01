@@ -28,7 +28,7 @@ async function getInstances(obj: WHFSObject, exportOptions: ExportOptions) {
     {
       whfsType: 'platform:virtual.objectdata',
       clone: 'onCopy',
-      data: await getVirtualObjectData(obj, { includeData: true })
+      data: await getVirtualObjectData(obj, { includeData: true }, exportOptions)
     }
   ];
 
@@ -108,7 +108,7 @@ export async function resolveWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUs
   return req.createErrorResponse(404, { code: "invalid-argument", error: `No WHFS object found for URL: ${req.params.url}` });
 }
 
-async function mapVirtualMetadata(target: WHFSObject | null, data: Record<string, unknown>, importOptions?: ImportOptions): Promise<ImportedVirtualMetadata | null> {
+async function mapVirtualMetadata(target: { hasData: boolean }, data: Record<string, unknown>, importOptions?: ImportOptions): Promise<ImportedVirtualMetadata | null> {
   const result = await resolveVirtualMetadata(target, data, importOptions);
   if (result.errors.length > 0)
     throw new WHFSError("invalid-argument", `Invalid virtual metadata: ${result.errors.join("; ")}`);
@@ -169,7 +169,7 @@ export async function createWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUse
 
       const newObj = await parentFolder[typeinfo.foldertype ? "createFolder" : "createFile"](req.body.name, {
         type: typeinfo.scopedtype || typeinfo.namespace,
-        ...virtualMetadata && await mapVirtualMetadata(null, virtualMetadata) || {}
+        ...virtualMetadata && await mapVirtualMetadata({ hasData: Boolean(typeinfo.filetype?.blobiscontent) }, virtualMetadata) || {}
       });
       await applyInstanceUpdates(newObj, req.body.instances);
       return req.createJSONResponse(201, {});
@@ -205,7 +205,7 @@ export async function applyWHFSObjectUpdates(targetObject: WHFSObject, body: Typ
 
   const virtualMetadata = body.instances?.find(_ => _.whfsType === "platform:virtual.objectdata")?.data;
   if (virtualMetadata) {
-    const updates = await mapVirtualMetadata(targetObject, virtualMetadata, importOptions);
+    const updates = await mapVirtualMetadata({ hasData: targetObject.isFile && (await targetObject.describeType()).hasData }, virtualMetadata, importOptions);
     if (updates) { //TODO how about instance only updates ... they should update lastmod time too?
       await targetObject.update(updates);
     }

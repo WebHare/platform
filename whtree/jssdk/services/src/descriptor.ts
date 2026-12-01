@@ -1213,7 +1213,8 @@ export class ResourceDescriptor implements ResourceMetadata {
       if (file.fetch.startsWith(backendConfig.backendURL + ".wh/common/download/blob.shtml?ref=")) {
         const url = new URL(file.fetch);
         const ref = url.searchParams.get("ref");
-        const decoded = decryptForThisServer("platform:blob", ref || "");
+        const decoded = decryptForThisServer("platform:blob", ref || "", { nullIfInvalid: true }) ??
+          throwError(new SetDataError(`Invalid blob link '${file.fetch}'`, { path: ["file", "fetch"] }));
         return createPGBlobByBlobRec(decoded.db, null);
       }
 

@@ -333,6 +333,102 @@ async function testWHFSAPI() {
   }, await api.get("/whfs/resolve", { params: { url: testSite.webRoot + "testpages/formtest/?array=1&prefill=1" } }));
 }
 
+async function testWHFSFileData() {
+  const testSite = await test.getTestSiteJS();
+  const folderPath = (await testSite.openFolder("tmp/newfolder")).whfsPath;
+  const filePath = folderPath + "data.txt";
+  const apiurl = testSite.webRoot + "testsuiteportal/.wh/api/v1/";
+  using directFetch = await getDirectOpenAPIFetch("platform:api", { baseURL: apiurl });
+  const api = new OpenAPIApiClient(directFetch, { bearerToken: apiSysopToken });
+
+  const text = Buffer.from("WHFS file data: café 🌍\n");
+  const fish = readFileSync(toFSPath("mod::system/web/tests/goudvis.png"));
+
+  async function getObjectData(path: string) {
+    const result = await api.get("/whfs/object", { params: { path, instances: "*" } });
+    test.assert(result.status === 200, `Expected 200 on retrieving '${path}', got ${result.status}`);
+    const objectData = result.body.instances?.find(_ => _.whfsType === "platform:virtual.objectdata")?.data;
+    test.assert(objectData);
+    return objectData;
+  }
+
+  async function getFileData(path: string) {
+    const exported = (await getObjectData(path)).data as ExportedResource | null;
+    if (!exported)
+      return null;
+    test.assert(!("_resource" in exported) && !("dbLoc" in exported) && !("_dbLoc" in exported), "Internal descriptor fields must not be exported");
+    test.assert("fetch" in exported.file, "File data should be exported as a link");
+    const response = await fetch(exported.file.fetch);
+    test.assert(response.ok);
+    return { ...exported, base64: Buffer.from(await response.arrayBuffer()).toString("base64") };
+  }
+
+  async function patchObjectData(path: string, data: Record<string, unknown>) {
+    return await api.patch("/whfs/object", { instances: [{ whfsType: "platform:virtual.objectdata", data }] }, { params: { path } });
+  }
+
+  // Create a file and set its data in a single request
+  test.eq(201, (await api.post("/whfs/object", {
+    name: "data.txt",
+    type: "platform:filetypes.plaintext",
+    instances: [{ whfsType: "platform:virtual.objectdata", data: { title: "Text file", data: { file: { base64: text.toString("base64") }, mediaType: "text/plain" } } }]
+  }, { params: { path: folderPath } })).status);
+  test.eqPartial({ title: "Text file" }, await getObjectData(filePath));
+  test.eqPartial({ mediaType: "text/plain", base64: text.toString("base64") }, await getFileData(filePath));
+
+  // Update the data and the title atomically
+  test.eq(200, (await patchObjectData(filePath, { title: "Goudvis", data: { file: { base64: fish.toString("base64") } } })).status);
+  test.eqPartial({ title: "Goudvis" }, await getObjectData(filePath));
+  test.eqPartial({ mediaType: "image/png", width: 385, hash: "aO16Z_3lvnP2CfebK-8DUPpm-1Va6ppSF0RtPPctxUY", base64: fish.toString("base64") }, await getFileData(filePath));
+
+  // The retrieved data can be sent back unchanged
+  const roundTrip = await getObjectData(filePath);
+  test.eq(200, (await patchObjectData(filePath, roundTrip)).status);
+  test.eqPartial({ base64: fish.toString("base64") }, await getFileData(filePath));
+
+  // Scan data from an earlier version of the file is recalculated
+  const fishData = roundTrip.data as ExportedResource;
+  test.eq(200, (await patchObjectData(filePath, { data: { ...fishData, file: { base64: text.toString("base64") }, mediaType: "text/plain" } })).status);
+  const updatedData = await getFileData(filePath);
+  test.eqPartial({ mediaType: "text/plain", base64: text.toString("base64") }, updatedData);
+  test.assert(updatedData?.hash && updatedData.hash !== fishData.hash);
+  test.assert(!updatedData.width);
+
+  // The mediaType and refPoint are kept, unless the content no longer matches the submitted hash
+  test.eq(200, (await patchObjectData(filePath, { data: { file: { base64: fish.toString("base64") }, refPoint: { x: 300, y: 300 } } })).status);
+  const fishWithRefPoint = (await getObjectData(filePath)).data as ExportedResource;
+  test.eqPartial({ mediaType: "image/png", refPoint: { x: 300, y: 300 } }, fishWithRefPoint);
+  test.eq(200, (await patchObjectData(filePath, { data: { ...fishWithRefPoint, file: { base64: text.toString("base64") } } })).status);
+  const textData = (await getObjectData(filePath)).data as ExportedResource;
+  test.eqPartial({ mediaType: "text/plain" }, textData);
+  test.assert(!textData.refPoint);
+  test.eq(200, (await patchObjectData(filePath, { data: { ...textData, file: { base64: fish.toString("base64") } } })).status);
+  test.eqPartial({ mediaType: "image/png", width: 385, base64: fish.toString("base64") }, await getFileData(filePath));
+
+  // An empty file has null data, so it can be told apart from an object without data
+  test.eq(200, (await patchObjectData(filePath, { data: null })).status);
+  test.eq(null, (await getObjectData(filePath)).data);
+  test.eq(200, (await patchObjectData(filePath, await getObjectData(filePath))).status);
+
+  // Objects of types without data reject it
+  test.eqPartial({ status: 400, body: { error: /'data' is only valid for files/ } }, await patchObjectData(folderPath, { data: null }));
+  test.eqPartial({ status: 400, body: { error: /'data' is only valid for files/ } }, await patchObjectData(folderPath + "newfile", { data: null }));
+  test.eqPartial({ status: 400, body: { error: /'data' is only valid for files/ } }, await api.post("/whfs/object", {
+    name: "datafolder",
+    type: "platform:foldertypes.default",
+    instances: [{ whfsType: "platform:virtual.objectdata", data: { data: null } }]
+  }, { params: { path: folderPath } }));
+
+  // Invalid data is rejected
+  test.eqPartial({ status: 400, body: { error: /'data' must be an object or null/ } }, await patchObjectData(filePath, { data: "text" }));
+  test.eqPartial({ status: 400, body: { error: /'data' must have a 'file' object/ } }, await patchObjectData(filePath, { data: { base64: text.toString("base64") } }));
+  test.eqPartial({ status: 400, body: { error: /'data' must have a 'file' object/ } }, await patchObjectData(filePath, { data: { file: "text" } }));
+  test.eqPartial({ status: 400, body: { error: /'data': External fetching/ } }, await patchObjectData(filePath, { data: { file: { fetch: "https://www.example.net/goudvis.png", size: fish.length } } }));
+  test.eqPartial({ status: 400, body: { error: /'data': .*allowResourceImports/ } }, await patchObjectData(filePath, { data: { file: { resource: "mod::system/web/tests/goudvis.png" } } }));
+  test.assert("fetch" in fishWithRefPoint.file);
+  test.eqPartial({ status: 400, body: { error: /'data': Invalid blob link/ } }, await patchObjectData(filePath, { data: { file: { fetch: fishWithRefPoint.file.fetch.replace(/ref=.*/, "ref=broken") } } }));
+}
+
 async function testWHFSasMarge() {
   const testSite = await test.getTestSiteJS();
   const apiurl = testSite.webRoot + "testsuiteportal/.wh/api/v1/";
@@ -378,6 +474,7 @@ async function testWHFSasHomer() {
 test.runTests([
   setup,
   testWHFSAPI,
+  testWHFSFileData,
   testWHFSasMarge,
   testWHFSasHomer
 ]);
