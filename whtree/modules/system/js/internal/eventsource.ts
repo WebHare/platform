@@ -1,4 +1,4 @@
-import { whenAborted } from "@webhare/std";
+import { whenAborted, type ErrorCollector } from "@webhare/std";
 
 /** Event callback type.
     @typeParam T - Record with the callback types (eg `{ data: string, end: undefined }`)
@@ -38,6 +38,15 @@ interface EventHandlerOptions<T, K extends keyof T> {
   filter?: EventFilter<T, K>;
   /** If set, the event listener will be removed when the signal has aborted */
   signal?: AbortSignal;
+}
+
+/** Options for emitting an event
+*/
+export interface EmitOptions {
+  /** If set, call every handler (and its filter) through this collector, so a throwing handler doesn't prevent the
+      remaining handlers from being called. Errors are recorded in the collector instead of thrown. Rejections of async
+      handlers aren't recorded, as emit() doesn't wait for the promises handlers return */
+  errorCollector?: ErrorCollector;
 }
 
 /** Event source
@@ -103,21 +112,22 @@ export default class EventSource<T extends Record<string, unknown>> {
       @typeParam K - Type of the eventname (usually inferred automatically, for type checking purposes)
       @param eventname - Event name to trigger
       @param data - Optional event data
+      @param options - Options
   */
-  protected emit<K extends keyof T>(eventname: K, data: T[K]) {
-    for (const handlerentry of this._on_handlers) { //'of' iterates on a map copy so it doesn't get confused when handler callbacks modify the callback list
+  protected emit<K extends keyof T>(eventname: K, data: T[K], options?: EmitOptions) {
+    for (const handlerentry of this._on_handlers) { //Map iteration is live: handlers removed by a callback are skipped, handlers added by a callback are called for this event too
       const handler = handlerentry[1];
-      if (handler.eventname === "*") {
-        if (handler.filter && !handler.filter(data, eventname))
-          continue;
+      if (handler.eventname !== "*" && handler.eventname !== eventname)
+        continue;
 
-        handler.callback(data, eventname);
-      } else if (handler.eventname === eventname) {
-        if (handler.filter && !handler.filter(data, eventname))
-          continue;
-
-        handler.callback(data, eventname);
-      }
+      const invoke = () => {
+        if (!handler.filter || handler.filter(data, eventname))
+          handler.callback(data, eventname);
+      };
+      if (options?.errorCollector)
+        options.errorCollector.attempt(invoke);
+      else
+        invoke();
     }
   }
 }
