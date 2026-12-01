@@ -21,7 +21,10 @@ Callers of `updateTranslations` and `repairTranslations` must hold the mutex `tr
 `await beginWork({ mutex: translationsMutex })`).
 
 Siteprofiles can list the languages for which language versions can be configured with
-`baseProps: { alternateLanguages: [...] }`. Nothing uses this setting yet.
+`baseProps: { alternateLanguages: [...] }`. The object properties then show a Translations tab with a field for each
+of these languages (except the page's own) to link the language versions. Picking a page that already has translations
+adds those translations too, after a confirmation. Changing an existing link (replacing or removing a translation, or
+joining the translations of another page) requires full access to the pages involved.
 
 `wh whfs repair-translations` fills in missing links and reports conflicts that need a decision on stderr, eg. two pages
 listed under the same language. Use `--dry-run` to see what it would change and `--force` to resolve the conflicts

@@ -6,6 +6,7 @@ import { findTranslationsToRepair } from "@webhare/whfs/src/translations";
 import { isQueuedForPublication } from "@webhare/whfs/src/support";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { spawnSync } from "node:child_process";
+import { applyTranslationChanges, checkTranslationChanges, getTranslationsEditState } from "@mod-publisher/tolliumapps/objectprops/translations";
 
 /** Get the stored (raw) list of translations of an object */
 async function getStored(id: number): Promise<Array<{ lang: string; link: number | null }>> {
@@ -490,6 +491,86 @@ async function testFallback() {
   await commitWork();
 }
 
+// Verifies the checks the Translations tab in the object properties does before saving
+async function testObjectPropsChecks() {
+  await beginWork({ mutex: translationsMutex });
+  const jsTemp = await test.getTestSiteJSTemp();
+  const [a, b, c, d] = [await createPage(jsTemp, "propschecks-a"), await createPage(jsTemp, "propschecks-b"), await createPage(jsTemp, "propschecks-c"), await createPage(jsTemp, "propschecks-d")];
+  await updateTranslations(a.id, { en: a.id, nl: b.id });
+  await updateTranslations(c.id, { en: c.id, de: d.id });
+  const [f, g] = [await createPage(jsTemp, "propschecks-f"), await createPage(jsTemp, "propschecks-g")];
+  await updateTranslations(f.id, { de: f.id, fr: g.id });
+  await commitWork();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Linking a page that has no translations yet needs no full access
+  test.eq({ needFullAccess: [], inOtherGroup: [], joinConflicts: [] }, await checkTranslationChanges(a.id, [{ lang: "fr", id: (await createPageInWork(jsTemp, "propschecks-e")).id }]));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Replacing or removing a translation needs full access to the old one
+  test.eq([b.id], (await checkTranslationChanges(a.id, [{ lang: "nl", id: 0 }])).needFullAccess.map(obj => obj.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Linking a page from another group joins that group: that needs full access to all its members, and a confirmation
+  const joining = await checkTranslationChanges(a.id, [{ lang: "de", id: f.id }]);
+  test.eq([f.id, g.id], joining.needFullAccess.map(obj => obj.id));
+  test.eq([{ id: f.id, path: f.whfsPath, otherPaths: [g.whfsPath] }], joining.inOtherGroup);
+  test.eq([], joining.joinConflicts);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A group can't be joined if both groups have a page for the same language
+  test.eq([{ path: c.whfsPath, lang: "en" }], (await checkTranslationChanges(a.id, [{ lang: "de", id: d.id }])).joinConflicts);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: For a new object the language the dialog determined is checked too, so the conflict is found before saving
+  test.eq([{ path: a.whfsPath, lang: "en" }], (await checkTranslationChanges(0, [{ lang: "nl", id: b.id }], { ownLang: "en" })).joinConflicts);
+  test.eq([], (await checkTranslationChanges(0, [{ lang: "nl", id: b.id }], { ownLang: "fr" })).joinConflicts);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A group whose other members are all in the recycle bin still counts as a group
+  await beginWork({ mutex: translationsMutex });
+  const [x, y, z] = [await createPage(jsTemp, "propschecks-x"), await createPage(jsTemp, "propschecks-y"), await createPage(jsTemp, "propschecks-z")];
+  await updateTranslations(x.id, { en: x.id, de: y.id });
+  await (await openFile(y.id)).recycle();
+  await commitWork();
+  test.eq([], await getGroup(x.id), "The recycled member is hidden");
+  const recycledGroup = await checkTranslationChanges(z.id, [{ lang: "nl", id: x.id }]);
+  test.eq([x.id], recycledGroup.needFullAccess.map(obj => obj.id), "Rights on the site don't apply to the recycle bin, so its members are left out");
+  test.eq([x.id], recycledGroup.inOtherGroup.map(obj => obj.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Replacing a member that's in the recycle bin needs no rights on it
+  test.eq([], (await checkTranslationChanges(x.id, [{ lang: "de", id: z.id }])).needFullAccess);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Invalid language codes from the siteprofile are skipped, so the dialog still opens
+  const editState = await getTranslationsEditState({ objectId: a.id, parent: jsTemp.id, isFolder: false, type: 0 }, ["en_US", "EN", "nl", "de"], "en");
+  test.eq({ ownLang: "en", fields: [{ lang: "nl", title: "Dutch", id: b.id }, { lang: "de", title: "German", id: 0 }] }, editState, "Fields are in the order of the siteprofile");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Applying runs in its own work, holding the mutex, and refuses if the groups changed since the check
+  const toChecked = (check: Awaited<ReturnType<typeof checkTranslationChanges>>) => ({ needFullAccess: check.needFullAccess.map(obj => obj.id), inOtherGroup: check.inOtherGroup.map(obj => obj.id) });
+  const checked = toChecked(await checkTranslationChanges(a.id, [{ lang: "de", id: f.id }]));
+  await test.throws(/already has translations/, applyTranslationChanges(a.id, [{ lang: "de", id: f.id }], { joinGroups: false, checked }));
+
+  await beginWork({ mutex: translationsMutex });
+  const h = await createPage(jsTemp, "propschecks-h");
+  await updateTranslations(a.id, { de: h.id }); //someone else links a DE page meanwhile
+  await commitWork();
+  await test.throws(/changed these translations in the meantime/, applyTranslationChanges(a.id, [{ lang: "de", id: f.id }], { joinGroups: true, checked }));
+  test.eq([{ lang: "de", id: h.id }, { lang: "nl", id: b.id }], await getGroup(a.id), "Nothing changed");
+
+  await applyTranslationChanges(a.id, [{ lang: "de", id: f.id }], { joinGroups: true, checked: toChecked(await checkTranslationChanges(a.id, [{ lang: "de", id: f.id }])) });
+  test.eq([{ lang: "de", id: f.id }, { lang: "fr", id: g.id }, { lang: "nl", id: b.id }], await getGroup(a.id));
+}
+
+async function createPageInWork(folder: WHFSFolder, name: string) {
+  await beginWork();
+  const page = await createPage(folder, name);
+  await commitWork();
+  return page;
+}
+
 test.runTests([
   test.resetWTS,
   testUpdateTranslations,
@@ -501,4 +582,5 @@ test.runTests([
   testJoinGroup,
   testRepublishMembers,
   testFallback,
+  testObjectPropsChecks,
 ]);

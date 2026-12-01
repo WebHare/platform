@@ -2307,6 +2307,7 @@
         <text tid="seotab_heading">SEO / Meta tags</text>
         <text tid="sitenotpublished">The 'live' version of this file has been updated. Please note that the website containing this file is not being published.</text>
         <text tid="tasksettings">Tasks</text>
+        <text tid="translationstab">Translations</text>
         <text tid="trashnotpublished">Deleted files cannot be published</text>
         <text tid="type">Type</text>
         <text tid="typenotpublished">Files of type '<param p="1"/>' cannot be published</text>
@@ -2325,6 +2326,16 @@
           <text tid="siteprofileerrors">The following errors occured processing the site profiles:<br/><br/><param p="1"/></text>
           <text tid="submitversionedfiletoapplychanges">Your changes are not yet visible online: they need to be submitted (and approved) first.</text>
           <text tid="unpinconfirm">Are you sure you want to remove the object protection?</text>
+          <text tid="translationsjoinconfirm">The following pages already have translations of their own:<br/><br/><param p="1"/><br/><br/>Do you want to add those translations to this page too?</text>
+        </textgroup>
+        <textgroup gid="translations">   <!-- tolliumapps.objectprops.objectprops.translations -->
+          <text tid="duplicate">This page is already used as a translation for another language</text>
+          <text tid="joinconflict">'<param p="1"/>' can't be added to the translations of this page, as this page already has a translation for '<param p="2"/>'</text>
+          <text tid="inothergroup">'<param p="1"/>' is already linked to <param p="2"/></text>
+          <text tid="nofullaccess">You need full access to '<param p="1"/>' to change its translations</text>
+          <text tid="self">A page cannot be its own translation</text>
+          <text tid="unknownlang">The language of this page is unknown, because its site has no language. Translations can only be linked once the site has a language.</text>
+          <text tid="updatefailed">The other changes have been saved, but the translations could not be updated: <param p="1"/></text>
         </textgroup>
         <textgroup gid="tasks">   <!-- tolliumapps.objectprops.objectprops.tasks -->
           <text tid="notasks">No tasks have been scheduled</text>

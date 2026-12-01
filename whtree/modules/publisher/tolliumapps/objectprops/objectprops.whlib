@@ -1,6 +1,7 @@
 <?wh
 
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/logging.whlib";
@@ -158,6 +159,18 @@ PUBLIC STATIC OBJECTTYPE ObjectProps EXTEND PublisherEditorBase <
   /// Whether this is specifically a duplication action
   BOOLEAN isduplicate;
 
+  /// Fields on the Translations tab: lang, startid (the translation when the dialog opened) and comp
+  RECORD ARRAY translationfields;
+
+  /// Descriptions of the objects whose translation groups will be joined when saving
+  STRING ARRAY translationjoins;
+
+  /// Our own language as the Translations tab determined it ("" if unknown). For a new object the check needs it
+  STRING translationsownlang;
+
+  /// The objects CheckTranslationChanges checked our rights on (need_full_access) and that will join (in_other_group)
+  RECORD translationchecked;
+
   /// system.sites record for the parentsite of the parentfolder
   RECORD parentsite;
 
@@ -306,6 +319,7 @@ PUBLIC STATIC OBJECTTYPE ObjectProps EXTEND PublisherEditorBase <
     // Extensions
     this->InitializeExtensions();
     this->InitSeoSettings(); //setup the SEO Tab and the 2 additional title fields
+    this->InitTranslations();
 
     this->PrepareDialog();
 
@@ -920,6 +934,10 @@ PUBLIC STATIC OBJECTTYPE ObjectProps EXTEND PublisherEditorBase <
         {
           feedback := this->RunSimpleScreen("error", this->GetTid(".messageboxes.filecannotbenamedasindex"));
         }
+        CASE "translationsjoinconfirm"
+        {
+          feedback := this->RunSimpleScreen("confirm", this->GetTid(".messageboxes.translationsjoinconfirm", rec.params[0]));
+        }
         DEFAULT
         {
           ABORT("Unhandled dialog type '" || rec.type || "'");
@@ -1133,6 +1151,21 @@ PUBLIC STATIC OBJECTTYPE ObjectProps EXTEND PublisherEditorBase <
         RETURN 0;
       }
 
+      // Translations are updated after the other changes have been committed, but check them now
+      RECORD ARRAY translationchanges := this->GetTranslationChanges();
+      BOOLEAN jointranslations;
+      IF(Length(translationchanges) > 0) {
+        jointranslations := this->CheckTranslationChanges(work, translationchanges);
+        IF(work->HasFailed()) {
+          work->Finish();
+          RETURN 0;
+        }
+        IF(NOT this->QueryTranslationJoins()) {
+          work->Cancel();
+          CONTINUE;
+        }
+      }
+
       RECORD indexactions;
       IF(NOT this->isfolder) {
         IF (^publish->visible) {
@@ -1278,8 +1311,111 @@ PUBLIC STATIC OBJECTTYPE ObjectProps EXTEND PublisherEditorBase <
       IF (NOT work->Finish())
         RETURN 0;
 
+      this->ApplyTranslationChanges(objid, translationchanges, jointranslations);
       RETURN objid;
     } //while(TRUE)
+  }
+
+  // ---------------------------------------------------------------------------
+  //
+  // Translations tab
+  //
+
+  MACRO InitTranslations() {
+    STRING ARRAY languages := this->renderer->metatabsconfig.base_properties.alternate_languages;
+    IF(Length(languages) = 0 OR RecordExists(this->recyclebininfo))
+      RETURN;
+
+    RECORD state := CallJS([ camelcase := TRUE ], "./translations.ts#getTranslationsEditState",
+                           [ object_id := this->isnew ? 0 : this->sourceitem->id
+                           , parent := this->parentfolder->id
+                           , is_folder := this->isfolder
+                           , type := this->curtype.id
+                           ], languages, GetTidLanguage());
+
+    this->translationsownlang := state.own_lang;
+    BOOLEAN readonly := state.own_lang = "" OR ^name->readonly; //can't link without knowing our own language
+    OBJECT prevcomp;
+    FOREVERY(RECORD field FROM state.fields) {
+      OBJECT comp := this->CreateCustomComponent("http://www.webhare.net/xmlns/publisher/components", "browseforobject");
+      comp->title := field.title;
+      comp->acceptfiles := NOT this->isfolder;
+      comp->acceptfolders := this->isfolder;
+      comp->acceptunpublished := TRUE;
+      comp->showclear := TRUE;
+      comp->width := "1pr";
+      comp->value := field.id;
+      comp->readonly := readonly;
+      ^translationfields->InsertComponentAfter(comp, prevcomp, TRUE); //in the order of the siteprofile
+      prevcomp := comp;
+      INSERT CELL[ field.lang, startid := field.id, comp ] INTO this->translationfields AT END;
+    }
+
+    ^translationsunknownlang->visible := state.own_lang = "";
+    ^translationstab->visible := Length(this->translationfields) > 0;
+  }
+
+  /// Get the languages whose translation was changed, as lang + id (0 to remove the translation)
+  RECORD ARRAY FUNCTION GetTranslationChanges() {
+    RETURN SELECT lang, id := comp->value
+             FROM this->translationfields
+            WHERE NOT comp->readonly AND comp->value != startid;
+  }
+
+  /** Check the translation changes before saving
+      @return Whether the translation groups of the objects we add need to be joined (the user is asked to confirm that
+              by QueryTranslationJoins) */
+  BOOLEAN FUNCTION CheckTranslationChanges(OBJECT work, RECORD ARRAY changes) {
+    INTEGER myid := this->isnew ? 0 : this->sourceitem->id;
+    INTEGER ARRAY seen;
+    FOREVERY(RECORD field FROM this->translationfields) {
+      INTEGER id := field.comp->value;
+      IF(id <= 0)
+        CONTINUE;
+      IF(id = myid)
+        work->AddErrorFor(field.comp, this->GetTid(".translations.self"));
+      ELSE IF(id IN seen)
+        work->AddErrorFor(field.comp, this->GetTid(".translations.duplicate"));
+      INSERT id INTO seen AT END;
+    }
+    IF(work->HasFailed())
+      RETURN FALSE;
+
+    RECORD check := CallJS([ camelcase := TRUE ], "./translations.ts#checkTranslationChanges", myid, changes, [ own_lang := this->translationsownlang ]);
+    FOREVERY(RECORD obj FROM check.need_full_access)
+      IF(NOT this->contexts->user->HasRightOn("system:fs_fullaccess", obj.id))
+        work->AddError(this->GetTid(".translations.nofullaccess", obj.path));
+    FOREVERY(RECORD conflict FROM check.join_conflicts)
+      work->AddError(this->GetTid(".translations.joinconflict", conflict.path, conflict.lang));
+
+    this->translationjoins := SELECT AS STRING ARRAY this->GetTid(".translations.inothergroup", path, Detokenize(other_paths, ", "))
+                                FROM check.in_other_group;
+    INTEGER ARRAY checkedfullaccess := SELECT AS INTEGER ARRAY id FROM check.need_full_access;
+    INTEGER ARRAY checkedjoins := SELECT AS INTEGER ARRAY id FROM check.in_other_group;
+    this->translationchecked := [ need_full_access := checkedfullaccess, in_other_group := checkedjoins ];
+    RETURN Length(this->translationjoins) > 0;
+  }
+
+  /// Ask the user to confirm joining the translation groups of the objects we add. Returns FALSE if we need to ask first
+  BOOLEAN FUNCTION QueryTranslationJoins() {
+    IF(Length(this->translationjoins) = 0)
+      RETURN TRUE;
+    RETURN this->QueryMessageBox("translationsjoinconfirm", [ params := [ Detokenize(this->translationjoins, "\n") ], stoponfeedback := [ "no", "cancel" ] ]) = "yes";
+  }
+
+  /** Update the translations in their own work, after the other changes were committed. objectprops doesn't run under
+      WASM yet, so CallJS can't share our work.
+      TODO once objectprops runs under WASM, update the translations inside our own work (holding the translations mutex).
+           Until then someone else may change the group between CheckTranslationChanges and this update. The update then
+           refuses (it checks again), but the other changes were already saved (the error is then shown untranslated) */
+  MACRO ApplyTranslationChanges(INTEGER objid, RECORD ARRAY changes, BOOLEAN joingroups) {
+    IF(Length(changes) = 0)
+      RETURN;
+    TRY {
+      CallJS([ camelcase := TRUE ], "./translations.ts#applyTranslationChanges", objid, changes, [ join_groups := joingroups, checked := this->translationchecked ]);
+    } CATCH(OBJECT e) {
+      this->RunSimpleScreen("error", this->GetTid(".translations.updatefailed", e->what));
+    }
   }
 
   // ---------------------------------------------------------------------------

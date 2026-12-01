@@ -1,5 +1,6 @@
 <?wh
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
@@ -321,11 +322,98 @@ ASYNC MACRO TestObjectPropsThroughObjectEditor()
 }
 
 
+/* The structure in the JS temp folder of the test site. translations.siteprl.yml offers translations in en, nl and de
+   below ui-translations, and sets the site language from the suffix of the name:
+
+     ui-translations/
+     ├── page-en        linked in the first story to page-nl
+     ├── page-nl        removed from page-en's translations when page-en joins other-de's
+     ├── other-de       linked to other-nl. page-en later joins these translations
+     └── other-nl
+*/
+RECORD ARRAY FUNCTION GetTranslationRefs(INTEGER objid) {
+  RECORD ARRAY translations := CallJS([ camelcase := TRUE ], "@webhare/whfs#getTranslations", objid);
+  RETURN SELECT lang, id FROM translations;
+}
+
+/// Get the field for a language on the Translations tab (TT(":Dutch") finds the text inside it instead)
+OBJECT FUNCTION TranslationField(STRING title) {
+  RETURN SELECT AS OBJECT comp
+           FROM ToRecordArray(TT("translationfields")->GetTopDownAllComponents(), "comp")
+          WHERE MemberExists(comp, "acceptfolders") AND comp->title = title;
+}
+
+ASYNC MACRO TestTranslationsTab() {
+  GetPrimary()->BeginWork();
+  OBJECT folder := GetTestsuiteJSTempFolder()->CreateFolder([ name := "ui-translations" ]);
+  OBJECT pageen := folder->CreateFile([ name := "page-en" ]);
+  OBJECT pagenl := folder->CreateFile([ name := "page-nl" ]);
+  OBJECT otherde := folder->CreateFile([ name := "other-de" ]);
+  OBJECT otherde_nl := folder->CreateFile([ name := "other-nl" ]);
+  GetPrimary()->CommitWork();
+
+  // STORY: The tab has a field for every language except the page's own, and links the pages when saving
+  AWAIT ExpectScreenChange(+1, PTR TTLaunchApp("publisher:app", [ calltype := "direct", params := STRING[ pageen->whfspath ] ]));
+  AWAIT ExpectScreenChange(+1, PTR TTClick("props"));
+  TestEq(TRUE, ObjectExists(TT(":Translations")));
+  TestEq(FALSE, ObjectExists(TranslationField("English")), "No field for the page's own language");
+  TestEq(0, TranslationField("Dutch")->value);
+  TranslationField("Dutch")->value := pageen->id;
+  AWAIT ExpectWorkErrors(PTR TTClick(":Ok"), [ messagemask := "*cannot be its own translation*" ]);
+  TranslationField("Dutch")->value := pagenl->id;
+  TranslationField("German")->value := pagenl->id;
+  AWAIT ExpectWorkErrors(PTR TTClick(":Ok"), [ messagemask := "*already used as a translation*" ]);
+  TranslationField("German")->value := 0;
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":Ok"));
+  TestEq([[ lang := "nl", id := pagenl->id ]], GetTranslationRefs(pageen->id));
+  TestEq([[ lang := "en", id := pageen->id ]], GetTranslationRefs(pagenl->id));
+
+  // STORY: Reopening shows the current translation
+  AWAIT ExpectScreenChange(+1, PTR TTClick("props"));
+  TestEq(pagenl->id, TranslationField("Dutch")->value);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+
+  // Set up another group: other-de and other-nl
+  AWAIT ExpectScreenChange(+1, PTR TTLaunchApp("publisher:app", [ calltype := "direct", params := STRING[ otherde->whfspath ] ]));
+  AWAIT ExpectScreenChange(+1, PTR TTClick("props"));
+  TestEq(FALSE, ObjectExists(TranslationField("German")), "No field for the page's own language");
+  TranslationField("Dutch")->value := otherde_nl->id;
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":Ok"));
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+  TestEq([[ lang := "nl", id := otherde_nl->id ]], GetTranslationRefs(otherde->id));
+
+  // STORY: A page whose translations clash with ours can't be linked
+  AWAIT ExpectScreenChange(+1, PTR TTLaunchApp("publisher:app", [ calltype := "direct", params := STRING[ pageen->whfspath ] ]));
+  AWAIT ExpectScreenChange(+1, PTR TTClick("props"));
+  TranslationField("German")->value := otherde->id;
+  AWAIT ExpectWorkErrors(PTR TTClick(":Ok"), [ messagemask := "*already has a translation for 'nl'*" ]);
+
+  // STORY: Linking a page that already has translations asks to join its translations
+  TranslationField("Dutch")->value := 0;
+  AWAIT ExpectAndAnswerMessageBox("no", PTR TTClick(":Ok"), [ messagemask := "*already have translations*" ]);
+  TestEq([[ lang := "nl", id := pagenl->id ]], GetTranslationRefs(pageen->id), "Nothing is saved after answering no");
+  AWAIT ExpectAndAnswerMessageBox("yes", PTR TTClick(":Ok"), [ messagemask := "*already have translations*" ]);
+  AWAIT ExpectScreenChange(-1, DEFAULT MACRO PTR); //the dialog closes after saving
+  TestEq([[ lang := "de", id := otherde->id ], [ lang := "nl", id := otherde_nl->id ]], GetTranslationRefs(pageen->id), "other-nl joined along with other-de");
+  TestEq(RECORD[], GetTranslationRefs(pagenl->id), "page-nl was removed");
+
+  // STORY: Removing a translation
+  AWAIT ExpectScreenChange(+1, PTR TTClick("props"));
+  TranslationField("German")->value := 0;
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":Ok"));
+  TestEq([[ lang := "nl", id := otherde_nl->id ]], GetTranslationRefs(pageen->id));
+  TestEq(RECORD[], GetTranslationRefs(otherde->id));
+
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+}
+
 RunTestframework([ PTR ObjectProps
                  , PTR ObjectPropsWithYamlFields
                  , PTR TestRenameSiteConflict
                  , PTR TestPinFlip
                  , PTR TestClearedNameFollowsTitle
                  , PTR TestObjectPropsThroughObjectEditor
+                 , PTR TestTranslationsTab
                  ], [ testusers := [[ login := "sysop", grantrights := ["system:sysop"] ]
                                    ]]);

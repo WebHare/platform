@@ -2305,6 +2305,7 @@
         <text tid="seotab_heading">SEO / Meta-tags</text>
         <text tid="sitenotpublished">Het bestand bevindt zich niet in een site of de site wordt niet gepubliceerd</text>
         <text tid="tasksettings">Taken</text>
+        <text tid="translationstab">Vertalingen</text>
         <text tid="trashnotpublished">Verwijderde bestanden kunnen niet worden gepubliceerd</text>
         <text tid="type">Type</text>
         <text tid="typenotpublished">Bestanden van het type '<param p="1"/>' kunnen niet gepubliceerd worden</text>
@@ -2323,6 +2324,16 @@
           <text tid="siteprofileerrors">De volgende fouten zijn opgetreden bij het uitvoeren van de site profielen:<br/><br/><param p="1"/></text>
           <text tid="submitversionedfiletoapplychanges">De wijzigingen zijn nog niet online zichtbaar: u dient het bestand nog in te dienen voor beoordeling.</text>
           <text tid="unpinconfirm">Weet u zeker dat u de bescherming op dit object wilt opheffen?</text>
+          <text tid="translationsjoinconfirm">De volgende pagina's hebben al eigen vertalingen:<br/><br/><param p="1"/><br/><br/>Wilt u die vertalingen ook aan deze pagina koppelen?</text>
+        </textgroup>
+        <textgroup gid="translations">   <!-- tolliumapps.objectprops.objectprops.translations -->
+          <text tid="duplicate">Deze pagina is al als vertaling voor een andere taal gekozen</text>
+          <text tid="joinconflict">'<param p="1"/>' kan niet aan de vertalingen van deze pagina worden toegevoegd, omdat deze pagina al een vertaling voor '<param p="2"/>' heeft</text>
+          <text tid="inothergroup">'<param p="1"/>' is al gekoppeld aan <param p="2"/></text>
+          <text tid="nofullaccess">U heeft volledige toegang tot '<param p="1"/>' nodig om de vertalingen ervan te wijzigen</text>
+          <text tid="self">Een pagina kan niet zijn eigen vertaling zijn</text>
+          <text tid="unknownlang">De taal van deze pagina is onbekend, omdat de site geen taal heeft. Vertalingen kunnen pas gekoppeld worden als de site een taal heeft.</text>
+          <text tid="updatefailed">De overige wijzigingen zijn opgeslagen, maar de vertalingen konden niet worden bijgewerkt: <param p="1"/></text>
         </textgroup>
         <textgroup gid="tasks">   <!-- tolliumapps.objectprops.objectprops.tasks -->
           <text tid="notasks">Er zijn geen taken ingesteld</text>

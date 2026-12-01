@@ -106,7 +106,7 @@ function compareRefs(a: TranslationRef, b: TranslationRef) {
 }
 
 /** Check whether a language code is a BCP 47 language tag in its canonical casing (eg 'en', 'en-US' or 'zh-Hant-TW') */
-function isValidLangCode(lang: string) {
+export function isValidLangCode(lang: string) {
   try {
     parseLanguageTag(lang);
     return true;
@@ -393,8 +393,23 @@ async function getLiveTranslations(id: number, isFallback: boolean): Promise<Tra
     .map(ref => ({ ...ref, link: info.get(ref.id)!.link, isFallback }));
 }
 
+/** Get the other members of the translation group of an object, including members in the recycle bin, with their
+ * language. Used by the object properties to check changes the same way updateTranslations will.
+ * @returns The language of the object itself ("" if unknown) and the other members */
+export async function getTranslationGroup(id: number): Promise<{ ownLang: string; members: Array<{ id: number; lang: string }> }> {
+  const { groups, stored, info } = await scanGroups([id]);
+  const members = groups.find(group => group.includes(id)) ?? [id];
+  if (!info.has(id))
+    return { ownLang: "", members: [] };
+  const { langOf } = await analyzeGroup(members, { stored, info }, false);
+  return {
+    ownLang: langOf.get(id) ?? "",
+    members: members.filter(member => member !== id).map(member => ({ id: member, lang: langOf.get(member) ?? "" }))
+  };
+}
+
 /** Get the language of an object itself: the language its translations list it under, or else its site language */
-async function getOwnLanguage(id: number, translations: Translation[]): Promise<string | null> {
+export async function getOwnLanguage(id: number, translations: Translation[]): Promise<string | null> {
   const stored = await readStored(translations.map(translation => translation.id));
   for (const entries of stored.values()) {
     const entryForId = entries.find(entry => entry.link === id);

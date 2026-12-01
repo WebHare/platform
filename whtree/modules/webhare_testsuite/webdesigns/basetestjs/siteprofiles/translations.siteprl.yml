@@ -1,0 +1,12 @@
+# Used by tests/publisher/filemanager/test_objectprops_translations.whscr
+apply:
+  - to:
+      sitePath: "*ui-translations*"
+    baseProps:
+      alternateLanguages: [en, nl, de]
+  - to:
+      sitePath: "*ui-translations*-en"
+    siteLanguage: en
+  - to:
+      sitePath: "*ui-translations*-de"
+    siteLanguage: de
