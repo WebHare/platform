@@ -18,6 +18,7 @@ import { loadlib } from '@webhare/harescript';
 import { join } from 'path';
 import { exportFileAsFetch, WebHareBlob } from '@webhare/services';
 import { omit } from '@webhare/std';
+import { runRepairTranslations } from '@mod-platform/js/whfs/repair-translations';
 
 
 async function displayUsage(opts: { threshold: number; maxDepth?: number; versionsInSite?: boolean; format: "table" | "json" }) {
@@ -393,6 +394,19 @@ runCli({
           console.log(JSON.stringify({ link }));
         else
           console.log(link);
+      }
+    },
+    "repair-translations": {
+      description: "Fill in missing links between translations and report conflicts. Issues are logged to stderr, exits with an error if conflicts remain",
+      flags: {
+        "force": "Also resolve conflicts using fixed rules",
+        "dry-run": "Report what would be changed, but don't change anything",
+      },
+      arguments: [{ name: "[objects...]", description: "Only check the translation groups of these files or folders (path or id)" }],
+      main: async ({ opts, args }) => {
+        const ids = args.objects.length ? (await resolveWHFSPathArrayArgument(args.objects)).map(obj => obj.id) : undefined;
+        if (!await runRepairTranslations({ force: opts.force, dryRun: opts.dryRun, ids, json: opts.json }))
+          process.exitCode = 1;
       }
     },
     "show-usage": {

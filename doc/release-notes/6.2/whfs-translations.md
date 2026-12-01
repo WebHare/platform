@@ -1,0 +1,27 @@
+## WHFS
+
+### Translations between language versions
+`@webhare/whfs` has a new API to link language versions (translations) of files and folders, including across sites.
+Every member of a translation group links to all other members, stored in the `alternateLanguages` member of
+`platform:web.config`. Language codes are BCP 47 language tags in their canonical casing, eg. `en` or `en-US`. A
+page's own language isn't stored: the other members list it. If nobody lists a page, its site language is used.
+
+- `getTranslations(id)` returns the other language versions with their URLs.
+- `updateTranslations(id, changes)` adds, changes or removes language versions and updates all members of the group.
+  Only `id` itself gets a new modification date, the other members are republished without one. Adding an object
+  that already belongs to another group fails with error code `in-other-group`, unless you pass
+  `ifInOtherGroup: "move"` (take it out of its group) or `"join"` (add its whole group). A group with conflicts fails with `inconsistent-translations` until it's repaired.
+- `repairTranslations()` fills in missing links and reports or resolves conflicts.
+
+Importing a WHFS export doesn't copy the translations: an imported object is a copy, not a language version.
+
+Callers of `updateTranslations` and `repairTranslations` must hold the mutex `translationsMutex` (eg.
+`await beginWork({ mutex: translationsMutex })`).
+
+Siteprofiles can list the languages for which language versions can be configured with
+`baseProps: { alternateLanguages: [...] }`. Nothing uses this setting yet.
+
+`wh whfs repair-translations` fills in missing links and reports conflicts that need a decision on stderr, eg. two pages
+listed under the same language. Use `--dry-run` to see what it would change and `--force` to resolve the conflicts
+using fixed rules. A timed task (`platform:repairtranslations`) runs the repair (without `--force`) every Sunday, and
+fails if conflicts remain. Run `wh whfs repair-translations --dry-run` to see them.

@@ -132,6 +132,9 @@ async function applyInstanceUpdates(obj: WHFSObject, instances: TypedRestRequest
 }
 
 function createAPIError(req: TypedRestRequest<AuthorizedWRDAPIUser, "*">, e: WHFSError) {
+  if (e.code === "in-other-group" || e.code === "inconsistent-translations")
+    throw e; //raised by the translation APIs, which this API doesn't offer
+
   let statusCode: HTTPErrorCode;
   switch (e.code) {
     case "object-exists":
@@ -147,7 +150,7 @@ function createAPIError(req: TypedRestRequest<AuthorizedWRDAPIUser, "*">, e: WHF
       statusCode = 404; // Not Found
       break;
     default:
-      throw new Error(`Unhandled WHFS error code: ${e.code satisfies never}`);
+      throw new Error(`Unhandled WHFS error code: ${e.code satisfies never as string}`);
   }
   return req.createErrorResponse(statusCode, { code: e.code, error: e.message });
 }

@@ -424,6 +424,12 @@ class ImportSession {
       if (instance.whfsType === "platform:virtual.objectdata")
         continue;
       let data: object | null = instance.data as object || {};
+      if (instance.whfsType === "platform:web.config" && "alternateLanguages" in data) {
+        //The imported object is a copy, not a translation of the pages the original was linked to
+        const withoutTranslations: Record<string, unknown> = { ...data };
+        delete withoutTranslations.alternateLanguages;
+        data = withoutTranslations;
+      }
       if (this.options?.filterInstance) {
         data = this.options.filterInstance({ subPath: item.subPath, whfsType: instance.whfsType, data });
         if (!data)

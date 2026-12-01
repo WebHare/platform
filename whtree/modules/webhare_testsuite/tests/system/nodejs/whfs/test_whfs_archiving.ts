@@ -2,7 +2,7 @@ import { YAML } from "@webhare/deps";
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { buildRTD, ResourceDescriptor, toFSPath } from "@webhare/services";
 import { beginWork, commitWork, rollbackWork } from "@webhare/whdb";
-import { importIntoWHFS, openFolder, pruneWHFSImport, storeWHFSExport, whfsType, type ImportWHFSAction, type ImportWHFSOptions, type ImportWHFSProgress, type PruneWHFSImportOptions, type WHFSFolder } from "@webhare/whfs";
+import { getTranslations, importIntoWHFS, openFolder, pruneWHFSImport, storeWHFSExport, translationsMutex, updateTranslations, whfsType, type ImportWHFSAction, type ImportWHFSOptions, type ImportWHFSProgress, type PruneWHFSImportOptions, type WHFSFolder } from "@webhare/whfs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -609,6 +609,31 @@ async function testWHFSExportOptions() {
     test.eq(modified, entry.modified, `modified of '${entry.path}'`);
 }
 
+// Verifies that imported objects don't get the translations of the objects they were exported from: they're copies
+async function testTranslationsNotImported() {
+  const workdir = await mkdtemp(join(tmpdir(), "whfs-export-translations."));
+  const target = await test.getTestSiteJSTemp();
+
+  await beginWork({ mutex: translationsMutex });
+  const sourceFolder = await target.createFolder("translations-export");
+  const en = await sourceFolder.createFile("page-en", { type: "platform:filetypes.richdocument", title: "English" });
+  const nl = await sourceFolder.createFile("page-nl", { type: "platform:filetypes.richdocument", title: "Nederlands" });
+  await updateTranslations(en.id, { en: en.id, nl: nl.id });
+  await commitWork();
+
+  await storeWHFSExport(join(workdir, "export"), [sourceFolder]);
+
+  await beginWork();
+  const importFolder = await target.createFolder("translations-import");
+  const importResult = await importIntoWHFS(join(workdir, "export"), importFolder, { onProgress: onImportProgress });
+  test.eq([], importResult.messages);
+  await commitWork();
+
+  const importedEn = await importFolder.openFile("translations-export/page-en");
+  test.eq([], await getTranslations(importedEn.id));
+  test.eq([{ lang: "nl", id: nl.id }], (await getTranslations(en.id)).map(({ lang, id }) => ({ lang, id })), "The original keeps its translations");
+}
+
 test.runTests([
   test.resetWTS,
   testWHFSImportArchive,
@@ -619,4 +644,5 @@ test.runTests([
   testWHFSImportDataInMetadata,
   testWHFSImportActionsAndPrune,
   testWHFSExportOptions,
+  testTranslationsNotImported,
 ]);

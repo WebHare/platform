@@ -21,6 +21,7 @@
 
     <!-- TODO integritychecks and similar task should not run concurrently. or combine all into one big task? -->
     <task runat="10  0 * * 7" runtz="maintenance" script="scripts/tasks/integritycheck.ts" tag="integritycheck" timeout="240" />
+    <task runat="40  6 * * 7" runtz="maintenance" script="scripts/tasks/repair-translations.ts" tag="repairtranslations" description="Repair translation links between language versions" />
 
     <runonce script="migrations/6.0/scripts/import_api_keys.ts" tag="import_api_keys" when="poststart" />
     <runonce script="migrations/6.0/scripts/migrate_language.ts" tag="migrate_language" when="poststart" />

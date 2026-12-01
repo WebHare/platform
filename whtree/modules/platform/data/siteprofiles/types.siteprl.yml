@@ -392,14 +392,14 @@ types:
         comment: Points to the canonical URL of this page. No defined effect yet on folders
       alternateLanguages:
         type: array
-        comment: List of alternate language URLs for this page
+        comment: Other language versions (translations) of this file or folder, not including itself. Maintained by updateTranslations in @webhare/whfs
         members:
           lang:
             type: string
             comment: Language code
           link:
             type: whfsRef
-            comment: Alternate version
+            comment: The file or folder for this language
 
 deleteTypes:
   - http://www.webhare.net/xmlns/publisher/version # redundant with fs_history table. Deleted in WH6.0
