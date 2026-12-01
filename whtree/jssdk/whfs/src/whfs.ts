@@ -26,6 +26,7 @@ export { openFile, openFolder, openFileOrFolder, nextWHFSObjectId } from "./obje
 export { createSite, openSite, listSites, type Site, type CreateSiteOptions, type SiteOutput } from "./sites";
 export { lookupURL, type LookupURLOptions, type LookupURLResult } from "./lookupurl";
 export { listWHFSObjects, type WHFSListResult, type WHFSRecursiveListResult } from "./list.ts";
+export { republishWHFSObjects, waitForPublication, type RepublishOptions, type WaitForPublicationOptions, type WaitForPublicationResult, type PublicationFailure } from "./publication";
 
 export { createWHFSExportZip, storeWHFSExport, type ExportWHFSOptions, type WHFSInstanceFilter } from "./export";
 export { importIntoWHFS, pruneWHFSImport, type ImportWHFSOptions, type ImportWHFSResult, type ImportWHFSProgress, type ImportWHFSAction, type WHFSImportPruneScope, type PruneWHFSImportOptions, type PruneWHFSImportResult } from "./import";
