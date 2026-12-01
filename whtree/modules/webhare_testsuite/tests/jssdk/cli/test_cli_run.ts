@@ -1,7 +1,7 @@
 
 import { addConsoleCallback } from "@mod-system/js/internal/whmanager/bridge";
-import { intOption, enumOption, floatOption, runCli, CLIRuntimeError, inferRunCliTypes } from "@webhare/cli";
-import { parse, printHelp, runAutoComplete, type CLIArgumentType, type ParseData } from "@webhare/cli/src/run";
+import { intOption, enumOption, floatOption, runCli, CLIRuntimeError, CLISyntaxError, inferRunCliTypes } from "@webhare/cli";
+import { CLIConfigError, CLIShowHelp, parse, printHelp, runAutoComplete, type CLIArgumentType, type ParseData } from "@webhare/cli/src/run";
 import { parseCommandLine } from "@webhare/cli/src/run-autocomplete";
 import { backendConfig } from "@webhare/services";
 import * as test from "@webhare/test-backend";
@@ -758,6 +758,101 @@ Options:
   }));
   test.eq(2, process.exitCode);
   process.exitCode = undefined as number | undefined;
+
+  // STORY: CLISyntaxError and CLIShowHelp thrown from main() show the help (like they do when thrown while parsing)
+  {
+    const { output } = await waitRunDone(runCli({
+      options: { a: "option-a" },
+      main() { throw new CLISyntaxError("Syntax error from main"); }
+    }));
+
+    test.eq(1, process.exitCode);
+    test.eq(`Error: Syntax error from main
+
+Options:
+  -a                    option-a
+`, output);
+    process.exitCode = undefined as number | undefined;
+  }
+  {
+    const { output } = await waitRunDone(runCli({
+      options: { a: "option-a" },
+      main() { throw new CLIShowHelp(""); }
+    }));
+
+    test.eq(0, process.exitCode ?? 0); //like CLIShowHelp thrown while parsing, showing the help isn't an error
+    test.eq(`Options:
+  -a                    option-a
+`, output);
+    process.exitCode = undefined as number | undefined;
+  }
+  {
+    // the help for the subcommand that threw is shown
+    const { output } = await waitRunDone(runCli({
+      subCommands: {
+        sub: {
+          description: "Subcommand",
+          options: { a: "option-a" },
+          main() { throw new CLISyntaxError("Syntax error from sub"); }
+        }
+      }
+    }, { argv: ["sub"] }));
+
+    test.eq(1, process.exitCode);
+    test.assert(output.startsWith("Error: Syntax error from sub\n"), output);
+    test.assert(output.includes("-a"), output);
+    process.exitCode = undefined as number | undefined;
+  }
+  {
+    // an error with an explicit command overrides the command that was being run
+    const { output } = await waitRunDone(runCli({
+      subCommands: {
+        a: {
+          description: "Subcommand a",
+          main() { throw new CLISyntaxError("Syntax error for b", ["b"]); }
+        },
+        b: {
+          description: "Subcommand b",
+          options: { "b-option": "option-b" },
+          main() { }
+        }
+      }
+    }, { argv: ["a"] }));
+
+    test.eq(1, process.exitCode);
+    test.assert(output.startsWith("Error: Syntax error for b\n"), output);
+    test.assert(output.includes("Subcommand: b"), output);
+    test.assert(output.includes("b-option"), output);
+    test.assert(!output.includes("Subcommand: a"), output);
+    process.exitCode = undefined as number | undefined;
+  }
+  {
+    // other CLIErrors (eg. a bug in the command definition) aren't treated as syntax errors but rethrown as unhandled rejections
+    const rejections: unknown[] = [];
+    const originalListeners = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", (reason, promise) => {
+      if (reason instanceof CLIConfigError)
+        rejections.push(reason);
+      else //not ours, leave it to the original handlers
+        for (const listener of originalListeners)
+          listener(reason, promise);
+    });
+    try {
+      const { output } = await waitRunDone(runCli({
+        main() { throw new CLIConfigError("Config error from main"); }
+      }));
+      await test.sleep(10); //give node the chance to report the rejection
+      test.eq("", output);
+      test.eq(1, rejections.length);
+      test.eq("Config error from main", (rejections[0] as Error).message);
+    } finally {
+      process.removeAllListeners("unhandledRejection");
+      for (const listener of originalListeners)
+        process.on("unhandledRejection", listener);
+    }
+    test.eq(0, process.exitCode ?? 0);
+  }
 
   dontRun(async () => {
     // Test if main() without arguments, options and flags is handled correctly by the type system
