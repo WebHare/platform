@@ -413,10 +413,15 @@ export class TableEditor {
   */
   insertColumns(td, before, num, width, options) {
     this.modifyTableAt(td, () => {
+      // The new columns shouldn't push the table out of its container. If it was already wider, it may stay that wide
+      const { cursize, maxsize } = this._getSizes();
+      const maxwidth = Math.max(cursize.x, maxsize.x);
+
       let col = td.propWhPos.col;
       if (!before)
         col += (td.colSpan - 1);
       this._insertColumnsAt("test", col, before, num, width, options || {});
+      this._limitTableWidth(maxwidth);
     });
   }
 
@@ -917,6 +922,49 @@ export class TableEditor {
     this._applyColumnWidths(widths);
     this._gotStateChange();
     this.updateResizers();
+  }
+
+  /** Shrink the columns proportionally if the table is wider than the given width
+      @param maxwidth - Maximum width of the table (including its border)
+  */
+  _limitTableWidth(maxwidth: number) {
+    if (!this.options.resize_columns) // we need the measuring row to get the column widths
+      return;
+
+    // Content (eg. an image or a long word) may keep a column wider than requested. Spread what's left of the excess
+    // over the other columns until the table fits or no column can shrink any further
+    const blocked = new Set<number>();
+    for (; ;) {
+      const widths = this._getCurrentWidths();
+      let excess = getSize(this.node).x - maxwidth;
+      if (excess <= 0)
+        return;
+
+      // Columns keep at least 8 pixels, like when resizing them manually
+      const shrinkable = widths.map((width, i) => blocked.has(i) ? 0 : Math.max(0, width - 8));
+      const totalshrinkable = shrinkable.reduce((sum, width) => sum + width, 0);
+      if (totalshrinkable <= 0)
+        return;
+
+      excess = Math.min(excess, totalshrinkable);
+      let remaining = excess;
+      for (let i = 0; i < widths.length && remaining > 0; ++i) {
+        const shrink = Math.min(remaining, Math.ceil(excess * shrinkable[i] / totalshrinkable));
+        widths[i] -= shrink;
+        remaining -= shrink;
+      }
+      this._applyColumnWidths(widths);
+
+      // See which columns didn't get the requested width. The reset() that follows every table modification stores
+      // the widths they actually got
+      const numblocked = blocked.size;
+      this._getCurrentWidths().forEach((width, i) => {
+        if (width > widths[i])
+          blocked.add(i);
+      });
+      if (blocked.size === numblocked) // no column was newly blocked, so the table is as narrow as it can get
+        return;
+    }
   }
 
   _insertColumnsAt(dummy, idx, before, num, width, options) {
