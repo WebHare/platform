@@ -1,9 +1,10 @@
 
 import { addConsoleCallback } from "@mod-system/js/internal/whmanager/bridge";
-import { intOption, enumOption, floatOption, runCli, CLIRuntimeError, inferRunCliTypes } from "@webhare/cli";
-import { parse, printHelp, runAutoComplete, type CLIArgumentType, type ParseData } from "@webhare/cli/src/run";
+import { intOption, enumOption, floatOption, runCli, CLIRuntimeError, CLISyntaxError, inferRunCliTypes } from "@webhare/cli";
+import { CLIConfigError, CLIShowHelp, parse, printHelp, runAutoComplete, type CLIArgumentType, type ParseData } from "@webhare/cli/src/run";
 import { parseCommandLine } from "@webhare/cli/src/run-autocomplete";
 import { backendConfig } from "@webhare/services";
+import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import * as test from "@webhare/test-backend";
 import * as child_process from "node:child_process";
 
@@ -759,6 +760,101 @@ Options:
   test.eq(2, process.exitCode);
   process.exitCode = undefined as number | undefined;
 
+  // STORY: CLISyntaxError and CLIShowHelp thrown from main() show the help (like they do when thrown while parsing)
+  {
+    const { output } = await waitRunDone(runCli({
+      options: { a: "option-a" },
+      main() { throw new CLISyntaxError("Syntax error from main"); }
+    }));
+
+    test.eq(1, process.exitCode);
+    test.eq(`Error: Syntax error from main
+
+Options:
+  -a                    option-a
+`, output);
+    process.exitCode = undefined as number | undefined;
+  }
+  {
+    const { output } = await waitRunDone(runCli({
+      options: { a: "option-a" },
+      main() { throw new CLIShowHelp(""); }
+    }));
+
+    test.eq(0, process.exitCode ?? 0); //like CLIShowHelp thrown while parsing, showing the help isn't an error
+    test.eq(`Options:
+  -a                    option-a
+`, output);
+    process.exitCode = undefined as number | undefined;
+  }
+  {
+    // the help for the subcommand that threw is shown
+    const { output } = await waitRunDone(runCli({
+      subCommands: {
+        sub: {
+          description: "Subcommand",
+          options: { a: "option-a" },
+          main() { throw new CLISyntaxError("Syntax error from sub"); }
+        }
+      }
+    }, { argv: ["sub"] }));
+
+    test.eq(1, process.exitCode);
+    test.assert(output.startsWith("Error: Syntax error from sub\n"), output);
+    test.assert(output.includes("-a"), output);
+    process.exitCode = undefined as number | undefined;
+  }
+  {
+    // an error with an explicit command overrides the command that was being run
+    const { output } = await waitRunDone(runCli({
+      subCommands: {
+        a: {
+          description: "Subcommand a",
+          main() { throw new CLISyntaxError("Syntax error for b", ["b"]); }
+        },
+        b: {
+          description: "Subcommand b",
+          options: { "b-option": "option-b" },
+          main() { }
+        }
+      }
+    }, { argv: ["a"] }));
+
+    test.eq(1, process.exitCode);
+    test.assert(output.startsWith("Error: Syntax error for b\n"), output);
+    test.assert(output.includes("Subcommand: b"), output);
+    test.assert(output.includes("b-option"), output);
+    test.assert(!output.includes("Subcommand: a"), output);
+    process.exitCode = undefined as number | undefined;
+  }
+  {
+    // other CLIErrors (eg. a bug in the command definition) aren't treated as syntax errors but rethrown as unhandled rejections
+    const rejections: unknown[] = [];
+    const originalListeners = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", (reason, promise) => {
+      if (reason instanceof CLIConfigError)
+        rejections.push(reason);
+      else //not ours, leave it to the original handlers
+        for (const listener of originalListeners)
+          listener(reason, promise);
+    });
+    try {
+      const { output } = await waitRunDone(runCli({
+        main() { throw new CLIConfigError("Config error from main"); }
+      }));
+      await test.sleep(10); //give node the chance to report the rejection
+      test.eq("", output);
+      test.eq(1, rejections.length);
+      test.eq("Config error from main", (rejections[0] as Error).message);
+    } finally {
+      process.removeAllListeners("unhandledRejection");
+      for (const listener of originalListeners)
+        process.on("unhandledRejection", listener);
+    }
+    test.eq(0, process.exitCode ?? 0);
+  }
+
   dontRun(async () => {
     // Test if main() without arguments, options and flags is handled correctly by the type system
     runCli({
@@ -1110,6 +1206,52 @@ async function testWHAutoComplete() {
   test.eq({ code: 0, output: "autocompile \n" }, await runWHAutoComplete(`wh run mod::system/scripts/whcommands/assetpack.ts au`));
 }
 
+function runWH(args: string[], env?: Record<string, string>) {
+  const result = child_process.spawnSync(backendConfig.installationRoot + "/bin/wh", args, { encoding: "utf8", env: { ...process.env, ...env } });
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+async function testDebugFlags() {
+  const flagNames = getExtractedConfig("debug").flags.map(f => f.name);
+  test.assert(flagNames.length > 0);
+  const sortedFlags = flagNames.toSorted();
+
+  // STORY: wh debug enable/disable autocomplete the (sorted) flag names
+  for (const mode of ["enable", "disable"]) {
+    const all = await runWHAutoComplete(`wh debug ${mode} `);
+    test.eq(0, all.code);
+    const suggestions = all.output.split("\n").filter(line => line).map(line => line.trim());
+    test.eq(sortedFlags, suggestions.filter(name => flagNames.includes(name)), `all documented flags are suggested for '${mode}' in sorted order`);
+    test.eq(suggestions.toSorted(), suggestions);
+
+    const prefix = sortedFlags[0].substring(0, 2);
+    const filtered = await runWHAutoComplete(`wh debug ${mode} ${prefix}`);
+    test.eq(sortedFlags.filter(name => name.startsWith(prefix)), filtered.output.split("\n").filter(line => line).map(line => line.trim()).filter(name => flagNames.includes(name))); //'disable' may also suggest enabled undocumented flags
+  }
+
+  /* Not tested: `wh debug disable` also suggests globally enabled flags that aren't documented. The completions are
+     served by the long running autocomplete service, which learns about a changed global debug configuration
+     asynchronously. That can take a long time (eg. on overloaded CI servers), so a test that enables a flag and
+     immediately completes would be flaky. `list-enabled-flags` (below) starts a new process and doesn't have this problem. */
+
+  // STORY: wh debug list-enabled-flags lists the globally enabled flags, one per line
+  {
+    const testFlags = ["zz-test-flag-a", "zz-test-flag-b"];
+    runWH(["debug", "disable", "--force", ...testFlags]); //start clean
+    const enableResult = runWH(["debug", "enable", "--force", "zz-test-flag-b", "zz-test-flag-a"]);
+    test.eq(0, enableResult.code, enableResult.stderr);
+    try {
+      const result = runWH(["debug", "list-enabled-flags"], { WEBHARE_DEBUG: "zz-test-flag-env" });
+      test.eq(0, result.code, result.stderr);
+      const lines = result.stdout.split("\n").filter(line => line);
+      test.eq(testFlags, lines.filter(line => line.startsWith("zz-test-flag-")), "flags set through the environment of the process are not global flags");
+      test.eq(lines.toSorted(), lines);
+    } finally {
+      runWH(["debug", "disable", "--force", ...testFlags]);
+    }
+  }
+}
+
 test.runTests([
   testCLIMainParse,
   testCLISubCommandParse,
@@ -1121,4 +1263,5 @@ test.runTests([
   testCLIHelpHiddenSubcommands,
   testAutoCompleteCommandLineParsing,
   testWHAutoComplete,
+  testDebugFlags,
 ]);

@@ -154,7 +154,8 @@ export function updateLocalDebugFlags(mode: "enable" | "disable" | "clear", flag
       for (const flag of Object.keys(localDebugFlags))
         delete localDebugFlags[flag];
   }
-  runSettingsCallbacks();
+  if (mode === "clear" || flags.length) //no change if enabling/disabling nothing (used to just read the flags)
+    runSettingsCallbacks();
   return { ...globalDebugFlags, ...localDebugFlags };
 }
 

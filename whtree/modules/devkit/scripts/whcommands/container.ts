@@ -25,7 +25,17 @@ const containerNameArg = {
       throw new Error(`Invalid container name '${arg}', use up to 40 lowercase letters, digits, '-' and '_'`);
     return arg;
   },
+  autoComplete(startsWith) {
+    try {
+      return listContainers().map(container => container.name).filter(name => name.startsWith(startsWith));
+    } catch {
+      return []; //eg. podman isn't available, don't break tab completion
+    }
+  },
 } satisfies CLIArgumentType<string>;
+
+/** The name of a container that doesn't exist yet, so don't suggest the names of existing containers */
+const newContainerNameArg: CLIArgumentType<string> = { parseValue: containerNameArg.parseValue };
 
 /** Each container has a single volume for its data, with subfolders mounted at the paths below. This uses a different
     prefix than the containers and the shared build root volume, so no container name can clash with them */
@@ -187,7 +197,7 @@ runCli({
         "module": { description: `Module to mount in ${modulesRootInContainer}, as a path or the name of a module installed in this WebHare`, multiple: true },
       },
       arguments: [
-        { name: "<name>", description: "Container name", type: containerNameArg },
+        { name: "<name>", description: "Container name", type: newContainerNameArg },
         { name: "<checkout>", description: "WebHare source checkout to mount, usually a git worktree" },
       ],
       async main({ args, opts }) {

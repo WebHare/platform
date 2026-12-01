@@ -730,6 +730,11 @@ export function runCli<
           process.exitCode = e.options.exitCode;
         else
           process.exitCode ??= 1;
+      } else if (e instanceof CLIShowHelp) {
+        printHelp(data, { command: e.command ?? parsed.cmd });
+      } else if (e instanceof CLISyntaxError) {
+        printHelp(data, { error: e, command: e.command ?? parsed.cmd });
+        process.exitCode ??= 1;
       } else
         throw e; // rethrow, let the unhandledRejection handler handle it
     } finally {
