@@ -264,13 +264,17 @@ export class CPageRequest {
     if (!this.pageMetadata.canonicalUrl && (!this.webRequest || this.targetObject.type === "platform:filetypes.form"))
       this.pageMetadata.canonicalUrl = this.targetObject.link;
 
-    // Language versions of this page, with the fallbacks from the parent folders. An index document without translations
-    // of its own represents its folder, so it gets the folder's translations
+    // Build path to the target. We'll need it to initialize the breadcrumb and inital SEO settings
+    this.targetPath.push(...await buildTargetPath(this.targetObject));
+
+    // Language versions of this page, with the fallbacks from the parent folders up to the site root. An index document
+    // without translations of its own represents its folder, so it gets the folder's translations
     // Use the site language as the translations library does: unknown (not 'en') if the site has no language
     const siteLanguage = await this._applyTester.getSiteLanguage({ allowMissing: true }) ?? "";
-    let { ownLang, translations } = await getTranslationsAndOwnLanguage(this.targetObject.id, true, siteLanguage);
+    const parents = this.targetPath.slice(0, -1).map(entry => entry.id).reverse(); //closest first
+    let { ownLang, translations } = await getTranslationsAndOwnLanguage(this.targetObject.id, { fallback: true, siteLanguage, parents });
     if (isIndex && !translations.some(translation => !translation.isFallback))
-      ({ ownLang, translations } = await getTranslationsAndOwnLanguage(this.targetFolder.id, true, siteLanguage));
+      ({ ownLang, translations } = await getTranslationsAndOwnLanguage(this.targetFolder.id, { fallback: true, siteLanguage, parents: parents.slice(1) }));
     if (translations.length) {
       this.pageMetadata.translations = translations.map(translation => ({ ...translation, isCurrent: false }));
       if (ownLang) {
@@ -278,9 +282,6 @@ export class CPageRequest {
         this.pageMetadata.translations.sort((a, b) => a.lang < b.lang ? -1 : a.lang > b.lang ? 1 : 0);
       }
     }
-
-    // Build path to the target. We'll need it to initialize the breadcrumb and inital SEO settings
-    this.targetPath.push(...await buildTargetPath(this.targetObject));
 
     // Initialize robots tag
     const seoItems = (await whfsType("platform:web.config").enrich(this.targetPath.slice(0, this.targetPath.length - 1), "id", ["noIndex", "noFollow", "noArchive", "customRobots", "canonical"]));

@@ -524,42 +524,56 @@ export async function getOwnLanguage(id: number, translations: Translation[], si
  * ```
  */
 export async function getTranslations(id: number, options?: GetTranslationsOptions): Promise<Translation[]> {
-  return (await getTranslationsAndOwnLanguage(id, options?.fallback ?? false)).translations;
+  return (await getTranslationsAndOwnLanguage(id, { fallback: options?.fallback })).translations;
+}
+
+/** Options for getTranslationsAndOwnLanguage */
+export interface GetTranslationsAndOwnLanguageOptions {
+  /** Add the translations of the parent folders for languages without a translation */
+  fallback?: boolean;
+  /** The site language of the object ("" if its site has no language), if the caller already knows it */
+  siteLanguage?: string;
+  /** The parent folders to take fallbacks from, closest first, if the caller already knows them (eg. up to the site
+   * root, as a page request does). Defaults to all parent folders */
+  parents?: number[];
 }
 
 /** Get the translations of an object and the language of the object itself (null if unknown, or if neither `fallback`
- * nor `siteLanguage` is set as it isn't needed then)
- * @param siteLanguage - The site language of the object, if the caller already knows it */
-export async function getTranslationsAndOwnLanguage(id: number, fallback: boolean, siteLanguage?: string): Promise<{ ownLang: string | null; translations: Translation[] }> {
-  const exists = await db<PlatformDB>().selectFrom("system.fs_objects").select(["id", "parent"]).where("id", "=", id).executeTakeFirst();
-  if (!exists)
+ * nor `siteLanguage` is set as it isn't needed then).
+ * Runs for every page that is rendered, so it reads the stored translations of the object and its parents at once */
+export async function getTranslationsAndOwnLanguage(id: number, options: GetTranslationsAndOwnLanguageOptions = {}): Promise<{ ownLang: string | null; translations: Translation[] }> {
+  const obj = await db<PlatformDB>().selectFrom("system.fs_objects").select(["parent", selectFSWHFSPath().as("whfsPath")]).where("id", "=", id).executeTakeFirst();
+  if (!obj)
     throw new WHFSError("object-not-found", `No such file or folder #${id}`);
   //Snapshots carry a copy of the translations of the object they were taken from, but they aren't language versions
-  if (!(await getObjectInfo([id])).has(id))
+  if (!isRecycleBinWHFSPath(obj.whfsPath) && isHistoricWHFSSpace(obj.whfsPath))
     return { ownLang: null, translations: [] };
 
-  const [translations] = await getLiveTranslations([id], false);
-  const ownLang = fallback || siteLanguage !== undefined ? await getOwnLanguage(id, translations, siteLanguage) : null;
-  if (fallback) {
-    const parents: number[] = [];
-    for (let parent = exists.parent; parent;) {
-      parents.push(parent);
-      const row = await db<PlatformDB>().selectFrom("system.fs_objects").select("parent").where("id", "=", parent).executeTakeFirst();
-      parent = row?.parent ?? null;
-    }
-
-    // Languages we already have, including our own (so a parent's translation can't be listed as one in our language)
-    const covered = new Set(translations.map(translation => translation.lang));
-    if (ownLang)
-      covered.add(ownLang);
-
-    for (const parentTranslations of await getLiveTranslations(parents, true)) //closest parent first
-      for (const translation of parentTranslations)
-        if (!covered.has(translation.lang)) {
-          covered.add(translation.lang);
-          translations.push(translation);
-        }
+  const parents: number[] = [];
+  if (options.fallback) {
+    if (options.parents)
+      parents.push(...options.parents);
+    else
+      for (let parent = obj.parent; parent;) {
+        parents.push(parent);
+        const row = await db<PlatformDB>().selectFrom("system.fs_objects").select("parent").where("id", "=", parent).executeTakeFirst();
+        parent = row?.parent ?? null;
+      }
   }
+
+  const [translations, ...parentTranslations] = await getLiveTranslations([id, ...parents], false);
+  const ownLang = options.fallback || options.siteLanguage !== undefined ? await getOwnLanguage(id, translations, options.siteLanguage) : null;
+
+  // Languages we already have, including our own (so a parent's translation can't be listed as one in our language)
+  const covered = new Set(translations.map(translation => translation.lang));
+  if (ownLang)
+    covered.add(ownLang);
+  for (const list of parentTranslations) //closest parent first
+    for (const translation of list)
+      if (!covered.has(translation.lang)) {
+        covered.add(translation.lang);
+        translations.push({ ...translation, isFallback: true });
+      }
   return { ownLang, translations: translations.sort(compareRefs) };
 }
 
