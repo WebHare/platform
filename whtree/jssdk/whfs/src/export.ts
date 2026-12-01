@@ -10,10 +10,10 @@ import { listDirectory, storeDiskFile } from "@webhare/system-tools";
 import { mkdir } from "node:fs/promises";
 import { backendConfig, toFSPath, toResourcePath } from "@webhare/services";
 import type { FileTypeInfo } from '@webhare/whfs/src/contenttypes';
-import type { ExportOptions, ResourceDescriptor, WebHareBlob } from '@webhare/services';
+import type { ExportOptions, WebHareBlob } from '@webhare/services';
 import type { ExportedIntExtLink } from '@webhare/services/src/intextlink';
 import { whconstant_linktypes } from '@mod-system/js/internal/webhareconstants';
-import { exportIntExtLink, hashStream, type ExportedBlobReference, type ExportMapWhfsLinkInfo } from '@webhare/services/src/descriptor';
+import { exportIntExtLink, hashStream, type ExportedBlobReference, type ExportedResource, type ExportMapWhfsLinkInfo } from '@webhare/services/src/descriptor';
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 
@@ -63,7 +63,8 @@ type WHFSExportTarget = Pick<CreateArchiveController, "addFile" | "addFolder">;
 type VirtualObjectData = {
   indexDoc?: string;
   publish?: boolean;
-  data?: ResourceDescriptor;
+  /** File data, null if the file is empty. Only set for files whose type has data, and only if requested */
+  data?: ExportedResource | null;
   target?: ExportedIntExtLink | null;
   keywords?: string;
   isUnlisted?: boolean;
@@ -72,8 +73,14 @@ type VirtualObjectData = {
   description: string;
 };
 
-export async function getVirtualObjectData(obj: WHFSObject, { includeData }: { includeData: false }, exportOptions?: ExportOptions): Promise<Omit<VirtualObjectData, "data">>;
-export async function getVirtualObjectData(obj: WHFSObject, { includeData }: { includeData: boolean }, exportOptions?: ExportOptions): Promise<VirtualObjectData>;
+/** Get the data for the virtual `platform:virtual.objectdata` instance of an object
+ * @param obj - Object to get the data for
+ * @param options - Set `includeData` to include the file data (for files whose type has data). The WHFS tree export
+ *   leaves it out because it stores the data in a separate file
+ * @param exportOptions - Export options, used for the file data and link targets
+ */
+export async function getVirtualObjectData(obj: WHFSObject, options: { includeData: false }, exportOptions?: ExportOptions): Promise<Omit<VirtualObjectData, "data">>;
+export async function getVirtualObjectData(obj: WHFSObject, options: { includeData: boolean }, exportOptions: ExportOptions): Promise<VirtualObjectData>;
 
 export async function getVirtualObjectData(obj: WHFSObject, { includeData }: { includeData: boolean }, exportOptions?: ExportOptions): Promise<VirtualObjectData> {
   const typeinfo = await obj.describeType();
@@ -83,7 +90,7 @@ export async function getVirtualObjectData(obj: WHFSObject, { includeData }: { i
     order: obj.order,
     ...obj.isUnlisted ? { isUnlisted: true } : {},
     ...obj.isFile ? { keywords: (obj as WHFSFile).keywords } : {},
-    ...includeData && obj.isFile && (obj as WHFSFile).data && (typeinfo as FileTypeInfo).hasData ? { data: (obj as WHFSFile).data as ResourceDescriptor } : {},
+    ...includeData && obj.isFile && (typeinfo as FileTypeInfo).hasData ? { data: await (obj as WHFSFile).data?.export(exportOptions) ?? null } : {},
     ...obj.isFile && (typeinfo as FileTypeInfo).isPublishable ? { publish: (obj as WHFSFile).publish } : {},
     ...obj.isFolder && obj.indexDoc ? { indexDoc: (await openFile(obj.indexDoc)).name } : {},
     ...whconstant_linktypes.includes(obj.type) ? {

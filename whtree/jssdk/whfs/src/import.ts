@@ -1,5 +1,5 @@
 import YAML from 'yaml';
-import { appendToArray, compareProperties, pick, toCLocaleLowercase } from "@webhare/std";
+import { appendToArray, compareProperties, omit, pick, toCLocaleLowercase } from "@webhare/std";
 import { listDirectory } from "@webhare/system-tools";
 import type { UnpackArchiveResult } from "@webhare/zip";
 import { stat } from "fs/promises";
@@ -10,7 +10,8 @@ import { openAsBlob } from "fs";
 import { getType } from './describe';
 import { whfsType, type ExportedInstance } from '@webhare/whfs/src/contenttypes';
 import type { CSPContentType } from './siteprofiles';
-import { importIntExtLink, type ExportedBlobReference, type ImportOptions } from '@webhare/services/src/descriptor';
+import { hashStream, importIntExtLink, type ExportedBlobReference, type ExportedResource, type ImportOptions } from '@webhare/services/src/descriptor';
+import { SetDataError } from '@webhare/services/src/codec-support';
 import type { ExportedIntExtLink } from '@webhare/services/src/intextlink';
 import { beginWork, commitWork } from '@webhare/whdb';
 import { WebHareMemoryBlob } from '@webhare/services/src/webhareblob';
@@ -112,9 +113,15 @@ export type ImportedVirtualMetadata = {
   indexDoc?: number | null;
   target?: IntExtLink | null;
   order?: number;
+  data?: ResourceDescriptor | null;
 };
 
-export async function resolveVirtualMetadata(target: WHFSObject | null, inData: Record<string, unknown>, importOptions?: ImportOptions): Promise<{
+/** Resolve the data of a `platform:virtual.objectdata` instance to metadata for creating or updating an object
+ * @param target - The object the data will be applied to. `hasData` is set if its type has file data
+ * @param inData - Data of the instance
+ * @param importOptions - Import options, used for link targets and file data
+ */
+export async function resolveVirtualMetadata(target: { hasData: boolean }, inData: Record<string, unknown>, importOptions?: ImportOptions): Promise<{
   data: ImportedVirtualMetadata | null;
   errors: string[];
 }> {
@@ -159,6 +166,33 @@ export async function resolveVirtualMetadata(target: WHFSObject | null, inData: 
           errors.push(`'order' must be a number`);
         else
           data[key] = value;
+        break;
+      case "data":
+        if (!target.hasData)
+          errors.push(`'data' is only valid for files of a type that has data`);
+        else if (typeof value !== "object")
+          errors.push(`'data' must be an object or null`);
+        else if (!value)
+          data.data = null;
+        else if (!("file" in value) || !value.file || typeof value.file !== "object")
+          errors.push(`'data' must have a 'file' object with the file's content`);
+        else {
+          try {
+            /* Only take what describes the content from the export. Its hash, dimensions and other scan data may
+               belong to an earlier version of the file (eg. a client that changed 'file' in data it retrieved
+               earlier), so they're recalculated when the data is stored. The file name is the object's name */
+            const exported = value as ExportedResource;
+            data.data = await ResourceDescriptor.import(pick(exported, ["file", "mediaType", "refPoint", "sourceFile"]), importOptions);
+            /* mediaType and refPoint describe the content too, so drop them if the content no longer matches the
+               submitted hash. Without a hash the client set them on purpose */
+            if (exported.hash && exported.hash !== await hashStream(await data.data.resource.getStream()))
+              data.data = await ResourceDescriptor.import({ file: data.data.resource, sourceFile: exported.sourceFile }, importOptions);
+          } catch (e) {
+            if (!(e instanceof SetDataError))
+              throw e;
+            errors.push(`'data': ${e.message}`);
+          }
+        }
         break;
       default:
         errors.push(`unknown property '${key}'`);
@@ -351,7 +385,8 @@ class ImportSession {
     let baseMetadata: CreateFileMetadata & CreateFolderMetadata = {};
 
     if (objectData) {
-      const resolveResult = await resolveVirtualMetadata(null, objectData, importOptions);
+      //A separate data file takes precedence, so don't resolve (and fail on) the 'data' in the metadata
+      const resolveResult = await resolveVirtualMetadata({ hasData: Boolean(typeinfo.filetype?.blobiscontent) }, item.blob ? omit(objectData, ["data"]) : objectData, importOptions);
       resolveResult.errors.forEach(error => this.result.messages.push({ subPath: item.subPath, type: "error", message: error }));
       if (resolveResult.data)
         baseMetadata = resolveResult.data;
