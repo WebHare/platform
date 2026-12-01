@@ -33,7 +33,7 @@ export { importIntoWHFS, pruneWHFSImport, type ImportWHFSOptions, type ImportWHF
 export { parseYamlPluginConfig } from "./applytester";
 
 export { getTranslations, updateTranslations, repairTranslations, translationsMutex } from "./translations";
-export type { Translation, TranslationRef, UpdateTranslationsOptions, RepairTranslationsOptions, TranslationConflict, RepairTranslationsResult } from "./translations";
+export type { Translation, TranslationRef, GetTranslationsOptions, UpdateTranslationsOptions, RepairTranslationsOptions, TranslationConflict, RepairTranslationsResult } from "./translations";
 
 export { lookupInWHFSRegister, setWHFSRegisterSlot } from "./register";
 export { WHFSError, type WHFSErrorCode } from "./error";

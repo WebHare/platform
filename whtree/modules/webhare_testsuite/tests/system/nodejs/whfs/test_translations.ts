@@ -78,7 +78,7 @@ async function testUpdateTranslations() {
   ////////////////////////////////////////////////////////////////
   // STORY: Start a group, and add files and folders across sites. Every member links to all others
   await updateTranslations(nl.id, { nl: nl.id, en: en.id });
-  test.eq([{ lang: "en", id: en.id, link: en.link }], await getTranslations(nl.id));
+  test.eq([{ lang: "en", id: en.id, link: en.link, isFallback: false }], await getTranslations(nl.id));
   test.eq([{ lang: "nl", id: nl.id }], await getGroup(en.id));
   test.eq([{ lang: "nl", link: nl.id }], await getStored(en.id), "A page doesn't store itself");
   await commitWork();
@@ -429,6 +429,67 @@ async function testRepairCLI() {
   test.eq(3, JSON.parse(forced.stdout).updated.length);
 }
 
+// Verifies that getTranslations with fallback adds the translations of parent folders for the missing languages
+//
+// The structure in the JS temp folder of the test site, with the stored alternateLanguages of each object:
+//
+//   jstemp/
+//   ├── fallback-en/                 de: fallback-de/   nl: fallback-nl/
+//   │   └── deep/                    de: fallback-de/tief/                     (linked in the last stories)
+//   │       ├── privacy              nl: fallback-nl/uw-gegevens
+//   │       ├── untranslated         -
+//   │       └── about-nl             -                (site language 'nl' because of its name)
+//   ├── fallback-de/                 en: fallback-en/   nl: fallback-nl/
+//   │   └── tief/                    en: fallback-en/deep/                     (linked in the last stories)
+//   └── fallback-nl/                 en: fallback-en/   de: fallback-de/
+//       └── uw-gegevens              en: fallback-en/deep/privacy
+//
+// So privacy has a real NL translation (uw-gegevens), but for DE it has to fall back to the closest parent folder
+// with a DE translation: fallback-de/, or fallback-de/tief/ once deep/ is linked to it.
+async function testFallback() {
+  await beginWork({ mutex: translationsMutex });
+  const jsTemp = await test.getTestSiteJSTemp();
+  const [enFolder, deFolder, nlFolder] = [await jsTemp.createFolder("fallback-en"), await jsTemp.createFolder("fallback-de"), await jsTemp.createFolder("fallback-nl")];
+  const deep = await enFolder.createFolder("deep");
+  const privacy = await createPage(deep, "privacy");
+  const uwGegevens = await createPage(nlFolder, "uw-gegevens");
+  const untranslated = await createPage(deep, "untranslated");
+  const dutchInEnglish = await createPage(deep, "about-nl"); //the testsite siteprofile gives '*-nl*' the site language 'nl'
+
+  await updateTranslations(enFolder.id, { en: enFolder.id, de: deFolder.id, nl: nlFolder.id });
+  await updateTranslations(privacy.id, { en: privacy.id, nl: uwGegevens.id });
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without fallback, only the translations of the page itself are returned
+  test.eq([{ lang: "nl", id: uwGegevens.id, link: uwGegevens.link, isFallback: false }], await getTranslations(privacy.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: With fallback, missing languages are filled in by the closest parent folder with translations
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true },
+    { lang: "nl", id: uwGegevens.id, link: uwGegevens.link, isFallback: false },
+  ], await getTranslations(privacy.id, { fallback: true }));
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true },
+    { lang: "nl", id: nlFolder.id, link: nlFolder.link, isFallback: true },
+  ], await getTranslations(untranslated.id, { fallback: true }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The closest parent folder wins
+  const deDeep = await deFolder.createFolder("tief");
+  await updateTranslations(deep.id, { en: deep.id, de: deDeep.id });
+  test.eq([
+    { lang: "de", id: deDeep.id, link: deDeep.link, isFallback: true },
+    { lang: "nl", id: uwGegevens.id, link: uwGegevens.link, isFallback: false },
+  ], await getTranslations(privacy.id, { fallback: true }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: No fallback for the language of the page itself (here: its site language)
+  test.eq(["de"], (await getTranslations(dutchInEnglish.id, { fallback: true })).map(translation => translation.lang));
+
+  await commitWork();
+}
+
 test.runTests([
   test.resetWTS,
   testUpdateTranslations,
@@ -439,4 +500,5 @@ test.runTests([
   testMoveFromOneGroup,
   testJoinGroup,
   testRepublishMembers,
+  testFallback,
 ]);

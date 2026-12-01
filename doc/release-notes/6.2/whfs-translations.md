@@ -6,7 +6,9 @@ Every member of a translation group links to all other members, stored in the `a
 `platform:web.config`. Language codes are BCP 47 language tags in their canonical casing, eg. `en` or `en-US`. A
 page's own language isn't stored: the other members list it. If nobody lists a page, its site language is used.
 
-- `getTranslations(id)` returns the other language versions with their URLs.
+- `getTranslations(id)` returns the other language versions with their URLs. With `{ fallback: true }` it also returns,
+  for each language without a translation, the translation of the closest parent folder that has one (marked
+  `isFallback: true`). Use those to link visitors to the closest page in their language, but not for `rel="alternate"`.
 - `updateTranslations(id, changes)` adds, changes or removes language versions and updates all members of the group.
   Only `id` itself gets a new modification date, the other members are republished without one. Adding an object
   that already belongs to another group fails with error code `in-other-group`, unless you pass

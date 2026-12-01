@@ -30,7 +30,16 @@ export type Translation = TranslationRef & {
   /** URL of the translation, or null if it isn't published (for a folder: it has no published index document) or isn't
    * in a site. Don't link to translations without a URL */
   link: string | null;
+  /** True if this isn't a translation of the object itself but of one of its parent folders (only with the `fallback`
+   * option). Use these to link to the closest page in that language, but not for rel="alternate" links */
+  isFallback: boolean;
 };
+
+export interface GetTranslationsOptions {
+  /** For languages that the object has no translation for, return the translation of the closest parent folder that
+   * has one (with `isFallback: true`) */
+  fallback?: boolean;
+}
 
 export interface UpdateTranslationsOptions {
   /** What to do if a file or folder you add already belongs to another translation group: fail (default), move it
@@ -375,26 +384,69 @@ async function writeStored(member: ObjectInfo, current: StoredEntry[], refs: Tra
   return { id: member.id, before: current.map(entry => ({ lang: entry.lang, id: entry.link })), after };
 }
 
+/** Get the translations of an object that still exist and aren't in the recycle bin */
+async function getLiveTranslations(id: number, isFallback: boolean): Promise<Translation[]> {
+  const refs = getLiveRefs(id, (await readStored([id])).get(id) ?? []);
+  const info = await getObjectInfo(refs.map(ref => ref.id));
+  return refs
+    .filter(ref => info.has(ref.id) && !info.get(ref.id)!.recycled)
+    .map(ref => ({ ...ref, link: info.get(ref.id)!.link, isFallback }));
+}
+
+/** Get the language of an object itself: the language its translations list it under, or else its site language */
+async function getOwnLanguage(id: number, translations: Translation[]): Promise<string | null> {
+  const stored = await readStored(translations.map(translation => translation.id));
+  for (const entries of stored.values()) {
+    const entryForId = entries.find(entry => entry.link === id);
+    if (entryForId)
+      return entryForId.lang;
+  }
+  const obj = await openFileOrFolder(id, { allowMissing: true });
+  return obj ? await (await getApplyTesterForObject(obj)).getSiteLanguage({ allowMissing: true }) : null;
+}
+
 /** Get the other language versions of a file or folder
  * @param id - File or folder
+ * @param options - Options
  * @returns The other language versions with their URLs, sorted by language. Returns an empty array if there are none.
  *  Leaves out members that were deleted or are in the recycle bin. Returns an empty array for snapshots.
  * @throws WHFSError with code "object-not-found" if the object doesn't exist
+ * @example
+ * ```ts
+ * // /en/deep/privacy is linked to /nl/uw-gegevens, and the folders /en/, /de/ and /nl/ are linked to each other
+ * await getTranslations(privacy.id, { fallback: true });
+ * // [ { lang: "de", id: <id of /de/>, link: "https://example.net/de/", isFallback: true },
+ * //   { lang: "nl", id: <id of /nl/uw-gegevens>, link: "https://example.net/nl/uw-gegevens/", isFallback: false } ]
+ * ```
  */
-export async function getTranslations(id: number): Promise<Translation[]> {
-  const exists = await db<PlatformDB>().selectFrom("system.fs_objects").select("id").where("id", "=", id).executeTakeFirst();
+export async function getTranslations(id: number, options?: GetTranslationsOptions): Promise<Translation[]> {
+  const exists = await db<PlatformDB>().selectFrom("system.fs_objects").select(["id", "parent"]).where("id", "=", id).executeTakeFirst();
   if (!exists)
     throw new WHFSError("object-not-found", `No such file or folder #${id}`);
   //Snapshots carry a copy of the translations of the object they were taken from, but they aren't language versions
   if (!(await getObjectInfo([id])).has(id))
     return [];
 
-  const refs = getLiveRefs(id, (await readStored([id])).get(id) ?? []);
-  const info = await getObjectInfo(refs.map(ref => ref.id));
-  return refs
-    .filter(ref => info.has(ref.id) && !info.get(ref.id)!.recycled)
-    .map(ref => ({ ...ref, link: info.get(ref.id)!.link }))
-    .sort(compareRefs);
+  const result = await getLiveTranslations(id, false);
+  if (options?.fallback) {
+    // Languages we already have, including our own (so a parent's translation can't be listed as one in our language)
+    const ownLang = await getOwnLanguage(id, result);
+    const covered = new Set(result.map(translation => translation.lang));
+    if (ownLang)
+      covered.add(ownLang);
+
+    for (let parent = exists.parent; parent;) {
+      for (const translation of await getLiveTranslations(parent, true))
+        if (!covered.has(translation.lang)) {
+          covered.add(translation.lang);
+          result.push(translation);
+        }
+
+      const row = await db<PlatformDB>().selectFrom("system.fs_objects").select("parent").where("id", "=", parent).executeTakeFirst();
+      parent = row?.parent ?? null;
+    }
+  }
+  return result.sort(compareRefs);
 }
 
 /** Add, change or remove language versions of a file or folder.
