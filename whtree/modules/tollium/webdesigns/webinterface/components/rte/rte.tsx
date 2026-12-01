@@ -14,7 +14,7 @@ import type { Borders } from '../base/tools';
 import type { ExternalStructureDef } from '@mod-tollium/web/ui/components/richeditor/internal/parsedstructure';
 import type { PreloadedCSS } from '@mod-tollium/web/ui/components/richeditor/internal/styleloader';
 import type { SelectionMatch } from '@mod-tollium/web/ui/js/types';
-import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RTEContextMenuEvent, RTEWidget } from '@mod-tollium/web/ui/components/richeditor/internal/types';
+import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RTEContextMenuEvent, RTEWidget, TargetInfo } from '@mod-tollium/web/ui/components/richeditor/internal/types';
 import type StructuredEditor from '@mod-tollium/web/ui/components/richeditor/internal/structurededitor';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -81,7 +81,7 @@ export default class ObjRTE extends ComponentBase {
   _pendingactiontargetseq = 0;
   _pendingactiontargets: Array<{
     id: number;
-    target: HTMLElement;
+    target: TargetInfo;
   }> = [];
 
   allowinspect: boolean;

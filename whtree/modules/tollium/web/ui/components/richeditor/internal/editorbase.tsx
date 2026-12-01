@@ -26,7 +26,7 @@ import Range from './dom/range';
 import type { BlockStyle, ExternalStructureDef } from "./parsedstructure";
 import { encodeString } from "@webhare/std";
 import { getFileAsDataURL, requestFile } from '@webhare/upload';
-import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RTEComponent } from './types';
+import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RTEComponent, TargetInfo } from './types';
 import { RTECompBase } from './rtecompbase';
 import { handleCopyEvent } from "./clipboard";
 import { copyPastedImageStyleDimensions, downloadPastedImage, validatePastedImage } from "./utils";
@@ -289,6 +289,19 @@ class UndoLock {
       if (closedlock !== this)
         throw new Error(`Inner lock was not closed!, this lock stack: ${this.stack} inner lock stack ${closedlock?.stack}`);
 
+      if (!this._undoitem.locks.length)
+        this._undoitem.finish();
+    }
+  }
+
+  /** Close this lock after an exception, together with any inner locks the exception left open */
+  closeAfterError() {
+    if (this._undoitem) {
+      const lockpos = this._undoitem.locks.lastIndexOf(this);
+      if (lockpos === -1)
+        return; //already closed
+
+      this._undoitem.locks.splice(lockpos);
       if (!this._undoitem.locks.length)
         this._undoitem.finish();
     }
@@ -677,16 +690,44 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   // Action and content API
   //
 
-  updateTarget(actiontarget, settings) {
-    const undolock = this.getUndoLock();
-
+  /** Find the node an action target refers to. The original node may have been replaced or removed while waiting for
+      the action result (eg. a properties dialog), so for embedded objects we look up the current node by its instanceref */
+  private resolveTargetNode(actiontarget: TargetInfo): HTMLElement | null {
     const node = actiontarget.__node;
+    if (node && this.getBody().contains(node))
+      return node;
+
+    if (actiontarget.type === 'embeddedobject' && actiontarget.instanceref)
+      return domlevel.queryEmbeddedObjects(this.getBody()).find(el => el.dataset.instanceref === actiontarget.instanceref) ?? null;
+
+    return null;
+  }
+
+  updateTarget(actiontarget: TargetInfo, settings) {
+    const node = this.resolveTargetNode(actiontarget);
+    if (!node) {
+      console.warn(`Action target is no longer present in the document, ignoring update`, actiontarget, settings);
+      return;
+    }
+
+    const undolock = this.getUndoLock();
+    try {
+      this.updateTargetNode(node, settings);
+    } catch (e) {
+      //the update may have thrown while holding inner locks, so a plain close() would fail and keep the undo item open forever
+      undolock.closeAfterError();
+      throw e;
+    }
+    undolock.close();
+  }
+
+  private updateTargetNode(node: HTMLElement, settings) {
     if (node.matches('a'))
-      this._updateHyperlink(actiontarget.__node, settings);
+      this._updateHyperlink(node, settings);
     else if (node.matches('td,th'))
-      this._updateCell(actiontarget.__node, settings);
+      this._updateCell(node, settings);
     else if (node.matches('table'))
-      this._updateTable(actiontarget.__node, settings);
+      this._updateTable(node, settings);
     else if (node.matches('.wh-rtd-embeddedobject')) {
       if (node.classList.contains("wh-rtd-embeddedobject")) {
         //we'll simply reinsert
@@ -734,7 +775,6 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       console.error(node, settings);
       throw new Error("Did not understand action target");
     }
-    undolock.close();
   }
 
   _updateHyperlink(node, settings) {
