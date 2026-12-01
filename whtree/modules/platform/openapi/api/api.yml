@@ -90,7 +90,10 @@ paths:
                 type: object
                 additionalProperties: false
         "409":
-          description: A file or folder with the requested name already exists in the parent folder (case-insensitive)
+          description: |
+            A file or folder with the requested name already exists in the parent folder (case-insensitive) ('object-exists'),
+            or the translations set in alternateLanguages of platform:web.config conflict with an existing translation group
+            ('in-other-group', 'inconsistent-translations')
           content:
             application/json:
               schema:
@@ -121,6 +124,14 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/notfound"
+        "409":
+          description: |
+            The translations set in alternateLanguages of platform:web.config conflict with an existing translation group
+            ('in-other-group', 'inconsistent-translations')
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/defaulterror"
       x-webhare-implementation: "whfs.ts#updateWHFSObject"
 
   "/whfs/resolve":
@@ -357,6 +368,10 @@ components:
               description: The object was not found
             - const: "access-denied"
               description: Access to the object was denied
+            - const: "in-other-group"
+              description: A file or folder set as translation already belongs to another translation group
+            - const: "inconsistent-translations"
+              description: The translation group has conflicts that need to be repaired first (wh whfs repair-translations)
         error:
           type: string
         status:

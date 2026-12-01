@@ -1,7 +1,8 @@
 import type { TypedRestRequest } from "@mod-platform/generated/openapi/platform/api";
 import type { AuthorizedWRDAPIUser, HTTPErrorCode, HTTPSuccessCode, OpenAPIResponse, OpenAPIResponseType } from "@webhare/openapi-service";
 import { getAuthorizationInterface } from "@webhare/auth";
-import { listInstances, lookupURL, openFileOrFolder, WHFSError, whfsType, type WHFSObject } from "@webhare/whfs";
+import { listInstances, lookupURL, openFileOrFolder, translationsMutex, updateTranslations, WHFSError, whfsType, type WHFSObject } from "@webhare/whfs";
+import { checkTranslationChanges, getTranslationLinkers, leaveTranslationGroup } from "@webhare/whfs/src/translations";
 import { getVirtualObjectData } from "@webhare/whfs/src/export";
 import { runInWork } from "@webhare/whdb";
 import { getType } from "@webhare/whfs/src/describe";
@@ -116,11 +117,93 @@ async function mapVirtualMetadata(target: { hasData: boolean }, data: Record<str
   return result.data;
 }
 
-async function applyInstanceUpdates(obj: WHFSObject, instances: TypedRestRequest<AuthorizedWRDAPIUser, "post /whfs/object">["body"]["instances"], importOptions?: ImportOptions) {
+type InstanceUpdates = TypedRestRequest<AuthorizedWRDAPIUser, "post /whfs/object">["body"]["instances"];
+
+export interface ApplyUpdatesOptions {
+  /** The user making the changes, whose rights are checked on the other objects the update touches (eg. other members
+   * of a translation group). null skips those checks: only for callers that may change anything (eg. the CLI) */
+  userId: number | null;
+}
+
+/** Check whether an instance update sets the translations (alternateLanguages of platform:web.config) */
+function isTranslationsUpdate(instance: NonNullable<InstanceUpdates>[number]): boolean {
+  return getType(instance.whfsType)?.scopedtype === "platform:web.config" && typeof instance.data === "object" && instance.data !== null && "alternateLanguages" in instance.data;
+}
+
+/** Get the work options for applying instance updates: updating translations requires the translations mutex */
+export function getWorkOptions(instances: InstanceUpdates) {
+  return instances?.some(isTranslationsUpdate) ? { mutex: translationsMutex } : {};
+}
+
+/** Turn a direct update of the stored translations into an updateTranslations call, so the other members of the old and
+ * new group are updated too. Like updateTranslations, a language that is left out removes that member from the group,
+ * but an empty list only takes the object itself out of its group (leaveTranslationGroup), whatever the state of the
+ * group. An entry linking to the object itself sets its own language.
+ * @param before - The stored translations before the update
+ * @param options - userId: check the rights of this user on the other members, like the object properties do
+ */
+async function syncTranslations(obj: WHFSObject, before: Array<{ lang: string; link: number | null }>, options: ApplyUpdatesOptions) {
+  const webConfig = whfsType("platform:web.config");
+  const wanted = (await webConfig.get(obj.id)).alternateLanguages.filter(entry => entry.link);
+  for (const [idx, entry] of wanted.entries()) {
+    if (wanted.findIndex(other => other.lang === entry.lang) !== idx)
+      throw new WHFSError("invalid-argument", `Language '${entry.lang}' is listed more than once in alternateLanguages`);
+    if (wanted.findIndex(other => other.link === entry.link) !== idx)
+      throw new WHFSError("invalid-argument", `#${entry.link} is listed more than once in alternateLanguages`);
+  }
+  const toKeys = (list: Array<{ lang: string; link: number | null }>) => list.filter(entry => entry.link).map(entry => `${entry.lang}:${entry.link}`).sort().join(",");
+  if (toKeys(wanted) === toKeys(before))
+    return; //unchanged (eg. a GET followed by a PATCH of another member), don't touch a group that may need a repair
+
+  //Restore the old list, updateTranslations needs to see the group as it was
+  await webConfig.set(obj.id, { alternateLanguages: before }, { isVisibleEdit: false });
+
+  if (!wanted.some(entry => entry.link !== obj.id)) { //leave the group, but keep the others together
+    if (options.userId) //the members that link to us lose that link
+      await checkFullAccess(await getTranslationLinkers(obj.id, { excludeRecycled: true }), options.userId);
+    await leaveTranslationGroup(obj.id);
+    return;
+  }
+
+  const changes: Record<string, number | null> = {};
+  for (const entry of before)
+    if (entry.link && !wanted.some(wantedEntry => wantedEntry.lang === entry.lang))
+      changes[entry.lang] = null;
+  for (const entry of wanted)
+    changes[entry.lang] = entry.link;
+
+  if (options.userId)
+    await checkTranslationAccess(obj, Object.entries(changes).map(([lang, id]) => ({ lang, id: id ?? 0 })), options.userId);
+  await updateTranslations(obj.id, changes);
+}
+
+/** Check that a user has full access to objects whose translations change */
+async function checkFullAccess(objects: Array<number | { id: number; path: string }>, userId: number) {
+  const authInterface = getAuthorizationInterface(userId);
+  for (const obj of objects)
+    if (!await authInterface.hasRightOn("system:fs_fullaccess", typeof obj === "number" ? obj : obj.id)) {
+      const path = typeof obj === "number" ? (await openFileOrFolder(obj, { allowHistoric: true })).whfsPath : obj.path;
+      throw new WHFSError("access-denied", `Full access to '${path}' is needed to change its translations`);
+    }
+}
+
+/** Check that a user may make translation changes: read access to the objects they link to, and full access to the
+ * objects whose existing links change (the same check as the object properties) */
+async function checkTranslationAccess(obj: WHFSObject, changes: Array<{ lang: string; id: number }>, userId: number) {
+  const authInterface = getAuthorizationInterface(userId);
+  for (const { id } of changes)
+    if (id && id !== obj.id && !await authInterface.hasRightOn("system:fs_browse", id))
+      throw new WHFSError("access-denied", `Access denied to translation #${id} of '${obj.whfsPath}'`);
+
+  await checkFullAccess((await checkTranslationChanges(obj.id, changes)).needFullAccess, userId);
+}
+
+async function applyInstanceUpdates(obj: WHFSObject, instances: InstanceUpdates, options: ApplyUpdatesOptions, importOptions?: ImportOptions) {
   for (const [idx, instance] of (instances || []).entries()) {
     if (instance.whfsType === "platform:virtual.objectdata")
       continue;
     const typeHandler = whfsType(instance.whfsType);
+    const translationsBefore = isTranslationsUpdate(instance) ? (await whfsType("platform:web.config").get(obj.id)).alternateLanguages : null;
     try {
       await typeHandler.set(obj.id, instance.data as object || {}, importOptions);
     } catch (e) {
@@ -128,16 +211,17 @@ async function applyInstanceUpdates(obj: WHFSObject, instances: TypedRestRequest
         e.prependToPath("instances", idx, "data");
       throw e;
     }
+    if (translationsBefore)
+      await syncTranslations(obj, translationsBefore, options);
   }
 }
 
 function createAPIError(req: TypedRestRequest<AuthorizedWRDAPIUser, "*">, e: WHFSError) {
-  if (e.code === "in-other-group" || e.code === "inconsistent-translations")
-    throw e; //raised by the translation APIs, which this API doesn't offer
-
   let statusCode: HTTPErrorCode;
   switch (e.code) {
     case "object-exists":
+    case "in-other-group": //setting translations that belong to another group
+    case "inconsistent-translations": //setting translations of a group that needs to be repaired first
       statusCode = 409; //Conflict
       break;
     case "invalid-argument":
@@ -174,9 +258,9 @@ export async function createWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUse
         type: typeinfo.scopedtype || typeinfo.namespace,
         ...virtualMetadata && await mapVirtualMetadata({ hasData: Boolean(typeinfo.filetype?.blobiscontent) }, virtualMetadata) || {}
       });
-      await applyInstanceUpdates(newObj, req.body.instances);
+      await applyInstanceUpdates(newObj, req.body.instances, { userId: req.authorization.userId });
       return req.createJSONResponse(201, {});
-    });
+    }, getWorkOptions(req.body.instances));
   } catch (e) {
     if (e instanceof SetDataError) {
       return req.createErrorResponse(400, { code: "invalid-argument", error: e.message + e.getPathErrorSuffix() });
@@ -201,7 +285,7 @@ async function unmapWhfsLink(targetObject: WHFSObject, ref: string) {
   return undefined;
 }
 
-export async function applyWHFSObjectUpdates(targetObject: WHFSObject, body: TypedRestRequest<AuthorizedWRDAPIUser, "patch /whfs/object">["body"]) {
+export async function applyWHFSObjectUpdates(targetObject: WHFSObject, body: TypedRestRequest<AuthorizedWRDAPIUser, "patch /whfs/object">["body"], options: ApplyUpdatesOptions) {
   const importOptions: ImportOptions = {
     unmapWhfsLink: ref => unmapWhfsLink(targetObject, ref)
   };
@@ -213,7 +297,7 @@ export async function applyWHFSObjectUpdates(targetObject: WHFSObject, body: Typ
       await targetObject.update(updates);
     }
   }
-  await applyInstanceUpdates(targetObject, body.instances, importOptions);
+  await applyInstanceUpdates(targetObject, body.instances, options, importOptions);
 
 }
 
@@ -221,9 +305,9 @@ export async function updateWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUse
   try {
     const targetObject = await resolvePath(req, { right: "system:fs_fullaccess" });
     return await runInWork(async () => {
-      await applyWHFSObjectUpdates(targetObject, req.body);
+      await applyWHFSObjectUpdates(targetObject, req.body, { userId: req.authorization.userId });
       return req.createJSONResponse(200, {});
-    });
+    }, getWorkOptions(req.body.instances));
   } catch (e) {
     if (e instanceof SetDataError) {
       return req.createErrorResponse(400, { code: "invalid-argument", error: e.message + e.getPathErrorSuffix() });

@@ -408,6 +408,83 @@ export async function getTranslationGroup(id: number): Promise<{ ownLang: string
   };
 }
 
+/** Check translation changes before they're passed to updateTranslations, eg. by the object properties or the WHFS API
+ * @param objectId - The object being edited, 0 for a new object
+ * @param changes - The changed languages, with id 0 to remove a language. An entry for the object itself sets its own language
+ * @param options - ownLang: the language of a new object (objectId 0), as updateTranslations will see it once it's created
+ * @returns needFullAccess: the objects (with their paths) whose existing links change, which requires full access to them.
+ *   Objects in the recycle bin are left out: rights on the site don't apply there, and their lists are only kept up to
+ *   date for a restore.
+ *   inOtherGroup: the objects that are added but already belong to another translation group, with the paths of the
+ *   other members of that group. Saving joins those groups (after the user confirmed that).
+ *   joinConflicts: other members of those groups that can't join, because this group already has a page in their language.
+ */
+export async function checkTranslationChanges(objectId: number, changes: TranslationRef[], options?: { ownLang?: string }) {
+  //Look at the whole groups, including members in the recycle bin, as updateTranslations does
+  const ourGroup = objectId ? await getTranslationGroup(objectId) : { ownLang: options?.ownLang ?? "", members: [] };
+  const current = ourGroup.members.filter(member => member.lang);
+  const needFullAccess = new Set<number>();
+  const inOtherGroup: Array<{ id: number; path: string; otherPaths: string[] }> = [];
+  const joinConflicts: Array<{ path: string; lang: string }> = [];
+
+  //Our group after the changes, by language
+  const after = new Map<string, number>(current.map(member => [member.lang, member.id]));
+  if (ourGroup.ownLang)
+    after.set(ourGroup.ownLang, objectId);
+  for (const change of changes)
+    if (change.id)
+      after.set(change.lang, change.id);
+    else
+      after.delete(change.lang);
+
+  for (const change of changes) {
+    const was = current.find(member => member.lang === change.lang)?.id ?? 0;
+    if (was === change.id)
+      continue;
+    if (was) //replacing or removing a translation
+      needFullAccess.add(was);
+    if (!change.id) //removing
+      continue;
+    if (change.id === objectId) { //setting our own language changes how all other members list us
+      if (change.lang !== ourGroup.ownLang)
+        for (const member of ourGroup.members)
+          needFullAccess.add(member.id);
+      continue;
+    }
+
+    const theirGroup = (await getTranslationGroup(change.id)).members;
+    /* Not linked yet: read access is enough. Intended, as a compromise: linking does write the other page's translations
+       and republishes it with an hreflang link back, but it doesn't change any existing link. Requiring full access would
+       stop editors from linking to pages in sites they can only read. We may revisit this */
+    if (!theirGroup.length)
+      continue;
+
+    needFullAccess.add(change.id);
+    if (theirGroup.some(member => member.id === objectId)) //already in our group, just a different language
+      continue;
+
+    //Joining their group changes the links of all its members
+    for (const member of theirGroup) {
+      needFullAccess.add(member.id);
+      if (after.has(member.lang) && after.get(member.lang) !== member.id)
+        joinConflicts.push({ path: (await openFileOrFolder(member.id, { allowHistoric: true })).whfsPath, lang: member.lang });
+    }
+    const others = await Promise.all(theirGroup.map(member => openFileOrFolder(member.id, { allowHistoric: true }))); //members may be in the recycle bin
+    inOtherGroup.push({
+      id: change.id,
+      path: (await openFileOrFolder(change.id)).whfsPath,
+      otherPaths: others.map(other => other.whfsPath)
+    });
+  }
+
+  const fullAccessObjects = await Promise.all([...needFullAccess].toSorted((a, b) => a - b).map(async id => ({ id, path: (await openFileOrFolder(id, { allowHistoric: true })).whfsPath })));
+  return {
+    needFullAccess: fullAccessObjects.filter(obj => !isRecycleBinWHFSPath(obj.path)),
+    inOtherGroup,
+    joinConflicts
+  };
+}
+
 /** Get the language of an object itself: the language its translations list it under, or else its site language */
 export async function getOwnLanguage(id: number, translations: Translation[]): Promise<string | null> {
   const stored = await readStored(translations.map(translation => translation.id));
@@ -462,6 +539,42 @@ export async function getTranslations(id: number, options?: GetTranslationsOptio
     }
   }
   return result.sort(compareRefs);
+}
+
+/** Get the other objects whose stored translations link to an object: the members whose lists change when it leaves
+ * its group.
+ * @param options - excludeRecycled: leave out objects in the recycle bin (eg. for rights checks: rights on the site
+ *   don't apply to the recycle bin, and their lists are only kept up to date for a restore) */
+export async function getTranslationLinkers(id: number, options?: { excludeRecycled?: boolean }): Promise<number[]> {
+  const owners = (await getTranslationOwners([id])).filter(owner => owner !== id);
+  const info = await getObjectInfo(owners);
+  return owners.filter(owner => info.has(owner) && !(options?.excludeRecycled && info.get(owner)!.recycled)).sort((a, b) => a - b);
+}
+
+/** Take a file or folder out of its translation group, leaving the other members together.
+ *
+ * Clears the stored translations of the object and removes the links to it from the other members, without looking at
+ * languages. So unlike `updateTranslations(id, { [ownLang]: null })` it also works if the object's own language is
+ * unknown or its group needs a repair: the rest of the group is left as it was. The caller must be in a transaction and
+ * hold the translations mutex.
+ *
+ * Only `id` itself is updated visibly (modification date, republishing): the other members are updated silently.
+ * @throws WHFSError with code "object-not-found" if the object doesn't exist
+ */
+export async function leaveTranslationGroup(id: number): Promise<void> {
+  requireMutex("leaveTranslationGroup");
+  const linkers = await getTranslationLinkers(id);
+  const info = await getObjectInfo([id, ...linkers]);
+  if (!info.has(id))
+    throw new WHFSError("object-not-found", `No such file or folder #${id}`);
+
+  const stored = await readStored([id, ...linkers]);
+  await writeStored(info.get(id)!, stored.get(id) ?? [], [], true);
+  for (const linker of linkers) {
+    const current = stored.get(linker) ?? [];
+    const remaining = current.filter(entry => entry.link && entry.link !== id).map(entry => ({ lang: entry.lang, id: entry.link! }));
+    await writeStored(info.get(linker)!, current, remaining);
+  }
 }
 
 /** Add, change or remove language versions of a file or folder.

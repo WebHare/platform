@@ -17,6 +17,13 @@ page's own language isn't stored: the other members list it. If nobody lists a p
 
 Importing a WHFS export doesn't copy the translations: an imported object is a copy, not a language version.
 
+Setting `alternateLanguages` of `platform:web.config` through the WHFS OpenAPI or `wh whfs update-object` is handled
+like `updateTranslations`: the other members of the old and new group are updated too, and a language you leave out
+takes that member out of the group. An empty list only takes the object itself out of its group, and also works if the
+group needs a repair (the rest of the group is left as it was). A conflict with
+another group returns status 409 with code `in-other-group` or `inconsistent-translations`. Sending an unchanged list
+doesn't touch the group.
+
 Callers of `updateTranslations` and `repairTranslations` must hold the mutex `translationsMutex` (eg.
 `await beginWork({ mutex: translationsMutex })`).
 

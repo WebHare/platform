@@ -10,7 +10,7 @@ import type { PlatformDB } from '@mod-platform/generated/db/platform';
 import { beginWork, db, runInWork, sql } from '@webhare/whdb';
 import { selectFSWHFSPath } from '@webhare/whdb/src/functions';
 import { whconstant_whfsid_versions, whconstant_whfsid_whfs_snapshots } from '@mod-system/js/internal/webhareconstants';
-import { applyWHFSObjectUpdates, exportWHSFObject } from '@mod-platform/openapi/api/whfs';
+import { applyWHFSObjectUpdates, exportWHSFObject, getWorkOptions } from '@mod-platform/openapi/api/whfs';
 import YAML from 'yaml';
 import { commonFlags, commonOptions, resolveWHFSPathArgument, resolveWHFSPathArrayArgument } from '@mod-platform/js/cli/cli-tools';
 import { readFileSync } from 'fs';
@@ -223,7 +223,7 @@ runCli({
         const base = await resolveWHFSPathArgument(args.target);
         const importData: Record<string, unknown> = YAML.parse(readFileSync(args.source === '-' ? 0 : args.source, 'utf-8'));
 
-        await runInWork(() => applyWHFSObjectUpdates(base, importData));
+        await runInWork(() => applyWHFSObjectUpdates(base, importData, { userId: null }) /* a CLI user may change anything */, getWorkOptions(importData.instances as Parameters<typeof getWorkOptions>[0]));
         console.log(opts.json ? JSON.stringify({ id: base.id }, null, 2) : `Updated ${base.id}`);
       }
     },

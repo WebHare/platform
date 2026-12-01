@@ -8,7 +8,8 @@ import { readFileSync } from "node:fs";
 import { toFSPath } from "@webhare/services";
 import { loadlib, type HSVMObject } from "@webhare/harescript";
 import { runInWork } from "@webhare/whdb";
-import { resolvePath } from "@mod-platform/openapi/api/whfs";
+import { getTranslations, translationsMutex, updateTranslations, whfsType } from "@webhare/whfs";
+import { applyWHFSObjectUpdates, resolvePath } from "@mod-platform/openapi/api/whfs";
 
 const jsAuthSchema = wrd<WRDSchemaLike["webhare_testsuite:jsschema"]>("webhare_testsuite:testschema");
 
@@ -471,10 +472,164 @@ async function testWHFSasHomer() {
   await test.throws(/Access denied/, resolvePath(homerReq(testRoot.whfsPath + "TestPages/simpletest.rtd"), { right: "system:fs_fullaccess" }));
 }
 
+// Verifies that setting alternateLanguages through the API updates the whole translation group
+async function testWHFSTranslations() {
+  const testSite = await test.getTestSiteJS();
+  using directFetch = await getDirectOpenAPIFetch("platform:api", { baseURL: testSite.webRoot + "testsuiteportal/.wh/api/v1/" });
+  const api = new OpenAPIApiClient(directFetch, { bearerToken: apiSysopToken });
+
+  //the testsite siteprofile gives '*-nl*' the site language 'nl'
+  const [en, nl, otherNl, de, self, other] = await runInWork(async () => {
+    const tmp = await test.getTestSiteJSTemp();
+    return [
+      await tmp.createFile("api-translations-en"), await tmp.createFile("api-translations-nl"), await tmp.createFile("api-translations-other-nl"),
+      await tmp.createFile("api-translations-de"), await tmp.createFile("api-translations-self"), await tmp.createFile("api-translations-other")
+    ];
+  });
+  const getRefs = async (id: number) => (await getTranslations(id)).map(({ lang, id: member }) => ({ lang, id: member }));
+  const setTranslations = (path: string, alternateLanguages: Array<{ lang: string; link: string }>) =>
+    api.patch("/whfs/object", { instances: [{ whfsType: "platform:web.config", data: { alternateLanguages } }] }, { params: { path } });
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Setting the translations of one page links the other page back
+  test.eqPartial({ status: 200 }, await setTranslations(nl.whfsPath, [{ lang: "en", link: "api-translations-en" }]));
+  test.eq([{ lang: "en", id: en.id }], await getRefs(nl.id));
+  test.eq([{ lang: "nl", id: nl.id }], await getRefs(en.id), "The other page is updated too");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A page that already has translations isn't taken from its group
+  const conflictResult = await setTranslations(otherNl.whfsPath, [{ lang: "en", link: "api-translations-en" }]);
+  test.eqPartial({ status: 409, body: { code: "in-other-group" } }, conflictResult);
+  test.eq([{ lang: "nl", id: nl.id }], await getRefs(en.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Sending the same translations again doesn't touch the group, even if it needs a repair
+  test.eqPartial({ status: 200 }, await setTranslations(nl.whfsPath, [{ lang: "en", link: "api-translations-en" }, { lang: "de", link: "api-translations-de" }]));
+  test.eq([{ lang: "de", id: de.id }, { lang: "nl", id: nl.id }], await getRefs(en.id));
+  await runInWork(() => whfsType("platform:web.config").set(de.id, { alternateLanguages: [{ lang: "fr", link: nl.id }, { lang: "en", link: en.id }] }));
+  test.eqPartial({ status: 200 }, await setTranslations(nl.whfsPath, [{ lang: "de", link: "api-translations-de" }, { lang: "en", link: "api-translations-en" }]));
+  test.eqPartial({ status: 409, body: { code: "inconsistent-translations" } }, await setTranslations(nl.whfsPath, [{ lang: "en", link: "api-translations-en" }]), "A real change still needs a consistent group");
+  await runInWork(() => whfsType("platform:web.config").set(de.id, { alternateLanguages: [{ lang: "nl", link: nl.id }, { lang: "en", link: en.id }] }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Removing the translations removes the page from the group, the others stay together
+  test.eqPartial({ status: 200 }, await setTranslations(nl.whfsPath, []));
+  test.eq([], await getRefs(nl.id));
+  test.eq([{ lang: "de", id: de.id }], await getRefs(en.id));
+  test.eq([{ lang: "en", id: en.id }], await getRefs(de.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An empty list only removes the page itself, also if its own language is unknown (nobody lists it and its
+  //        site has no language)
+  const [loner, a, b] = await runInWork(async () => {
+    const tmp = await test.getTestSiteJSTemp();
+    const pages = [await tmp.createFile("api-translations-loner"), await tmp.createFile("api-translations-a"), await tmp.createFile("api-translations-b")];
+    await updateTranslations(pages[1].id, { en: pages[1].id, de: pages[2].id });
+    await whfsType("platform:web.config").set(pages[0].id, { alternateLanguages: [{ lang: "en", link: pages[1].id }, { lang: "de", link: pages[2].id }] }); //one-way
+    return pages;
+  }, { mutex: translationsMutex });
+  test.eqPartial({ status: 200 }, await setTranslations(loner.whfsPath, []));
+  test.eq([], (await whfsType("platform:web.config").get(loner.id)).alternateLanguages);
+  test.eq([{ lang: "de", id: b.id }], await getRefs(a.id), "The others stay together");
+  test.eq([{ lang: "en", id: a.id }], await getRefs(b.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A page can leave a group that needs a repair, the rest of the group is left as it was
+  await runInWork(async () => {
+    await updateTranslations(loner.id, { fy: loner.id, en: a.id }, { ifInOtherGroup: "join" });
+    await whfsType("platform:web.config").set(b.id, { alternateLanguages: [{ lang: "fr", link: a.id }, { lang: "fy", link: loner.id }] }); //lists a under the wrong language
+  }, { mutex: translationsMutex });
+  test.eqPartial({ status: 409, body: { code: "inconsistent-translations" } }, await setTranslations(loner.whfsPath, [{ lang: "fy", link: "api-translations-loner" }, { lang: "en", link: "api-translations-a" }, { lang: "nl", link: "api-translations-nl" }]), "A real change needs a consistent group");
+  test.eqPartial({ status: 200 }, await setTranslations(loner.whfsPath, []));
+  test.eq([], (await whfsType("platform:web.config").get(loner.id)).alternateLanguages);
+  test.eq([{ lang: "fr", id: a.id }], (await whfsType("platform:web.config").get(b.id)).alternateLanguages.map(entry => ({ lang: entry.lang, id: entry.link })), "Only the link to the page is removed");
+  test.eq([{ lang: "de", id: b.id }], (await whfsType("platform:web.config").get(a.id)).alternateLanguages.map(entry => ({ lang: entry.lang, id: entry.link })));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A language or page listed twice is rejected, not silently resolved
+  test.eqPartial({ status: 400, body: { code: "invalid-argument", error: /'en' is listed more than once/ } }, await setTranslations(self.whfsPath, [{ lang: "en", link: "api-translations-a" }, { lang: "en", link: "api-translations-b" }]));
+  test.eqPartial({ status: 400, body: { code: "invalid-argument", error: /is listed more than once/ } }, await setTranslations(self.whfsPath, [{ lang: "en", link: "api-translations-a" }, { lang: "de", link: "api-translations-a" }]));
+  test.eq([], await getRefs(self.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An entry for the page itself sets its own language
+  test.eqPartial({ status: 200 }, await setTranslations(self.whfsPath, [{ lang: "fy", link: "api-translations-self" }, { lang: "fr", link: "api-translations-other" }]));
+  test.eq([{ lang: "fy", id: self.id }], await getRefs(other.id));
+}
+
+// Verifies that setting alternateLanguages requires the same rights on the other members as the object properties
+async function testWHFSTranslationRights() {
+  /* As in testWHFSasHomer, we can't reach the endpoints with limited rights yet, so call applyWHFSObjectUpdates (which
+     PATCH uses) directly. Homer has full access to the JS testsite's tmp folder only (granted by testWHFSasHomer) */
+  const [nl, fy, other, unlinked] = await runInWork(async () => {
+    const jsTemp = await test.getTestSiteJSTemp(), hsTemp = await test.getTestSiteHSTemp();
+    return [
+      await jsTemp.createFile("rights-nl"), await jsTemp.createFile("rights-fy"),
+      await hsTemp.createFile("rights-other"), await hsTemp.createFile("rights-unlinked")
+    ];
+  });
+  const getRefs = async (id: number) => (await getTranslations(id)).map(({ lang, id: member }) => ({ lang, id: member }));
+  const setTranslations = (obj: typeof nl, alternateLanguages: Array<{ lang: string; link: string }>, userId?: number) =>
+    runInWork(() => applyWHFSObjectUpdates(obj, { instances: [{ whfsType: "platform:web.config", data: { alternateLanguages } }] }, { userId: userId ?? null }), { mutex: translationsMutex });
+  const homerId = test.getUser("homer").wrdId;
+  const hsTempPath = "site::webhare_testsuite.testsite/tmp/";
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Homer can't link a page he can't see
+  await test.throws(/Access denied to translation/, setTranslations(nl, [{ lang: "en", link: hsTempPath + "rights-other" }], homerId));
+  test.eq([], await getRefs(other.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Read access is enough to link a page that isn't linked yet
+  const hsWRDSchema = await loadlib("mod::wrd/lib/api.whlib").openWRDSchema("webhare_testsuite:testschema");
+  const rightsApi = await loadlib("mod::wrd/lib/auth.whlib").GetWRDAuthUserAPI(hsWRDSchema);
+  const sysop = await rightsApi.GetUser(test.getUser("sysop").wrdId) as HSVMObject;
+  const homer = await rightsApi.GetUser(test.getUser("homer").wrdId) as HSVMObject;
+  const hsTempId = (await test.getTestSiteHSTemp()).id;
+  await runInWork(() => sysop.UpdateGrant("grant", "system:fs_browse", hsTempId, homer, {}));
+  await setTranslations(nl, [{ lang: "en", link: hsTempPath + "rights-other" }], homerId);
+  test.eq([{ lang: "nl", id: nl.id }], await getRefs(other.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Removing or replacing a linked page requires full access to it
+  await test.throws(/Full access to '.*rights-other' is needed/, setTranslations(nl, [], homerId));
+  await test.throws(/Full access to '.*rights-other' is needed/, setTranslations(nl, [{ lang: "en", link: hsTempPath + "rights-unlinked" }], homerId));
+  test.eq([{ lang: "nl", id: nl.id }], await getRefs(other.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Joining a group requires full access to all its members
+  await test.throws(/Full access to '.*rights-other' is needed/, setTranslations(fy, [{ lang: "fy", link: "rights-fy" }, { lang: "nl", link: "rights-nl" }], homerId));
+  test.eq([{ lang: "en", id: other.id }], await getRefs(nl.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Changing the page's own language changes how the others list it, so that needs full access to them too
+  await test.throws(/Full access to '.*rights-other' is needed/, setTranslations(nl, [{ lang: "fy", link: "rights-nl" }, { lang: "en", link: hsTempPath + "rights-other" }], homerId));
+  test.eq([{ lang: "nl", id: nl.id }], await getRefs(other.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Leaving a group doesn't need rights on members in the recycle bin (rights on the site don't apply there)
+  const recycled = await runInWork(async () => {
+    const page = await (await test.getTestSiteJSTemp()).createFile("rights-recycled");
+    await updateTranslations(fy.id, { fy: fy.id, de: page.id });
+    await page.recycle();
+    return page;
+  }, { mutex: translationsMutex });
+  await setTranslations(fy, [], homerId);
+  test.eq([], (await whfsType("platform:web.config").get(recycled.id)).alternateLanguages, "The recycled member's list is updated too");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without a user (eg. the CLI) the rights aren't checked
+  await setTranslations(nl, []);
+  test.eq([], await getRefs(other.id));
+  test.eq([], await getRefs(unlinked.id));
+}
+
 test.runTests([
   setup,
   testWHFSAPI,
   testWHFSFileData,
   testWHFSasMarge,
-  testWHFSasHomer
+  testWHFSasHomer,
+  testWHFSTranslations,
+  testWHFSTranslationRights,
 ]);
