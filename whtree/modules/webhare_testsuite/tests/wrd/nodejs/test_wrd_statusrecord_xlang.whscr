@@ -1,0 +1,45 @@
+<?wh
+
+LOADLIB "wh::crypto.whlib";
+LOADLIB "wh::javascript.whlib";
+
+LOADLIB "mod::system/lib/testframework.whlib";
+LOADLIB "mod::webhare_testsuite/lib/internal/wrdtesthelpers.whlib";
+
+/* The status record is stored in the same format by HareScript and TypeScript, so a value written by one must be
+   readable by the other. Small values are stored inline, larger ones in a blob (above 4096 bytes). */
+
+STRING supportlib := "./wrd_statusrecord_support.ts";
+
+MACRO TestStatusRecordSize(OBJECT person, INTEGER size)
+{
+  STRING message := GeneratePassword("XLANG", size);
+
+  // HareScript writes and commits, TypeScript reads
+  testfw->BeginWork();
+  person->UpdateEntity([ test_statusrecord := [ status := "ok", message := message ] ]);
+  testfw->CommitWork();
+  RECORD fromts := CallJS([ camelcase := TRUE ], supportlib || "#readStatusRecord", [ person_id := person->id ]);
+  TestEq([ status := "ok", message := message ], fromts, `HareScript write, TypeScript read of ${size} bytes`);
+
+  // TypeScript writes and commits, HareScript reads
+  CallJS([ camelcase := TRUE ], supportlib || "#writeStatusRecord", [ person_id := person->id, value := [ status := "ok", message := message ] ]);
+  TestEq([ status := "ok", message := message ], person->GetField("TEST_STATUSRECORD"), `TypeScript write, HareScript read of ${size} bytes`);
+}
+
+MACRO TestStatusRecordCrossLanguage()
+{
+  OBJECT schemaobj := testfw->GetWRDSchema();
+
+  testfw->BeginWork();
+  OBJECT person := schemaobj->GetType("WRD_PERSON")->CreateEntity([ wrd_contact_email := "statusrecord-xlang@example.com" ]);
+  testfw->CommitWork();
+
+  TestStatusRecordSize(person, 100);
+  TestStatusRecordSize(person, 5000);
+}
+
+RunTestframework([
+  PTR CreateWRDTestSchema,
+  PTR TestStatusRecordCrossLanguage,
+]);

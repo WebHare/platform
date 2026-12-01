@@ -1006,7 +1006,7 @@ class WRDDBBaseDomainValue<Required extends boolean, ExportOut extends string | 
   }
 
   getAttrBaseCells(): keyof EntityPartialRec {
-    return getAttrBaseCells(this.attr.tag, ["wrdId", "wrdType", "wrdLeftEntity", "wrdRightEntity"]);
+    return getAttrBaseCells(this.attr.tag, ["wrdId", "wrdLeftEntity", "wrdRightEntity"]);
   }
 
   encodeValue(value: number): EncodedValue {
@@ -1021,19 +1021,88 @@ class WRDDBBaseDomainValue<Required extends boolean, ExportOut extends string | 
   }
 
   async exportValue(value: number | NullIfNotRequired<Required>): Promise<ExportOut | NullIfNotRequired<Required>> {
-    if (value === null || !this.exportString) //wrdId/wrdType are not converted
+    if (value === null || !this.exportString) //wrdId is not converted
       return value as unknown as ExportOut; //pretend it's all right, we shouldn't receive a null anyway if Required was set
 
     return await getGuidForEntity(value) as ExportOut ?? throwError(`Domain value ${value} for attribute ${this.attr.tag} not found in database`);
   }
 }
 
-/** Implements wrdType (WRD_TYPE) - an integer containing the wrd.type, but exported as a tag */
-class WRDDBBaseTypeValue extends WRDDBBaseDomainValue<true, string> {
+/** Filter conditions for wrdType. A tag is converted to its type id by importValue, a type id is used as-is */
+type WRDDBBaseTypeConditions = {
+  condition: "=" | "!="; value: string | number;
+} | {
+  condition: "in"; value: ReadonlyArray<string | number>;
+};
+
+/** Implements wrdType (WRD_TYPE) - an integer containing the wrd.type, but exported as a tag. It is generated, so it can't be
+    updated, and it can only be filtered with =, != and in */
+class WRDDBBaseTypeValue extends WRDAttributeValueBase<number, number, number, string, WRDDBBaseTypeConditions> {
+  getDefaultValue(): number { return 0; }
+  isSet(value: number): boolean { return Boolean(value); }
+
+  checkFilter(cv: WRDDBBaseTypeConditions) {
+    if (cv.condition === "in") {
+      // importValue has converted tags to type ids. 0 and null are not valid type ids
+      if (!Array.isArray(cv.value) || cv.value.some(v => !v))
+        throw new Error(`Invalid values ${JSON.stringify(cv.value)} for filtering on wrdType`);
+      return;
+    }
+    if (cv.condition !== "=" && cv.condition !== "!=")
+      throw new Error(`Condition ${JSON.stringify(cv.condition)} is not allowed for wrdType`);
+    // importValue has converted tags to type ids, so only ids should be left. 0 and null are not valid type ids
+    if (!cv.value)
+      throw new Error(`Invalid value ${JSON.stringify(cv.value)} for filtering on wrdType`);
+  }
+
+  matchesValue(value: number, cv: WRDDBBaseTypeConditions): boolean {
+    if (cv.condition === "in")
+      return cv.value.includes(value);
+    return cv.condition === "=" ? value === cv.value : value !== cv.value;
+  }
+
+  addToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, cv: WRDDBBaseTypeConditions): AddToQueryResponse<O> {
+    if (cv.condition === "in") {
+      const ids = cv.value.map(v => typeof v === "number" ? v : throwError(`The wrdType filter values must be imported before they are added to the query`));
+      if (!ids.length)
+        return null; // no results!
+      return { needaftercheck: false, query: query.where("type", "in", ids) };
+    }
+    if (typeof cv.value !== "number")
+      throw new Error(`The wrdType filter value must be imported before it is added to the query`);
+    return {
+      needaftercheck: false,
+      query: query.where("type", cv.condition, cv.value)
+    };
+  }
+
+  getValue(entity_settings: EntitySettingsRec[], settings_start: number, settings_limit: number, entityrec: EntityPartialRec): number {
+    return entityrec["type"] || 0;
+  }
+
+  getFromRecord(entity_settings: EntitySettingsRec[], settings_start: number, settings_limit: number): number {
+    throw new Error(`Should not be called for base attributes`);
+  }
+
+  /** Maps an exported type tag back to the type id. The exported form "#id" of an unknown type is accepted as-is. Other values are passed through for checkFilter to validate */
+  async importValue(value: string | number): Promise<number> {
+    if (typeof value !== "string")
+      return value;
+    if (/^#\d+$/.test(value))
+      return parseInt(value.substring(1));
+    return await this.type.schema.__toWRDTypeId(value);
+  }
+
   async exportValue(value: number): Promise<string> {
-    const schema = this.type.schema;
-    const types = await schema.listTypes();
-    return types.find(t => t.id === value)?.tag ?? "#" + value;
+    return await this.type.schema.__getTypeTag(value) ?? "#" + value;
+  }
+
+  validateInput(value: number, checker: ValueQueryChecker, attrPath: string): never {
+    throw new Error(`Unable to update generated field ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+  }
+
+  encodeValue(value: number | null): EncodedValue {
+    throw new Error(`Unable to update generated field ${JSON.stringify(this.attr.tag)}`);
   }
 }
 
@@ -1432,7 +1501,7 @@ class WRDDBStatusRecordValue<Options extends { allowedValues: string; type: obje
 
     const restData = encodeHSON(omit(value as { status: string }, ["status"]));
     const rawdata = value.status + "\t" + restData;
-    if (Buffer.byteLength(rawdata) > 4096) {
+    if (Buffer.byteLength(rawdata) <= 4096) {
       return { settings: { rawdata: rawdata, attribute: this.attr.id } };
     } else {
       return {
@@ -2057,7 +2126,7 @@ class WRDDBInstanceValue extends WRDAttributeUncomparableValueBase<Instance | In
   }
 
   async exportValue(value: Instance | null, exportOptions?: ExportOptions): Promise<ExportedInstance | null> {
-    return await value?.export() ?? null;
+    return await value?.export(exportOptions) ?? null;
   }
 }
 
@@ -2521,7 +2590,7 @@ export function getAccessor<T extends WRDAttrBase>(
     case WRDBaseAttributeTypeId.Base_Domain: return new WRDDBBaseDomainValue<T["__required"], string>(type, attrinfo, true) as AccessorType<T>;
     case WRDBaseAttributeTypeId.Base_Gender: return new WRDDBBaseGenderValue(type, attrinfo) as AccessorType<T>; // WRDDBBaseGenderValue
     case WRDBaseAttributeTypeId.Base_Id: return new WRDDBBaseDomainValue<true, number>(type, attrinfo, false) as AccessorType<T>;
-    case WRDBaseAttributeTypeId.Base_Type: return new WRDDBBaseTypeValue(type, attrinfo, true) as AccessorType<T>;
+    case WRDBaseAttributeTypeId.Base_Type: return new WRDDBBaseTypeValue(type, attrinfo) as AccessorType<T>;
 
     case WRDBaseAttributeTypeId.Base_Legacy_CreationLimitDate: return new WRDDBBaseCreationLimitDateValue<false>(type, attrinfo) as AccessorType<T>;
     case WRDBaseAttributeTypeId.Base_Legacy_ModificationDate: return new WRDDBBaseModificationDateValue<false>(type, attrinfo) as AccessorType<T>;

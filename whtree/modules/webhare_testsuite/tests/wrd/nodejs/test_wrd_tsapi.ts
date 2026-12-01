@@ -1077,6 +1077,32 @@ async function testNewAPI() {
     test.eq(newperson, await schema.query("wrdPerson").select("wrdId").where("testStatusrecord", "!=", "misspelled", { ignoreAllowedValues: true }).executeRequireAtMostOne());
     test.eq(newperson, await schema.search("wrdPerson", "testStatusrecord", "ok"));
     test.eq(newperson, await schema.query("wrdPerson").select("wrdId").where("testStatusrecord", "!=", "error").executeRequireAtMostOne());
+
+    // Values of more than 4096 bytes can't be stored inline in rawdata and must roundtrip through a blob
+    const bigMessage = "x".repeat(5000);
+    await schema.update("wrdPerson", newperson, { testStatusrecord: { status: "ok", message: bigMessage } });
+    test.eq({ status: "ok", message: bigMessage }, await schema.getFields("wrdPerson", newperson, "testStatusrecord"));
+    await schema.update("wrdPerson", newperson, { testStatusrecord: { status: "ok", message: "message" } });
+    test.eq({ status: "ok", message: "message" }, await schema.getFields("wrdPerson", newperson, "testStatusrecord"));
+  }
+
+  // STORY: wrdType exports as a tag, which must also work when used as a filter value
+  {
+    test.eq(newperson, await schema.query("wrdPerson").select("wrdId").where("wrdId", "=", newperson).where("wrdType", "=", "wrdPerson").executeRequireAtMostOne());
+    await test.throws(/No such type 'nosuchtype'/, () => schema.query("wrdPerson").select("wrdId").where("wrdType", "=", "nosuchtype").execute());
+    test.eq([], await schema.query("wrdPerson").select("wrdId").where("wrdId", "=", newperson).where("wrdType", "!=", "wrdPerson").execute(), "!= excludes the person's own type");
+    // An unknown type exports as "#id", which must also be usable as a filter value (and matches nothing)
+    test.eq([], await schema.query("wrdPerson").select("wrdId").where("wrdType", "=", "#999999").execute());
+    test.eq(newperson, await schema.query("wrdPerson").select("wrdId").where("wrdId", "=", newperson).where("wrdType", "in", ["wrdPerson", "#999999"]).executeRequireAtMostOne(), "in matches any of the listed types");
+    test.eq([], await schema.query("wrdPerson").select("wrdId").where("wrdId", "=", newperson).where("wrdType", "in", []).execute(), "an empty in matches nothing");
+    await test.throws(/Invalid values \[0\] for filtering on wrdType/, () => schema.query("wrdPerson").select("wrdId").where("wrdType", "in", [0]).execute());
+
+    // null, 0 and conditions other than =, != and in are rejected, by the types and at runtime
+    // @ts-expect-error -- null is not a valid type
+    await test.throws(/Invalid value null for filtering on wrdType/, () => schema.query("wrdPerson").select("wrdId").where("wrdType", "=", null).execute());
+    await test.throws(/Invalid value 0 for filtering on wrdType/, () => schema.query("wrdPerson").select("wrdId").where("wrdType", "=", 0).execute());
+    // @ts-expect-error -- only =, != and in are allowed
+    await test.throws(/Condition "<" is not allowed for wrdType/, () => schema.query("wrdPerson").select("wrdId").where("wrdType", "<", "wrdPerson").execute());
   }
 
   // STORY: test url
