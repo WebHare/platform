@@ -143,6 +143,8 @@ interpreted.
 
 - A name says what a function does. One that reads from disk synchronously shouldn't look like the asynchronous ones
   next to it, and a new name should fit the names already there (eg. next to `test.throws`).
+- Don't name an identifier `self` or `that`. Experienced JavaScript developers read either as an alias for `this` (the
+  old `var self = this;` pattern), so using them for anything else misleads. Pick a name that says what it holds.
 - Wrong input throws. An id of the wrong type, or one that doesn't exist, is almost always a bug in the caller, so
   don't skip it silently.
 - An error carries a code that says what went wrong (eg. `duplicate-object`), so callers don't have to match on the
