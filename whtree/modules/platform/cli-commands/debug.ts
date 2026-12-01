@@ -12,7 +12,8 @@ import { devtoolsProxy } from "@mod-platform/js/bridge/devtools-proxy";
 import { getCachePathForFile } from "@webhare/tsrun/src/resolvehook";
 import { compareProperties, throwError } from "@webhare/std";
 import { existsSync } from "node:fs";
-import { getExtractedConfig } from "@mod-system/js/internal/configuration";
+import { getExtractedConfig, getFullConfigFile } from "@mod-system/js/internal/configuration";
+import type { DebugFlags } from "@webhare/env";
 import { loadlib } from "@webhare/harescript";
 
 function parseHostPort(str: string) {
@@ -33,10 +34,31 @@ function threadOption(): CLIArgumentType<string> {
   };
 }
 
+/** Debug flag argument. Validation of unknown flags is done by mutateFlags (so --force keeps working), this type only provides autocompletion */
+const debugFlagType: CLIArgumentType<string> = {
+  parseValue: (arg: string) => arg,
+  autoComplete: (startsWith: string) => getExtractedConfig("debug").flags.map(f => f.name).filter(name => name.startsWith(startsWith)).sort()
+};
+
+/** Returns the globally enabled debug flags, as set by `wh debug enable` (and not the flags set in this process eg. through WEBHARE_DEBUG) */
+function getEnabledGlobalFlags(): DebugFlags {
+  return Object.fromEntries((getFullConfigFile().debugsettings?.tags ?? []).map(tag => [tag, true]));
+}
+
+/** Like debugFlagType, but also suggests currently enabled flags (even if they're not documented) */
+const enabledDebugFlagType: CLIArgumentType<string> = {
+  parseValue: debugFlagType.parseValue,
+  autoComplete: (startsWith: string) => {
+    const enabled = Object.keys(getEnabledGlobalFlags());
+    const known = getExtractedConfig("debug").flags.map(f => f.name);
+    return [...new Set([...enabled, ...known])].filter(name => name.startsWith(startsWith)).sort();
+  }
+};
+
 const argProcess = { name: "<process>", description: "Target process pid", type: intOption() } as const;
 const optProcess = { "p,process": { description: "Target process pid", type: intOption() } } as const;
 const argThread = { name: "<thread>", description: "Target process with optional workerid in pid[.workerid] format", type: threadOption() } as const;
-const forceFlagOption = { "f,force": { description: "Force the change even if flag is unknown or undocument" } } as const;
+const forceFlagOption = { "f,force": { description: "Force the change even if flag is unknown or undocumented" } } as const;
 
 async function mutateFlags(processid: string | null, mode: "enable" | "disable" | "clear", flags: string[], force: boolean): Promise<number> {
   let mutation: { enable?: string[]; disable?: string[]; disable_all?: boolean } | null = null;
@@ -337,11 +359,35 @@ runCli({
           console.log(`${flag.name.padEnd(maxNameLength)}  ${flag.description}`);
       }
     },
+    "list-enabled-flags": {
+      description: "List currently enabled debug flags",
+      options: { ...optProcess },
+      main: async ({ opts }) => {
+        let flags: DebugFlags = getEnabledGlobalFlags();
+        if (opts.process) {
+          using link = bridge.connect<DebugMgrClientLink>("ts:debugmgr", { global: true });
+          try {
+            await link.activate();
+            //enabling no flags doesn't change anything (nor triggers settings callbacks) but returns the process' current flags
+            flags = (await link.doRequest({
+              type: DebugMgrClientLinkRequestType.toggleDebugFlags,
+              processid: opts.process.toString(),
+              mode: "enable",
+              flags: [],
+            })).flags;
+          } catch (e) {
+            throw new CLIRuntimeError(`Operation failed: ${(e as Error).message}`);
+          }
+        }
+        for (const flag of Object.keys(flags).filter(f => flags[f]).sort())
+          console.log(flag);
+      }
+    },
     "enable": {
       description: "Enable the specified debug flag",
       flags: forceFlagOption,
       options: { ...optProcess },
-      arguments: [{ name: "<flag...>", description: "Flag(s) to enable" }],
+      arguments: [{ name: "<flag...>", description: "Flag(s) to enable", type: debugFlagType }],
       main: async ({ opts, args }) => {
         return mutateFlags(opts.process ? opts.process.toString() : null, "enable", args.flag, Boolean(opts.force));
       }
@@ -350,7 +396,7 @@ runCli({
       description: "Disable the specified debug flag",
       flags: forceFlagOption,
       options: { ...optProcess },
-      arguments: [{ name: "<flag...>", description: "Flag(s) to disable" }],
+      arguments: [{ name: "<flag...>", description: "Flag(s) to disable", type: enabledDebugFlagType }],
       main: async ({ opts, args }) => {
         return mutateFlags(opts.process ? opts.process.toString() : null, "disable", args.flag, Boolean(opts.force));
       }

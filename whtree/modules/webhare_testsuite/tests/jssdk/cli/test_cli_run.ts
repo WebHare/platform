@@ -4,6 +4,7 @@ import { intOption, enumOption, floatOption, runCli, CLIRuntimeError, CLISyntaxE
 import { CLIConfigError, CLIShowHelp, parse, printHelp, runAutoComplete, type CLIArgumentType, type ParseData } from "@webhare/cli/src/run";
 import { parseCommandLine } from "@webhare/cli/src/run-autocomplete";
 import { backendConfig } from "@webhare/services";
+import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import * as test from "@webhare/test-backend";
 import * as child_process from "node:child_process";
 
@@ -1205,6 +1206,52 @@ async function testWHAutoComplete() {
   test.eq({ code: 0, output: "autocompile \n" }, await runWHAutoComplete(`wh run mod::system/scripts/whcommands/assetpack.ts au`));
 }
 
+function runWH(args: string[], env?: Record<string, string>) {
+  const result = child_process.spawnSync(backendConfig.installationRoot + "/bin/wh", args, { encoding: "utf8", env: { ...process.env, ...env } });
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+async function testDebugFlags() {
+  const flagNames = getExtractedConfig("debug").flags.map(f => f.name);
+  test.assert(flagNames.length > 0);
+  const sortedFlags = flagNames.toSorted();
+
+  // STORY: wh debug enable/disable autocomplete the (sorted) flag names
+  for (const mode of ["enable", "disable"]) {
+    const all = await runWHAutoComplete(`wh debug ${mode} `);
+    test.eq(0, all.code);
+    const suggestions = all.output.split("\n").filter(line => line).map(line => line.trim());
+    test.eq(sortedFlags, suggestions.filter(name => flagNames.includes(name)), `all documented flags are suggested for '${mode}' in sorted order`);
+    test.eq(suggestions.toSorted(), suggestions);
+
+    const prefix = sortedFlags[0].substring(0, 2);
+    const filtered = await runWHAutoComplete(`wh debug ${mode} ${prefix}`);
+    test.eq(sortedFlags.filter(name => name.startsWith(prefix)), filtered.output.split("\n").filter(line => line).map(line => line.trim()).filter(name => flagNames.includes(name))); //'disable' may also suggest enabled undocumented flags
+  }
+
+  /* Not tested: `wh debug disable` also suggests globally enabled flags that aren't documented. The completions are
+     served by the long running autocomplete service, which learns about a changed global debug configuration
+     asynchronously. That can take a long time (eg. on overloaded CI servers), so a test that enables a flag and
+     immediately completes would be flaky. `list-enabled-flags` (below) starts a new process and doesn't have this problem. */
+
+  // STORY: wh debug list-enabled-flags lists the globally enabled flags, one per line
+  {
+    const testFlags = ["zz-test-flag-a", "zz-test-flag-b"];
+    runWH(["debug", "disable", "--force", ...testFlags]); //start clean
+    const enableResult = runWH(["debug", "enable", "--force", "zz-test-flag-b", "zz-test-flag-a"]);
+    test.eq(0, enableResult.code, enableResult.stderr);
+    try {
+      const result = runWH(["debug", "list-enabled-flags"], { WEBHARE_DEBUG: "zz-test-flag-env" });
+      test.eq(0, result.code, result.stderr);
+      const lines = result.stdout.split("\n").filter(line => line);
+      test.eq(testFlags, lines.filter(line => line.startsWith("zz-test-flag-")), "flags set through the environment of the process are not global flags");
+      test.eq(lines.toSorted(), lines);
+    } finally {
+      runWH(["debug", "disable", "--force", ...testFlags]);
+    }
+  }
+}
+
 test.runTests([
   testCLIMainParse,
   testCLISubCommandParse,
@@ -1216,4 +1263,5 @@ test.runTests([
   testCLIHelpHiddenSubcommands,
   testAutoCompleteCommandLineParsing,
   testWHAutoComplete,
+  testDebugFlags,
 ]);
