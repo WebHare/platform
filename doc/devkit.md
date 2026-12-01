@@ -1,6 +1,7 @@
 # WebHare Devkit module
 The devkit module included with WebHare is the successor to the separate 'dev' module. It is automatically
-enabled for source installs or by starting WebHare with the `WEBHARE_ENABLE_DEVKIT=1` environment variable.
+enabled for source installs, in [devkit containers](devkit-containers.md), or by starting WebHare with the
+`WEBHARE_ENABLE_DEVKIT=1` environment variable.
 
 You should only enable this module on development servers, never in production!
 
