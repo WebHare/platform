@@ -6,6 +6,7 @@ import { findTranslationsToRepair } from "@webhare/whfs/src/translations";
 import { isQueuedForPublication } from "@webhare/whfs/src/support";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { spawnSync } from "node:child_process";
+import { createTranslationsTestTree } from "@mod-webhare_testsuite/js/translations";
 import { applyTranslationChanges, checkTranslationChanges, getTranslationsEditState } from "@mod-publisher/tolliumapps/objectprops/translations";
 
 /** Get the stored (raw) list of translations of an object */
@@ -430,35 +431,12 @@ async function testRepairCLI() {
   test.eq(3, JSON.parse(forced.stdout).updated.length);
 }
 
-// Verifies that getTranslations with fallback adds the translations of parent folders for the missing languages
-//
-// The structure in the JS temp folder of the test site, with the stored alternateLanguages of each object:
-//
-//   jstemp/
-//   ├── fallback-en/                 de: fallback-de/   nl: fallback-nl/
-//   │   └── deep/                    de: fallback-de/tief/                     (linked in the last stories)
-//   │       ├── privacy              nl: fallback-nl/uw-gegevens
-//   │       ├── untranslated         -
-//   │       └── about-nl             -                (site language 'nl' because of its name)
-//   ├── fallback-de/                 en: fallback-en/   nl: fallback-nl/
-//   │   └── tief/                    en: fallback-en/deep/                     (linked in the last stories)
-//   └── fallback-nl/                 en: fallback-en/   de: fallback-de/
-//       └── uw-gegevens              en: fallback-en/deep/privacy
-//
-// So privacy has a real NL translation (uw-gegevens), but for DE it has to fall back to the closest parent folder
-// with a DE translation: fallback-de/, or fallback-de/tief/ once deep/ is linked to it.
+// Verifies that getTranslations with fallback adds the translations of parent folders for the missing languages.
+// See createTranslationsTestTree for the structure. The last stories add fallback-de/tief/ and link it to
+// fallback-en/deep/
 async function testFallback() {
   await beginWork({ mutex: translationsMutex });
-  const jsTemp = await test.getTestSiteJSTemp();
-  const [enFolder, deFolder, nlFolder] = [await jsTemp.createFolder("fallback-en"), await jsTemp.createFolder("fallback-de"), await jsTemp.createFolder("fallback-nl")];
-  const deep = await enFolder.createFolder("deep");
-  const privacy = await createPage(deep, "privacy");
-  const uwGegevens = await createPage(nlFolder, "uw-gegevens");
-  const untranslated = await createPage(deep, "untranslated");
-  const dutchInEnglish = await createPage(deep, "about-nl"); //the testsite siteprofile gives '*-nl*' the site language 'nl'
-
-  await updateTranslations(enFolder.id, { en: enFolder.id, de: deFolder.id, nl: nlFolder.id });
-  await updateTranslations(privacy.id, { en: privacy.id, nl: uwGegevens.id });
+  const { deFolder, nlFolder, deep, privacy, uwGegevens, untranslated, dutchInEnglish } = await createTranslationsTestTree(await test.getTestSiteJSTemp());
 
   ////////////////////////////////////////////////////////////////
   // STORY: Without fallback, only the translations of the page itself are returned

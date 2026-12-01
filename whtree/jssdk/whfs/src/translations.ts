@@ -12,7 +12,7 @@ import { isHistoricWHFSSpace, isRecycleBinWHFSPath } from "./support";
 /* Translations are stored in the `alternateLanguages` member of platform:web.config. Every member of a translation
    group stores all *other* members of the group with their language. A page doesn't store its own language: the
    other members list it. Code that needs the language of the page itself (eg. for a self-referencing hreflang) should
-   use the site language. If nobody lists a page (eg. after a one-way link), its site language is used as its language
+   use getOwnLanguage. If nobody lists a page (eg. after a one-way link), its site language is used as its language
    in the group, unless its site has no language or another member already has that language.
 
    Only live objects and objects in the recycle bin are members of a group. Snapshots (versions) carry a copy of the
@@ -384,13 +384,15 @@ async function writeStored(member: ObjectInfo, current: StoredEntry[], refs: Tra
   return { id: member.id, before: current.map(entry => ({ lang: entry.lang, id: entry.link })), after };
 }
 
-/** Get the translations of an object that still exist and aren't in the recycle bin */
-async function getLiveTranslations(id: number, isFallback: boolean): Promise<Translation[]> {
-  const refs = getLiveRefs(id, (await readStored([id])).get(id) ?? []);
-  const info = await getObjectInfo(refs.map(ref => ref.id));
-  return refs
+/** Get the translations of objects that still exist and aren't in the recycle bin
+ * @returns The translations per object, in the order of `ids` */
+async function getLiveTranslations(ids: number[], isFallback: boolean): Promise<Translation[][]> {
+  const stored = await readStored(ids);
+  const refsPerId = ids.map(id => getLiveRefs(id, stored.get(id) ?? []));
+  const info = await getObjectInfo(refsPerId.flat().map(ref => ref.id));
+  return refsPerId.map(refs => refs
     .filter(ref => info.has(ref.id) && !info.get(ref.id)!.recycled)
-    .map(ref => ({ ...ref, link: info.get(ref.id)!.link, isFallback }));
+    .map(ref => ({ ...ref, link: info.get(ref.id)!.link, isFallback })));
 }
 
 /** Get the other members of the translation group of an object, including members in the recycle bin, with their
@@ -485,16 +487,26 @@ export async function checkTranslationChanges(objectId: number, changes: Transla
   };
 }
 
-/** Get the language of an object itself: the language its translations list it under, or else its site language */
-export async function getOwnLanguage(id: number, translations: Translation[]): Promise<string | null> {
+/** Get the language of an object itself: the language its translations list it under, or else its site language.
+ * Returns null if neither is known, or if one of its translations already has its site language (a group that needs
+ * repair)
+ * @param siteLanguage - The site language of the object ("" if its site has no language), if the caller already knows it.
+ *   Don't pass the 'en' default of getSiteLanguage() without allowMissing */
+export async function getOwnLanguage(id: number, translations: Translation[], siteLanguage?: string): Promise<string | null> {
   const stored = await readStored(translations.map(translation => translation.id));
   for (const entries of stored.values()) {
     const entryForId = entries.find(entry => entry.link === id);
     if (entryForId)
       return entryForId.lang;
   }
-  const obj = await openFileOrFolder(id, { allowMissing: true });
-  return obj ? await (await getApplyTesterForObject(obj)).getSiteLanguage({ allowMissing: true }) : null;
+  let lang: string | null;
+  if (siteLanguage !== undefined)
+    lang = siteLanguage || null;
+  else {
+    const obj = await openFileOrFolder(id, { allowMissing: true });
+    lang = obj ? await (await getApplyTesterForObject(obj)).getSiteLanguage({ allowMissing: true }) : null;
+  }
+  return lang && !translations.some(translation => translation.lang === lang) ? lang : null;
 }
 
 /** Get the other language versions of a file or folder
@@ -512,33 +524,43 @@ export async function getOwnLanguage(id: number, translations: Translation[]): P
  * ```
  */
 export async function getTranslations(id: number, options?: GetTranslationsOptions): Promise<Translation[]> {
+  return (await getTranslationsAndOwnLanguage(id, options?.fallback ?? false)).translations;
+}
+
+/** Get the translations of an object and the language of the object itself (null if unknown, or if neither `fallback`
+ * nor `siteLanguage` is set as it isn't needed then)
+ * @param siteLanguage - The site language of the object, if the caller already knows it */
+export async function getTranslationsAndOwnLanguage(id: number, fallback: boolean, siteLanguage?: string): Promise<{ ownLang: string | null; translations: Translation[] }> {
   const exists = await db<PlatformDB>().selectFrom("system.fs_objects").select(["id", "parent"]).where("id", "=", id).executeTakeFirst();
   if (!exists)
     throw new WHFSError("object-not-found", `No such file or folder #${id}`);
   //Snapshots carry a copy of the translations of the object they were taken from, but they aren't language versions
   if (!(await getObjectInfo([id])).has(id))
-    return [];
+    return { ownLang: null, translations: [] };
 
-  const result = await getLiveTranslations(id, false);
-  if (options?.fallback) {
-    // Languages we already have, including our own (so a parent's translation can't be listed as one in our language)
-    const ownLang = await getOwnLanguage(id, result);
-    const covered = new Set(result.map(translation => translation.lang));
-    if (ownLang)
-      covered.add(ownLang);
-
+  const [translations] = await getLiveTranslations([id], false);
+  const ownLang = fallback || siteLanguage !== undefined ? await getOwnLanguage(id, translations, siteLanguage) : null;
+  if (fallback) {
+    const parents: number[] = [];
     for (let parent = exists.parent; parent;) {
-      for (const translation of await getLiveTranslations(parent, true))
-        if (!covered.has(translation.lang)) {
-          covered.add(translation.lang);
-          result.push(translation);
-        }
-
+      parents.push(parent);
       const row = await db<PlatformDB>().selectFrom("system.fs_objects").select("parent").where("id", "=", parent).executeTakeFirst();
       parent = row?.parent ?? null;
     }
+
+    // Languages we already have, including our own (so a parent's translation can't be listed as one in our language)
+    const covered = new Set(translations.map(translation => translation.lang));
+    if (ownLang)
+      covered.add(ownLang);
+
+    for (const parentTranslations of await getLiveTranslations(parents, true)) //closest parent first
+      for (const translation of parentTranslations)
+        if (!covered.has(translation.lang)) {
+          covered.add(translation.lang);
+          translations.push(translation);
+        }
   }
-  return result.sort(compareRefs);
+  return { ownLang, translations: translations.sort(compareRefs) };
 }
 
 /** Get the other objects whose stored translations link to an object: the members whose lists change when it leaves

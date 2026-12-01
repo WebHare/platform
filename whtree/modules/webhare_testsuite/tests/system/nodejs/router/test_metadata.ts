@@ -1,11 +1,12 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend.ts";
 import { fetchAsDoc, fetchPreviewAsDoc, getAsDoc } from "@mod-webhare_testsuite/js/whfs";
-import { openSite, openFile, whfsType } from "@webhare/whfs";
+import { openSite, openFile, whfsType, translationsMutex } from "@webhare/whfs";
 import { beginWork, commitWork, runInWork } from "@webhare/whdb";
 import { createContentPageRequest } from "@webhare/router";
 import { IncomingWebRequest } from "@webhare/router/src/request";
 import { IntExtLink, ResourceDescriptor } from "@webhare/services";
 import { fetchUCLink } from "../data/image-fetch";
+import { createTranslationsTestTree } from "@mod-webhare_testsuite/js/translations";
 
 
 async function testBreadCrumbs() {
@@ -370,10 +371,92 @@ async function testOpenGraph() {
   }
 }
 
+// Verifies pageMetadata.translations and the hreflang links. See createTranslationsTestTree for the structure
+async function testTranslations() {
+  const jsTemp = await test.getTestSiteJSTemp();
+  const { enFolder, deFolder, nlFolder, privacy, uwGegevens, untranslated, dutchInEnglish } = await runInWork(() => createTranslationsTestTree(jsTemp), { mutex: translationsMutex });
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: pageMetadata.translations lists the page itself, its translations and the fallbacks for missing languages
+  const privacyReq = await createContentPageRequest(privacy, { webRequest: new IncomingWebRequest(privacy.link!) });
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true, isCurrent: false },
+    { lang: "en", id: privacy.id, link: privacy.link, isFallback: false, isCurrent: true },
+    { lang: "nl", id: uwGegevens.id, link: uwGegevens.link, isFallback: false, isCurrent: false },
+  ], privacyReq.pageMetadata.translations);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Only the real translations get an hreflang link, including the page itself
+  test.eq([
+    { rel: "alternate", hreflang: "en", href: privacy.link! },
+    { rel: "alternate", hreflang: "nl", href: uwGegevens.link! },
+  ], (await getAsDoc(privacy.whfsPath)).linkMap.get("alternate"));
+  test.eq([
+    { rel: "alternate", hreflang: "en", href: privacy.link! },
+    { rel: "alternate", hreflang: "nl", href: uwGegevens.link! },
+  ], (await getAsDoc(uwGegevens.whfsPath)).linkMap.get("alternate"), "The translation links back");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A page with only fallbacks gets them in pageMetadata, with its site language as its own, but no hreflang links
+  const dutchReq = await createContentPageRequest(dutchInEnglish, { webRequest: new IncomingWebRequest(dutchInEnglish.link!) });
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true, isCurrent: false },
+    { lang: "nl", id: dutchInEnglish.id, link: dutchInEnglish.link, isFallback: false, isCurrent: true },
+  ], dutchReq.pageMetadata.translations);
+  test.eq(undefined, (await getAsDoc(dutchInEnglish.whfsPath)).linkMap.get("alternate"));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A page in a site without a language has no language of its own (not the 'en' default), so it isn't listed.
+  //        (fallback-en/ itself is no fallback: the parent folders only list their translations, not themselves)
+  const untranslatedReq = await createContentPageRequest(untranslated, { webRequest: new IncomingWebRequest(untranslated.link!) });
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true, isCurrent: false },
+    { lang: "nl", id: nlFolder.id, link: nlFolder.link, isFallback: true, isCurrent: false },
+  ], untranslatedReq.pageMetadata.translations);
+  test.eq(undefined, (await getAsDoc(untranslated.whfsPath)).linkMap.get("alternate"));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A page doesn't take its site language as its own if a translation already has it (a one-way link, which
+  //        needs a repair), so there's never more than one hreflang link per language
+  const oneWay = await runInWork(async () => {
+    const page = await jsTemp.createFile("oneway-nl", { type: "platform:filetypes.richdocument", data: null, publish: true });
+    await whfsType("platform:web.config").set(page.id, { alternateLanguages: [{ lang: "nl", link: uwGegevens.id }] });
+    return await openFile(page.id);
+  });
+  const oneWayReq = await createContentPageRequest(oneWay, { webRequest: new IncomingWebRequest(oneWay.link!) });
+  test.eq([{ lang: "nl", id: uwGegevens.id, link: uwGegevens.link, isFallback: false, isCurrent: false }], oneWayReq.pageMetadata.translations);
+  test.eq(undefined, (await getAsDoc(oneWay.whfsPath)).linkMap.get("alternate"));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An index document without translations of its own gets the translations of its folder
+  const [enIndex, nlIndex] = await runInWork(async () => {
+    const indexes = [];
+    for (const folder of [enFolder, nlFolder]) {
+      const index = await folder.createFile("index.rtd", { type: "platform:filetypes.richdocument", data: null, publish: true });
+      await folder.update({ indexDoc: index.id });
+      indexes.push(await openFile(index.id));
+    }
+    return indexes;
+  });
+  test.eq([
+    { rel: "alternate", hreflang: "en", href: enIndex.link! },
+    { rel: "alternate", hreflang: "nl", href: nlIndex.link! },
+  ], (await getAsDoc(enIndex.whfsPath)).linkMap.get("alternate"), "fallback-de/ has no index document, so it has no link");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An unpublished translation gets no hreflang link
+  await runInWork(async () => {
+    const file = await openFile(uwGegevens.id);
+    await file.update({ publish: false });
+  });
+  test.eq([], (await getAsDoc(privacy.whfsPath)).linkMap.get("alternate") ?? [], "Only the page itself is left, so no links at all");
+}
+
 test.runTests([
   test.resetWTS,
   testBreadCrumbs,
   testGTM,
   testPageMetadata,
-  testOpenGraph
+  testOpenGraph,
+  testTranslations,
 ]);

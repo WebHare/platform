@@ -27,6 +27,7 @@ import type { WebHareDBLocation } from "@webhare/services/src/descriptor";
 import { debugFlags, dtapStage, setAssetBase } from "@webhare/env";
 import type { RawPluginSettings } from "@webhare/whfs/src/siteprofiles";
 import { getWebHareDBLocation } from "@webhare/whfs/src/objects";
+import { getTranslationsAndOwnLanguage } from "@webhare/whfs/src/translations";
 import type { Timings } from "@mod-platform/js/logging/timings";
 import { minify } from 'html-minifier-next';
 import { setTidLanguage } from "@webhare/gettid";
@@ -262,6 +263,21 @@ export class CPageRequest {
     //TODO The form filetype should deal with this instead of hardcoding a type reference here
     if (!this.pageMetadata.canonicalUrl && (!this.webRequest || this.targetObject.type === "platform:filetypes.form"))
       this.pageMetadata.canonicalUrl = this.targetObject.link;
+
+    // Language versions of this page, with the fallbacks from the parent folders. An index document without translations
+    // of its own represents its folder, so it gets the folder's translations
+    // Use the site language as the translations library does: unknown (not 'en') if the site has no language
+    const siteLanguage = await this._applyTester.getSiteLanguage({ allowMissing: true }) ?? "";
+    let { ownLang, translations } = await getTranslationsAndOwnLanguage(this.targetObject.id, true, siteLanguage);
+    if (isIndex && !translations.some(translation => !translation.isFallback))
+      ({ ownLang, translations } = await getTranslationsAndOwnLanguage(this.targetFolder.id, true, siteLanguage));
+    if (translations.length) {
+      this.pageMetadata.translations = translations.map(translation => ({ ...translation, isCurrent: false }));
+      if (ownLang) {
+        this.pageMetadata.translations.push({ lang: ownLang, id: this.targetObject.id, link: this.targetObject.link, isFallback: false, isCurrent: true });
+        this.pageMetadata.translations.sort((a, b) => a.lang < b.lang ? -1 : a.lang > b.lang ? 1 : 0);
+      }
+    }
 
     // Build path to the target. We'll need it to initialize the breadcrumb and inital SEO settings
     this.targetPath.push(...await buildTargetPath(this.targetObject));
@@ -589,6 +605,19 @@ export class CPageRequest {
     return '';
   }
 
+  /** Render the hreflang links to the language versions of this page */
+  private renderAlternateLinks(): Litty | "" {
+    //Only real translations: a parent folder's translation isn't a version of this page. Unpublished ones would be a 404
+    const alternates = this.pageMetadata.translations.filter(translation => !translation.isFallback && translation.link);
+    //Google requires the page to list itself too, and a list with just the page itself is pointless
+    if (alternates.length < 2 || !alternates.some(translation => translation.isCurrent))
+      return '';
+    //TODO these links are published with the page, but only updateTranslations republishes the other members. They go stale
+    //     when a translation is unpublished, moved, renamed or deleted
+    //TODO if the canonical URL points to another page, hreflang links on this page contradict it. Leave them out then?
+    return litty`${alternates.map(translation => litty`<link rel="alternate" hreflang="${translation.lang}" href="${translation.link!}">`)}`;
+  }
+
   private async renderBodyFinale(): Promise<Litty> {
     const schemaOrgItems = this.#pageMetadata.getFinalStructuredData();
     // IF (IsRequest() AND IsWHDebugOptionSet("win"))
@@ -634,6 +663,7 @@ export class CPageRequest {
     ${this.pageMetadata.description ? litty`<meta name="description" content="${this.pageMetadata.description}">` : ''}
     ${this.pageMetadata.keywords ? litty`<meta name="keywords" content="${this.pageMetadata.keywords}">` : ''}
     ${this.pageMetadata.canonicalUrl ? litty`<link rel="canonical" href="${this.pageMetadata.canonicalUrl}">` : ''}
+    ${this.renderAlternateLinks()}
     ${ogData.map(item => litty`<meta property="${item.property}" content="${item.content}">`)}
     ${head ?? ''}
     ${this.renderRobotsTag()}

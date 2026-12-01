@@ -15,6 +15,11 @@ page's own language isn't stored: the other members list it. If nobody lists a p
   `ifInOtherGroup: "move"` (take it out of its group) or `"join"` (add its whole group). A group with conflicts fails with `inconsistent-translations` until it's repaired.
 - `repairTranslations()` fills in missing links and reports or resolves conflicts.
 
+Pages rendered by a TypeScript webdesign get `<link rel="alternate" hreflang="...">` tags for their published
+translations, including the page itself. `pageMetadata.translations` lists the page itself (`isCurrent: true`), its
+translations and the fallbacks from its parent folders (`isFallback: true`), eg. for a language switcher. An index
+document without translations of its own uses those of its folder. HareScript webdesigns don't get these yet.
+
 Importing a WHFS export doesn't copy the translations: an imported object is a copy, not a language version.
 
 Setting `alternateLanguages` of `platform:web.config` through the WHFS OpenAPI or `wh whfs update-object` is handled

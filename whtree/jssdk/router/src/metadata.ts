@@ -49,6 +49,21 @@ function fixupFAQPage(item: StructuredDataItem): NormalizedFaqPage | null {
 /** Value of a field in PageMetadata.consilioFields. Records are allowed for catalog fields mapped as objects */
 export type ConsilioFieldValue = string | number | boolean | string[] | { [key: string]: ConsilioFieldValue };
 
+/** A language version of the current page, see PageMetadata.translations */
+export type PageTranslation = {
+  /** Language code (BCP 47 language tag, eg. 'en' or 'en-US') */
+  lang: string;
+  /** File or folder id */
+  id: number;
+  /** URL of the translation, or null if it isn't published. Don't link to translations without a URL */
+  link: string | null;
+  /** True if this isn't a translation of this page but of one of its parent folders. Use these to link to the closest
+   * page in that language (eg. in a language switcher), but not for rel="alternate" links */
+  isFallback: boolean;
+  /** True for the page itself */
+  isCurrent: boolean;
+};
+
 /** Manages page level metadata */
 export class PageMetadata {
   viewport = "width=device-width, initial-scale=1";
@@ -59,6 +74,11 @@ export class PageMetadata {
   description = "";
   keywords = "";
   canonicalUrl: string | null = null;
+
+  /** Language versions of this page, including the page itself (`isCurrent`) and, for languages without a
+   * translation, the translation of the closest parent folder that has one (`isFallback`). Sorted by language. Empty if
+   * there are no translations. Used to generate the `<link rel="alternate" hreflang>` tags */
+  translations: PageTranslation[] = [];
 
   /** H1/pageHeading to use for this page */
   pageHeading = "";
