@@ -292,11 +292,13 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
       .selectFrom("system.fs_settings")
       .innerJoin("system.fs_instances", "system.fs_instances.id", "system.fs_settings.fs_instance")
       .innerJoin("system.fs_objects", "system.fs_objects.id", "system.fs_instances.fs_object")
-      .select(["system.fs_objects.creationdate", "system.fs_instances.id"])
+      .select(["system.fs_objects.creationdate", "system.fs_instances.id", "system.fs_settings.instancetype"])
       .where("system.fs_settings.id", "=", id)
       .executeTakeFirst();
     if (!settingInfo)
       throw new Error(`No instance found for setting id ${id}`);
+    if (settingInfo.instancetype !== this.descr.id)
+      throw new Error(`Setting id ${id} is not an instance of type '${this.ns}'`);
 
     const getMembers = this.descr.members;
     const settings = await this.getCurrentSettings([settingInfo.id], this.descr);

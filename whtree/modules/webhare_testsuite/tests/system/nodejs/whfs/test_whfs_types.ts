@@ -961,6 +961,13 @@ async function testNestedInstanceSettings() {
   const hsType = await loadlib("mod::system/lib/whfs.whlib").openWHFSType("webhare_testsuite:global.generic_test_type");
   test.eq(["inner1", "inner2"], (await hsType.getInstanceData(testfile.id)).an_instance.str_array);
 
+  // STORY: getBySettingId() only accepts settings that are an instance of its type
+  const settingId = updated.anInstance![dbLoc]!.id;
+  test.eq(["inner1", "inner2"], (await testtype.getBySettingId(settingId)).strArray);
+  await test.throws(/is not an instance of type/, () => whfsType("http://www.webhare.net/xmlns/webhare_testsuite/genericinstance1").getBySettingId(settingId));
+  const innerSetting = await db<PlatformDB>().selectFrom("system.fs_settings").select("id").where("parent", "=", settingId).executeTakeFirstOrThrow();
+  await test.throws(/is not an instance of type/, () => testtype.getBySettingId(innerSetting.id));
+
   await rollbackWork();
 }
 
