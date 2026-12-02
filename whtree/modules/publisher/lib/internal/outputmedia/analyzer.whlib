@@ -30,6 +30,11 @@ MACRO CaptureMessage(STRING class, STRING msg)
 
 PUBLIC MACRO PTR onanalyzerissue := PTR PrintAnalyzerIssue;
 
+/** Called for files the analyzer wants republished. Defaults to scheduling the republish directly. The outputanalyzer task
+    replaces it to schedule them after it has committed the scan, so it doesn't hold row locks on several fs_objects
+    rows at once (which can deadlock with other WHFS writers) */
+PUBLIC MACRO PTR onrepublishfile := PTR ScheduleFileRepublish;
+
 PUBLIC MACRO RequeueSubItem(INTEGER folderid, RECORD subitem)
 {
   onanalyzerissue("QUEUE", subitem.id || "\t" || folderid || "\t" || subitem.lastpublishtime  || "\t0\t0\t" || GetErrorFromPublished(subitem.published));
@@ -521,13 +526,13 @@ MACRO ValidateFolder(RECORD site, RECORD folder)
       IF(NOT RecordExists(ReadDiskDirectory(outputitem.path, "index.shtml")))
       {
         onanalyzerissue("LOG", "Republishing " || matching_subitem.whfspath || " as it doesn't contain the expected index.shtml (dynamicexecution!)");
-        ScheduleFileRepublish(matching_subitem.id);
+        onrepublishfile(matching_subitem.id);
       }
     }
     ELSE IF(is_index AND matching_subitem.isdynamicexecution AND outputitem.name != "index.shtml")
     {
       onanalyzerissue("LOG", "Republishing " || matching_subitem.whfspath || " as it's not named index.shtml for its indexdoc (dynamicexecution!)");
-      ScheduleFileRepublish(matching_subitem.id);
+      onrepublishfile(matching_subitem.id);
     }
 
     //Item existed, mark it
@@ -583,7 +588,7 @@ MACRO ValidateFolder(RECORD site, RECORD folder)
     IF (GetErrorFromPublished(item.published)=112) //site was locked error
     {
       onanalyzerissue("DEBUG", "Republishing file " || item.id || " because it was dequeued earlier because of a locked site");
-      ScheduleFileRepublish(item.id);
+      onrepublishfile(item.id);
       CONTINUE;
     }
 

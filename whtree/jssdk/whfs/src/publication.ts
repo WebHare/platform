@@ -56,17 +56,40 @@ function hasFailed(published: number) {
   return code !== 0 && !isQueuedForPublication(published);
 }
 
-/** Queue files for republication if they're published. Only emits republish events for files whose state actually changed */
-export async function republishFiles(fileIds: number[]) {
+/** Queue files for republication if they're published. Only emits republish events for files whose state actually changed,
+    unless alwaysNotify is set
+    @param options.skipLocked Skip files whose rows are locked by another transaction instead of waiting for them. A
+      transaction that never waits for a lock can't deadlock, so use this when other writers may lock the same files
+      in a different order
+    @param options.alwaysNotify Also emit republish events for files that were already queued, so they're handed to the
+      publication queue again
+    @returns The ids of the files that were skipped because they were locked (always empty without skipLocked) */
+export async function republishFiles(fileIds: number[], options?: { skipLocked?: boolean; alwaysNotify?: boolean }): Promise<number[]> {
   if (!fileIds.length)
-    return;
+    return [];
 
-  const files = await db<PlatformDB>()
+  let query = db<PlatformDB>()
     .selectFrom("system.fs_objects")
     .select(["id", "parent", "published", selectFSHighestParent().as("parentsite")])
     .where("id", "in", fileIds)
-    .where("isfolder", "=", false)
-    .execute();
+    .where("isfolder", "=", false);
+  if (options?.skipLocked) //FOR UPDATE only locks the fs_objects rows we select, not the rows read by selectFSHighestParent
+    query = query.forUpdate().skipLocked();
+  const files = await query.execute();
+
+  let skipped: number[] = [];
+  if (options?.skipLocked) {
+    //A file we didn't get is either locked or deleted. A plain SELECT still sees locked rows, so the ones it finds are locked
+    const got = new Set(files.map(file => file.id));
+    const missing = fileIds.filter(id => !got.has(id));
+    if (missing.length)
+      skipped = (await db<PlatformDB>()
+        .selectFrom("system.fs_objects")
+        .select("id")
+        .where("id", "in", missing)
+        .where("isfolder", "=", false)
+        .execute()).map(file => file.id);
+  }
 
   for (const file of files) {
     const newPublished = convertToWillPublish(file.published, false, false, PubPrio_Scheduled); //if you actually bother to republish a single file, expedite it
@@ -77,8 +100,10 @@ export async function republishFiles(fileIds: number[]) {
         .where("id", "=", file.id)
         .execute();
       whfsFinishHandler().fileRepublish(file.parentsite, file.parent, file.id);
-    }
+    } else if (options?.alwaysNotify && isQueuedForPublication(newPublished))
+      whfsFinishHandler().fileRepublish(file.parentsite, file.parent, file.id);
   }
+  return skipped;
 }
 
 /** Queue the published files in a folder for republication */
