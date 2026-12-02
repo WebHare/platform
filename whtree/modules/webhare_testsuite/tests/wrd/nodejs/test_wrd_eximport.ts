@@ -1,15 +1,79 @@
-import { AuthenticationSettings, importIntoWRDSchema, wrd, type WRDSchemaLike } from "@webhare/wrd";
+import { AuthenticationSettings, importIntoWRDSchema, wrd, type WRDImportOptions, type WRDSchemaLike } from "@webhare/wrd";
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import * as whdb from "@webhare/whdb";
 import { createWRDTestSchema, testSchemaTag, type CustomExtensions } from "@mod-webhare_testsuite/js/wrd/testhelpers";
 import type { Combine, WRDInsertable } from "@webhare/wrd/src/types";
 import { buildRTD, IntExtLink, ResourceDescriptor } from "@webhare/services";
 import { throwError } from "@webhare/std";
-import type { ExportedResource } from "@webhare/services/src/descriptor";
+import type { WebHareBlob } from "@webhare/services";
+import type { ExportedResource, ExportOptions } from "@webhare/services/src/descriptor";
 import { buildInstance } from "@webhare/services/src/richdocument";
-import { whconstant_whfsid_webharebackend } from "@mod-system/js/internal/webhareconstants";
+import { whconstant_whfsid_private, whconstant_whfsid_webharebackend } from "@mod-system/js/internal/webhareconstants";
 
 type TestSchemaType = Combine<[WRDSchemaLike["wrd:testschema"], CustomExtensions]>;
+
+const linkPrefix = "x-test-link::";
+const filePrefix = "x-test://";
+
+/** Export options that keep files outside the export and map WHFS links to `x-test-link::<id>`, and the import options
+ * that reverse them. Both record what they were called for, so tests can check that every value went through them. */
+function createExImportOptions() {
+  const blobs = new Map<string, WebHareBlob>();
+  const exported = { files: new Array<string>, links: new Array<number> };
+  const imported = { files: new Array<string>, links: new Array<string> };
+
+  const exportOptions: ExportOptions & { export: true } = {
+    export: true,
+    exportFile(file, info) {
+      const hash = info.hash ?? throwError("Expected a hash");
+      blobs.set(hash, file);
+      exported.files.push(hash);
+      return { fetch: `${filePrefix}${hash}`, size: file.size };
+    },
+    mapWhfsLink({ id }) {
+      exported.links.push(id);
+      return `${linkPrefix}${id}`;
+    }
+  };
+
+  const importOptions: WRDImportOptions = {
+    importFile(file) {
+      const hash = "fetch" in file && file.fetch.startsWith(filePrefix) ? file.fetch.substring(filePrefix.length) : null;
+      if (!hash)
+        return undefined;
+      imported.files.push(hash);
+      return blobs.get(hash) ?? throwError(`Unknown blob ${hash}`);
+    },
+    unmapWhfsLink(path) {
+      if (!path.startsWith(linkPrefix))
+        return undefined;
+      imported.links.push(path);
+      return parseInt(path.substring(linkPrefix.length));
+    }
+  };
+
+  return {
+    exportOptions,
+    importOptions,
+    /** Returns (sorted) and clears the files and links the export options were called for */
+    takeExported() {
+      return { files: exported.files.splice(0).toSorted(), links: exported.links.splice(0).toSorted((a, b) => a - b).map(id => `${linkPrefix}${id}`) };
+    },
+    /** Returns (sorted) and clears the files and links the import options were called for */
+    takeImported() {
+      return { files: imported.files.splice(0).toSorted(), links: imported.links.splice(0).toSorted((a, b) => parseInt(a.substring(linkPrefix.length)) - parseInt(b.substring(linkPrefix.length))) };
+    }
+  };
+}
+
+/** Builds a rich text document and an instance that both link to the given WHFS object */
+async function buildLinkingContent(target: number) {
+  const unmapBuild = { unmapWhfsLink: () => target };
+  return {
+    rtd: await buildRTD([{ p: [{ text: "Linking RTD", link: { internalLink: "x-custom::rtdlink" } }] }], unmapBuild),
+    instance: await buildInstance({ whfsType: "webhare_testsuite:global.generic_test_type", data: { myWhfsRef: "x-custom::instancelink" } }, unmapBuild)
+  };
+}
 
 async function testExport() { //  tests
   const wrdschema = wrd<TestSchemaType>(testSchemaTag);
@@ -350,11 +414,236 @@ types:
   await whdb.commitWork();
 }
 
+async function testImportOptions() {
+  const wrdschema = wrd<TestSchemaType>(testSchemaTag);
+  const { exportOptions, importOptions, takeExported, takeImported } = createExImportOptions();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: a person with a value of every type that uses the export and import options is exported with them
+  const testsitejs = await test.getTestSiteJS();
+  const imgEditFile = await testsitejs.openFile("/testpages/imgeditfile.jpeg");
+  const image = await ResourceDescriptor.fromResource("mod::system/web/tests/goudvis.png", { getImageMetadata: true, getHash: true, sourceFile: imgEditFile.id });
+  const doc = await ResourceDescriptor.from("EenDoc", { mediaType: "application/msword", fileName: "options.doc", getHash: true });
+  const [docHash, imageHash] = [doc.hash ?? throwError("doc has no hash"), image.hash ?? throwError("image has no hash")];
+  const { rtd, instance } = await buildLinkingContent(whconstant_whfsid_private);
+  const optionFields = ["testFile", "testImage", "richie", "testinstance", "testlink", "linkie"] as const;
+
+  await whdb.beginWork();
+  const unitGuid = wrdschema.getNextGuid("whuserUnit");
+  const unit = await wrdschema.insert("whuserUnit", { wrdTitle: "Import options unit", wrdTag: "IMPORTOPTIONSUNIT", wrdGuid: unitGuid });
+  const sourceId = await wrdschema.insert("wrdPerson", {
+    whuserUnit: unit,
+    wrdauthAccountStatus: { status: "active" },
+    wrdLastName: "Source",
+    wrdContactEmail: "options-source@beta.webhare.net",
+    testFile: doc,
+    testImage: image,
+    richie: rtd,
+    testinstance: instance,
+    testlink: whconstant_whfsid_private,
+    linkie: new IntExtLink(whconstant_whfsid_private, { append: "#options" })
+  });
+  await whdb.commitWork();
+
+  const exported = await wrdschema.getFields("wrdPerson", sourceId, optionFields, exportOptions);
+  const exportedJSON = JSON.parse(JSON.stringify(exported));
+  test.eq(exportedJSON, exported, "the export should be JSON safe");
+  const privateLink = `${linkPrefix}${whconstant_whfsid_private}`;
+  const sourceFileLink = `${linkPrefix}${imgEditFile.id}`;
+  const expectExported = takeExported();
+  test.eq([docHash, imageHash].toSorted(), expectExported.files);
+  // the image's source file, the RTD link, the instance link, testlink and linkie
+  test.eq([sourceFileLink, privateLink, privateLink, privateLink, privateLink].toSorted(), expectExported.links);
+
+  const newPerson = (lastName: string) => ({ whuserUnit: unitGuid, wrdauthAccountStatus: { status: "active" } as const, wrdLastName: lastName, wrdContactEmail: `options-${lastName.toLowerCase()}@beta.webhare.net` });
+  const getExported = async (id: number) => await wrdschema.getFields("wrdPerson", id, optionFields, exportOptions);
+  const clearedFields = { testFile: null, testImage: null, richie: null, testinstance: null, testlink: null, linkie: null };
+
+  await whdb.beginWork();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: without the import options, the exported files and mapped links can't be imported
+  await test.throws(/External fetching of resources is not enabled/, () => wrdschema.insert("wrdPerson", { ...newPerson("NoFile"), testFile: exportedJSON.testFile }));
+  await test.throws(/WHFS link unmapper is required/, () => wrdschema.insert("wrdPerson", { ...newPerson("NoLink"), testlink: exportedJSON.testlink }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: insert with the import options restores every value
+  const insertedId = await wrdschema.insert("wrdPerson", { ...newPerson("Inserted"), ...exportedJSON }, importOptions);
+  test.eq(expectExported, takeImported(), "every exported file and link should have gone through the import options");
+  test.eq(exported, await getExported(insertedId));
+  takeExported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: update with the import options
+  await wrdschema.update("wrdPerson", insertedId, clearedFields);
+  test.eq({ testFile: null, testlink: null }, await wrdschema.getFields("wrdPerson", insertedId, ["testFile", "testlink"]));
+  await wrdschema.update("wrdPerson", insertedId, exportedJSON, importOptions);
+  test.eq(expectExported, takeImported());
+  test.eq(exported, await getExported(insertedId));
+  takeExported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: upsert with the import options, both when it creates and when it updates the entity
+  const [upsertedId, upsertCreated] = await wrdschema.upsert("wrdPerson", { wrdContactEmail: "options-upserted@beta.webhare.net" }, exportedJSON, { ...importOptions, ifNew: newPerson("Upserted") });
+  test.eq(true, upsertCreated);
+  test.eq(expectExported, takeImported());
+  test.eq(exported, await getExported(upsertedId));
+  takeExported();
+
+  await wrdschema.update("wrdPerson", upsertedId, clearedFields);
+  const [upsertedAgainId, upsertCreatedAgain] = await wrdschema.upsert("wrdPerson", { wrdContactEmail: "options-upserted@beta.webhare.net" }, exportedJSON, { ...importOptions, ifNew: newPerson("Upserted") });
+  test.eq([upsertedId, false], [upsertedAgainId, upsertCreatedAgain]);
+  test.eq(expectExported, takeImported());
+  test.eq(exported, await getExported(upsertedId));
+  takeExported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: sync with the import options creates the entities
+  const syncRows = ["SyncedA", "SyncedB"].map(lastName => ({ ...newPerson(lastName), ...exportedJSON }));
+  const firstSync = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", syncRows, importOptions);
+  test.eq(2, firstSync.created.length);
+  takeImported();
+  for (const id of firstSync.created)
+    test.eq(exported, await getExported(id));
+  takeExported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: sync with the import options updates an existing entity
+  await wrdschema.update("wrdPerson", firstSync.created[0], { testFile: null, richie: null });
+  const secondSync = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", syncRows, importOptions);
+  test.assert(secondSync.updated.includes(firstSync.created[0]), "the cleared values should have been seen as changes");
+  takeImported();
+  test.eq(exported, await getExported(firstSync.created[0]));
+  takeExported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: importIntoWRDSchema passes the import options on to its inserts and upserts
+  const yamlRes = await importIntoWRDSchema(wrdschema, `
+types:
+  wrdPerson:
+    defaults:
+      whuserUnit: ${unitGuid}
+      wrdauthAccountStatus: { status: "active" }
+      testFile: ${JSON.stringify(exportedJSON.testFile)}
+      testlink: ${JSON.stringify(exportedJSON.testlink)}
+    entities:
+      inserted:
+        wrdLastName: "YAMLInserted"
+        wrdContactEmail: "options-yamlinserted@beta.webhare.net"
+      upserted:
+        wrdTag: OPTIONSYAMLUPSERTED
+        wrdLastName: "YAMLUpserted"
+        wrdContactEmail: "options-yamlupserted@beta.webhare.net"
+`, importOptions);
+  test.eq({ files: [docHash, docHash], links: [privateLink, privateLink] }, takeImported());
+  for (const id of [yamlRes.byName.inserted, yamlRes.byName.upserted])
+    test.eq({ testFile: exported.testFile, testlink: exported.testlink }, await wrdschema.getFields("wrdPerson", id, ["testFile", "testlink"], exportOptions));
+
+  await whdb.commitWork();
+}
+
+async function testArrayExportImport() {
+  const wrdschema = wrd<TestSchemaType>(testSchemaTag);
+  const { exportOptions, importOptions, takeExported, takeImported } = createExImportOptions();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: an array (with a nested array) holding every type that uses the export and import options
+  const testsitejs = await test.getTestSiteJS();
+  const imgEditFile = await testsitejs.openFile("/testpages/imgeditfile.jpeg");
+  const image = await ResourceDescriptor.fromResource("mod::system/web/tests/goudvis.png", { getImageMetadata: true, getHash: true, sourceFile: imgEditFile.id });
+  const doc = await ResourceDescriptor.from("EenDoc", { mediaType: "application/msword", fileName: "arraytest.doc", getHash: true });
+  const [docHash, imageHash] = [doc.hash ?? throwError("doc has no hash"), image.hash ?? throwError("image has no hash")];
+  const { rtd, instance } = await buildLinkingContent(whconstant_whfsid_private);
+
+  await whdb.beginWork();
+  const unit = await wrdschema.insert("whuserUnit", { wrdTitle: "Array test unit", wrdTag: "ARRAYTESTUNIT", wrdGuid: wrdschema.getNextGuid("whuserUnit") });
+  const newPerson = (lastName: string) => ({ whuserUnit: unit, wrdauthAccountStatus: { status: "active" } as const, wrdLastName: lastName, wrdContactEmail: `arrayoptions-${lastName.toLowerCase()}@beta.webhare.net` });
+  const personId = await wrdschema.insert("wrdPerson", {
+    ...newPerson("Source"),
+    testExtArray: [{
+      testFile: doc,
+      testImage: image,
+      testRTD: rtd,
+      testLink: whconstant_whfsid_private,
+      testIntExtLink: new IntExtLink(whconstant_whfsid_private, { append: "#arr" }),
+      testInstance: instance,
+      testInner: [{ testFile: doc, testLink: whconstant_whfsid_private }]
+    }]
+  });
+  await whdb.commitWork();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: export: files go through exportFile, whfs links through mapWhfsLink, also inside the array and the nested array
+  const exported = await wrdschema.getFields("wrdPerson", personId, ["testExtArray"], exportOptions);
+  const privateLink = `${linkPrefix}${whconstant_whfsid_private}`;
+  const row = exported.testExtArray[0];
+  test.eq(privateLink, row.testLink);
+  test.eq({ append: "#arr", internalLink: privateLink }, row.testIntExtLink);
+  test.eq(privateLink, row.testInner?.[0]?.testLink);
+  const expectExported = takeExported();
+  // the array's file and image and the nested array's file
+  test.eq([docHash, docHash, imageHash].toSorted(), expectExported.files);
+  // the image's source file, the array's link, intextlink, RTD link and instance link, and the nested array's link
+  test.eq([`${linkPrefix}${imgEditFile.id}`, privateLink, privateLink, privateLink, privateLink, privateLink].toSorted(), expectExported.links);
+
+  const exportedArray: typeof exported.testExtArray = JSON.parse(JSON.stringify(exported.testExtArray));
+  test.eq(exportedArray, exported.testExtArray, "the export should be JSON safe");
+
+  await whdb.beginWork();
+  ////////////////////////////////////////////////////////////////
+  // STORY: without the import options, the exported files and mapped links in the array can't be imported
+  await test.throws(/External fetching of resources is not enabled/, () => wrdschema.insert("wrdPerson", { ...newPerson("NoFile"), testExtArray: [{ testFile: exportedArray[0].testFile }] }));
+  await test.throws(/WHFS link unmapper is required/, () => wrdschema.insert("wrdPerson", { ...newPerson("NoLink"), testExtArray: [{ testLink: exportedArray[0].testLink }] }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: insert with the import options restores the array, including the nested array
+  const copyId = await wrdschema.insert("wrdPerson", { ...newPerson("Copy"), testExtArray: exportedArray }, importOptions);
+  test.eq(expectExported, takeImported(), "every exported file and link in the array should have gone through the import options");
+  await whdb.commitWork();
+  test.eq(exported.testExtArray, (await wrdschema.getFields("wrdPerson", copyId, ["testExtArray"], exportOptions)).testExtArray);
+  takeExported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: update with the import options
+  await whdb.beginWork();
+  await wrdschema.update("wrdPerson", copyId, { testExtArray: [] });
+  test.eq([], (await wrdschema.getFields("wrdPerson", copyId, ["testExtArray"])).testExtArray);
+  await wrdschema.update("wrdPerson", copyId, { testExtArray: exportedArray }, importOptions);
+  test.eq(expectExported, takeImported());
+  await whdb.commitWork();
+  test.eq(exported.testExtArray, (await wrdschema.getFields("wrdPerson", copyId, ["testExtArray"], exportOptions)).testExtArray);
+  takeExported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: upsert with the import options
+  await whdb.beginWork();
+  await wrdschema.update("wrdPerson", copyId, { testExtArray: [] });
+  const [upsertedId, upsertCreated] = await wrdschema.upsert("wrdPerson", { wrdContactEmail: "arrayoptions-copy@beta.webhare.net" }, { testExtArray: exportedArray }, { ...importOptions, ifNew: newPerson("Copy") });
+  test.eq([copyId, false], [upsertedId, upsertCreated]);
+  test.eq(expectExported, takeImported());
+  await whdb.commitWork();
+  test.eq(exported.testExtArray, (await wrdschema.getFields("wrdPerson", copyId, ["testExtArray"], exportOptions)).testExtArray);
+  takeExported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: sync with the import options
+  await whdb.beginWork();
+  const synced = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", [{ ...newPerson("Synced"), testExtArray: exportedArray }], importOptions);
+  test.eq(1, synced.created.length);
+  test.eq(expectExported, takeImported());
+  await whdb.commitWork();
+  test.eq(exported.testExtArray, (await wrdschema.getFields("wrdPerson", synced.created[0], ["testExtArray"], exportOptions)).testExtArray);
+}
+
 test.runTests([
   //prep
   async () => void await createWRDTestSchema(),
   //basic exports to get typings right
   testExport,
+  //exports and imports using export and import options, with every write API that accepts them
+  testImportOptions,
+  //exports and imports of options-aware attributes inside arrays
+  testArrayExportImport,
   //YAML imports, useful for inline code and tests
   testYAMLImport,
 ]);

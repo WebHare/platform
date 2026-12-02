@@ -5,7 +5,7 @@ import type { AnyWRDType } from "./schema";
 import type { SelectQueryBuilder } from "kysely";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import type { AwaitableEncodedValue, EncodedSetting } from "./accessors";
-import type { ExportOptions } from "@webhare/services/src/descriptor";
+import type { ExportOptions, ImportOptions } from "@webhare/services/src/descriptor";
 import type { ValueQueryChecker } from "./checker";
 import { WebHareBlob } from "@webhare/services/src/webhareblob";
 import { uploadBlob } from "@webhare/whdb/src/impl";
@@ -142,7 +142,7 @@ export abstract class WRDAttributeValueBase<In, Default, Out extends Default, Ex
 
   /** Preprocess (load) exportable values to be importable
    */
-  importValue(value: ExportOut | In): MaybePromise<In> {
+  importValue(value: ExportOut | In, importOptions?: ImportOptions): MaybePromise<In> {
     return value as unknown as In;
   }
 

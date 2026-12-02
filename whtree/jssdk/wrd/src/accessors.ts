@@ -1691,14 +1691,14 @@ class WRDDBArrayValue<Members extends Record<string, SimpleWRDAttributeType | WR
     })) as unknown as Array<WRDInsertable<Members>>;
   }
 
-  async importValue(value: Array<WRDInsertable<Members>>): Promise<Array<WRDInsertable<Members>>> {
+  async importValue(value: Array<WRDInsertable<Members>>, importOptions?: ImportOptions): Promise<Array<WRDInsertable<Members>>> {
     const out: Array<WRDInsertable<Members>> = [];
     for (const row of value as Array<WRDInsertable<Members> & { [wrdSettingId]?: number }>) {
       const outrow: WRDInsertable<Members> = { [wrdSettingId]: row[wrdSettingId] } as unknown as WRDInsertable<Members>;
       for (const field of this.fields) {
         if (field.name in row) {
           let val = row[field.name as keyof typeof row];
-          val = await field.accessor.importValue(val);
+          val = await field.accessor.importValue(val, importOptions);
           outrow[field.name as keyof typeof outrow] = val as typeof outrow[keyof typeof outrow];
         }
       }
@@ -1980,13 +1980,13 @@ class WHDBResourceAttributeBase<Required extends boolean> extends WRDAttributeUn
     };
   }
 
-  importValue(value: ResourceSource | NullIfNotRequired<Required>): Promise<ResourceDescriptor | NullIfNotRequired<Required>> | ResourceDescriptor | NullIfNotRequired<Required> {
+  importValue(value: ResourceSource | NullIfNotRequired<Required>, importOptions?: ImportOptions): Promise<ResourceDescriptor | NullIfNotRequired<Required>> | ResourceDescriptor | NullIfNotRequired<Required> {
     if (value && (("data" in value && value.data instanceof Buffer) || ("file" in value && value.file instanceof Buffer)))
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- we're letting validateInput complain about this as it has more metadata. somewhere after WH5.8 if noone has hit it that check and this can perhaps go away
       return value as any;
 
     if (value && !isResourceDescriptor(value)) { //looks like an ExportedResource?
-      return ResourceDescriptor.import(value);
+      return ResourceDescriptor.import(value, importOptions);
     }
     return value;
   }
@@ -2117,9 +2117,9 @@ class WRDDBInstanceValue extends WRDAttributeUncomparableValueBase<Instance | In
     };
   }
 
-  importValue(value: Instance | InstanceSource | null): MaybePromise<Instance | null> {
+  importValue(value: Instance | InstanceSource | null, importOptions?: ImportOptions): MaybePromise<Instance | null> {
     if (value && !isInstance(value)) { //looks like InstanceSource?
-      return buildInstance(value);
+      return buildInstance(value, importOptions);
     }
 
     return value;

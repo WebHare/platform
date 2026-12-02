@@ -1,5 +1,5 @@
 import { TrackedYAML } from "@mod-platform/js/devsupport/yaml";
-import type { AnyWRDSchema } from "./schema";
+import type { AnyWRDSchema, WRDImportOptions } from "./schema";
 import { WRDSchemaType } from "@webhare/wrd/src/schema";
 
 /* Future schema plans/ideas (for which we are reserving room in the structure)
@@ -48,8 +48,9 @@ export type ImportEntitiesResult = {
 /** Import multiple entities into a WRDSchema (similar to HareScript WRDSchema::SetupEntities)
  * @param wrdSchema - The WRDSchema to import into
  * @param yamlContent - The YAML content to import, structured as a mapping of type name to an array of entities, eg:
+ * @param options - Import options (eg. `importFile`, `unmapWhfsLink`) to apply to the imported values
 */
-export async function importIntoWRDSchema(wrdSchema: AnyWRDSchema, yamlContent: string): Promise<ImportEntitiesResult> {
+export async function importIntoWRDSchema(wrdSchema: AnyWRDSchema, yamlContent: string, options?: WRDImportOptions): Promise<ImportEntitiesResult> {
   //Accepting straight YAML might simplify error reporing in the future (we have a chance to give source line numbers.
   //Would be nice to also accept straight objects
   const content = new TrackedYAML<WRDSchemaImport>(yamlContent);
@@ -101,10 +102,10 @@ export async function importIntoWRDSchema(wrdSchema: AnyWRDSchema, yamlContent: 
           } else {
             upsertKey["wrdTag"] = finalEnt.wrdTag;
           }
-          [id] = await wrdSchema.upsert(type, upsertKey, finalEnt, { ifNew, historyMode: "all" });
+          [id] = await wrdSchema.upsert(type, upsertKey, finalEnt, { ...options, ifNew, historyMode: "all" });
         } else {
           //Plain insert, no deduplication
-          id = await wrdSchema.insert(type, finalEnt);
+          id = await wrdSchema.insert(type, finalEnt, options);
         }
 
         retval.byType[type].push(id);

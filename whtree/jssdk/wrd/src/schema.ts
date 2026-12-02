@@ -7,14 +7,15 @@ import { ensureScopedResource, setScopedResource } from "@webhare/services/src/c
 import { tagToHS, tagToJS, checkValidWRDTag, type WRDAttributeConfiguration, isValidWRDSchemaTag } from "./wrdsupport";
 import { getSchemaData, schemaExists, type SchemaData } from "./db";
 import { getDefaultJoinRecord, runSimpleWRDQuery } from "./queries";
-import { attempt, generateRandomId, isTemporalInstant, isTruthy, omit, pick, stringify, throwError } from "@webhare/std";
+import { attempt, generateRandomId, isPromise, isTemporalInstant, isTruthy, omit, pick, stringify, throwError } from "@webhare/std";
 import { type EnrichmentResult, executeEnrichment, type RequiredKeys } from "@mod-system/js/internal/util/algorithms";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { __internalUpdEntity } from "./updates";
+import { getAccessor, type AnyWRDAccessor } from "./accessors";
 import whbridge from "@mod-system/js/internal/whmanager/bridge";
 import { nameToCamelCase } from "@webhare/std/src/types";
 import { wrdFinishHandler } from "./finishhandler";
-import type { ExportOptions } from "@webhare/services/src/descriptor";
+import type { ExportOptions, ImportOptions } from "@webhare/services/src/descriptor";
 import type { WRDEntityMatch } from "./wrd";
 import type { WRDWritableSchema } from "./writableschema";
 
@@ -23,7 +24,7 @@ const getWRDSchemaType = Symbol("getWRDSchemaType"); //'private' but accessible 
 const WRDCloseModes = ["close", "delete", "delete-closereferred", "delete-denyreferred", "close-denyreferred"] as const;
 type WRDCloseMode = typeof WRDCloseModes[number];
 
-interface SyncOptions {
+interface SyncOptions extends WRDImportOptions {
   /** What to dot with unmatched entities during a sync? Defaults to 'keep' */
   unmatched?: WRDCloseMode | "keep";
 }
@@ -300,6 +301,18 @@ export function invalidateSchemaCachesAfterMetadataChange(schemaId: number, exce
 }
 
 type CallbackValue<T> = T | (() => T) | (() => Promise<T>);
+/** Import options accepted by WRD writes, to write back values exported with `exportFile` and `mapWhfsLink` */
+export type WRDImportOptions = Pick<ImportOptions, "importFile" | "unmapWhfsLink" | "allowResourceImports">;
+/** Options for insert */
+export type WRDInsertOptions = WRDImportOptions & { temp?: boolean; importMode?: boolean };
+/** Options for update */
+export type WRDUpdateOptions = WRDImportOptions & { importMode?: boolean };
+
+/** Take the import options from an options object that also holds other options (eg. upsert or sync options) */
+function pickImportOptions(options: WRDImportOptions | undefined): WRDImportOptions {
+  return options ? pick(options, ["importFile", "unmapWhfsLink", "allowResourceImports"]) : {};
+}
+
 type UpsertOptions<T extends object, Other extends object> = object extends T ? [{ ifNew?: CallbackValue<T> } & Other] | [] : [{ ifNew: CallbackValue<T> } & Other];
 
 export type WRDSchemaTypeOf<T extends AnyWRDSchema> = T extends WRDSchemaType<infer S> ? S : never;
@@ -507,11 +520,11 @@ export class WRDSchemaType<S extends SchemaTypeDefinition = AnySchemaType> {
     return generateRandomId("uuidv4");
   }
 
-  insert<T extends keyof S & string>(type: T, value: Partial<WRDInsertable<S[T]>>, options: { temp: true; importMode?: boolean }): Promise<number>;
-  insert<T extends keyof S & string>(type: T, value: Partial<WRDInsertable<S[T]>>, options: { temp?: boolean; importMode: true }): Promise<number>;
-  insert<T extends keyof S & string>(type: T, value: WRDInsertable<S[T]>, options?: { temp?: boolean; importMode?: boolean }): Promise<number>;
+  insert<T extends keyof S & string>(type: T, value: Partial<WRDInsertable<S[T]>>, options: WRDInsertOptions & { temp: true }): Promise<number>;
+  insert<T extends keyof S & string>(type: T, value: Partial<WRDInsertable<S[T]>>, options: WRDInsertOptions & { importMode: true }): Promise<number>;
+  insert<T extends keyof S & string>(type: T, value: WRDInsertable<S[T]>, options?: WRDInsertOptions): Promise<number>;
 
-  insert<T extends keyof S & string>(type: T, value: WRDInsertable<S[T]>, options?: { temp?: boolean; importMode?: boolean }): Promise<number> {
+  insert<T extends keyof S & string>(type: T, value: WRDInsertable<S[T]>, options?: WRDInsertOptions): Promise<number> {
     return this.getType(type).createEntity(value, options);
   }
 
@@ -525,12 +538,12 @@ export class WRDSchemaType<S extends SchemaTypeDefinition = AnySchemaType> {
    * const result = await schema.search("wrdPerson", "wrdFirstName", "John");
    * ```
    */
-  update<T extends keyof S & string>(type: T, entity: WRDEntityMatch<WRDSchemaType<S>, T>, value: WRDUpdatable<S[T]>, options?: { importMode?: boolean }): Promise<void> {
+  update<T extends keyof S & string>(type: T, entity: WRDEntityMatch<WRDSchemaType<S>, T>, value: WRDUpdatable<S[T]>, options?: WRDUpdateOptions): Promise<void> {
     return this.getType(type).updateEntity(entity, value, options);
   }
 
   /** Insert an entity, or update if it exists */
-  upsert<T extends keyof S & string, Q extends object, U extends object>(type: T, query: Q & EnsureExactForm<Q, UpsertMatchQueryable<S[T]>>, value: U & EnsureExactForm<U, WRDUpdatable<S[T]>>, ...options: UpsertOptions<Omit<WRDInsertable<S[T]>, RequiredKeys<Q> | RequiredKeys<U>>, { historyMode?: SimpleHistoryMode | HistoryModeData }>): Promise<[number, boolean]> {
+  upsert<T extends keyof S & string, Q extends object, U extends object>(type: T, query: Q & EnsureExactForm<Q, UpsertMatchQueryable<S[T]>>, value: U & EnsureExactForm<U, WRDUpdatable<S[T]>>, ...options: UpsertOptions<Omit<WRDInsertable<S[T]>, RequiredKeys<Q> | RequiredKeys<U>>, { historyMode?: SimpleHistoryMode | HistoryModeData } & WRDImportOptions>): Promise<[number, boolean]> {
     /* The '...options' construction is used to make ifNew only optional if you've set all required keys. Haven't found a way to it with options?
        Unfortunately this does give confusing errors if you forget a required paramteer:
        Expected 4 arguments, but got 3.ts(2554)
@@ -717,7 +730,7 @@ export class WRDType<S extends SchemaTypeDefinition, T extends keyof S & string>
     }));
   }
 
-  async createEntity(value: WRDInsertable<S[T]>, options?: { temp?: boolean; importMode?: boolean }): Promise<number> {
+  async createEntity(value: WRDInsertable<S[T]>, options?: WRDInsertOptions): Promise<number> {
     if (!this.legacySchema)
       value = translateToLegacyUpdate(value);
 
@@ -725,7 +738,7 @@ export class WRDType<S extends SchemaTypeDefinition, T extends keyof S & string>
     return res.entityId;
   }
 
-  async updateEntity(entity: number | MatchObjectQueryable<S[T]>, value: WRDUpdatable<S[T]>, options?: { importMode?: boolean }): Promise<void> {
+  async updateEntity(entity: number | MatchObjectQueryable<S[T]>, value: WRDUpdatable<S[T]>, options?: WRDUpdateOptions): Promise<void> {
     if (!this.legacySchema)
       value = translateToLegacyUpdate(value);
 
@@ -742,7 +755,7 @@ export class WRDType<S extends SchemaTypeDefinition, T extends keyof S & string>
     await __internalUpdEntity(this, value as WRDInsertable<S[T]>, entity, options || {});
   }
 
-  async upsert<Q extends object, U extends object>(query: Q & EnsureExactForm<Q, UpsertMatchQueryable<S[T]>>, value: U & EnsureExactForm<U, WRDUpdatable<S[T]>>, ...options: UpsertOptions<Omit<WRDInsertable<S[T]>, RequiredKeys<Q> | RequiredKeys<U>>, { historyMode?: SimpleHistoryMode | HistoryModeData }>): Promise<[number, boolean]> {
+  async upsert<Q extends object, U extends object>(query: Q & EnsureExactForm<Q, UpsertMatchQueryable<S[T]>>, value: U & EnsureExactForm<U, WRDUpdatable<S[T]>>, ...options: UpsertOptions<Omit<WRDInsertable<S[T]>, RequiredKeys<Q> | RequiredKeys<U>>, { historyMode?: SimpleHistoryMode | HistoryModeData } & WRDImportOptions>): Promise<[number, boolean]> {
     if (Array.isArray(query)) {
       // @ts-expect-error Fallback code for old upsert function signature. remove in WH5.7 or when all modules are updated
       [query, value] = [pick(value, query), omit(value, query)];
@@ -758,8 +771,9 @@ export class WRDType<S extends SchemaTypeDefinition, T extends keyof S & string>
     if ("wrdClosed" in value && value.wrdClosed === null && options[0]?.historyMode !== "all")
       throw new Error(`Resetting wrdClosed requires historyMode: all`);
 
+    const importOptions = pickImportOptions(options[0]);
     if (result.length === 1) {
-      await this.updateEntity(result[0], value);
+      await this.updateEntity(result[0], value, importOptions);
       return [result[0], false];
     } else if (result.length > 1) {
       throw new Error(`Query matched multiple entities, expected at most one`);
@@ -768,7 +782,7 @@ export class WRDType<S extends SchemaTypeDefinition, T extends keyof S & string>
     const newValue = typeof options[0]?.ifNew === "function" ? await options[0].ifNew() : options[0]?.ifNew;
 
     /* TODO: verify if all updatable / queryable values can be converted to insertable values */
-    const newId = await this.createEntity({ ...query, ...value, ...newValue } as unknown as WRDInsertable<S[T]>);
+    const newId = await this.createEntity({ ...query, ...value, ...newValue } as unknown as WRDInsertable<S[T]>, importOptions);
     return [newId, true];
   }
 
@@ -1037,6 +1051,40 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
     return new WRDSingleQueryBuilder(this.type, recordmapping, this.wheres, this._historyMode, null);
   }
 
+  /** Run the values of entity rows through their attributes' importValue, eg. to turn exported values (GUIDs, mapped
+   * WHFS links, exported files) into the values they would be stored as, so they can be compared with the current values.
+   * Fields that aren't attributes of this type are returned unchanged and left for the update code to reject.
+   */
+  private async importValues(rows: object[], importOptions: WRDImportOptions): Promise<Array<Record<string, unknown>>> {
+    const schemadata = await this.type.schema.__ensureSchemaData();
+    const typeRec = schemadata.typeTagMap.get(this.type.tag) ?? throwError(`No such type ${JSON.stringify(this.type.tag)}`);
+    const accessors = new Map<string, AnyWRDAccessor | null>;
+    const getFieldAccessor = (key: string) => {
+      let accessor = accessors.get(key);
+      if (accessor === undefined) {
+        //rootAttrMap uses the legacy names of the base attributes
+        const attr = typeRec.rootAttrMap.get(this.type.legacySchema ? key : legacyTranslations[key as keyof typeof legacyTranslations] ?? key);
+        accessor = attr ? getAccessor(this.type, attr, typeRec.parentAttrMap) : null;
+        accessors.set(key, accessor);
+      }
+      return accessor;
+    };
+
+    const out = new Array<Record<string, unknown>>;
+    for (const row of rows) {
+      const imported: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(row)) {
+        const accessor = value !== undefined ? getFieldAccessor(key) : null;
+        let importedValue = accessor ? accessor.importValue(value, importOptions) : value;
+        if (isPromise(importedValue)) //sequentially, the import callbacks may not expect to run in parallel
+          importedValue = await importedValue;
+        imported[key] = importedValue;
+      }
+      out.push(imported);
+    }
+    return out;
+  }
+
   /** Match only the entities for which the field meets the specified condition
    * @param field - Field to filter on
    * @param condition - Condition to match
@@ -1128,9 +1176,18 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
     if (unmatchedCloseMode !== 'keep')
       validateCloseMode(unmatchedCloseMode);
 
+    /* Import the rows before matching them, so exported values (eg. GUIDs, mapped WHFS links, exported files) are
+       matched and compared as the values they'd be stored as. Comparing the raw values would see every exported
+       value as a change.
+
+       createEntity/updateEntity import these values again when writing them, so every accessor's importValue must
+       accept (and leave unchanged) a value that was already imported. */
+    const importOptions = pickImportOptions(options);
+    const importedRows = await this.importValues(inrows, importOptions);
+
     //gather rows to sync
     const currentCells = new Set<string>;
-    for (const row of inrows)
+    for (const row of importedRows)
       for (const key of Object.keys(row))
         if (key !== joinAttribute)
           currentCells.add(key);
@@ -1154,9 +1211,8 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
     }
 
     const inrowKeys = new Map<unknown, number>;
-    for (const [idx, row] of inrows.entries()) {
-      //@ts-expect-error yes it exists?
-      const rowkey = row[joinAttribute];
+    for (const [idx, row] of importedRows.entries()) {
+      const rowkey = row[joinAttribute] as string | number | null;
       if (!rowkey)
         throw new Error(`Import row #${idx} has no value for '${joinAttribute}'`);
       if (inrowKeys.has(rowkey))
@@ -1165,7 +1221,7 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
     }
 
     const expectedKeys = new Set;
-    for (const inrow of inrows as any[]) {
+    for (const inrow of importedRows as any[]) {
       if (!(joinAttribute in inrow))
         throw new Error(`ImportEntities: joinAttribute ${joinAttribute} not found in input row`);
 
@@ -1178,7 +1234,7 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
       if (!currentRow) { //it's a new entity
         const newid = await this.type.createEntity(
           this.type.legacySchema ? { wrdCreationDate: now, wrdModificationDate: now, ...inrow }
-            : { wrdCreated: now, wrdModified: now, ...inrow });
+            : { wrdCreated: now, wrdModified: now, ...inrow }, importOptions);
         retval.created.push(newid);
       } else { //we may have to update the existing entity
         const changes: any = {};
@@ -1191,7 +1247,7 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
             changes[key] = inrow[key];
 
         if (Object.keys(changes).length) { // we need to update
-          await this.type.updateEntity(currentRow.wrdId, changes);
+          await this.type.updateEntity(currentRow.wrdId, changes, importOptions);
           retval.updated.push(currentRow.wrdId);
         } else {
           retval.matched.push(currentRow.wrdId);
