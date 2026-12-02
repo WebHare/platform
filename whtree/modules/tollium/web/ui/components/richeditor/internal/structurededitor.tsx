@@ -144,16 +144,17 @@ export default class StructuredEditor extends EditorBase {
     undolock.close();
   }
 
-  gotPaste(event): void {
-    /* Paste event:
-       - if we have event.clipboardData & it supports getting type text/html we use that
-         (webkit)
-       - else we clear the iframe (saving the contents), let the paste flow into the iframe,
-         then put the old content back and insert the pasted data (ie, firefox, opera)
-     */
+  gotPaste(event: ClipboardEvent): void {
+    //We insert the pasted content ourselves. If we can't use it, block it anyway: we don't know what's coming in and we'd rather get user error reports
+    event.preventDefault();
+    if (!this.pasteDataTransfer(event.clipboardData))
+      throw new Error(`Paste detected, but no usable clipboardData (${JSON.stringify(Array.from(event.clipboardData?.types ?? ["no clipboardData"]))})`);
+  }
 
-    const clipboardData = event.clipboardData;
-
+  /** Insert pasted data at the selection, after cleaning it up
+      @param clipboardData - The pasted data
+      @returns False if it has no data we can use */
+  pasteDataTransfer(clipboardData: DataTransfer | null): boolean {
     if (clipboardData && clipboardData.getData) {
       const types = Array.from(clipboardData.types); //Edge compatibility - it's a DOMStringList there
 
@@ -178,7 +179,6 @@ export default class StructuredEditor extends EditorBase {
           console.log("[rte] [" + htmltext + "]");
           console.log("[rte] end of clipboardData");
         }
-        event.preventDefault();
 
         /* Parse the clipboard HTML in an inert document: setting innerHTML on an element owned by our document
            would already load images and run event handlers (eg <img src=x onerror=...>) before paste cleanup runs */
@@ -199,7 +199,7 @@ export default class StructuredEditor extends EditorBase {
           if (objecturl) //release it if paste cleanup dropped the image (imported images have already released it)
             this.releasePastedObjectURL(objecturl);
         });
-        return;
+        return true;
       } else if (types.includes("Files")) {
         for (let idx = 0; idx < clipboardData.items.length; ++idx) {
           const item = clipboardData.items[idx];
@@ -214,8 +214,7 @@ export default class StructuredEditor extends EditorBase {
             pastecontent.appendChild(repl);
 
             void this.uploadImageToServer(item.getAsFile(), repl).then(() => this._pasteContent(pastecontent));
-            event.preventDefault();
-            return;
+            return true;
           }
         }
       } else if (dompack.getBrowser().name === "safari" && types.includes("image/tiff") && types.includes("text/uri-list")) {
@@ -231,8 +230,7 @@ export default class StructuredEditor extends EditorBase {
         pastecontent.appendChild(dompack.create("img", { src: url }));
         this._pasteContent(pastecontent);
 
-        event.preventDefault();
-        return;
+        return true;
       } else if (types.includes('text/plain')) {
         const text = clipboardData.getData('text/plain');
         if (debugFlags.rte) {
@@ -240,8 +238,6 @@ export default class StructuredEditor extends EditorBase {
           console.log("[rte] [" + text + "]");
           console.log("[rte] end of clipboardData");
         }
-
-        event.preventDefault();
 
         const pastecontent = document.createElement('div');
 
@@ -260,12 +256,11 @@ export default class StructuredEditor extends EditorBase {
         }
 
         this._pasteContent(pastecontent);
-        return;
+        return true;
       }
     }
 
-    event.preventDefault(); //block it, we don't know what's coming in and we'd rather get user error reports
-    throw new Error(`Paste detected, but no usable clipboardData (${JSON.stringify(Array.from(clipboardData?.types ?? ["no clipboardData"]))})`);
+    return false;
   }
 
   _pasteContent(pastecontent: HTMLDivElement) {
@@ -503,7 +498,7 @@ export default class StructuredEditor extends EditorBase {
   }
 
   /// Removes a range, does not try to stitch everything together
-  removeRange(from, to, ancestor) {
+  removeRange(from, to, ancestor?, preservelocators?: domlevel.PreservedLocatorList) {
     if (from.element === to.element && from.offset === to.offset)
       return from.clone();
 
@@ -511,7 +506,7 @@ export default class StructuredEditor extends EditorBase {
 
     const splitlocators = [{ locator: from, toward: 'start' }, { locator: to, toward: 'end' }];
     // console.log('rs presplit: ', richdebug.getStructuredOuterHTML(ancestor, splitlocators));
-    const parts = domlevel.splitDom(ancestor, splitlocators);
+    const parts = domlevel.splitDom(ancestor, splitlocators, preservelocators);
     // console.log('rs postsplit: ', richdebug.getStructuredOuterHTML(ancestor, parts));
 
     const removestart = parts[1].start;
@@ -523,7 +518,7 @@ export default class StructuredEditor extends EditorBase {
     // console.log('rs removerange: ', richdebug.getStructuredOuterHTML(ancestor, { removestart: removestart, removeend: removeend }));
 
     for (let i = removeend.offset; i > removestart.offset; --i)
-      ancestor.removeChild(removestart.getPointedNode());
+      removestart.removeNode(preservelocators);
 
     // console.log('rs removerange after remove: ', richdebug.getStructuredOuterHTML(ancestor, { locator: removestart }));
 
