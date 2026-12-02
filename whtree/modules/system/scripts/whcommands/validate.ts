@@ -1,4 +1,4 @@
-import { logValidationResultToConsole } from "@mod-platform/js/cli/output";
+import { formatTable, logValidationResultToConsole } from "@mod-platform/js/cli/output";
 import type { ValidationResult } from "@mod-platform/js/devsupport/validation";
 import { parseSchema } from "@webhare/wrd/src/schemaparser";
 import { runCli } from "@webhare/cli";
@@ -42,7 +42,7 @@ runCli({
       logValidationResultToConsole(result);
 
       if (opts.tids)
-        console.table(result.tids);
+        console.log(formatTable(result.tids));
     }
 
     return anyErrors ? 1 : 0;

@@ -6,6 +6,8 @@ import { parseCommandLine } from "@webhare/cli/src/run-autocomplete";
 import { backendConfig } from "@webhare/services";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import * as test from "@webhare/test-backend";
+import { formatTable } from "@mod-platform/js/cli/output";
+import { Money } from "@webhare/std";
 import * as child_process from "node:child_process";
 
 const asyncType = {
@@ -1252,6 +1254,57 @@ async function testDebugFlags() {
   }
 }
 
+// formatTable replaces console.table in wh commands: plain aligned columns, one line per row
+function testFormatTable() {
+  ////////////////////////////////////////////////////////////////
+  // STORY: Columns are aligned, numeric columns to the right
+  test.eq([
+    "name   count",
+    "alpha      5",
+    "b        123"
+  ].join("\n"), formatTable([{ name: "alpha", count: 5 }, { name: "b", count: 123 }]));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Columns can be selected and ordered
+  test.eq("count  name\n    5  alpha", formatTable([{ name: "alpha", count: 5, skipped: true }], ["count", "name"]));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Missing, null and undefined values are empty, and newlines don't break the row
+  test.eq([
+    "a    b  c",
+    "x⏎y",
+    "z⏎"
+  ].join("\n"), formatTable([{ a: "x\ny", b: null }, { a: "z\r", c: undefined }]));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Columns are aligned by display width: full-width characters and emoji take two columns, combining marks none
+  test.eq([
+    "name    count",
+    "日本        1",
+    "🎉x         2",
+    "e\u0301e\u0301e\u0301e\u0301e\u0301       3",
+    "abcdef      4"
+  ].join("\n"), formatTable([{ name: "日本", count: 1 }, { name: "🎉x", count: 2 }, { name: "e\u0301".repeat(5), count: 3 }, { name: "abcdef", count: 4 }]));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Dates, Temporal types, Money and objects are shown as text
+  test.eq("v\n2026-01-02T03:04:05.000Z", formatTable([{ v: new Date("2026-01-02T03:04:05Z") }]));
+  test.eq("v\n2026-01-02T03:04:05Z", formatTable([{ v: Temporal.Instant.from("2026-01-02T03:04:05Z") }]));
+  test.eq("v\n2026-12-02", formatTable([{ v: Temporal.PlainDate.from("2026-12-02") }]));
+  test.eq("    v\n  1.5\n12.25", formatTable([{ v: new Money("1.5") }, { v: new Money("12.25") }]), "Money is a number, so right-aligned");
+  test.eq("v\n{ x: 1, y: [ 'a', 'b' ] }", formatTable([{ v: { x: 1, y: ["a", "b"] } }]));
+  test.eq("v\ntrue", formatTable([{ v: true }]));
+  test.eq("                   v\n12345678901234567890", formatTable([{ v: 12345678901234567890n }]), "bigints are numbers too, so right-aligned");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: No rows give no output
+  test.eq("", formatTable([]));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Large tables work (Math.max(...cells) would overflow the stack)
+  test.eq(300_001, formatTable(Array.from({ length: 300_000 }, (_, idx) => ({ idx }))).split("\n").length);
+}
+
 test.runTests([
   testCLIMainParse,
   testCLISubCommandParse,
@@ -1264,4 +1317,5 @@ test.runTests([
   testAutoCompleteCommandLineParsing,
   testWHAutoComplete,
   testDebugFlags,
+  testFormatTable,
 ]);

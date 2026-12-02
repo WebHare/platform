@@ -5,6 +5,7 @@ import { CLIRuntimeError, CLISyntaxError, enumOption, floatOption, intOption, ru
 import { countWHFSTypeUsage, describeContentType, findContentType, getAllContentTypes, getTypeName, listContentTypes, metaTypeCategories, type DescribedWHFSType, type ListedWHFSType } from '@mod-platform/js/cli/whfs-types';
 import type { CSPContentType } from '@webhare/whfs/src/siteprofiles';
 import { getBestMatch } from "@webhare/js-api-tools";
+import { formatTable } from "@mod-platform/js/cli/output";
 import { storeDiskFile } from "@webhare/system-tools";
 import type { PlatformDB } from '@mod-platform/generated/db/platform';
 import { beginWork, db, runInWork, sql } from '@webhare/whdb';
@@ -160,7 +161,7 @@ async function displayUsage(opts: { threshold: number; maxDepth?: number; versio
   iterPrint(null, 0);
 
   if (opts.format === "table")
-    console.table(toPrint);
+    console.log(formatTable(toPrint));
   else
     console.log(JSON.stringify(toPrint, null, 2));
 }
