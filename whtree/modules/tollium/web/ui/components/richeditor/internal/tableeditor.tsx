@@ -1117,8 +1117,9 @@ export class TableEditor {
         rec.node.remove();
     });
 
-    // Remove the columns from the colgroup
-    Array.from(this.colgroup.childNodes).slice(remove_start.num).forEach(function (item) { item.remove(); });
+    // Remove all columns from the colgroup, reset() recreates them with the current widths
+    // FIXME this was probably meant to remove only the deleted columns (slice(remove_start, remove_limit)), which would keep the widths set on the other columns. Check with the testtableedit-* tests
+    this.colgroup.replaceChildren();
 
     this.numcolumns -= num;
     this.reset();
