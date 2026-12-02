@@ -1,4 +1,3 @@
-/* eslint-disable */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as dompack from "@webhare/dompack";
@@ -161,7 +160,6 @@ export class TableEditor {
       \@cell options.resize_table If columns and/or rows can be resized, whether the whole table can be resized as well
   */
   constructor(node, containernode, options) {
-    this.node_win = null;
     this.resizeholder = null;
     this.columns = null;
     this.colgroup = null;
@@ -173,7 +171,6 @@ export class TableEditor {
     this.node = node;
     if (this.node.nodeName.toUpperCase() !== "TABLE")
       throw new Error("TableEditor can only be used on table nodes");
-    this.node_win = node.ownerDocument.window;
     this.containernode = containernode;
 
     this.options = {
@@ -420,7 +417,7 @@ export class TableEditor {
       let col = td.propWhPos.col;
       if (!before)
         col += (td.colSpan - 1);
-      this._insertColumnsAt("test", col, before, num, width, options || {});
+      this._insertColumnsAt(col, before, num, width, options || {});
       this._limitTableWidth(maxwidth);
     });
   }
@@ -557,8 +554,7 @@ export class TableEditor {
   }
 
   ensureColGroupInserted() {
-    if (this.colgroup.parentNode !== this.node) // not inserted yet?
-    {
+    if (this.colgroup.parentNode !== this.node) { // not inserted yet?
       /* The <colgroup> must appear after any optional <caption> element
          but before any <thead>, <th>, <tbody>, <tfoot> and <tr> element.
       */
@@ -575,7 +571,7 @@ export class TableEditor {
       \@cell return.row
       \@cell return.col
   */
-  locateFirstDataCell(tablenode) {
+  locateFirstDataCell() {
     return locateFirstDataCell(this.node);
   }
 
@@ -825,7 +821,7 @@ export class TableEditor {
     }, this);
   }
 
-  _getCurrentWidths(extratds) {
+  _getCurrentWidths() {
     // Inject extra footer row we'll use to measure everything
     this.node.appendChild(this.columns);
 
@@ -967,7 +963,7 @@ export class TableEditor {
     }
   }
 
-  _insertColumnsAt(dummy, idx, before, num, width, options) {
+  _insertColumnsAt(idx, before, num, width, options) {
     if (idx < 0 || idx >= this.numcolumns || num <= 0)
       return;
 
@@ -1121,8 +1117,9 @@ export class TableEditor {
         rec.node.remove();
     });
 
-    // Remove the columns from the colgroup
-    Array.from(this.colgroup.childNodes).slice(remove_start.num).forEach(function (item) { item.remove(); });
+    // Remove all columns from the colgroup, reset() recreates them with the current widths
+    // FIXME this was probably meant to remove only the deleted columns (slice(remove_start, remove_limit)), which would keep the widths set on the other columns. Check with the testtableedit-* tests
+    this.colgroup.replaceChildren();
 
     this.numcolumns -= num;
     this.reset();

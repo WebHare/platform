@@ -1,4 +1,3 @@
-/* eslint-disable */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as dompack from "@webhare/dompack";
@@ -28,7 +27,6 @@ import { encodeString } from "@webhare/std";
 import { getFileAsDataURL, requestFile } from '@webhare/upload';
 import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RTEComponent, TargetInfo } from './types';
 import { RTECompBase } from './rtecompbase';
-import { handleCopyEvent } from "./clipboard";
 import { copyPastedImageStyleDimensions, downloadPastedImage, validatePastedImage } from "./utils";
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -266,16 +264,12 @@ class EditorUndoItem {
 }
 
 class UndoLock {
-  undoitem: null;
   _undoitem: EditorUndoItem | null;
   stack: Error | undefined;
   private editor: EditorBase;
 
   constructor(editor: EditorBase, undoitem: EditorUndoItem | null) {
     this.editor = editor;
-    // FIXME: public dom-level undoitem for now - remove when domlevel undoitem is removed
-    this.undoitem = null;
-
     this._undoitem = undoitem;
     if (undoitem) {
       undoitem.locks.push(this);
@@ -421,36 +415,19 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     if (margins !== 'none') //include -active if -any- margin is present. should replace wh-rtd-withcontentarea and wh-rtd__body--contentarea eventually
       this.htmldiv.classList.add("wh-rtd--margins-active");
 
-    const editoropts = {
-      log: this.options.log,
-      breakupnodes: this.options.breakupnodes,
-      editembeddedobjects: this.options.editembeddedobjects,
-      allowundo: this.options.structure && this.options.allowundo
-    };
-
-    if (this.options.structure) {
+    if (this.options.structure && this.options.allowundo) {
       /*
       NOTE: contenteditable makes the node focusable, however the wh-rtd__undoholder is a hidden node we don't want to be focused.
       We prevent it from appearing in (and messing up) tabnavigation we also add tabindex="-1" in addition to the contenteditable="true".
       */
-
-      if (this.options.allowundo) {
-        this.undonode = <div contenteditable="true" class="wh-rtd__undoholder" tabindex="-1" />;
-        this.container.appendChild(this.undonode);
-      }
-
-      editoropts.structure = this.options.structure; //FIXME limit structure to what is needed here
-    } else {
-      editoropts.allowtags = this.options.allowtags;
+      this.undonode = <div contenteditable="true" class="wh-rtd__undoholder" tabindex="-1" />;
+      this.container.appendChild(this.undonode);
     }
 
     this.selectionitf = new SelectionInterface(this.bodydiv);
 
     this.selectingrange = false; // Currently busy selecting range. Needed for synchronous event selectionchange
     this.ignorenextfocus = false; // Needed to ignore range setting when refocusing body
-
-    this.ultypes = ["", "disc", "circle", "square"];
-    this.oltypes = ["", "decimal", "lower-roman", "upper-roman"];
 
     this.delayedsurrounds = [];
 
@@ -471,14 +448,8 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     this.tableeditorstatechangedelay = null;
 
-    if (this.undonode)
-      options.allowundo = true;
-
     //elements that respond to action-properties
     this.properties_selector = "img, a[href]";
-
-    if (this.onload)
-      this.onload();
 
     this._mouseupcallback = e => this._gotMouseUp(e);
 
@@ -605,7 +576,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       {menuitems.map(item => item ? <li data-action={item.action}>{item.title}</li> : <li class="divider" />)}
     </ul>;
 
-    menu.openAt(contextmenu, event, { eventnode: this.node });
+    menu.openAt(contextmenu, event);
   }
 
   _activateRTDMenuItem(evt, actiontarget) {
@@ -754,12 +725,10 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       node.className = "wh-rtd__img" + (settings.align === 'left' ? " wh-rtd__img--floatleft" : settings.align === "right" ? " wh-rtd__img--floatright" : "");
 
       let link = node.closest('A');
-      if (link && !settings.link) //remove the hyperlink
-      {
+      if (link && !settings.link) { //remove the hyperlink
         link.replaceWith(node);
         this.selectNodeOuter(node);
-      } else if (settings.link) //add or update a hyperlink
-      {
+      } else if (settings.link) { //add or update a hyperlink
         if (!link) {
           //replace the image with the link
           link = document.createElement('a');
@@ -780,8 +749,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   _updateHyperlink(node, settings) {
     const undolock = this.getUndoLock();
 
-    if (settings.destroy) //get rid of the hyperlink
-    {
+    if (settings.destroy) { //get rid of the hyperlink
       this.selectNodeOuter(node);
       this.removeHyperlink();
     } else {
@@ -954,7 +922,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
           return this.bodydiv.textContent || '';
         }
     }
-    throw new Error("Unsupported method for plaintext conversion: " + method);
+    throw new Error("Unsupported method for plaintext conversion: " + String(method));
   }
 
   // used by tests only, remove when possible
@@ -967,29 +935,26 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.undonode.innerHTML = '0';
       this.undoselectitf = new SelectionInterface(this.undonode);
 
-      if (window.MutationObserver) {
-        // Add mutation observer to undonode, so we'll get notifified on changes
-        this.undoNodeMutationObserver = new MutationObserver(evt => this.gotUndoChange('mutation', evt));
-        this.undoNodeMutationObserver.observe(
-          this.undonode,
-          {
-            characterData: true,
-            subtree: true,
-            childList: true
-          });
-      } else
-        this.undonode.addEventListener('input', evt => this.gotUndoChange('input', evt));
+      // Add mutation observer to undonode, so we'll get notifified on changes
+      this.undoNodeMutationObserver = new MutationObserver(() => this.gotUndoChange());
+      this.undoNodeMutationObserver.observe(
+        this.undonode,
+        {
+          characterData: true,
+          subtree: true,
+          childList: true
+        });
 
       // Revert focus back to contentEditable node ASAP
       // - Chrome gives undo node focus upon change
       // - Firefox needs focus to execute InsertHTML
-      this.undonode.addEventListener('focus', evt => this.refocusAfterUndoUpdate(evt));
+      this.undonode.addEventListener('focus', () => this.refocusAfterUndoUpdate());
     }
   }
 
-  gotUndoChange(name, event) {
+  gotUndoChange() {
     const elt = parseInt(this.undonode.innerHTML);
-    //console.log('gotUndoChange', name, event, "new indopos: ", elt, 'current undopos: ', this.undopos);
+    //console.log('gotUndoChange', "new indopos: ", elt, 'current undopos: ', this.undopos);
     if (elt === this.undopos)
       return;
 
@@ -1230,7 +1195,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.selectionitf.selectRange(this.currentrange);
 
     if (Range.getLogLevel() & 64)
-      console.log('EA selectRange', this.connected, richdebug.getStructuredOuterHTML(body, range, false));
+      console.log('EA selectRange', richdebug.getStructuredOuterHTML(body, range, false));
 
     this.selectingrange = false;
     //console.log('B selectingrange res', richdebug.getStructuredOuterHTML(this.getBody(), this.getSelectionRange(), true));
@@ -1384,8 +1349,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     // locators.start should now point to a text node, insert the text
     let textnode = range.start.element;
     let textoffset = range.start.offset;
-    if (textnode.nodeType !== 3) // If it's not a text node (e.g. in an empty document), create one
-    {
+    if (textnode.nodeType !== 3) { // If it's not a text node (e.g. in an empty document), create one
       if (textnode.childNodes.length)
         textnode = textnode.insertBefore(document.createTextNode(''), textnode.childNodes.item(textoffset));
       else
@@ -1571,21 +1535,19 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       insert a <br> (only when browser needs it, and that means IE)
       @param locator -
       @param preservelocators -
-      @param undoitem -
   */
-  requireVisibleContentInBlockAfterLocator(locator, preservelocators, undoitem) {
+  requireVisibleContentInBlockAfterLocator(locator, preservelocators) {
     const blocknode = this.getBlockAtNode(locator.element).contentnode;
-    domlevel.requireVisibleContentInBlockAfterLocator(locator, blocknode, preservelocators, undoitem);
+    domlevel.requireVisibleContentInBlockAfterLocator(locator, blocknode, preservelocators);
   }
 
   /** Removes a range and move the contents after the ranges inside the block at the start range
       @param range - Range to remove
       @param preservelocators - Locators to keep valid
-      @param undoitem - Undo item
       \@cell options.normalize Normalize the range before executing
       @returns Locator at place of removed range
   */
-  _removeRangeAndStitch(range: Range, preservelocators: domlevel.PreservedLocatorList, undoitem: unknown, { normalize = true } = {}) {
+  _removeRangeAndStitch(range: Range, preservelocators: domlevel.PreservedLocatorList, { normalize = true } = {}) {
     preservelocators = (preservelocators || []).slice();
 
     // No need to do work on empty selections
@@ -1662,10 +1624,10 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       domlevel.removeSimpleRange(range, preservelocators);
     } else {
       //console.log('no preinsert');
-      this.requireVisibleContentInBlockAfterLocator(insertlocator, preservelocators, undoitem);
+      this.requireVisibleContentInBlockAfterLocator(insertlocator, preservelocators);
     }
 
-    insertlocator = this._correctWhitespaceAroundLocator(insertlocator, undoitem);
+    insertlocator = this._correctWhitespaceAroundLocator(insertlocator);
 
     range.start.assign(insertlocator);
     range.end.assign(insertlocator);
@@ -1680,36 +1642,36 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   //
 
   /// Corrects whitespace around a locator, assuming the whitespace after the locator should be visible
-  _correctWhitespaceAroundLocator(locator, undoitem) {
+  _correctWhitespaceAroundLocator(locator) {
     // pointing to a text node?
     if ([3, 4].includes(locator.getNearestNode().nodeType))
-      locator = domlevel.combineAdjacentTextNodes(locator, null, undoitem);
+      locator = domlevel.combineAdjacentTextNodes(locator, null);
 
     const prevlocator = locator.clone();
     const prevres = prevlocator.scanBackward(this.getBody(), {});
     if (prevres.type === "whitespace")
-      domlevel.rewriteWhitespace(this.getBody(), prevlocator, [locator], undoitem);
+      domlevel.rewriteWhitespace(this.getBody(), prevlocator, [locator]);
 
     if (!prevlocator.equals(locator)) {
       const nextlocator = locator.clone();
       const nextres = nextlocator.scanForward(this.getBody(), {});
       if (nextres.type === "whitespace")
-        domlevel.rewriteWhitespace(this.getBody(), nextlocator, [locator], undoitem);
+        domlevel.rewriteWhitespace(this.getBody(), nextlocator, [locator]);
     }
 
     return locator;
   }
 
-  replaceRangeWithNode(range, newnode, undoitem) {
+  replaceRangeWithNode(range, newnode) {
     if (newnode)
-      range.insertBefore(newnode, [], undoitem);
+      range.insertBefore(newnode, []);
 
-    return this._removeRangeAndStitch(range, null, undoitem);
+    return this._removeRangeAndStitch(range, null);
   }
 
   replaceSelectionWithNode(newnode, select) {
     const undolock = this.getUndoLock();
-    const res = this.replaceRangeWithNode(this.getSelectionRange(), newnode, undolock.undoitem);
+    const res = this.replaceRangeWithNode(this.getSelectionRange(), newnode);
     if (select)
       this.selectNodeOuter(newnode);
     else
@@ -1731,17 +1693,17 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     // First insert the new br node
     const newbr = document.createElement('br');
-    /*var res = */range.insertBefore(newbr, [], undolock.undoitem);
+    /*var res = */range.insertBefore(newbr, []);
 
     // If we had a selection, then remove it
     let loc;
     if (iscollapsed) {
-      this.requireVisibleContentInBlockAfterLocator(range.start, null, undolock.undoitem);
-      loc = this._correctWhitespaceAroundLocator(range.start, undolock.undoitem);
+      this.requireVisibleContentInBlockAfterLocator(range.start, null);
+      loc = this._correctWhitespaceAroundLocator(range.start);
     } else
-      loc = this._removeRangeAndStitch(range, null, undolock.undoitem);
+      loc = this._removeRangeAndStitch(range, null);
 
-    loc = this._correctWhitespaceAroundLocator(loc, undolock.undoitem);
+    loc = this._correctWhitespaceAroundLocator(loc);
     this.setCursorAtLocator(loc);
 
     undolock.close();
@@ -1753,7 +1715,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       @returns Whether browser implementation is to be used
   */
   executeHardEnter() {
-    const range = this.getSelectionRange();
+    let range = this.getSelectionRange();
 
     // Find blockquotes at start - but don't break through tables
     let breakparent = domlevel.findParent(range.start.element, ['blockquote', 'th', 'td'], this.getBody());
@@ -1768,8 +1730,11 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     if (topblockquote) {
       const undolock = this.getUndoLock();
-      const parts = domlevel.splitDom(topblockquote.parentNode, [{ locator: range.start, toward: 'end' }], range, undolock.undoitem);
-      parts[1].start.insertNode(document.createElement('br'), [], undolock.undoitem);
+      if (!range.isCollapsed()) // Enter replaces the selection
+        range = Range.fromLocator(this._removeRangeAndStitch(range, null));
+
+      const parts = domlevel.splitDom(topblockquote.parentNode, [{ locator: range.start, toward: 'end' }], [range]);
+      parts[1].start.insertNode(document.createElement('br'), []);
       this.setCursorAtLocator(parts[1].start);
       undolock.close();
       this.stateHasChanged();
@@ -1846,13 +1811,6 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     const undolock = this.getUndoLock();
 
-    let startelement = locators.start.element;
-    if (startelement === body)
-      startelement = body.firstChild;
-    else
-      while (startelement.parentNode !== body)
-        startelement = startelement.parentNode;
-
     let endelement = locators.end.element;
     if (endelement === body)
       endelement = body.lastChild;
@@ -1882,7 +1840,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   _clearFormatting() {
     //ADDME: Only clear formatting of selected contents?
     const body = this.getBody();
-    this.setContentsHTML(GetOuterPlain(body, true));
+    this.setContentsHTML(GetOuterPlain(body));
     this.stateHasChanged();
   }
 
@@ -1915,8 +1873,8 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.bodydiv.addEventListener('mousedown', this._gotMouseDown.bind(this));
       this.bodydiv.addEventListener('click', this._gotMouseClick.bind(this));
       this.bodydiv.addEventListener('paste', this._gotPaste.bind(this));
-      this.bodydiv.addEventListener('copy', this._gotCopy.bind(this));
-      this.bodydiv.addEventListener('cut', this._gotCut.bind(this));
+      this.bodydiv.addEventListener('copy', event => void this._gotCopy(event));
+      this.bodydiv.addEventListener('cut', event => void this._gotCut(event));
       this.bodydiv.addEventListener('dblclick', this._gotDoubleClick.bind(this));
 
       if (dompack.getBrowser().name === "firefox")
@@ -1947,7 +1905,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     const preexistingstylenodes = this.qSA("style");
 
     // Wait for the paste to happen, then
-    setTimeout(() => this.handlePasteDone(preexistingstylenodes), 1);
+    setTimeout(() => void this.handlePasteDone(preexistingstylenodes), 1);
   }
 
   async handlePasteDone(preexistingstylenodes: HTMLElement[]) {
@@ -2290,11 +2248,9 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     // check delayed surrounds
     for (let i = 0; i < this.delayedsurrounds.length; ++i) {
       const info = this.delayedsurrounds[i];
-      let found = false;
       for (let pos = 0; pos < formatting.textstyles.length; ++pos) {
         if (formatting.textstyles[pos].nodeName === info.element) {
           formatting.textstyles.splice(pos, 1);
-          found = true;
           break;
         }
       }
@@ -2561,13 +2517,11 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     if (!this.__updateTableEditorsSetupDone) {
       this.__updateTableEditorsSetupDone = true;
 
-      if (document.fonts && "onloadingdone" in document.fonts) //FF41+ and Chrome 35+ implement this
-      {
+      if (document.fonts && "onloadingdone" in document.fonts) { //FF41+ and Chrome 35+ implement this
         //whenever a font is loaded, resize table editors
         this.fontslistener = this.updateTableEditors.bind(this);
         document.fonts.addEventListener("loadingdone", this.fontslistener);
-      } else // IE, Edge and Safari
-      {
+      } else { // IE, Edge and Safari
         // Keep updating the tableeditors for 5 seconds to give the rte time to load external css and fonts
         this.repeatupdatetableuntil = Date.now() + 5000;
       }
@@ -2702,8 +2656,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     return true;
   }
 
-  _gotKeyPress(event) //ADDME generalize/configurable key mappings. should this really be part of the whrte core anyway?
-  {
+  _gotKeyPress(event) { //ADDME generalize/configurable key mappings. should this really be part of the whrte core anyway?
     if (event.ctrlKey)
       return;
 
@@ -2844,7 +2797,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
   _delayedDetectedInputEvent(event) {
     if (event)
-      Promise.resolve(true).then(() => this._detectedInputEvent(event));
+      void Promise.resolve(true).then(() => this._detectedInputEvent(event));
     else
       setTimeout(() => this._detectedInputEvent(null), 1);
   }
@@ -2879,6 +2832,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   }
   executeDefaultPropertiesAction(event) {
     if (event.target.nodeName === 'A') {
+      // eslint-disable-next-line no-alert -- the RTE has no non-blocking dialog for this (yet)
       const url = prompt(this.GetLanguageText('prompt_hyperlink'), event.target.href);
       if (url)
         event.target.href = url;
@@ -2896,7 +2850,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     const imgnode = this._createImageDownloadNode();
     this.replaceSelectionWithNode(imgnode, true);
-    this.uploadImageToServer(toUpload, imgnode);
+    void this.uploadImageToServer(toUpload, imgnode);
   }
 
   //Upload an image to the server, and then replace the src in the specified image node
@@ -2993,17 +2947,18 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     // FIXME for custom butons
     switch (action.action) {
       case "img":
-        this.newUploadInsertImage();
+        void this.newUploadInsertImage();
         break;
       case 'a-href':
         {
+          // eslint-disable-next-line no-alert -- the RTE has no non-blocking dialog for this (yet)
           const url = prompt(this.GetLanguageText('prompt_hyperlink'), "http://");
           this.takeFocus();
           if (url)
             this.insertHyperlink(url);
         } break;
       case 'remove_hyperlink':
-        this.RemoveHyperlink();
+        this.removeHyperlink();
         break;
       case 'table':
         if (!action.size)
@@ -3029,6 +2984,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
         this._setAlignment(action.action.substr(6));
         break;
       case 'action-clearformatting':
+        // eslint-disable-next-line no-alert -- the RTE has no non-blocking dialog for this (yet)
         if (confirm(this.GetLanguageText("messages_confirmclearformatting")))
           this._clearFormatting();
         break;
@@ -3214,5 +3170,3 @@ export class TextFormattingState {
     return null;
   }
 }
-
-EditorBase.TextFormattingState = TextFormattingState;

@@ -1,4 +1,3 @@
-/* eslint-disable */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as domlevel from "./domlevel";
@@ -75,7 +74,7 @@ function getStructuredOuterHTML(node: Node, namedlocators: object, options?: num
     const parent = node.parentNode;
     for (const n in locators)
       if (locators[n].element === parent && locators[n].offset < parent.childNodes.length && parent.childNodes[locators[n].offset] === node)
-        retval += getLocatorText(n, locators[n]);
+        retval += getLocatorText(n);
   }
   if (retval)
     retval += getIndentedLineBreak(indent);
@@ -91,15 +90,15 @@ function getStructuredOuterHTML(node: Node, namedlocators: object, options?: num
   return retval;
 }
 
-function getLocatorText(name, locator) {
-  return '(#' + name + (locator.id ? '$' + locator.id + (locator.cc ? '/' + locator.cc : '') : '') + '#)';
+function getLocatorText(name) {
+  return '(#' + name + '#)';
 }
 
 function getNamedLocatorsText(namedlocators, node, offset, indent, incr) {
   let locatortext = '';
   for (const n in namedlocators)
     if (namedlocators[n].element === node && namedlocators[n].offset === offset)
-      locatortext += getLocatorText(n, namedlocators[n]);
+      locatortext += getLocatorText(n);
 
   if (locatortext && indent)
     locatortext = getIndentedLineBreak(indent, incr) + locatortext;
@@ -138,8 +137,6 @@ function getStructuredOuterHTMLInternal(node, namedlocators, indent) {
       }
     }
 
-    if (node._xtest)
-      retval += ':' + node._xtest;
     retval += '>';
 
     let nodecontents = '';
@@ -166,10 +163,9 @@ function getStructuredOuterHTMLInternal(node, namedlocators, indent) {
       retval += '#cdata:';
     if (node.nodeType === 8)
       retval += '#comment:';
-    if (node._xtest)
-      retval += node._xtest + ':';
 
-    let text = '', intext = node.nodeValue; //use temp as accessing long nodeValues is slow on IE
+    let text = '';
+    const intext = node.nodeValue; //use temp as accessing long nodeValues is slow on IE
     for (let i = 0; i < intext.length; ++i) {
       text += getNamedLocatorsText(namedlocators, node, i);
       text += intext.substr(i, 1);
@@ -271,11 +267,10 @@ class SourceDebugger {
     this.rte = rte;
     this.el = el;
     this.boxel = boxel;
-    this.editpr = null;
     this.rte.getBody().addEventListener("wh:richeditor-statechange", () => this.onStateChange());
   }
   refresh() {
-    this.onStateChange(null);
+    this.onStateChange();
   }
   onStateChange() {
     try {
@@ -313,7 +308,7 @@ class SourceDebugger {
       this.boxel.value = JSON.stringify(toshow);
     } catch (e) {
       console.error(e);
-      this.el.value = "Exception retrieving outerhtml " + e;
+      this.el.value = "Exception retrieving outerhtml " + String(e);
     }
   }
 }
@@ -371,9 +366,9 @@ function cloneNodeWithTextQuotesAndMarkedLocators(node, locators) {
 }
 
 export {
-  getStructuredOuterHTML
-  , SourceDebugger
-  , unstructureDom
-  , getAllLocatorsInNode
-  , cloneNodeWithTextQuotesAndMarkedLocators
+  getStructuredOuterHTML,
+  SourceDebugger,
+  unstructureDom,
+  getAllLocatorsInNode,
+  cloneNodeWithTextQuotesAndMarkedLocators
 };
