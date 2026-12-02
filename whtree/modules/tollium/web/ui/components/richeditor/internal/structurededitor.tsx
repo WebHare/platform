@@ -151,8 +151,8 @@ export default class StructuredEditor extends EditorBase {
       throw new Error(`Paste detected, but no usable clipboardData (${JSON.stringify(Array.from(event.clipboardData?.types ?? ["no clipboardData"]))})`);
   }
 
-  /** Insert pasted data at the selection, after cleaning it up
-      @param clipboardData - The pasted data
+  /** Insert pasted or dropped data at the selection, after cleaning it up
+      @param clipboardData - The data of the paste or drop
       @returns False if it has no data we can use */
   pasteDataTransfer(clipboardData: DataTransfer | null): boolean {
     if (clipboardData && clipboardData.getData) {
@@ -261,6 +261,17 @@ export default class StructuredEditor extends EditorBase {
     }
 
     return false;
+  }
+
+  override acceptsDroppedData() {
+    return true;
+  }
+
+  /** Insert data dropped from outside this editor at the drop point, as if it was pasted there */
+  override _insertDroppedData(data: DataTransfer, target: domlevel.Locator) {
+    this.setCursorAtLocator(target);
+    if (!this.pasteDataTransfer(data))
+      console.warn(`Ignoring drop without usable data`, Array.from(data.types));
   }
 
   _pasteContent(pastecontent: HTMLDivElement) {

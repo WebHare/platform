@@ -410,6 +410,27 @@ test.runTests(
       rtetest.setStructuredContent(editor, '<p class="normal">"a(*0*)bcd(*1*)ef"</p>');
       dragAndDrop(rte.qS("p"), rte.qS("p").firstChild, 2);
       test.eq(["abcdef"], rte.qSA("p").map(p => p.textContent));
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: Text dragged from outside the editor is inserted at the drop point, like a paste
+      rtetest.setStructuredContent(editor, '<p class="normal">"abc(*0*)def"</p>');
+      const plaintext = new win.DataTransfer;
+      plaintext.setData("text/plain", "xyz");
+      await rtetest.runWithUndo(editor, () => {
+        const drop = dragAndDrop(null, rte.qS("p").firstChild, 1, { dragstart: false, dataTransfer: plaintext });
+        test.assert(drop.defaultPrevented, "The editor should insert dropped content itself");
+      });
+      test.eq(["axyz", "bcdef"], rte.qSA("p").map(p => p.textContent)); //like a paste: plain text paste ends each line with a break
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: HTML dragged from outside the editor is cleaned up like pasted HTML
+      rtetest.setStructuredContent(editor, '<p class="normal">"abc(*0*)def"</p>');
+      const external = new win.DataTransfer;
+      external.setData("text/html", `<b class="evil" onmouseover="alert(1)">evil</b>`);
+      external.setData("text/plain", "evil");
+      dragAndDrop(null, rte.qS("p").firstChild, 1, { dragstart: false, dataTransfer: external });
+      test.eq(["aevilbcdef"], rte.qSA("p").map(p => p.textContent));
+      test.eq(0, rte.qSA(".evil,[onmouseover]").length);
     },
 
     "Edit an object's properties while a script rewrites the document",

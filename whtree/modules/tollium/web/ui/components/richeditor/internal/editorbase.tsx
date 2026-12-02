@@ -1883,31 +1883,40 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.bodydiv.addEventListener('cut', event => void this._gotCut(event));
       this.bodydiv.addEventListener('dblclick', this._gotDoubleClick.bind(this));
 
-      /* Content dragged within this editor is moved by us instead of the browser. The browser would serialize it and insert
-         it again without our paste handling and structure checks (and Chromium adds inline styles). We don't read the
-         dropped data, but move the selection the drag started with, so moved embedded objects keep their preview and the
-         result goes through our own structure checks and undo handling. Drags from within this editor are recognized by
-         their data type instead of tracking dragstart/dragend, as dragend doesn't reach us if the dragged content is moved
-         out of the editor. */
+      /* We handle all drops ourselves, as the browser would insert dropped content without our paste handling, so its
+         HTML (including the previews of embedded objects) wouldn't be cleaned up. Content dragged within this editor is
+         moved: we don't read the dropped data, but move the selection the drag started with, so moved embedded objects
+         keep their preview and the result goes through our own structure checks and undo handling. Content dragged from
+         elsewhere is inserted at the drop point as if it was pasted there, if the editor supports that, and refused
+         otherwise. Drags from within this editor are recognized by their data type instead of tracking
+         dragstart/dragend, as dragend doesn't reach us if the dragged content is moved out of the editor. */
       this.bodydiv.addEventListener('dragstart', evt => this._gotDragStart(evt));
       this.bodydiv.addEventListener('dragover', evt => {
-        if (!evt.dataTransfer?.types.includes(this.dragtype))
+        const internal = evt.dataTransfer?.types.includes(this.dragtype);
+        if (internal || this.acceptsDroppedData()) {
+          //keep it from the shell's window handlers, which would refuse the drop. preventDefault allows the drop
+          dompack.stop(evt);
+          if (evt.dataTransfer)
+            evt.dataTransfer.dropEffect = internal ? "move" : "copy";
           return;
-
-        //keep it from the shell's window handlers, which would refuse the drop. preventDefault allows the drop
+        }
         dompack.stop(evt);
-        evt.dataTransfer.dropEffect = "move";
+        if (evt.dataTransfer)
+          evt.dataTransfer.dropEffect = "none";
       });
       this.bodydiv.addEventListener('drop', evt => {
-        if (!evt.dataTransfer?.types.includes(this.dragtype))
-          return;
-
         dompack.stop(evt);
         const source = this.dragsource;
         this.dragsource = null;
-        const target = this._getDropLocator(evt);
-        if (source?.isInDOM() && target)
-          this._moveDraggedContent(source, target);
+        const target = evt.dataTransfer ? this._getDropLocator(evt) : null;
+        if (!evt.dataTransfer || !target)
+          return;
+
+        if (evt.dataTransfer.types.includes(this.dragtype)) {
+          if (source?.isInDOM())
+            this._moveDraggedContent(source, target);
+        } else if (this.acceptsDroppedData())
+          this._insertDroppedData(evt.dataTransfer, target);
       });
 
       if (dompack.getBrowser().name === "firefox")
@@ -2507,6 +2516,16 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     if (!node || !this.getBody().contains(node) || !element?.isContentEditable)
       return null;
     return new domlevel.Locator(node, offset);
+  }
+
+  /** Whether this editor can insert content dropped from outside it (see _insertDroppedData) */
+  acceptsDroppedData(): boolean {
+    return false;
+  }
+
+  /** Insert content dropped from outside this editor at the drop point, after cleaning it up like a paste */
+  _insertDroppedData(data: DataTransfer, target: domlevel.Locator): void {
+    throw new Error(`Not supported by this editor`);
   }
 
   /** Move content dragged within this editor to where it was dropped
