@@ -1747,7 +1747,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       @returns Whether browser implementation is to be used
   */
   executeHardEnter() {
-    const range = this.getSelectionRange();
+    let range = this.getSelectionRange();
 
     // Find blockquotes at start - but don't break through tables
     let breakparent = domlevel.findParent(range.start.element, ['blockquote', 'th', 'td'], this.getBody());
@@ -1762,7 +1762,10 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     if (topblockquote) {
       const undolock = this.getUndoLock();
-      const parts = domlevel.splitDom(topblockquote.parentNode, [{ locator: range.start, toward: 'end' }], range, undolock.undoitem);
+      if (!range.isCollapsed()) // Enter replaces the selection
+        range = Range.fromLocator(this._removeRangeAndStitch(range, null));
+
+      const parts = domlevel.splitDom(topblockquote.parentNode, [{ locator: range.start, toward: 'end' }], [range], undolock.undoitem);
       parts[1].start.insertNode(document.createElement('br'), [], undolock.undoitem);
       this.setCursorAtLocator(parts[1].start);
       undolock.close();

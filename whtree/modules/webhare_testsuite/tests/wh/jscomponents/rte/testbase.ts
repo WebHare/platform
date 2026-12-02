@@ -746,6 +746,38 @@ test.runTests(
 
 
     {
+      name: 'blockquoteentertest',
+      test: function () {
+        const win = test.getWin();
+        const rte = win.rte.getEditor();
+
+        // Enter splits the blockquote and puts the cursor on a new line between the parts
+        rtetest.setRawStructuredContent(win, '<blockquote>"ab(*0*)cd"</blockquote>');
+        test.eq(false, rte.executeHardEnter());
+        rtetest.testEqSelHTMLEx(win, '<blockquote>"ab"</blockquote>(*0*)(*1*)<br><blockquote>"cd"</blockquote>');
+
+        // At the end of a blockquote there's nothing to split off
+        rtetest.setRawStructuredContent(win, '<blockquote>"abcd(*0*)"</blockquote>"after"');
+        test.eq(false, rte.executeHardEnter());
+        rtetest.testEqSelHTMLEx(win, '<blockquote>"abcd"</blockquote>(*0*)(*1*)<br>"after"');
+
+        // Enter replaces the selection
+        rtetest.setRawStructuredContent(win, '<blockquote>"a(*0*)bc(*1*)d"</blockquote>');
+        test.eq(false, rte.executeHardEnter());
+        rtetest.testEqSelHTMLEx(win, '<blockquote>"a"</blockquote>(*0*)(*1*)<br><blockquote>"d"</blockquote>');
+
+        // Nested blockquotes are split up to the outermost one
+        rtetest.setRawStructuredContent(win, '<blockquote><blockquote>"ab(*0*)cd"</blockquote></blockquote>');
+        test.eq(false, rte.executeHardEnter());
+        rtetest.testEqSelHTMLEx(win, '<blockquote><blockquote>"ab"</blockquote></blockquote>(*0*)(*1*)<br><blockquote><blockquote>"cd"</blockquote></blockquote>');
+
+        // Outside blockquotes the browser handles Enter
+        rtetest.setRawStructuredContent(win, '"ab(*0*)cd"');
+        test.eq(true, rte.executeHardEnter());
+      }
+    },
+
+    {
       name: 'paramaniptest',
       test: function () {
         const win = test.getWin();
