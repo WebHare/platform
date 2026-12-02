@@ -2994,7 +2994,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
             this.insertHyperlink(url);
         } break;
       case 'remove_hyperlink':
-        this.RemoveHyperlink();
+        this.removeHyperlink();
         break;
       case 'table':
         if (!action.size)

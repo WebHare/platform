@@ -888,6 +888,23 @@ test.runTests(
     },
 
     {
+      name: 'removehyperlinktest',
+      test: function () {
+        const win = test.getWin();
+        const rte = win.rte.getEditor();
+
+        // With the cursor inside a hyperlink, the whole hyperlink is removed
+        rtetest.setRawStructuredContent(win, '"a"<a href="http://www.example.net/">"b(*0*)c"</a>"d"');
+        rte.executeAction('remove_hyperlink');
+        rtetest.testEqSelHTMLEx(win, '"a""(*0*)bc(*1*)""d"');
+
+        rtetest.setRawStructuredContent(win, '"a"<a href="http://www.example.net/">"(*0*)bc(*1*)"</a>"d"');
+        rte.executeAction('remove_hyperlink');
+        rtetest.testEqSelHTMLEx(win, '"a""(*0*)bc(*1*)""d"');
+      }
+    },
+
+    {
       name: 'iteratortest',
       test: function () {
         const win = test.getWin();
