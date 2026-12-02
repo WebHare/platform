@@ -12,8 +12,7 @@ import { selectFSWHFSPath } from '@webhare/whdb/src/functions';
 import { whconstant_whfsid_versions, whconstant_whfsid_whfs_snapshots } from '@mod-system/js/internal/webhareconstants';
 import { applyWHFSObjectUpdates, exportWHSFObject } from '@mod-platform/openapi/api/whfs';
 import YAML from 'yaml';
-import { commonFlags, commonOptions, resolveWHFSPathArgument, resolveWHFSPathArrayArgument } from '@mod-platform/js/cli/cli-tools';
-import { readFileSync } from 'fs';
+import { commonFlags, commonOptions, readArgFile, resolveWHFSPathArgument, resolveWHFSPathArrayArgument } from '@mod-platform/js/cli/cli-tools';
 import { loadlib } from '@webhare/harescript';
 import { join } from 'path';
 import { exportFileAsFetch, WebHareBlob } from '@webhare/services';
@@ -220,7 +219,7 @@ runCli({
       ],
       main: async ({ opts, args }) => {
         const base = await resolveWHFSPathArgument(args.target);
-        const importData: Record<string, unknown> = YAML.parse(readFileSync(args.source === '-' ? 0 : args.source, 'utf-8'));
+        const importData: Record<string, unknown> = YAML.parse(await (await readArgFile(args.source)).text());
 
         await runInWork(() => applyWHFSObjectUpdates(base, importData));
         console.log(opts.json ? JSON.stringify({ id: base.id }, null, 2) : `Updated ${base.id}`);
