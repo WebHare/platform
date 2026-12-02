@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/restrict-plus-operands, no-alert -- TODO fix these */
+/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, no-alert -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as dompack from "@webhare/dompack";
@@ -950,7 +950,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
           return this.bodydiv.textContent || '';
         }
     }
-    throw new Error("Unsupported method for plaintext conversion: " + method);
+    throw new Error("Unsupported method for plaintext conversion: " + String(method));
   }
 
   // used by tests only, remove when possible

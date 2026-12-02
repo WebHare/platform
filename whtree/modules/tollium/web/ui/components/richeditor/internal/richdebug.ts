@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/restrict-plus-operands -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as domlevel from "./domlevel";
@@ -314,7 +313,7 @@ class SourceDebugger {
       this.boxel.value = JSON.stringify(toshow);
     } catch (e) {
       console.error(e);
-      this.el.value = "Exception retrieving outerhtml " + e;
+      this.el.value = "Exception retrieving outerhtml " + String(e);
     }
   }
 }
