@@ -200,4 +200,5 @@ function setupCustomMessages() {
   connection.onRequest(new RequestType<string, string, void>("webHare/getWebHareResource"), inRequestContext(services.webHareResourceRequest));
   connection.onRequest(new RequestType<string, string, void>("webHare/toFSPath"), inRequestContext(services.toFSPathRequest));
   connection.onRequest(new RequestType<string, string, void>("webHare/toResourcePath"), inRequestContext(services.toResourcePathRequest));
+  connection.onRequest(new RequestType<void, lspTypes.ModuleFileTypesResponse, void>("webHare/getModuleFileTypes"), inRequestContext(services.moduleFileTypesRequest));
 }

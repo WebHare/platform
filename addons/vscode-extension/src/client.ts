@@ -1,4 +1,4 @@
-import type { WHServerInitializeResult } from '@webhare/lsp-types';
+import type { ModuleFileTypesResponse, WHServerInitializeResult } from '@webhare/lsp-types';
 import { spawn, spawnSync } from 'node:child_process';
 import * as vscode from 'vscode';
 import {
@@ -10,6 +10,10 @@ import {
 } from "vscode-languageclient/node";
 
 export const firstConfig = Promise.withResolvers<InitializeResult & WHServerInitializeResult>();
+
+/** Fires whenever a (re)started language client is running */
+const clientRunningEmitter = new vscode.EventEmitter<void>();
+export const onDidStartClient = clientRunningEmitter.event;
 
 export let client: (
 	LanguageClient & {
@@ -47,11 +51,13 @@ export function startClient(serverOptions: ServerOptions, clientOptions: Languag
 	client!.start();
 
 	client!.onDidChangeState(event => {
-		if (event.newState === State.Running)
+		if (event.newState === State.Running) {
 			if (client?.initializeResult)
 				firstConfig.resolve(client?.initializeResult);
 			else
 				console.error("Client initialized but initializeResult is undefined");
+			clientRunningEmitter.fire();
+		}
 	});
 
 	// Watch for 'reveal' requests from WebHare. This is the reason we need `activationEvents`: `onStartupFinished`
@@ -94,4 +100,9 @@ export async function getWebHareResource(path: string): Promise<string | null> {
 export async function toFSPath(path: string): Promise<string | null> {
 	const schema = await client?.sendRequest<string>("webHare/toFSPath", path);
 	return schema || null;
+}
+
+/** Get the file types registered by WebHare modules (moduleFileTypes). */
+export async function getModuleFileTypes(): Promise<ModuleFileTypesResponse | null> {
+	return await client?.sendRequest<ModuleFileTypesResponse>("webHare/getModuleFileTypes") ?? null;
 }
