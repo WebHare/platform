@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/no-unused-vars, @typescript-eslint/restrict-plus-operands, no-alert -- TODO fix these */
+/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/restrict-plus-operands, no-alert -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as dompack from "@webhare/dompack";
@@ -28,7 +28,6 @@ import { encodeString } from "@webhare/std";
 import { getFileAsDataURL, requestFile } from '@webhare/upload';
 import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RTEComponent, TargetInfo } from './types';
 import { RTECompBase } from './rtecompbase';
-import { handleCopyEvent } from "./clipboard";
 import { copyPastedImageStyleDimensions, downloadPastedImage, validatePastedImage } from "./utils";
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -2286,11 +2285,9 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     // check delayed surrounds
     for (let i = 0; i < this.delayedsurrounds.length; ++i) {
       const info = this.delayedsurrounds[i];
-      let found = false;
       for (let pos = 0; pos < formatting.textstyles.length; ++pos) {
         if (formatting.textstyles[pos].nodeName === info.element) {
           formatting.textstyles.splice(pos, 1);
-          found = true;
           break;
         }
       }
