@@ -1,4 +1,3 @@
-/* eslint-disable @stylistic/brace-style -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as dompack from "@webhare/dompack";
@@ -557,8 +556,7 @@ export class TableEditor {
   }
 
   ensureColGroupInserted() {
-    if (this.colgroup.parentNode !== this.node) // not inserted yet?
-    {
+    if (this.colgroup.parentNode !== this.node) { // not inserted yet?
       /* The <colgroup> must appear after any optional <caption> element
          but before any <thead>, <th>, <tbody>, <tfoot> and <tr> element.
       */

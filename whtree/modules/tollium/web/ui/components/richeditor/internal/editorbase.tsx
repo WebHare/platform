@@ -1,4 +1,4 @@
-/* eslint-disable @stylistic/brace-style, @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/no-unused-vars, @typescript-eslint/restrict-plus-operands, no-alert -- TODO fix these */
+/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/no-unused-vars, @typescript-eslint/restrict-plus-operands, no-alert -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as dompack from "@webhare/dompack";
@@ -754,12 +754,10 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       node.className = "wh-rtd__img" + (settings.align === 'left' ? " wh-rtd__img--floatleft" : settings.align === "right" ? " wh-rtd__img--floatright" : "");
 
       let link = node.closest('A');
-      if (link && !settings.link) //remove the hyperlink
-      {
+      if (link && !settings.link) { //remove the hyperlink
         link.replaceWith(node);
         this.selectNodeOuter(node);
-      } else if (settings.link) //add or update a hyperlink
-      {
+      } else if (settings.link) { //add or update a hyperlink
         if (!link) {
           //replace the image with the link
           link = document.createElement('a');
@@ -780,8 +778,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   _updateHyperlink(node, settings) {
     const undolock = this.getUndoLock();
 
-    if (settings.destroy) //get rid of the hyperlink
-    {
+    if (settings.destroy) { //get rid of the hyperlink
       this.selectNodeOuter(node);
       this.removeHyperlink();
     } else {
@@ -1384,8 +1381,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     // locators.start should now point to a text node, insert the text
     let textnode = range.start.element;
     let textoffset = range.start.offset;
-    if (textnode.nodeType !== 3) // If it's not a text node (e.g. in an empty document), create one
-    {
+    if (textnode.nodeType !== 3) { // If it's not a text node (e.g. in an empty document), create one
       if (textnode.childNodes.length)
         textnode = textnode.insertBefore(document.createTextNode(''), textnode.childNodes.item(textoffset));
       else
@@ -2561,13 +2557,11 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     if (!this.__updateTableEditorsSetupDone) {
       this.__updateTableEditorsSetupDone = true;
 
-      if (document.fonts && "onloadingdone" in document.fonts) //FF41+ and Chrome 35+ implement this
-      {
+      if (document.fonts && "onloadingdone" in document.fonts) { //FF41+ and Chrome 35+ implement this
         //whenever a font is loaded, resize table editors
         this.fontslistener = this.updateTableEditors.bind(this);
         document.fonts.addEventListener("loadingdone", this.fontslistener);
-      } else // IE, Edge and Safari
-      {
+      } else { // IE, Edge and Safari
         // Keep updating the tableeditors for 5 seconds to give the rte time to load external css and fonts
         this.repeatupdatetableuntil = Date.now() + 5000;
       }
@@ -2702,8 +2696,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     return true;
   }
 
-  _gotKeyPress(event) //ADDME generalize/configurable key mappings. should this really be part of the whrte core anyway?
-  {
+  _gotKeyPress(event) { //ADDME generalize/configurable key mappings. should this really be part of the whrte core anyway?
     if (event.ctrlKey)
       return;
 

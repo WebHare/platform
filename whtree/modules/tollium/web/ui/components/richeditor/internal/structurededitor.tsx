@@ -1,4 +1,4 @@
-/* eslint-disable @stylistic/brace-style, @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/no-require-imports, import/no-named-as-default, import/no-named-as-default-member -- TODO fix these */
+/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/no-require-imports, import/no-named-as-default, import/no-named-as-default-member -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 require('./editorbase');
@@ -31,8 +31,7 @@ function explainIntoLines(parsed) {
   const lines = [];
   let curinlineitems = [];
   for (const node of parsed) {
-    if (['block', 'table', 'list', 'br'].includes(node.type) || (node.type === "embeddedobject" && node.embedtype !== 'inline')) //a block starts
-    {
+    if (['block', 'table', 'list', 'br'].includes(node.type) || (node.type === "embeddedobject" && node.embedtype !== 'inline')) { //a block starts
       if (curinlineitems.length) {
         lines.push({ inline: curinlineitems });
         curinlineitems = [];
@@ -218,8 +217,7 @@ export default class StructuredEditor extends EditorBase {
             pastecontent.appendChild(repl);
 
             const promise = this.uploadImageToServer(item.getAsFile(), repl);
-            if (promise) // Upload didn't fail early?
-            {
+            if (promise) { // Upload didn't fail early?
               promise.then(function () {
                 this._pasteContent(pastecontent);
               }.bind(this));
@@ -317,8 +315,7 @@ export default class StructuredEditor extends EditorBase {
     try {
       const ids = embobjs.map(node => node.dataset.instanceref || "");
       const res = await getFormService().validateEmbeddedObjects(ids);
-      if (res.tokill.length) //there are broken embedded objects!
-      {
+      if (res.tokill.length) { //there are broken embedded objects!
         console.warn(`removing embedded objects`, res.tokill);
         embobjs.filter(node => !node.dataset.instanceref || res.tokill.includes(node.dataset.instanceref)).forEach(el => el.remove());
       }
@@ -349,8 +346,7 @@ export default class StructuredEditor extends EditorBase {
         rawselection.end.assign(up);
 
       this.selectRange(rawselection);
-    } else //we're leaving the selection alone, we just need to inform ourselves of it (selectRange would otherwise invoke selectionHasChanged)
-    {
+    } else { //we're leaving the selection alone, we just need to inform ourselves of it (selectRange would otherwise invoke selectionHasChanged)
       //TODO our base version probably needs to invoke this one as well, but if we just put it there it'll double-execute if the above selectRange runs
       this.selectionHasChanged(rawselection);
     }
@@ -616,8 +612,7 @@ export default class StructuredEditor extends EditorBase {
       // If the locator points to the last br of the node. That node needs to be removed!
       if (segmentbreakrange) {
         //console.log('listinsert, last br: ', richdebug.getStructuredOuterHTML(block.blockroot, { node: block.node, locator: locator }));
-      } else // Need a temporary node to keep block alive through splitdom
-      {
+      } else { // Need a temporary node to keep block alive through splitdom
         // Create img node, doesn't merge with stuff
         const tempnode = document.createElement("img");
         this.insertNodeAutoSplit(locator, tempnode, preservelocators, undoitem); // Auto-splits textnodes
@@ -720,8 +715,7 @@ export default class StructuredEditor extends EditorBase {
         afternodelocator
       };
 
-    } else //FIXME can't we just invoke insertBlockNode ? basically the same code!
-    {
+    } else { //FIXME can't we just invoke insertBlockNode ? basically the same code!
       const block = this.getBlockAtNode(locator.element);
 
       // Only search for last br when we're actually in a block
@@ -1155,8 +1149,7 @@ export default class StructuredEditor extends EditorBase {
 
     if (range.start.element === range.end.element) {
       const block = this.getBlockAtNode(range.start.element);
-      if (block.contentnode === block.blockparent) // Non-block enclosed text
-      {
+      if (block.contentnode === block.blockparent) { // Non-block enclosed text
         if (blocknodes.length === 0) {
           blocks.push({ type: 'range', range: range });
         } else {
@@ -1503,8 +1496,7 @@ export default class StructuredEditor extends EditorBase {
             if (block && (block.type === 'listitem' && !type.style.islist)) {
               // Non-list in list block. Just parse the contents
               this.parseContainerContentsRecursive(child, block, topblocklist, textstyles, null, options);
-            } else if (type.style.islist && !isreallist) // initial blockstyle is a list
-            {
+            } else if (type.style.islist && !isreallist) { // initial blockstyle is a list
               const subblock = { type: 'list', style: type.style, nodes: [], surrogate: true };
               topblocklist.push(subblock);
 
@@ -1578,8 +1570,7 @@ export default class StructuredEditor extends EditorBase {
               let currentcellidx = 0;
 
               while (col < dims.cols) {
-                if (rowspans[col] > i) // skip over previous rowspanned cols
-                {
+                if (rowspans[col] > i) { // skip over previous rowspanned cols
                   ++col;
                   continue;
                 }
@@ -2089,8 +2080,7 @@ export default class StructuredEditor extends EditorBase {
       if (blockrange.type === 'range') {
         ancestor = blockrange.range.getAncestorElement();
         localrange = blockrange.range;
-      } else // block.type === 'block'
-      {
+      } else { // block.type === 'block'
         // Table part or no change needed?
         if (!blockrange.block.blockstyle || blockrange.block.blockstyle.istable || blockrange.block.blockstyle.tag === blockstyle.tag)
           continue;
@@ -2295,8 +2285,7 @@ export default class StructuredEditor extends EditorBase {
     let res = locator.scanForward(node, { whitespace: true });
     if (res.type === "outerblock")
       return true;
-    if (res.type === "br") // got a br
-    {
+    if (res.type === "br") { // got a br
       locator = domlevel.Locator.newPointingAfter(res.data);
       res = locator.scanForward(node, { whitespace: true });
       return res.type === "outerblock";
@@ -2350,16 +2339,14 @@ export default class StructuredEditor extends EditorBase {
           newpos = this._scanForwardSkipEmbedded(block.blockroot, domlevel.Locator.newPointingAfter(block.contentnode));
         if (!newpos && forward)
           newpos = this._scanBackwardSkipEmbedded(block.blockroot, range.start);
-        if (!newpos) // no legal position to place our cursor after deleting?
-        {
+        if (!newpos) { // no legal position to place our cursor after deleting?
           undolock.close();
           return true;
         }
 
         let locator = domlevel.Locator.newPointingTo(block.contentnode);
         locator.removeNode([newpos], undolock.undoitem);
-        if (block.islist) // last li?
-        {
+        if (block.islist) { // last li?
           const innerloc = new domlevel.Locator(block.node, 0);
           if (innerloc.moveToNextBlockBoundary(this.getBody(), false).type === "outerblock") {
             locator = domlevel.Locator.newPointingTo(block.node);
