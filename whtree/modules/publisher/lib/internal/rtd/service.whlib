@@ -1158,11 +1158,6 @@ RECORD FUNCTION GetEmbeddedObjectDataFromRef(STRING eref)
   RETURN DEFAULT RECORD;
 }
 
-PUBLIC BOOLEAN FUNCTION ValidateObjectDataRef(STRING eref)
-{
-  RETURN RecordExists(GetEmbeddedObjectDataFromRef(eref));
-}
-
 PUBLIC OBJECT FUNCTION CreateLiveInstanceBlockNode(OBJECT doc, STRING instanceref)
 {
   IF(NOT Objectexists(doc))
