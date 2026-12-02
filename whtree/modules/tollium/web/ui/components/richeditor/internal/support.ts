@@ -88,9 +88,51 @@ export function replaceClasses(node: HTMLElement, removeclass: string, addclass:
   }
 }
 
+/** Replace the embedded objects in pasted content with placeholders. The previews and other data of the pasted embedded objects
+ *  came from the clipboard and can't be trusted, so we only keep their instance reference and have the server render them again.
+ *  Embedded objects without an instance reference are removed
+ * @param container - Pasted content. Should not be part of a live document
+ */
+export function replaceEmbeddedObjectsWithPlaceholders(container: HTMLElement) {
+  for (const node of queryEmbeddedObjects(container)) {
+    if (!container.contains(node)) //nested in an embedded object we've already replaced
+      continue;
+
+    const instanceref = node.getAttribute("data-instanceref");
+    if (!instanceref) {
+      node.remove();
+      continue;
+    }
+
+    const doc = node.ownerDocument;
+    const basenode = node.nodeName === 'SPAN' ? 'span' : 'div';
+    const placeholder = doc.createElement(basenode);
+    placeholder.className = "wh-rtd-embeddedobject wh-rtd-embeddedobject--placeholder";
+    placeholder.setAttribute("data-instanceref", instanceref);
+    const preview = doc.createElement(basenode);
+    preview.className = "wh-rtd-embeddedobject__preview";
+    placeholder.append(preview);
+    node.replaceWith(placeholder);
+  }
+}
+
 export function parseEmbeddedObjectNode(node: HTMLElement): RTEWidget & { type: string } {
+  if (node.classList.contains("wh-rtd-embeddedobject--placeholder")) { //created by replaceEmbeddedObjectsWithPlaceholders, or a reparse of a placeholder still waiting for its preview
+    return {
+      type: 'embeddedobject',
+      instanceref: node.getAttribute("data-instanceref") || '',
+      htmltext: '',
+      typetext: '',
+      canedit: false,
+      canwrite: false,
+      embedtype: node.nodeName === 'SPAN' ? 'inline' : 'block',
+      wide: false,
+      placeholder: true
+    };
+  }
+
   let htmltext = node.dataset.innerhtmlContents || '';
-  if (!htmltext) { //we may have already rendered a preview (reparse of existing code or pasted content) (TODO does this also apply in ProseMirror?)
+  if (!htmltext) { //we may have already rendered a preview (reparse of existing code) (TODO does this also apply in ProseMirror?)
     const currentpreview = node.querySelector(".wh-rtd-embeddedobject__preview");
     if (currentpreview)
       htmltext = currentpreview.innerHTML;
@@ -120,7 +162,8 @@ export function buildEmbeddedObjectNode(data: RTEWidget, config: Pick<RTESetting
     + (data.canwrite ? " wh-rtd-embeddedobject--writable" : "")
     + (data.wide ? " wh-rtd-embeddedobject--wide" : "")
     + (isinline ? " wh-rtd-embeddedobject--inline" : " wh-rtd-embeddedobject--block")
-    + (has_inlinepreview ? " wh-rtd-embeddedobject--hasinlinepreview" : "");
+    + (has_inlinepreview ? " wh-rtd-embeddedobject--hasinlinepreview" : "")
+    + (data.placeholder ? " wh-rtd-embeddedobject--placeholder" : "");
   node.dataset.instanceref = data.instanceref;
   node.contentEditable = "false";
 
@@ -150,7 +193,8 @@ export function buildEmbeddedObjectNode(data: RTEWidget, config: Pick<RTESetting
 
   const previewnode = document.createElement(basenode);
   previewnode.className = "wh-rtd-embeddedobject__preview";
-  previewnode.innerHTML = data.htmltext;
+  if (!data.placeholder)
+    previewnode.innerHTML = data.htmltext;
   box.appendChild(previewnode);
 
   if (!isinline) {

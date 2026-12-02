@@ -59,6 +59,8 @@ export interface RTEWidget {
   wide: boolean;
   instanceref: string;
   typetext: string;
+  /** Set for a pasted embedded object whose preview hasn't been rendered by the server yet */
+  placeholder?: boolean;
 }
 
 /** Renders the previews of pasted embedded objects on the server
