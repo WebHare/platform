@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/restrict-plus-operands, prefer-const -- TODO fix these */
+/* eslint-disable @typescript-eslint/restrict-plus-operands -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as domlevel from "./domlevel";
@@ -169,7 +169,8 @@ function getStructuredOuterHTMLInternal(node, namedlocators, indent) {
     if (node._xtest)
       retval += node._xtest + ':';
 
-    let text = '', intext = node.nodeValue; //use temp as accessing long nodeValues is slow on IE
+    let text = '';
+    const intext = node.nodeValue; //use temp as accessing long nodeValues is slow on IE
     for (let i = 0; i < intext.length; ++i) {
       text += getNamedLocatorsText(namedlocators, node, i);
       text += intext.substr(i, 1);
