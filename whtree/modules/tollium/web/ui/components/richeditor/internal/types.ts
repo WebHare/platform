@@ -59,8 +59,9 @@ export interface RTEWidget {
   wide: boolean;
   instanceref: string;
   typetext: string;
-  /** Set for a pasted embedded object whose preview hasn't been rendered by the server yet */
-  placeholder?: boolean;
+  /** Set for a pasted embedded object whose preview hasn't been rendered by the server yet. Its size is the size of the
+   *  preview when it was copied (0 if unknown), so the placeholder takes about the same space as the final preview */
+  placeholder?: { width: number; height: number };
 }
 
 /** Renders the previews of pasted embedded objects on the server

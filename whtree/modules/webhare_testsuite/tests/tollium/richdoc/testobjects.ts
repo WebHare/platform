@@ -282,13 +282,16 @@ test.runTests(
         const original = rte.qS("div.wh-rtd-embeddedobject");
         const originalpreview = original.querySelector(".wh-rtd-embeddedobject__preview");
         test.assert(originalpreview.textContent);
+        const height = Math.round(originalpreview.getBoundingClientRect().height);
 
+        //Copying an embedded object records the size of its preview
         rte.focus();
         rte.getEditor().selectNodeOuter(original);
         const transfer = rtetest.copy(rte.getEditor());
         const copied = new DOMParser().parseFromString(transfer.getData("text/html"), "text/html");
         const copiedobj = copied.querySelector(".wh-rtd-embeddedobject");
         test.assert(copiedobj.dataset.instanceref);
+        test.eq(String(height), copiedobj.dataset.whPreviewHeight);
 
         //The preview and type on the clipboard can't be trusted and should never end up in the RTE
         const evil = `<span class="evil">evil</span>`;
@@ -306,9 +309,10 @@ test.runTests(
           });
         await rtetest.paste(rte.getEditor(), { typesdata: { "text/html": copied.body.innerHTML } });
 
-        //Until the server has rendered it, the pasted object shows a placeholder
+        //Until the server has rendered it, the pasted object shows a placeholder the size of the copied preview
         const placeholder = rte.qS("div.wh-rtd-embeddedobject--placeholder");
         test.assert(placeholder, "Pasted embedded object should show a placeholder until the server has rendered it");
+        test.eq(`${height}px`, placeholder.querySelector(".wh-rtd-embeddedobject__preview").style.height);
         test.eq(0, rte.qSA(".evil").length);
 
         await test.wait("ui");

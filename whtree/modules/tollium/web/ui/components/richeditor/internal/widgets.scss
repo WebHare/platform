@@ -108,9 +108,11 @@ div.wh-rtd--margins-wide
   padding: 2px ($body-standardmargin - $widget-hinset);
 }
 
-/* A pasted embedded object waiting for the server to render its preview */
+/* A pasted embedded object waiting for the server to render its preview. Its size is the size of the copied preview,
+   which includes the padding */
 .wh-rtd-embeddedobject--placeholder .wh-rtd-embeddedobject__preview
 {
+  box-sizing: border-box;
   min-height: 2em;
   background: repeating-linear-gradient(-45deg, #f4f4f4 0 10px, #eaeaea 10px 20px);
 }
