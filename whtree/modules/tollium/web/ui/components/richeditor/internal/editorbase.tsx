@@ -264,16 +264,12 @@ class EditorUndoItem {
 }
 
 class UndoLock {
-  undoitem: null;
   _undoitem: EditorUndoItem | null;
   stack: Error | undefined;
   private editor: EditorBase;
 
   constructor(editor: EditorBase, undoitem: EditorUndoItem | null) {
     this.editor = editor;
-    // FIXME: public dom-level undoitem for now - remove when domlevel undoitem is removed
-    this.undoitem = null;
-
     this._undoitem = undoitem;
     if (undoitem) {
       undoitem.locks.push(this);
@@ -1565,21 +1561,19 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       insert a <br> (only when browser needs it, and that means IE)
       @param locator -
       @param preservelocators -
-      @param undoitem -
   */
-  requireVisibleContentInBlockAfterLocator(locator, preservelocators, undoitem) {
+  requireVisibleContentInBlockAfterLocator(locator, preservelocators) {
     const blocknode = this.getBlockAtNode(locator.element).contentnode;
-    domlevel.requireVisibleContentInBlockAfterLocator(locator, blocknode, preservelocators, undoitem);
+    domlevel.requireVisibleContentInBlockAfterLocator(locator, blocknode, preservelocators);
   }
 
   /** Removes a range and move the contents after the ranges inside the block at the start range
       @param range - Range to remove
       @param preservelocators - Locators to keep valid
-      @param undoitem - Undo item
       \@cell options.normalize Normalize the range before executing
       @returns Locator at place of removed range
   */
-  _removeRangeAndStitch(range: Range, preservelocators: domlevel.PreservedLocatorList, undoitem: unknown, { normalize = true } = {}) {
+  _removeRangeAndStitch(range: Range, preservelocators: domlevel.PreservedLocatorList, { normalize = true } = {}) {
     preservelocators = (preservelocators || []).slice();
 
     // No need to do work on empty selections
@@ -1656,10 +1650,10 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       domlevel.removeSimpleRange(range, preservelocators);
     } else {
       //console.log('no preinsert');
-      this.requireVisibleContentInBlockAfterLocator(insertlocator, preservelocators, undoitem);
+      this.requireVisibleContentInBlockAfterLocator(insertlocator, preservelocators);
     }
 
-    insertlocator = this._correctWhitespaceAroundLocator(insertlocator, undoitem);
+    insertlocator = this._correctWhitespaceAroundLocator(insertlocator);
 
     range.start.assign(insertlocator);
     range.end.assign(insertlocator);
@@ -1674,36 +1668,36 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   //
 
   /// Corrects whitespace around a locator, assuming the whitespace after the locator should be visible
-  _correctWhitespaceAroundLocator(locator, undoitem) {
+  _correctWhitespaceAroundLocator(locator) {
     // pointing to a text node?
     if ([3, 4].includes(locator.getNearestNode().nodeType))
-      locator = domlevel.combineAdjacentTextNodes(locator, null, undoitem);
+      locator = domlevel.combineAdjacentTextNodes(locator, null);
 
     const prevlocator = locator.clone();
     const prevres = prevlocator.scanBackward(this.getBody(), {});
     if (prevres.type === "whitespace")
-      domlevel.rewriteWhitespace(this.getBody(), prevlocator, [locator], undoitem);
+      domlevel.rewriteWhitespace(this.getBody(), prevlocator, [locator]);
 
     if (!prevlocator.equals(locator)) {
       const nextlocator = locator.clone();
       const nextres = nextlocator.scanForward(this.getBody(), {});
       if (nextres.type === "whitespace")
-        domlevel.rewriteWhitespace(this.getBody(), nextlocator, [locator], undoitem);
+        domlevel.rewriteWhitespace(this.getBody(), nextlocator, [locator]);
     }
 
     return locator;
   }
 
-  replaceRangeWithNode(range, newnode, undoitem) {
+  replaceRangeWithNode(range, newnode) {
     if (newnode)
-      range.insertBefore(newnode, [], undoitem);
+      range.insertBefore(newnode, []);
 
-    return this._removeRangeAndStitch(range, null, undoitem);
+    return this._removeRangeAndStitch(range, null);
   }
 
   replaceSelectionWithNode(newnode, select) {
     const undolock = this.getUndoLock();
-    const res = this.replaceRangeWithNode(this.getSelectionRange(), newnode, undolock.undoitem);
+    const res = this.replaceRangeWithNode(this.getSelectionRange(), newnode);
     if (select)
       this.selectNodeOuter(newnode);
     else
@@ -1725,17 +1719,17 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     // First insert the new br node
     const newbr = document.createElement('br');
-    /*var res = */range.insertBefore(newbr, [], undolock.undoitem);
+    /*var res = */range.insertBefore(newbr, []);
 
     // If we had a selection, then remove it
     let loc;
     if (iscollapsed) {
-      this.requireVisibleContentInBlockAfterLocator(range.start, null, undolock.undoitem);
-      loc = this._correctWhitespaceAroundLocator(range.start, undolock.undoitem);
+      this.requireVisibleContentInBlockAfterLocator(range.start, null);
+      loc = this._correctWhitespaceAroundLocator(range.start);
     } else
-      loc = this._removeRangeAndStitch(range, null, undolock.undoitem);
+      loc = this._removeRangeAndStitch(range, null);
 
-    loc = this._correctWhitespaceAroundLocator(loc, undolock.undoitem);
+    loc = this._correctWhitespaceAroundLocator(loc);
     this.setCursorAtLocator(loc);
 
     undolock.close();
@@ -1765,8 +1759,8 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       if (!range.isCollapsed()) // Enter replaces the selection
         range = Range.fromLocator(this._removeRangeAndStitch(range, null));
 
-      const parts = domlevel.splitDom(topblockquote.parentNode, [{ locator: range.start, toward: 'end' }], [range], undolock.undoitem);
-      parts[1].start.insertNode(document.createElement('br'), [], undolock.undoitem);
+      const parts = domlevel.splitDom(topblockquote.parentNode, [{ locator: range.start, toward: 'end' }], [range]);
+      parts[1].start.insertNode(document.createElement('br'), []);
       this.setCursorAtLocator(parts[1].start);
       undolock.close();
       this.stateHasChanged();
