@@ -599,7 +599,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       {menuitems.map(item => item ? <li data-action={item.action}>{item.title}</li> : <li class="divider" />)}
     </ul>;
 
-    menu.openAt(contextmenu, event, { eventnode: this.node });
+    menu.openAt(contextmenu, event);
   }
 
   _activateRTDMenuItem(evt, actiontarget) {
@@ -1873,7 +1873,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   _clearFormatting() {
     //ADDME: Only clear formatting of selected contents?
     const body = this.getBody();
-    this.setContentsHTML(GetOuterPlain(body, true));
+    this.setContentsHTML(GetOuterPlain(body));
     this.stateHasChanged();
   }
 

@@ -419,7 +419,7 @@ export class TableEditor {
       let col = td.propWhPos.col;
       if (!before)
         col += (td.colSpan - 1);
-      this._insertColumnsAt("test", col, before, num, width, options || {});
+      this._insertColumnsAt(col, before, num, width, options || {});
       this._limitTableWidth(maxwidth);
     });
   }
@@ -573,7 +573,7 @@ export class TableEditor {
       \@cell return.row
       \@cell return.col
   */
-  locateFirstDataCell(tablenode) {
+  locateFirstDataCell() {
     return locateFirstDataCell(this.node);
   }
 
@@ -823,7 +823,7 @@ export class TableEditor {
     }, this);
   }
 
-  _getCurrentWidths(extratds) {
+  _getCurrentWidths() {
     // Inject extra footer row we'll use to measure everything
     this.node.appendChild(this.columns);
 
@@ -965,7 +965,7 @@ export class TableEditor {
     }
   }
 
-  _insertColumnsAt(dummy, idx, before, num, width, options) {
+  _insertColumnsAt(idx, before, num, width, options) {
     if (idx < 0 || idx >= this.numcolumns || num <= 0)
       return;
 

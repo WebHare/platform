@@ -275,7 +275,7 @@ class SourceDebugger {
     this.rte.getBody().addEventListener("wh:richeditor-statechange", () => this.onStateChange());
   }
   refresh() {
-    this.onStateChange(null);
+    this.onStateChange();
   }
   onStateChange() {
     try {

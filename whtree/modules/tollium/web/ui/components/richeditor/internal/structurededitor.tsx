@@ -360,8 +360,8 @@ export default class StructuredEditor extends EditorBase {
     const undolock = this.getUndoLock();
 
     const loc = below ? domlevel.Locator.newPointingAfter(sibling) : domlevel.Locator.newPointingTo(sibling);
-    const res = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, null, null, null);
-    this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(res.node), null, null);
+    const res = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, null);
+    this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(res.node), null);
     this.selectRange(Range.fromLocator(res.contentlocator));
 
     undolock.close();
@@ -2234,7 +2234,7 @@ export default class StructuredEditor extends EditorBase {
     } else {
       // Determine the style of the block to insert
       const newstyle = (reference_block && reference_block?.blockstyle?.nextblockstyle) || this.structure.defaultblockstyle;
-      newblockcontent = this.insertBlockNode(blockinsertlocator, newstyle, true, [range], null, null).contentlocator;
+      newblockcontent = this.insertBlockNode(blockinsertlocator, newstyle, true, [range]).contentlocator;
     }
 
     if (debughardenter)
@@ -2769,8 +2769,8 @@ export default class StructuredEditor extends EditorBase {
         const undolock = this.getUndoLock();
 
         const loc = new domlevel.Locator(body, "end");
-        res = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, null, null, null);
-        this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(res.node), null, null);
+        res = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, null);
+        this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(res.node), null);
         this.selectRange(Range.fromLocator(res.contentlocator));
 
         undolock.close();
