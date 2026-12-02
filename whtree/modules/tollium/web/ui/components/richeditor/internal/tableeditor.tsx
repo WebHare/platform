@@ -1,4 +1,4 @@
-/* eslint-disable */
+/* eslint-disable @stylistic/brace-style -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as dompack from "@webhare/dompack";

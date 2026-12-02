@@ -1,4 +1,4 @@
-/* eslint-disable */
+/* eslint-disable @stylistic/brace-style, @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/no-require-imports, import/no-named-as-default, import/no-named-as-default-member -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 require('./editorbase');
