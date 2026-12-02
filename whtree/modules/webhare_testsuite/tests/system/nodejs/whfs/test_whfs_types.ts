@@ -937,6 +937,33 @@ async function testVisitor() {
   test.eqPartial({ width: 428, height: 284, mediaType: "image/jpeg", hash: test.wellKnownHashes.snowbeagleJPG }, (finalRTD as any).data[0].items[1].image);
 }
 
+async function testNestedInstanceSettings() {
+  await beginWork();
+
+  const tmpfolder = await test.getTestSiteHSTemp();
+  const testfile = await tmpfolder.createFile("nestedsettings.txt");
+  const testtype = whfsType("webhare_testsuite:global.generic_test_type");
+  await testtype.set(testfile.id, {
+    strArray: ["outer"],
+    anInstance: await buildInstance({ whfsType: "webhare_testsuite:global.generic_test_type", data: { str: "inner", strArray: ["inner1", "inner2"] } })
+  });
+
+  // STORY: enrich() reads the members of a nested instance of the same type once (they share the member ids)
+  const [enriched] = await testtype.enrich([{ id: testfile.id }], "id", ["strArray", "anInstance"]);
+  test.eq(["outer"], enriched.strArray);
+  test.eq(["inner1", "inner2"], enriched.anInstance?.data.strArray);
+
+  // STORY: set() doesn't delete the same member in a nested instance of the same type
+  await testtype.set(testfile.id, { strArray: ["outer2"] });
+  const updated = await testtype.get(testfile.id);
+  test.eq(["outer2"], updated.strArray);
+  test.eq({ str: "inner", strArray: ["inner1", "inner2"] }, pick(updated.anInstance!.data, ["str", "strArray"]));
+  const hsType = await loadlib("mod::system/lib/whfs.whlib").openWHFSType("webhare_testsuite:global.generic_test_type");
+  test.eq(["inner1", "inner2"], (await hsType.getInstanceData(testfile.id)).an_instance.str_array);
+
+  await rollbackWork();
+}
+
 async function testXMLInstanceData() {
   //Verify camelCase translation
   await beginWork();
@@ -1016,6 +1043,7 @@ test.runTests([
   testCodecs,
   testMockedTypes,
   testInstanceData,
+  testNestedInstanceSettings,
   testXMLInstanceData,
   testExportImport,
   testVisitor,

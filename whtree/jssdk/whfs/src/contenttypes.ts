@@ -211,11 +211,12 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
       .selectAll()
       .where("fs_instance", "in", instanceIds);
 
+    //Only toplevel settings: members of nested instances of the same type have the same member ids
+    query = query.where("parent", "is", null);
     if (keysToSet) {
       const memberIds = descr.members.filter(_ => keysToSet.includes(_.name)).map(_ => _.id);
-      query = query.where(qb => qb("fs_member", "in", memberIds));
-    } else
-      query = query.where(qb => qb("parent", "is", null));
+      query = query.where("fs_member", "in", memberIds);
+    }
 
     let worklist = await query.execute();
 
@@ -230,13 +231,12 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
         .where("parent", "in", worklist.map(_ => _.id))
         .execute();
 
-      appendToArray(dbsettings, childQuery);
-      worklist = childQuery.filter(_ => !seenids.has(_.id)); //prevent loops
+      worklist = childQuery.filter(_ => !seenids.has(_.id)); //prevent loops and duplicate rows
       for (const row of worklist)
         seenids.add(row.id);
+      appendToArray(dbsettings, worklist);
     }
 
-    //Get the toplevel member ids we will be replacing (we always fully replace a toplevel member))
     return dbsettings.sort((a, b) => (a.parent || 0) - (b.parent || 0) || a.fs_member - b.fs_member || a.ordering - b.ordering);
   }
 
