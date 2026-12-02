@@ -1,6 +1,8 @@
 <?wh
 
+LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::os.whlib";
+LOADLIB "wh::util/algorithms.whlib";
 
 LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/database.whlib";
@@ -8,7 +10,6 @@ LOADLIB "mod::system/lib/services.whlib";
 LOADLIB "mod::system/lib/tasks.whlib";
 LOADLIB "mod::system/lib/internal/tasks/queue.whlib";
 
-LOADLIB "mod::publisher/lib/control.whlib";
 LOADLIB "mod::publisher/lib/internal/outputmedia/analyzer.whlib";
 
 
@@ -16,9 +17,25 @@ BOOLEAN nodelay;
 
 PUBLIC STATIC OBJECTTYPE AnalyzerTask EXTEND ManagedTaskBase
 <
+  /// Files to republish once the current scan has been committed
+  INTEGER ARRAY pendingrepublish;
+
   MACRO NEW()
   {
     onanalyzerissue := PTR this->PrintAnalyzerIssue;
+    onrepublishfile := PTR this->QueueFileRepublish;
+  }
+
+  MACRO QueueFileRepublish(INTEGER fileid) {
+    INSERT fileid INTO this->pendingrepublish AT END;
+  }
+
+  /// Schedule the republishes found by a scan. Call this after committing the scan
+  MACRO FlushPendingRepublishes() {
+    INTEGER ARRAY toschedule := GetSortedSet(this->pendingrepublish);
+    this->pendingrepublish := INTEGER[];
+    IF (Length(toschedule) > 0)
+      CallJS("mod::publisher/lib/internal/outputanalyzer.ts#scheduleAnalyzerRepublishes", toschedule);
   }
 
   UPDATE PUBLIC MACRO RunTask(RECORD data)
@@ -75,6 +92,7 @@ PUBLIC STATIC OBJECTTYPE AnalyzerTask EXTEND ManagedTaskBase
       RequeueSubItem(file.parent, file);
 
     GetPrimary()->CommitWork();
+    this->FlushPendingRepublishes();
 
     OBJECT service := WaitForPromise(OpenWebHareService("publisher:outputanalyzer"));
     WaitForPromise(service->ScheduleMultiple(
@@ -96,6 +114,7 @@ PUBLIC STATIC OBJECTTYPE AnalyzerTask EXTEND ManagedTaskBase
       this->PrintAnalyzerIssue("LOG", `Analyzing folder #${folderid}`);
     ScanSingleFolder(folderid, CELL[ this->debug ]);
     GetPrimary()->CommitWork();
+    this->FlushPendingRepublishes();
 
     IF (recursive)
     {
@@ -155,7 +174,7 @@ PUBLIC STATIC OBJECTTYPE AnalyzerTask EXTEND ManagedTaskBase
               LogDebug("publisher:outputanalyzer", "SchedulingFileRepublish", fileid);
             //ADDME: Don't schedule if already scheduled (maybe change priority?) Or maybe the new publisher queue can
             // intelligently handle multiple republication actions for the same file?
-            ScheduleFileRepublish(fileid);
+            this->QueueFileRepublish(fileid);
           }
         }
       }
