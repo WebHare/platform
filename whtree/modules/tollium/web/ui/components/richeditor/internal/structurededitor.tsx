@@ -1894,7 +1894,7 @@ export default class StructuredEditor extends EditorBase {
     // if the insert locator doesn't point to a segment break (ignoring whitespace).
     if (options.breakafter) {
       const upres = locator.clone().scanForward(this.getBody(), { whitespace: true });
-      if ((upres.type === "node" || upres.type === "char") && !upres.segmentbreak)
+      if (upres.type === "node" || upres.type === "char")
         parsed.push({ type: 'block', style: this.structure.defaultblockstyle, nodes: [] });
     }
 

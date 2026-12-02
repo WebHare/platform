@@ -44,7 +44,6 @@ export default class SelectionInterface {
   //
 
   constructor(node) {
-    this.node = node;
     this.doc = node.ownerDocument;
   }
 

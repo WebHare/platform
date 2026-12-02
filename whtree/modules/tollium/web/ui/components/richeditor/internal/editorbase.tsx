@@ -415,36 +415,19 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     if (margins !== 'none') //include -active if -any- margin is present. should replace wh-rtd-withcontentarea and wh-rtd__body--contentarea eventually
       this.htmldiv.classList.add("wh-rtd--margins-active");
 
-    const editoropts = {
-      log: this.options.log,
-      breakupnodes: this.options.breakupnodes,
-      editembeddedobjects: this.options.editembeddedobjects,
-      allowundo: this.options.structure && this.options.allowundo
-    };
-
-    if (this.options.structure) {
+    if (this.options.structure && this.options.allowundo) {
       /*
       NOTE: contenteditable makes the node focusable, however the wh-rtd__undoholder is a hidden node we don't want to be focused.
       We prevent it from appearing in (and messing up) tabnavigation we also add tabindex="-1" in addition to the contenteditable="true".
       */
-
-      if (this.options.allowundo) {
-        this.undonode = <div contenteditable="true" class="wh-rtd__undoholder" tabindex="-1" />;
-        this.container.appendChild(this.undonode);
-      }
-
-      editoropts.structure = this.options.structure; //FIXME limit structure to what is needed here
-    } else {
-      editoropts.allowtags = this.options.allowtags;
+      this.undonode = <div contenteditable="true" class="wh-rtd__undoholder" tabindex="-1" />;
+      this.container.appendChild(this.undonode);
     }
 
     this.selectionitf = new SelectionInterface(this.bodydiv);
 
     this.selectingrange = false; // Currently busy selecting range. Needed for synchronous event selectionchange
     this.ignorenextfocus = false; // Needed to ignore range setting when refocusing body
-
-    this.ultypes = ["", "disc", "circle", "square"];
-    this.oltypes = ["", "decimal", "lower-roman", "upper-roman"];
 
     this.delayedsurrounds = [];
 
@@ -465,14 +448,8 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     this.tableeditorstatechangedelay = null;
 
-    if (this.undonode)
-      options.allowundo = true;
-
     //elements that respond to action-properties
     this.properties_selector = "img, a[href]";
-
-    if (this.onload)
-      this.onload();
 
     this._mouseupcallback = e => this._gotMouseUp(e);
 
@@ -958,29 +935,26 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.undonode.innerHTML = '0';
       this.undoselectitf = new SelectionInterface(this.undonode);
 
-      if (window.MutationObserver) {
-        // Add mutation observer to undonode, so we'll get notifified on changes
-        this.undoNodeMutationObserver = new MutationObserver(evt => this.gotUndoChange('mutation', evt));
-        this.undoNodeMutationObserver.observe(
-          this.undonode,
-          {
-            characterData: true,
-            subtree: true,
-            childList: true
-          });
-      } else
-        this.undonode.addEventListener('input', evt => this.gotUndoChange('input', evt));
+      // Add mutation observer to undonode, so we'll get notifified on changes
+      this.undoNodeMutationObserver = new MutationObserver(() => this.gotUndoChange());
+      this.undoNodeMutationObserver.observe(
+        this.undonode,
+        {
+          characterData: true,
+          subtree: true,
+          childList: true
+        });
 
       // Revert focus back to contentEditable node ASAP
       // - Chrome gives undo node focus upon change
       // - Firefox needs focus to execute InsertHTML
-      this.undonode.addEventListener('focus', evt => this.refocusAfterUndoUpdate(evt));
+      this.undonode.addEventListener('focus', () => this.refocusAfterUndoUpdate());
     }
   }
 
-  gotUndoChange(name, event) {
+  gotUndoChange() {
     const elt = parseInt(this.undonode.innerHTML);
-    //console.log('gotUndoChange', name, event, "new indopos: ", elt, 'current undopos: ', this.undopos);
+    //console.log('gotUndoChange', "new indopos: ", elt, 'current undopos: ', this.undopos);
     if (elt === this.undopos)
       return;
 
@@ -1221,7 +1195,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.selectionitf.selectRange(this.currentrange);
 
     if (Range.getLogLevel() & 64)
-      console.log('EA selectRange', this.connected, richdebug.getStructuredOuterHTML(body, range, false));
+      console.log('EA selectRange', richdebug.getStructuredOuterHTML(body, range, false));
 
     this.selectingrange = false;
     //console.log('B selectingrange res', richdebug.getStructuredOuterHTML(this.getBody(), this.getSelectionRange(), true));
@@ -1836,13 +1810,6 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       return;
 
     const undolock = this.getUndoLock();
-
-    let startelement = locators.start.element;
-    if (startelement === body)
-      startelement = body.firstChild;
-    else
-      while (startelement.parentNode !== body)
-        startelement = startelement.parentNode;
 
     let endelement = locators.end.element;
     if (endelement === body)

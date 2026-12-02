@@ -160,7 +160,6 @@ export class TableEditor {
       \@cell options.resize_table If columns and/or rows can be resized, whether the whole table can be resized as well
   */
   constructor(node, containernode, options) {
-    this.node_win = null;
     this.resizeholder = null;
     this.columns = null;
     this.colgroup = null;
@@ -172,7 +171,6 @@ export class TableEditor {
     this.node = node;
     if (this.node.nodeName.toUpperCase() !== "TABLE")
       throw new Error("TableEditor can only be used on table nodes");
-    this.node_win = node.ownerDocument.window;
     this.containernode = containernode;
 
     this.options = {
