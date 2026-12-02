@@ -1,4 +1,4 @@
-/* eslint-disable */
+/* eslint-disable @stylistic/comma-style, @typescript-eslint/restrict-plus-operands, prefer-const -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as domlevel from "./domlevel";

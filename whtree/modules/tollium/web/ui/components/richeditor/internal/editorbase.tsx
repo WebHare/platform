@@ -1,4 +1,4 @@
-/* eslint-disable */
+/* eslint-disable @stylistic/brace-style, @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/no-unused-vars, @typescript-eslint/restrict-plus-operands, no-alert -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as dompack from "@webhare/dompack";
