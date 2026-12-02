@@ -1,4 +1,4 @@
-/* eslint-disable @stylistic/comma-style, @typescript-eslint/restrict-plus-operands, prefer-const -- TODO fix these */
+/* eslint-disable @typescript-eslint/restrict-plus-operands, prefer-const -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as domlevel from "./domlevel";
@@ -371,9 +371,9 @@ function cloneNodeWithTextQuotesAndMarkedLocators(node, locators) {
 }
 
 export {
-  getStructuredOuterHTML
-  , SourceDebugger
-  , unstructureDom
-  , getAllLocatorsInNode
-  , cloneNodeWithTextQuotesAndMarkedLocators
+  getStructuredOuterHTML,
+  SourceDebugger,
+  unstructureDom,
+  getAllLocatorsInNode,
+  cloneNodeWithTextQuotesAndMarkedLocators
 };
