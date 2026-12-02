@@ -187,7 +187,8 @@ void InitSSL()
            want to use them then you must load the legacy provider. This can be as simple as a config file change, or can be
            done programmatically (see below).
 
-           Our NTLM support requires MD4, so we need the legacy provider */
+           HareScript's Encrypt and Decrypt (wh::crypto.whlib) support Blowfish ("bf-ecb" and "bf-cbc"), so we need the
+           legacy provider */
 
         // Load Multiple providers into the default (NULL) library context
         legacy = OSSL_PROVIDER_load(NULL, "legacy");
@@ -763,7 +764,6 @@ void GetHasher(HashAlgorithm::Type type, std::unique_ptr< Hasher > *hasher)
 {
         switch (type)
         {
-        case HashAlgorithm::MD4:        hasher->reset(new MultiHasher(NID_md4)); break;
         case HashAlgorithm::MD5:        hasher->reset(new MD5); break;
         case HashAlgorithm::SHA1:       hasher->reset(new SHA1); break;
         case HashAlgorithm::SHA224:     hasher->reset(new MultiHasher(NID_sha224)); break;
@@ -779,7 +779,6 @@ bool CheckHashLength(HashAlgorithm::Type type, unsigned lenbytes)
 {
         switch (type)
         {
-        case HashAlgorithm::MD4:        return lenbytes == MD4HashLen;
         case HashAlgorithm::MD5:        return lenbytes == MD5HashLen;
         case HashAlgorithm::SHA1:       return lenbytes == SHA1HashLen;
         case HashAlgorithm::SHA224:     return lenbytes == SHA224HashLen;
@@ -849,134 +848,6 @@ Blex::StringPair CRC32Hasher::FinalizeHash()
         Blex::putu32msb(hash, value);
         return Blex::StringPair(reinterpret_cast<char*>(hash), reinterpret_cast<char*>(hash) + CRC32HashLen);
 }
-
-static const char b64t[65] =
-"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-
-//expect saltdata of form $1$salt$password....
-void GetMD5Crypt(const void *keydata, unsigned keylen, const void *saltdata, unsigned saltlen, std::vector<uint8_t> *buffer)
-{
-        buffer->clear();
-        buffer->reserve(3/* $1$ */ + saltlen + 1/* $ */ + 26);
-
-        MD5 ctx, altctx;
-        const uint8_t *key = static_cast<const uint8_t*>(keydata);
-        const uint8_t *salt = static_cast<const uint8_t*>(saltdata);
-        const uint8_t *saltend = salt+saltlen;
-
-        if(saltlen>=3 && salt[0]=='$' && salt[2]=='$' && salt[1]=='1') //skip prefix
-            salt += 3;
-
-        saltend = std::find(salt, std::min(salt+8,saltend), '$');
-        ctx.Process(key,keylen);
-        ctx.Process("$1$",3);
-        ctx.Process(salt,std::distance(salt,saltend));
-
-        altctx.Process(key,keylen);
-        altctx.Process(salt,std::distance(salt,saltend));
-        altctx.Process(key,keylen);
-
-        uint8_t const *finalized_altctx = altctx.Finalize();
-
-        /* Add for any character in the key one byte of the alternate sum.  */
-        unsigned cnt;
-        for(cnt=keylen; cnt > 16; cnt-=16)
-            ctx.Process(finalized_altctx, 16);
-        ctx.Process(finalized_altctx, cnt);
-
-        /* The original implementation now does something weird: for every 1
-           bit in the key the first 0 is added to the buffer, for every 0
-           bit the first character of the key.  This does not seem to be
-           what was intended but we have to follow this to be compatible.  */
-        uint8_t nulbyte = 0;
-        for (cnt = keylen; cnt > 0; cnt >>= 1)
-            ctx.Process((cnt & 1) != 0 ? &nulbyte : key, 1);
-
-        uint8_t intermediate[16];
-        memcpy(intermediate, ctx.Finalize(), sizeof intermediate);
-
-        /* Now comes another weirdness.  In fear of password crackers here
-           comes a quite long loop which just processes the output of the
-           previous round again.  We cannot ignore this here.  */
-        for (cnt=0;cnt<1000;++cnt)
-        {
-                MD5 newcontext;
-
-                /* Add key or last result.  */
-                if ((cnt & 1) != 0)
-                    newcontext.Process(key, keylen);
-                else
-                    newcontext.Process(intermediate, 16);
-
-                /* Add salt for numbers not divisible by 3.  */
-                if (cnt % 3 != 0)
-                    newcontext.Process(salt, std::distance(salt, saltend));
-
-                /* Add key for numbers not divisible by 7.  */
-                if (cnt % 7 != 0)
-                    newcontext.Process(key, keylen);
-
-                /* Add key or last result.  */
-                if ((cnt & 1) != 0)
-                    newcontext.Process(intermediate, 16);
-                else
-                    newcontext.Process(key, keylen);
-
-                /* Create intermediate result.  */
-                memcpy(intermediate, newcontext.Finalize(), sizeof intermediate);
-        }
-
-        /* Now we can construct the result string.  It consists of three parts.  */
-        buffer->push_back('$');
-        buffer->push_back('1');
-        buffer->push_back('$');
-
-        buffer->insert(buffer->end(), salt, saltend);
-        buffer->push_back('$');
-
-        //ADDME: Mergable with our Base64 code? or too odd?
-#define b64_from_24bit(B2, B1, B0, N)                                         \
-  do {                                                                        \
-    unsigned int w = ((B2) << 16) | ((B1) << 8) | (B0);                       \
-    int n = (N);                                                              \
-    while (n-- > 0)                                             \
-      {                                                                       \
-        buffer->push_back(b64t[w & 0x3f]);                                     \
-        w >>= 6;                                                              \
-      }                                                                       \
-  } while (0)
-
-
-        b64_from_24bit (intermediate[0], intermediate[6], intermediate[12], 4);
-        b64_from_24bit (intermediate[1], intermediate[7], intermediate[13], 4);
-        b64_from_24bit (intermediate[2], intermediate[8], intermediate[14], 4);
-        b64_from_24bit (intermediate[3], intermediate[9], intermediate[15], 4);
-        b64_from_24bit (intermediate[4], intermediate[10], intermediate[5], 4);
-        b64_from_24bit (0, 0, intermediate[11], 2);
-}
-
-void GetDESCrypt(const void *keydata, unsigned keylen, const void *saltdata, unsigned saltlen, std::vector<uint8_t> *buffer)
-{
-        if (saltlen != 2)
-        {
-                buffer->clear();
-                return;
-        }
-
-        char const *keybegin = static_cast<char const*>(keydata);
-        char const *saltbegin = static_cast<char const*>(saltdata);
-
-        std::string key(keybegin, keybegin + keylen);
-        std::string salt(saltbegin, saltbegin + saltlen);
-
-        // Need 14 bytes of storage (13 bytes cryptresult, one 0-byte)
-        buffer->resize(14);
-        DES_fcrypt(key.c_str(), salt.c_str(), reinterpret_cast< char * >(&(*buffer)[0]));
-
-        // Remove the 0-byte
-        buffer->resize(13);
-}
-
 
 /* Important FIXMEs and ADDMEs
    - a good PRNG initialisation
@@ -1377,180 +1248,6 @@ bool SSLConnection::GetPeerCertificateChain(std::string *dest)
         return success;
 }
 
-
-/** LEngth of a MD5 password  */
-const unsigned MD5PasswordLen = 20;
-
-// #define F1(x, y, z) ((x & y) | (~x & z))
-#define F1(x, y, z) (z ^ (x & (y ^ z)))
-#define F2(x, y, z) F1(z, x, y)
-#define F3(x, y, z) ((x ^ y) ^ z)
-#define F4(x, y, z) (y ^ (x | ~z))
-
-/* This is the central step in the MD5 algorithm. */
-#define MD5STEP(f, w, x, y, z, data, s) \
-        ( w += (f(x, y, z) + data),  (w = (w<<s) | (w>>(32-s))),  (w += x) )
-
-/* The Broken MD5 implementation for reading pre-v2.20 WebHare databases
-   password fields. For newly stored passwords, we have switched to seeded SHA1
-   storage */
-class BrokenMD5
-{
-        public:
-        ///Construct a MD5 with the required initial values
-        BrokenMD5()
-        {
-                buf[0] = 0x67452301;
-                buf[1] = 0xefcdab89;
-                buf[2] = 0x98badcfe;
-                buf[3] = 0x10325476;
-        }
-
-        const uint32_t *GetValue() const { return buf; }
-        void TransformBuffer(const void *dataptr,unsigned length);
-
-        private:
-        void Transform(const uint32_t in[16])
-        {
-                uint32_t     a, b, c, d;
-
-                a = buf[0];
-                b = buf[1];
-                c = buf[2];
-                d = buf[3];
-
-                MD5STEP(F1, a, b, c, d, in[ 0]+0xd76aa478,  7);
-                MD5STEP(F1, d, a, b, c, in[ 1]+0xe8c7b756, 12);
-                MD5STEP(F1, c, d, a, b, in[ 2]+0x242070db, 17);
-                MD5STEP(F1, b, c, d, a, in[ 3]+0xc1bdceee, 22);
-                MD5STEP(F1, a, b, c, d, in[ 4]+0xf57c0faf,  7);
-                MD5STEP(F1, d, a, b, c, in[ 5]+0x4787c62a, 12);
-                MD5STEP(F1, c, d, a, b, in[ 6]+0xa8304613, 17);
-                MD5STEP(F1, b, c, d, a, in[ 7]+0xfd469501, 22);
-                MD5STEP(F1, a, b, c, d, in[ 8]+0x698098d8,  7);
-                MD5STEP(F1, d, a, b, c, in[ 9]+0x8b44f7af, 12);
-                MD5STEP(F1, c, d, a, b, in[10]+0xffff5bb1, 17);
-                MD5STEP(F1, b, c, d, a, in[11]+0x895cd7be, 22);
-                MD5STEP(F1, a, b, c, d, in[12]+0x6b901122,  7);
-                MD5STEP(F1, d, a, b, c, in[13]+0xfd987193, 12);
-                MD5STEP(F1, c, d, a, b, in[14]+0xa679438e, 17);
-                MD5STEP(F1, b, c, d, a, in[15]+0x49b40821, 22);
-
-                MD5STEP(F2, a, b, c, d, in[ 1]+0xf61e2562,  5);
-                MD5STEP(F2, d, a, b, c, in[ 6]+0xc040b340,  9);
-                MD5STEP(F2, c, d, a, b, in[11]+0x265e5a51, 14);
-                MD5STEP(F2, b, c, d, a, in[ 0]+0xe9b6c7aa, 20);
-                MD5STEP(F2, a, b, c, d, in[ 5]+0xd62f105d,  5);
-                MD5STEP(F2, d, a, b, c, in[10]+0x02441453,  9);
-                MD5STEP(F2, c, d, a, b, in[15]+0xd8a1e681, 14);
-                MD5STEP(F2, b, c, d, a, in[ 4]+0xe7d3fbc8, 20);
-                MD5STEP(F2, a, b, c, d, in[ 9]+0x21e1cde6,  5);
-                MD5STEP(F2, d, a, b, c, in[14]+0xc33707d6,  9);
-                MD5STEP(F2, c, d, a, b, in[ 3]+0xf4d50d87, 14);
-                MD5STEP(F2, b, c, d, a, in[ 8]+0x455a14ed, 20);
-                MD5STEP(F2, a, b, c, d, in[13]+0xa9e3e905,  5);
-                MD5STEP(F2, d, a, b, c, in[ 2]+0xfcefa3f8,  9);
-                MD5STEP(F2, c, d, a, b, in[ 7]+0x676f02d9, 14);
-                MD5STEP(F2, b, c, d, a, in[12]+0x8d2a4c8a, 20);
-
-                MD5STEP(F3, a, b, c, d, in[ 5]+0xfffa3942,  4);
-                MD5STEP(F3, d, a, b, c, in[ 8]+0x8771f681, 11);
-                MD5STEP(F3, c, d, a, b, in[11]+0x6d9d6122, 16);
-                MD5STEP(F3, b, c, d, a, in[14]+0xfde5380c, 23);
-                MD5STEP(F3, a, b, c, d, in[ 1]+0xa4beea44,  4);
-                MD5STEP(F3, d, a, b, c, in[ 4]+0x4bdecfa9, 11);
-                MD5STEP(F3, c, d, a, b, in[ 7]+0xf6bb4b60, 16);
-                MD5STEP(F3, b, c, d, a, in[10]+0xbebfbc70, 23);
-                MD5STEP(F3, a, b, c, d, in[13]+0x289b7ec6,  4);
-                MD5STEP(F3, d, a, b, c, in[ 0]+0xeaa127fa, 11);
-                MD5STEP(F3, c, d, a, b, in[ 3]+0xd4ef3085, 16);
-                MD5STEP(F3, b, c, d, a, in[ 6]+0x04881d05, 23);
-                MD5STEP(F3, a, b, c, d, in[ 9]+0xd9d4d039,  4);
-                MD5STEP(F3, d, a, b, c, in[12]+0xe6db99e5, 11);
-                MD5STEP(F3, c, d, a, b, in[15]+0x1fa27cf8, 16);
-                MD5STEP(F3, b, c, d, a, in[ 2]+0xc4ac5665, 23);
-
-                MD5STEP(F4, a, b, c, d, in[ 0]+0xf4292244,  6);
-                MD5STEP(F4, d, a, b, c, in[ 7]+0x432aff97, 10);
-                MD5STEP(F4, c, d, a, b, in[14]+0xab9423a7, 15);
-                MD5STEP(F4, b, c, d, a, in[ 5]+0xfc93a039, 21);
-                MD5STEP(F4, a, b, c, d, in[12]+0x655b59c3,  6);
-                MD5STEP(F4, d, a, b, c, in[ 3]+0x8f0ccc92, 10);
-                MD5STEP(F4, c, d, a, b, in[10]+0xffeff47d, 15);
-                MD5STEP(F4, b, c, d, a, in[ 1]+0x85845dd1, 21);
-                MD5STEP(F4, a, b, c, d, in[ 8]+0x6fa87e4f,  6);
-                MD5STEP(F4, d, a, b, c, in[15]+0xfe2ce6e0, 10);
-                MD5STEP(F4, c, d, a, b, in[ 6]+0xa3014314, 15);
-                MD5STEP(F4, b, c, d, a, in[13]+0x4e0811a1, 21);
-                MD5STEP(F4, a, b, c, d, in[ 4]+0xf7537e82,  6);
-                MD5STEP(F4, d, a, b, c, in[11]+0xbd3af235, 10);
-                MD5STEP(F4, c, d, a, b, in[ 2]+0x2ad7d2bb, 15);
-                MD5STEP(F4, b, c, d, a, in[ 9]+0xeb86d391, 21);
-
-                buf[0] += a;
-                buf[1] += b;
-                buf[2] += c;
-                buf[3] += d;
-        }
-
-        uint32_t buf[4];
-};
-
-/** DEPRECATED Adds a buffer of data to the current message. Does not conform to MD5 algorithm!
-    @param data Address of buffer
-    @param Length of buffer */
-void BrokenMD5::TransformBuffer(const void *dataptr,unsigned length)
-{
-        const uint8_t *data=static_cast<const uint8_t*>(dataptr);
-        uint32_t tmpbuf[16];
-
-        for (unsigned startpos=0;startpos<length;startpos+=64)
-            {
-                for (unsigned i=0;i<16;++i)
-                    {
-                        int temp=length-(startpos+i*4);
-
-                        if (temp>=4) //it all fits
-                            {
-                                //then we can go for an easy conversion
-                                tmpbuf[i]=(data[startpos+i*4]<<24)|(data[startpos+i*4+1]<<16)|
-                                       (data[startpos+i*4+2]<<8)|(data[startpos+i*4+3]);
-                            }
-                        else if (temp>=3) //it all fits, except the last low-byte
-                            {
-                                tmpbuf[i]=(data[startpos+i*4]<<24)|(data[startpos+i*4+1]<<16)|
-                                       (data[startpos+i*4+2]<<8);
-                            }
-                        else if (temp>=2) //it all fits, except the last low-byte
-                            {
-                                tmpbuf[i]=(data[startpos+i*4]<<24)|(data[startpos+i*4+1]<<16);
-                            }
-                        else if (temp>=1) //it all fits, except the last low-byte
-                            {
-                                tmpbuf[i]=(data[startpos+i*4]<<24);
-                            }
-                        else tmpbuf[i]=0;
-                    }
-                Transform(tmpbuf);
-            }
-}
-
-
-void GenerateMD5Password(uint8_t *encoded_password, const void *plaintext, unsigned plaintextsize)
-{
-        //Generate a MD5 hash for comparsion (MD5 storage is deprecated. Also, we use a broken MD5 implementation here :-( )
-        encoded_password[0]='M';
-        encoded_password[1]='D';
-        encoded_password[2]='5';
-        encoded_password[3]=':';
-        BrokenMD5 digest;
-        digest.TransformBuffer(static_cast<const uint8_t*>(plaintext),plaintextsize);
-        Blex::putu32lsb(&encoded_password[4],digest.GetValue()[0]);
-        Blex::putu32lsb(&encoded_password[8],digest.GetValue()[1]);
-        Blex::putu32lsb(&encoded_password[12],digest.GetValue()[2]);
-        Blex::putu32lsb(&encoded_password[16],digest.GetValue()[3]);
-}
-
 } //end namespace Blex
 
 #endif // if defined(__EMSCRIPTEN__)
@@ -1859,85 +1556,6 @@ bool CheckWebHarePassword(unsigned encoded_size, void const *encoded_data, unsig
 
                 return std::equal(temppassword, temppassword + BlowfishInternalPasswordLen, static_cast<const char*>(encoded_data)+5);
         }
-
-#if !defined(__EMSCRIPTEN__)
-        else if (encoded_size == MD5PasswordLen && std::equal(static_cast<const char*>(encoded_data), static_cast<const char*>(encoded_data) + 4, "MD5:"))
-        {
-                uint8_t newpass[MD5PasswordLen];
-                GenerateMD5Password(newpass, plaintext_data, plaintext_size);
-                return std::equal(newpass,newpass+MD5PasswordLen,static_cast<const uint8_t*>(encoded_data));
-        }
-        else if (encoded_size >= 32 && std::equal(static_cast<const char*>(encoded_data), static_cast<const char*>(encoded_data) + 12, "NETASP-SHA1:")) //.NET ASP SHA1 algorithm
-        {
-                /* Hash format: NETASP-SHA1:<base 64 password salt>:<base 64 password hash>
-                   Algorithm NETASP: hashfunction("<decoded password salt>" || "<ucs2-le encoded plaintext>") == "<decoded password hashs>"
-                */
-
-                const char *hashstart = static_cast<char const*>(encoded_data) + 12;
-                const char *hashlimit = static_cast<char const*>(encoded_data) + encoded_size;
-
-                //Find the colon separating seed and final hash
-                const char *sepcolon = std::find(hashstart, hashlimit, ':');
-                if(sepcolon==hashlimit)
-                    return false;//invalid format
-
-                //Decode the base64 password
-                std::vector<uint8_t> pwddata;
-                DecodeBase64(sepcolon+1, hashlimit, std::back_inserter(pwddata));
-                if(pwddata.size() != SHA1HashLen)
-                    return false;
-
-                //Decode the base64 salt
-                std::vector<uint8_t> hashdata;
-                DecodeBase64(hashstart, sepcolon, std::back_inserter(hashdata));
-                hashdata.reserve(hashdata.size() + plaintext_size*2);
-
-                //Encode the supplied plaintext to UCS2-LE (UTF-16??)
-                UTF8DecodeMachine decoder;
-                for(unsigned i=0;i<plaintext_size;++i)
-                {
-                        uint32_t outdata = decoder(static_cast<char const*>(plaintext_data)[i]);
-                        if(outdata <= 65535)
-                        {
-                                hashdata.push_back( uint8_t(outdata&0xff) );
-                                hashdata.push_back( uint8_t((outdata>>8)&0xff) );
-                        }
-                }
-
-                //SHA1 hash the seed and the UCS2 password
-                uint8_t sha1hash[SHA1HashLen];
-                GetSHA1Hash(hashdata.data(), hashdata.size(), sha1hash);
-                return std::equal(pwddata.begin(), pwddata.end(), sha1hash);
-        }
-        else if (encoded_size >= 4 && std::equal(static_cast<const char*>(encoded_data), static_cast<const char*>(encoded_data) + 4, "LCR:")) //linux crypt??
-        {
-                const char *hash = static_cast<const char*>(encoded_data) + 4;
-                unsigned hash_size = encoded_size - 4;
-
-                std::vector< uint8_t > store;
-                if (hash_size > 3 && *hash == '$')
-                {
-                        if (*(hash + 1) == '1' && *(hash + 2) == '$')
-                        {
-                                const char *last_dollar = std::find(hash + 3, hash + hash_size, '$');
-
-                                // MD5-like hashing
-                                Blex::GetMD5Crypt(plaintext_data, plaintext_size, hash, last_dollar - hash, &store);
-                        }
-                        else
-                        {
-                                // Unimplemented crypt algo
-                        }
-                }
-                else if (hash_size == 13)
-                {
-                        // Standard DES-sy crypt.
-                        Blex::GetDESCrypt(plaintext_data, plaintext_size, hash, 2, &store);
-                }
-
-                return store.size() == hash_size && std::equal(store.begin(), store.end(), hash);
-        }
-#endif //  !defined(__EMSCRIPTEN__)
         else
         {
                 return false;

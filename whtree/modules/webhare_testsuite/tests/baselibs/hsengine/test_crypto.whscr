@@ -63,20 +63,6 @@ MACRO HashTest()
   TestEq(TRUE,  VerifyWebHarePasswordHash("D2C85623B036B2AFA0FF6884D36DFF090A6765EB", MakePasswordUTF8Safe(DecodeBase16("53534841313AD15669045D2F0B00F2F4BD09DA30F6C54A01F25E49001EF9D1F57E97"))));
   TestEq(FALSE, VerifyWebHarePasswordHash("D2C85623B036B2AFA0FF6884D36DFF090A6765EB", MakePasswordUTF8Safe(DecodeBase16("53534841313AD15669045D2F0B00F2F4BD09DA30F6C54A01F25E49001EF9D1F57E98"))));
 
-
-  // No test for broken MD5...
-  IF (NOT IsWasM())
-  {
-    // MD5 crypt
-    TestEq(TRUE, VerifyWebHarePasswordHash("hiningo", "LCR:$1$ny$k/OtiLM5erXWmOr.phmGm0"));
-    TestEq(FALSE, VerifyWebHarePasswordHash("hiningo", "LCR:$1$ny$k/OtiLM5erXWmOr.phmGm1"));
-    TestEq(FALSE, VerifyWebHarePasswordHash("hiningo", "LCR:ny$k/OtiLM5erXWmOr.phmGm0"));
-
-    // DES crypt
-    TestEq(TRUE, VerifyWebHarePasswordHash("hiningo", "LCR:nyfVcZo/9Cj1U"));
-    TestEq(FALSE, VerifyWebHarePasswordHash("hiningo", "LCR:nyfVcZo/9Cj1V"));
-  }
-
   TestEq(FALSE, VerifyWebHarePasswordHash("hiningo", ""));
 
 }

@@ -122,20 +122,6 @@ std::string EncodeStrBase16(Blex::StringPair in)
 } // End of anonymous namespace
 
 #if !defined(__EMSCRIPTEN__)
-BLEX_TEST_FUNCTION(TestMD4)
-{
-        char const *msg0 = "";
-        char const *msgdog = "The quick brown fox jumps over the lazy dog";
-
-        Blex::MultiHasher md4_0(NID_md4);
-        md4_0.Process(msg0, strlen(msg0));
-        BLEX_TEST_CHECKEQUAL("31D6CFE0D16AE931B73C59D7E0C089C0", EncodeStrBase16(md4_0.FinalizeHash()));
-
-        Blex::MultiHasher md4_1(NID_md4);
-        md4_1.Process(msgdog, strlen(msgdog));
-        BLEX_TEST_CHECKEQUAL("1BEE69A46BA811185C194762ABAEAE90", EncodeStrBase16(md4_1.FinalizeHash()));
-}
-
 BLEX_TEST_FUNCTION(TestMoreSHA)
 {
         char const *msg1 = "abc";
@@ -175,37 +161,6 @@ BLEX_TEST_FUNCTION(TestMoreSHA)
         Blex::MultiHasher sha224_2(NID_sha224);
         sha224_2.Process(msg896, strlen(msg896));
         BLEX_TEST_CHECKEQUAL(dig224_2, EncodeStrBase16(sha224_2.FinalizeHash()));
-}
-
-std::string QuickMD5Crypt(std::string const &key, std::string const &salt)
-{
-        std::vector<uint8_t> result;
-        Blex::GetMD5Crypt(key.data(), key.length(), salt.data(), salt.length(), &result);
-        return std::string(result.data(), result.data() + result.size());
-}
-
-std::string QuickDESCrypt(std::string const &key, std::string const &salt)
-{
-        std::vector<uint8_t> result;
-        Blex::GetDESCrypt(key.data(), key.length(), salt.data(), salt.length(), &result);
-        return std::string(result.data(), result.data() + result.size());
-}
-
-BLEX_TEST_FUNCTION(TestSomeDeprecatedAlgorithms)
-{
-        BLEX_TEST_CHECKEQUAL("$1$uqt1kv0G$ZAATThBN0JWJ9N156teSV0", QuickMD5Crypt("hiningo", "$1$uqt1kv0G"));
-        BLEX_TEST_CHECKEQUAL("$1$uqt1kv0G$ZAATThBN0JWJ9N156teSV0", QuickMD5Crypt("hiningo", "$1$uqt1kv0G$ZAATThBN0JWJ9N156teSV0"));
-        BLEX_TEST_CHECKEQUAL("$1$uqt1kv0G$ZAATThBN0JWJ9N156teSV0", QuickMD5Crypt("hiningo", "uqt1kv0G"));
-
-        BLEX_TEST_CHECKEQUAL("nyfVcZo/9Cj1U", QuickDESCrypt("hiningo", "ny"));
-
-        const char basepassword[] = "NETASP-SHA1:twr/aETzvfbBztNCM2hGQg==:vX5EWhI+GNhKdb5jckVZM4MxEuI=";
-        const char pwd1[] = "secret";
-        const char pwd2[] = "WPnFB{/pE%r={j";
-        BLEX_TEST_CHECKEQUAL(false, Blex::CheckWebHarePassword(std::strlen(basepassword), basepassword, strlen(pwd1), pwd1));
-        BLEX_TEST_CHECKEQUAL(true, Blex::CheckWebHarePassword(std::strlen(basepassword), basepassword, strlen(pwd2), pwd2));
-
-        BLEX_TEST_CHECK(!Blex::IsWebHarePasswordStillSecure(std::strlen(basepassword), basepassword));
 }
 
 #endif

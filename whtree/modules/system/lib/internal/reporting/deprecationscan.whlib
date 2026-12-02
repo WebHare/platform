@@ -10,24 +10,7 @@ LOADLIB "mod::system/lib/mailer.whlib";
 LOADLIB "mod::wrd/lib/internal/dbschema.whlib";
 LOADLIB "mod::wrd/lib/internal/support.whlib";
 
-CONSTANT STRING ARRAY badalgorithms := [ "MD5", "NETASP-SHA1", "LCR"];
 BOOLEAN warn_max_datetime := GetEnvironmentVariable("WEBHARE_WARN_MAX_DATETIME") != "";
-
-STRING FUNCTION GetBadPWDAlgorithm(STRING rawdata)
-{
-  IF(rawdata LIKE "hson:*") //authsetting
-  {
-    //we only need to validate the last password (that's what VerifyPassword checked)
-    RECORD authdata := EnforceStructure([ passwords := [[passwordhash := ""]]], DecodeHSON(rawdata));
-    IF(Length(authdata.passwords) = 0)
-      RETURN "";
-
-    STRING alg := Tokenize(authdata.passwords[END-1].passwordhash, ':')[0];
-    RETURN alg IN badalgorithms ? alg : "";
-  }
-  STRING alg := Tokenize(rawdata,':')[0];
-  RETURN alg IN badalgorithms ? alg : "";
-}
 
 STRING FUNCTION DescribeAttribute(INTEGER attributeid)
 {
@@ -108,14 +91,6 @@ PUBLIC RECORD FUNCTION GetDeprecationScanReport()
                                     FROM wrd.attrs
                                    WHERE attributetype IN [ wrd_attributetype_password, wrd_attributetype_authenticationsettings ];
 
-  RECORD ARRAY wrd_brokenpasswords := SELECT entities := GroupedValues(entity), alg := GetBadPWDAlgorithm(ANY(rawdata)), attribute, num := COUNT(*)
-                                        FROM wrd.entity_settings
-                                       WHERE attribute IN (SELECT AS INTEGER ARRAY id FROM passwordmembers)
-                                             AND GetBadPWDAlgorithm(rawdata) != ""
-                                    GROUP BY GetBadPWDAlgorithm(rawdata), attribute;
-
-  wrd_brokenpasswords := SELECT *, attributetag := DescribeAttribute(attribute) FROM wrd_brokenpasswords;
-
   RECORD ARRAY addressmembers := SELECT id
                                    FROM wrd.attrs
                                   WHERE attributetype IN [ wrd_attributetype_address ];
@@ -129,14 +104,13 @@ PUBLIC RECORD FUNCTION GetDeprecationScanReport()
   wrd_brokenaddresses := SELECT *, attributetag := DescribeAttribute(attribute) FROM wrd_brokenaddresses;
 
   INTEGER ARRAY broken_entities;
-  FOREVERY(RECORD tocheck FROM wrd_brokenaddresses CONCAT wrd_brokenemails CONCAT wrd_brokenpasswords CONCAT wrd_brokendates)
+  FOREVERY(RECORD tocheck FROM wrd_brokenaddresses CONCAT wrd_brokenemails CONCAT wrd_brokendates)
     broken_entities := broken_entities CONCAT tocheck.entities;
   broken_entities := GetSortedSet(broken_entities);
 
   INTEGER ARRAY alive_entities := GetSortedSet(SELECT AS INTEGER ARRAY id FROM wrd.entities WHERE id IN broken_entities AND limitdate = MAX_DATETIME);
   wrd_brokenaddresses := FilterAliveEntities(wrd_brokenaddresses, alive_entities);
   wrd_brokenemails := FilterAliveEntities(wrd_brokenemails, alive_entities);
-  wrd_brokenpasswords := FilterAliveEntities(wrd_brokenpasswords, alive_entities);
   wrd_Brokendates := FilterAliveEntities(wrd_Brokendates, alive_entities);
 
   RETURN CELL[ creationdate := now
@@ -144,13 +118,11 @@ PUBLIC RECORD FUNCTION GetDeprecationScanReport()
              , name :=        GetServerName()
              , fs_maxdatetime_settings
              , wrd_brokenemails
-             , wrd_brokenpasswords
              , wrd_brokenaddresses
              , wrd_brokendates
              , wrd_brokentimes
              , numissues := Length(fs_maxdatetime_settings)
                             + Length(wrd_brokenemails)
-                            + Length(wrd_brokenpasswords)
                             + Length(wrd_brokenaddresses)
                             + Length(wrd_brokendates)
                             + Length(wrd_brokentimes)
@@ -186,12 +158,6 @@ PUBLIC MACRO PrintDeprecationScanReport(RECORD report)
       Print(`* WRD Attribute #${wrd_brokenemail.attribute} (${wrd_brokenemail.attributetag}) contains ${wrd_brokenemail.num} instance(s) of a future unacceptable email address '${wrd_brokenemail.rawdata}'\n`);
   ELSE
     Print(`- Good! No WRD Email attribute values with an unacceptable email address\n`);
-
-  IF(Length(report.wrd_brokenpasswords) > 0)
-    FOREVERY(RECORD wrd_brokenpassword FROM report.wrd_brokenpasswords)
-      Print(`* WRD Attribute #${wrd_brokenpassword.attribute} (${wrd_brokenpassword.attributetag}) contains ${wrd_brokenpassword.num} instance(s) of a future unacceptable password algorithm '${wrd_brokenpassword.alg}'\n`);
-  ELSE
-    Print(`- Good! No WRD Password attribute values with a broken hash algorithm\n`);
 
   IF(Length(report.wrd_brokenaddresses) > 0)
     FOREVERY(RECORD wrd_brokenaddress FROM report.wrd_brokenaddresses)

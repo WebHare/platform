@@ -22,8 +22,6 @@
 
 namespace Blex {
 
-/// Length of a MD4Hash in bytes
-const unsigned MD4HashLen = 128/8;
 /// Length of a MD5Hash in bytes
 const unsigned MD5HashLen = 128/8;
 /// Length of a SHA1 Hash in bytes
@@ -52,7 +50,6 @@ namespace HashAlgorithm
 enum Type
 {
         Unknown = 0,
-        MD4,
         MD5,
         SHA1,
         SHA224,
@@ -319,16 +316,6 @@ class BLEXLIB_PUBLIC CRC32Hasher: public Hasher
     @param len Length of data to hash
     @param hash Location where to store the hash (must be SHA1HashLen bytes in length)*/
 void BLEXLIB_PUBLIC GetSHA1Hash(const void *data, unsigned len, void *hashstore);
-
-/** Calculate a MD5 crypt password
-    @param data Pointer to data to hash
-    @param len Length of data to hash */
-void BLEXLIB_PUBLIC GetMD5Crypt(const void *key, unsigned keylen, const void *salt, unsigned saltlen, std::vector<uint8_t> *store);
-
-/** Calculate a DES crypt password
-    @param data Pointer to data to hash
-    @param len Length of data to hash */
-void BLEXLIB_PUBLIC GetDESCrypt(const void *key, unsigned keylen, const void *salt, unsigned saltlen, std::vector<uint8_t> *store);
 
 /** Fills the specified vector with (pseudo) random data. Vector must
     already have the correct size */

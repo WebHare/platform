@@ -15,7 +15,7 @@ LOADLIB "wh::files.whlib";
     @param algorithm Hashing algorithm ("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512", "CRC32")
     @param key_salt Optional key or salt for the specified algorithm
     @return Hasher stream id. Use PrintTo to send data to the hasher */
-PUBLIC INTEGER FUNCTION CreateStreamingHasher(STRING algorithm, STRING key_salt DEFAULTSTO "")
+INTEGER FUNCTION CreateStreamingHasher(STRING algorithm, STRING key_salt DEFAULTSTO "")
 {
   IF (algorithm LIKE "HMAC:*")
     THROW NEW Exception("HMAC algorithms are not supported in streaming mode"); //ADDME?
@@ -28,7 +28,7 @@ PUBLIC INTEGER FUNCTION CreateStreamingHasher(STRING algorithm, STRING key_salt 
 /** @short Close a streaming hasher
     @param streamerid Hasher strean id
     @return The final hash */
-PUBLIC STRING FUNCTION MakeHashFromStreamer(INTEGER streamerid)
+STRING FUNCTION MakeHashFromStreamer(INTEGER streamerid)
 {
   RETURN FinalizeHasher(streamerid);
 }
