@@ -2606,7 +2606,8 @@ export default class StructuredEditor extends EditorBase {
       const parts = domlevel.splitDom(this.getBody(), [{ locator: locator, toward: 'start' }], preservelocators);
 
       // Wrap range in block
-      res = this.insertBlockNode(parts[1].start, this.structure.defaultblockstyle, preservelocators, null);
+      // FIXME the locators to preserve should probably be passed (as insertli: false, preservelocators), but that changes what this does
+      res = this.insertBlockNode(parts[1].start, this.structure.defaultblockstyle, true, []);
       domlevel.moveSimpleRangeTo(parts[0], res.contentlocator, preservelocators);
       this.requireVisibleContentInBlockAfterLocator(res.contentlocator, preservelocators);
     }
