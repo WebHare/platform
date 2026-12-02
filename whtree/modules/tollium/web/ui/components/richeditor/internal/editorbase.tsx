@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, no-alert -- TODO fix these */
+/* eslint-disable no-alert -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import * as dompack from "@webhare/dompack";
@@ -1910,8 +1910,8 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.bodydiv.addEventListener('mousedown', this._gotMouseDown.bind(this));
       this.bodydiv.addEventListener('click', this._gotMouseClick.bind(this));
       this.bodydiv.addEventListener('paste', this._gotPaste.bind(this));
-      this.bodydiv.addEventListener('copy', this._gotCopy.bind(this));
-      this.bodydiv.addEventListener('cut', this._gotCut.bind(this));
+      this.bodydiv.addEventListener('copy', event => void this._gotCopy(event));
+      this.bodydiv.addEventListener('cut', event => void this._gotCut(event));
       this.bodydiv.addEventListener('dblclick', this._gotDoubleClick.bind(this));
 
       if (dompack.getBrowser().name === "firefox")
@@ -1942,7 +1942,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     const preexistingstylenodes = this.qSA("style");
 
     // Wait for the paste to happen, then
-    setTimeout(() => this.handlePasteDone(preexistingstylenodes), 1);
+    setTimeout(() => void this.handlePasteDone(preexistingstylenodes), 1);
   }
 
   async handlePasteDone(preexistingstylenodes: HTMLElement[]) {
@@ -2834,7 +2834,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
   _delayedDetectedInputEvent(event) {
     if (event)
-      Promise.resolve(true).then(() => this._detectedInputEvent(event));
+      void Promise.resolve(true).then(() => this._detectedInputEvent(event));
     else
       setTimeout(() => this._detectedInputEvent(null), 1);
   }
@@ -2886,7 +2886,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     const imgnode = this._createImageDownloadNode();
     this.replaceSelectionWithNode(imgnode, true);
-    this.uploadImageToServer(toUpload, imgnode);
+    void this.uploadImageToServer(toUpload, imgnode);
   }
 
   //Upload an image to the server, and then replace the src in the specified image node
@@ -2983,7 +2983,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     // FIXME for custom butons
     switch (action.action) {
       case "img":
-        this.newUploadInsertImage();
+        void this.newUploadInsertImage();
         break;
       case 'a-href':
         {

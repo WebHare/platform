@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import { debugFlags } from "@webhare/env";
@@ -215,15 +214,9 @@ export default class StructuredEditor extends EditorBase {
             const repl = this._createImageDownloadNode();
             pastecontent.appendChild(repl);
 
-            const promise = this.uploadImageToServer(item.getAsFile(), repl);
-            if (promise) { // Upload didn't fail early?
-              promise.then(function () {
-                this._pasteContent(pastecontent);
-              }.bind(this));
-
-              event.preventDefault();
-              return;
-            }
+            void this.uploadImageToServer(item.getAsFile(), repl).then(() => this._pasteContent(pastecontent));
+            event.preventDefault();
+            return;
           }
         }
       } else if (dompack.getBrowser().name === "safari" && types.includes("image/tiff") && types.includes("text/uri-list")) {
@@ -896,7 +889,7 @@ export default class StructuredEditor extends EditorBase {
     this.setCursorAtLocator(locator);
     this.stateHasChanged();
 
-    this.handlePasteDone(preexistingstylenodes);
+    void this.handlePasteDone(preexistingstylenodes);
     await this._validateEmbeddedObjects();
 
     if (undolock)
