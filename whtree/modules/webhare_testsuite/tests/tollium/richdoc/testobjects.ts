@@ -327,6 +327,91 @@ test.runTests(
       }
     },
 
+    "Move content by dragging it within the editor",
+    async function () {
+      const win = test.getWin();
+      const rte = rtetest.getRTE(win, 'structured');
+      const editor = rte.getEditor();
+      const objselector = "div.wh-rtd-embeddedobject"; //earlier steps leave block objects in both modes, inline content is covered by moving text
+      const isinternaltype = type => type.startsWith("application/x-webhare-rte-");
+
+      /* Drag the current selection, starting at 'startnode', and drop it at offset 'offset' of text node 'dropnode'. The
+         editor moves the content itself, so synthetic events suffice. Returns the drop event */
+      function dragAndDrop(startnode, dropnode, offset, { dragstart = true, dataTransfer = new win.DataTransfer } = {}) {
+        if (dragstart)
+          startnode.dispatchEvent(new win.DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }));
+
+        dropnode.parentElement.scrollIntoView({ block: "center" });
+        const droprange = win.document.createRange();
+        droprange.setStart(dropnode, offset);
+        const rect = droprange.getClientRects()[0] ?? droprange.getBoundingClientRect();
+        const drop = new win.DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer, clientX: rect.left, clientY: rect.top + rect.height / 2 });
+        dropnode.parentElement.dispatchEvent(drop);
+        return drop;
+      }
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: Move an embedded object. It keeps its preview, as it never left the editor
+      const objhtml = rte.qS(objselector).outerHTML;
+      const previewtext = rte.qS(objselector + " .wh-rtd-embeddedobject__preview").textContent;
+      editor.setContentsHTML(`<p class="normal">abc</p>${objhtml}<p class="normal">ghi</p>`);
+      test.eq(1, rte.qSA(objselector).filter(node => !node.parentElement.closest(".wh-rtd-embeddedobject")).length);
+
+      const obj = rte.qS(objselector);
+      editor.selectNodeOuter(obj);
+      await rtetest.runWithUndo(editor, () => {
+        const lastpara = rte.qSA("p").find(p => p.textContent === "ghi");
+        dragAndDrop(obj.querySelector(".wh-rtd-embeddedobject__preview"), lastpara.firstChild, 1);
+      });
+
+      const movedobjs = rte.qSA(objselector).filter(node => !node.parentElement.closest(".wh-rtd-embeddedobject"));
+      test.eq(1, movedobjs.length);
+      test.eq(previewtext, movedobjs[0].querySelector(".wh-rtd-embeddedobject__preview").textContent);
+      test.assert(!movedobjs[0].classList.contains("wh-rtd-embeddedobject--placeholder"), "A moved embedded object should keep its preview");
+      test.eq("abc", rte.qS("p").textContent);
+      const gpara = rte.qSA("p").find(p => p.textContent.startsWith("g"));
+      test.assert(gpara.contains(movedobjs[0]) || (gpara.compareDocumentPosition(movedobjs[0]) & Node.DOCUMENT_POSITION_FOLLOWING), "The embedded object should have moved after the 'g'");
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: Dragging an image or link from a preview, without the embedded object selected, isn't an internal drag
+      editor.selectNodeInner(rte.qS("p"));
+      const transfer = new win.DataTransfer;
+      rte.qS(objselector + " .wh-rtd-embeddedobject__preview").dispatchEvent(new win.DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: transfer }));
+      test.eq(0, transfer.types.filter(isinternaltype).length);
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: Move text into another paragraph
+      rtetest.setStructuredContent(editor, '<p class="normal">"(*0*)abc(*1*)def"</p><p class="normal">"ghi"</p>');
+      await rtetest.runWithUndo(editor, () => {
+        dragAndDrop(rte.qS("p"), rte.qSA("p")[1].firstChild, 1);
+      });
+      test.eq(["def", "gabchi"], rte.qSA("p").map(p => p.textContent));
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: Move an image that isn't selected. Chromium and Safari collapse the selection when the mouse is pressed on it, so the drag doesn't start in the selection
+      rtetest.setStructuredContent(editor, '<p class="normal">"a(*0*)bc"<img class="wh-rtd__img" height="50" src="/tests/webhare.png" width="50">"def"</p><p class="normal">"ghi"</p>');
+      await rtetest.runWithUndo(editor, () => {
+        dragAndDrop(rte.qS("img"), rte.qSA("p")[1].firstChild, 1);
+      });
+      test.eq(["abcdef", "ghi"], rte.qSA("p").map(p => p.textContent));
+      test.eq(1, rte.qSA("img").length);
+      test.assert(rte.qSA("p")[1].contains(rte.qS("img")), "The image should have moved into the second paragraph");
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: Move text further along in the same paragraph, so the drop point is affected by removing the dragged text
+      rtetest.setStructuredContent(editor, '<p class="normal">"(*0*)abc(*1*)defghi"</p>');
+      await rtetest.runWithUndo(editor, () => {
+        dragAndDrop(rte.qS("p"), rte.qS("p").firstChild, 6);
+      });
+      test.eq(["defabcghi"], rte.qSA("p").map(p => p.textContent));
+
+      ////////////////////////////////////////////////////////////////
+      // STORY: Dropping content onto itself changes nothing
+      rtetest.setStructuredContent(editor, '<p class="normal">"a(*0*)bcd(*1*)ef"</p>');
+      dragAndDrop(rte.qS("p"), rte.qS("p").firstChild, 2);
+      test.eq(["abcdef"], rte.qSA("p").map(p => p.textContent));
+    },
+
     "Edit an object's properties while a script rewrites the document",
     async function () {
       await tt.loadWTSTestScreen("tests/richdoc.main");

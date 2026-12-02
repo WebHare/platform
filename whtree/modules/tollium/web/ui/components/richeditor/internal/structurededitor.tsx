@@ -525,6 +525,32 @@ export default class StructuredEditor extends EditorBase {
     return removestart;
   }
 
+  /** Move content dragged within this editor to where it was dropped. The content is our own, so unlike a paste its
+      embedded objects keep their preview, but it's inserted like a paste to keep the document's structure intact */
+  override _moveDraggedContent(source: Range, target: domlevel.Locator) {
+    if (target.compare(source.start) >= 0 && target.compare(source.end) <= 0)
+      return; //dropped onto itself
+
+    const content = document.createRange();
+    content.setStart(source.start.element, source.start.offset);
+    content.setEnd(source.end.element, source.end.offset);
+    const movecontent = document.createElement("div");
+    movecontent.append(content.cloneContents());
+
+    const droppoint = target.clone();
+    const undolock = this.getUndoLock();
+    try {
+      this.removeRange(source.start, source.end, undefined, [droppoint]);
+      const locator = this.insertContainerContents(droppoint, movecontent, {});
+      this.setCursorAtLocator(locator);
+      this._gotInternalDrop();
+    } catch (e) {
+      undolock.closeAfterError();
+      throw e;
+    }
+    undolock.close();
+  }
+
   /// Removes the current selection, returns locator at insert point
   removeSelection() {
     const range = this.getSelectionRange();

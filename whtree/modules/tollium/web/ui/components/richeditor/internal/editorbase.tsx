@@ -23,7 +23,7 @@ import * as support from "./support";
 import * as icons from '@mod-tollium/js/icons';
 import Range from './dom/range';
 import type { BlockStyle, ExternalStructureDef } from "./parsedstructure";
-import { encodeString } from "@webhare/std";
+import { encodeString, generateRandomId } from "@webhare/std";
 import { getFileAsDataURL, requestFile } from '@webhare/upload';
 import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RenderEmbeddedObjectsCallback, RTEComponent, TargetInfo } from './types';
 import { RTECompBase } from './rtecompbase';
@@ -357,6 +357,10 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   knownimages: string[] = [];
   /** Pasted image files by the object URL we created for them, revoked once imported */
   private pastedfiles = new Map<string, File>();
+  /** The selection when a drag started in this editor */
+  private dragsource: Range | null = null;
+  /** Data type set on drags that start inside this editor. Browsers lowercase data types, so the id is in hex */
+  private readonly dragtype = `application/x-webhare-rte-${generateRandomId("hex")}`;
   language: string;
   bodydiv;
   undopos: number;
@@ -1879,6 +1883,33 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.bodydiv.addEventListener('cut', event => void this._gotCut(event));
       this.bodydiv.addEventListener('dblclick', this._gotDoubleClick.bind(this));
 
+      /* Content dragged within this editor is moved by us instead of the browser. The browser would serialize it and insert
+         it again without our paste handling and structure checks (and Chromium adds inline styles). We don't read the
+         dropped data, but move the selection the drag started with, so moved embedded objects keep their preview and the
+         result goes through our own structure checks and undo handling. Drags from within this editor are recognized by
+         their data type instead of tracking dragstart/dragend, as dragend doesn't reach us if the dragged content is moved
+         out of the editor. */
+      this.bodydiv.addEventListener('dragstart', evt => this._gotDragStart(evt));
+      this.bodydiv.addEventListener('dragover', evt => {
+        if (!evt.dataTransfer?.types.includes(this.dragtype))
+          return;
+
+        //keep it from the shell's window handlers, which would refuse the drop. preventDefault allows the drop
+        dompack.stop(evt);
+        evt.dataTransfer.dropEffect = "move";
+      });
+      this.bodydiv.addEventListener('drop', evt => {
+        if (!evt.dataTransfer?.types.includes(this.dragtype))
+          return;
+
+        dompack.stop(evt);
+        const source = this.dragsource;
+        this.dragsource = null;
+        const target = this._getDropLocator(evt);
+        if (source?.isInDOM() && target)
+          this._moveDraggedContent(source, target);
+      });
+
       if (dompack.getBrowser().name === "firefox")
         this.bodydiv.addEventListener('DOMNodeRemoved', this._gotDOMNodeRemoved.bind(this));
     }
@@ -2423,6 +2454,86 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   async _gotCut(event) {
     // Check the dom after a cut
     this.scheduleCallbackOnInputOrDelay(this.checkDomStructure.bind(this), 'checkdom');
+  }
+
+  _gotDragStart(evt: DragEvent) {
+    const selection = this.getSelectionRange();
+
+    /* An image or link inside the preview of an embedded object isn't part of the document, so don't move it. Dragging
+       a selection that contains the whole embedded object still moves the object. */
+    const startnode = evt.target instanceof Element ? evt.target : (evt.target as Node | null)?.parentElement;
+    const embobj = startnode?.closest(".wh-rtd-embeddedobject");
+    if (embobj && !(selection.start.compare(domlevel.Locator.newPointingTo(embobj)) <= 0 && selection.end.compare(domlevel.Locator.newPointingAfter(embobj)) >= 0)) {
+      this.dragsource = null;
+      return;
+    }
+
+    let source = selection.clone();
+    const dragnode = evt.target as Node | null;
+    if (dragnode && !(selection.start.compare(domlevel.Locator.newPointingAfter(dragnode)) < 0 && selection.end.compare(domlevel.Locator.newPointingTo(dragnode)) > 0)) {
+      /* Chromium and Safari collapse the selection when the mouse is pressed on something that isn't selected, so a drag
+         that doesn't start in the selection is a drag of an image or link. Move that instead of the selection */
+      const dragged = startnode?.closest("a") ?? (startnode?.matches("img") ? startnode : null);
+      if (!dragged || !this.getBody().contains(dragged)) {
+        this.dragsource = null; //we don't know what's being dragged, so a drop is handled as one from outside the editor
+        return;
+      }
+      source = Range.fromNodeOuter(dragged);
+    }
+
+    this.dragsource = source;
+    evt.dataTransfer?.setData(this.dragtype, "");
+  }
+
+  /** Get the position in the document where content is dropped, or null if it isn't dropped in the editable content */
+  _getDropLocator(evt: DragEvent): domlevel.Locator | null {
+    let node: Node | null = null, offset = 0;
+    if ("caretPositionFromPoint" in document) {
+      const pos = document.caretPositionFromPoint(evt.clientX, evt.clientY);
+      if (pos) {
+        node = pos.offsetNode;
+        offset = pos.offset;
+      }
+    } else if ("caretRangeFromPoint" in document) { //browsers without caretPositionFromPoint
+      const range = (document as Document).caretRangeFromPoint(evt.clientX, evt.clientY);
+      if (range) {
+        node = range.startContainer;
+        offset = range.startOffset;
+      }
+    }
+
+    //Never drop into the preview of an embedded object or outside our body
+    const element = node instanceof Element ? node : node?.parentElement;
+    if (!node || !this.getBody().contains(node) || !element?.isContentEditable)
+      return null;
+    return new domlevel.Locator(node, offset);
+  }
+
+  /** Move content dragged within this editor to where it was dropped
+      @param source - The selection when the drag started
+      @param target - Where the content was dropped
+  */
+  _moveDraggedContent(source: Range, target: domlevel.Locator) {
+    if (target.compare(source.start) >= 0 && target.compare(source.end) <= 0)
+      return; //dropped onto itself
+
+    //A live DOM range follows the changes extractContents() makes, as it only changes text and removes nodes we don't drop into
+    const droppoint = document.createRange();
+    droppoint.setStart(target.element, target.offset);
+
+    const content = document.createRange();
+    content.setStart(source.start.element, source.start.offset);
+    content.setEnd(source.end.element, source.end.offset);
+    droppoint.insertNode(content.extractContents()); //droppoint now spans the moved content
+
+    this.selectRange(Range.fromDOMRange(droppoint));
+    this._gotInternalDrop();
+  }
+
+  _gotInternalDrop() {
+    this.checkDomStructure();
+    this.stateHasChanged();
+    this._checkDirty();
   }
 
   _gotSelectionChange(event) {
