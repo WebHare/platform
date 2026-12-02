@@ -262,6 +262,40 @@ MACRO RTECreation()
   TestEq(TRUE, IsSameBlobInDatabase(exportdata.htmltext, editable2->ExportAsRecord().htmltext));
 }
 
+MACRO RenderEmbeddedObjects()
+{
+  OBJECT richdoctype := OpenWHFSType("http://www.webhare.net/xmlns/publisher/richdocumentfile");
+  OBJECT editable := NEW RichDocumentEditor(GetPrimaryWebHareInterfaceURL());
+  editable->structuredef := NEW RichDocumentStructure;
+  editable->structuredef->LoadFromRTDType(GetRTDSettingsForFile(testfile2->id));
+  editable->basetype := "html";
+  editable->basefsobject := testfile2;
+  editable->rtdtype := GetRTDSettingsForFile(testfile2->id);
+  editable->ImportFromRecord(richdoctype->GetInstanceData(testfile2->id).data);
+
+  OBJECT doc := MakeXMLDocumentFromHTML(StringToBlob(editable->GetHTMLForClientRTE()));
+  STRING blockref := doc->QuerySelector("div[data-instanceref]")->GetAttribute("data-instanceref");
+  STRING inlineref := doc->QuerySelector("span[data-instanceref]")->GetAttribute("data-instanceref");
+
+  //Both embedded objects are rendered, in the order they were requested
+  RECORD ARRAY rendered := editable->RenderEmbeddedObjects([ inlineref, blockref ]);
+  TestEq([ inlineref, blockref ], SELECT AS STRING ARRAY instanceref FROM rendered);
+  TestEq([ "inline", "block" ], SELECT AS STRING ARRAY embedtype FROM rendered);
+  TestEqLike("*&#60;b&#62;test&#60;/b&#62;*", rendered[0].htmltext); //the inline HTML widget previews its code
+  TestEq("a <b>preview</b> rendering. your string data: <i>MyStringData</i>", rendered[1].htmltext);
+
+  //Invalid instancerefs are left out without affecting the others
+  rendered := editable->RenderEmbeddedObjects([ "bestaatniet", "embobj:bestaatniet", blockref ]);
+  TestEq([ blockref ], SELECT AS STRING ARRAY instanceref FROM rendered);
+
+  //An embedded object whose preview fails to render is left out without affecting the others
+  STRING failingref := StoreTemporaryEmbeddedObject([ whfstype := "http://www.webhare.net/xmlns/webhare_testsuite/rtdinstancetest"
+                                                    , stringdata := "THROW"
+                                                    ]);
+  rendered := editable->RenderEmbeddedObjects([ failingref, inlineref ]);
+  TestEq([ inlineref ], SELECT AS STRING ARRAY instanceref FROM rendered);
+}
+
 MACRO NewImage()
 {
   OBJECT editable := NEW RichDocumentEditor(GetPrimaryWebHareInterfaceURL());
@@ -315,6 +349,7 @@ MACRO FixDataURLImage()
 }
 
 RunTestFramework([ PTR RTECreation
+                 , PTR RenderEmbeddedObjects
                  , PTR NewImage
                  , PTR FixDataURLImage
                  ]);

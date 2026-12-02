@@ -1,6 +1,8 @@
 import * as test from "@mod-tollium/js/testframework";
 import * as rtetestapi from '@mod-tollium/js/testframework-rte';
 import { prepareUpload } from '@webhare/test-frontend';
+import type RPCFormBase from '@mod-publisher/js/forms/rpc';
+import type { RTEWidget } from '@mod-tollium/web/ui/components/richeditor/internal/types';
 
 const videobuttonselector = '[name="rtd"] [data-button="object-video"]';
 const tablebuttonselector = '[name="rtd"] [data-button="table"]';
@@ -112,6 +114,25 @@ test.runTests(
       test: async function () {
         await test.load(test.getTestSiteRoot() + 'testpages/formtest/?rtd=1&store=testrte&video=1');
         await verifyBeagleVideo();
+      }
+    },
+    {
+      name: 'The form renders embedded objects for the RTE',
+      test: async function () {
+        const formhandler = test.qR<HTMLFormElement>('form.wh-form').propWhFormhandler as unknown as RPCFormBase;
+        const render = (instancerefs: string[]) => formhandler.invokeRPC('rtd.renderEmbeddedObjects', instancerefs) as Promise<RTEWidget[]>;
+        const ref = test.qR<HTMLElement>('[name="rtd"] div.wh-rtd-embeddedobject').dataset.instanceref!;
+        const badrefs = Array.from({ length: 8 }, (_, idx) => `embobj:bestaatniet${idx}`);
+
+        //Valid instancerefs are rendered, invalid ones are left out
+        const rendered = await render([ref, badrefs[0]]);
+        test.eq([ref], rendered.map(widget => widget.instanceref));
+        test.assert(rendered[0].htmltext.toUpperCase().includes("8 WEEKS OLD"));
+
+        //The RPC can be called by anyone, so it renders at most 8 different instancerefs per call. Duplicates count once
+        test.eq([ref], (await render(Array(10).fill(ref))).map(widget => widget.instanceref));
+        test.eq([ref], (await render([ref, ...badrefs.slice(0, 7)])).map(widget => widget.instanceref));
+        await test.throws(/RPC Error/, render([ref, ...badrefs])); //the RPC doesn't tell the client why
       }
     },
 

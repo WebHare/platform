@@ -61,6 +61,13 @@ export interface RTEWidget {
   typetext: string;
 }
 
+/** Renders the previews of pasted embedded objects on the server
+ * @param instancerefs - Instance references of the pasted embedded objects, at most 8 per call
+ * @returns The rendered embedded objects. Embedded objects with an invalid instance reference, that fail to render or that
+ *   have no preview are left out (and will be removed from the document)
+ */
+export type RenderEmbeddedObjectsCallback = (instancerefs: string[]) => Promise<RTEWidget[]>;
+
 export interface ActionState {
   [key: string]: {
     available: boolean;
