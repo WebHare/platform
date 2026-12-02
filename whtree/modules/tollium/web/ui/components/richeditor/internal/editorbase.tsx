@@ -3207,5 +3207,3 @@ export class TextFormattingState {
     return null;
   }
 }
-
-EditorBase.TextFormattingState = TextFormattingState;

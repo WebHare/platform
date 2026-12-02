@@ -1,18 +1,17 @@
-/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises, @typescript-eslint/no-require-imports, import/no-named-as-default, import/no-named-as-default-member -- TODO fix these */
+/* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises -- TODO fix these */
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
-require('./editorbase');
 import { debugFlags } from "@webhare/env";
 import * as rtesupport from "./support";
 import * as richdebug from "./richdebug";
 import { getFormService } from "@webhare/forms/src/formservice";
 import * as dompack from "@webhare/dompack";
 import * as lists from './structured/lists';
-import ParsedStructure from "./parsedstructure";
+import { ParsedStructure } from "./parsedstructure";
 import Range from './dom/range';
 import * as tableeditor from "./tableeditor";
 import * as domlevel from "./domlevel";
-import EditorBase, { type TextFormattingState } from './editorbase';
+import EditorBase, { TextFormattingState } from './editorbase';
 import { copyPastedImageStyleDimensions } from "./utils";
 import PasteCleanup from './pastecleanup';
 import type { RTEWidget } from "./types";
@@ -1745,7 +1744,7 @@ export default class StructuredEditor extends EditorBase {
             } break;
           case 'br':
             {
-              const formatting = new EditorBase.TextFormattingState();
+              const formatting = new TextFormattingState();
               const newnode = document.createElement("br");
               formatting.textstyles = [];
               locator = this.insertInlineFormattedNode(locator, newnode, formatting, preservelocators, undoitem).after;
@@ -1756,7 +1755,7 @@ export default class StructuredEditor extends EditorBase {
           switch (node.type) {
             case 'text':
               {
-                const formatting = new EditorBase.TextFormattingState();
+                const formatting = new TextFormattingState();
                 formatting.textstyles = node.textstyles;
 
                 const textnode = document.createTextNode(node.value);
@@ -1766,7 +1765,7 @@ export default class StructuredEditor extends EditorBase {
             case "img":
               {
                 const newnode = this.createTextStyleNode(node.value);
-                const formatting = new EditorBase.TextFormattingState();
+                const formatting = new TextFormattingState();
                 formatting.textstyles = node.textstyles;
                 locator = this.insertInlineFormattedNode(locator, newnode, formatting, preservelocators, undoitem).after;
               } break;
