@@ -159,6 +159,12 @@ async function testAuthSettings() {
     test.eq(hsonvalue, reimported.toHSON());
     test.eq(exported, reimported.export());
     test.eq(true, await reimported.verifyPassword("secret"));
+
+    //clearing TOTP removes the TOTP setup and its backup codes, but keeps the passwords
+    reimported.clearTOTP();
+    test.eq(false, reimported.hasTOTP());
+    test.eq({ version: 1, passwords: exported.passwords, totp: null }, reimported.export());
+    test.eq(true, await reimported.verifyPassword("secret"));
   }
 
   { //export/import of used backup codes, locks and passwords without validFrom
