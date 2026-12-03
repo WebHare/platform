@@ -278,14 +278,13 @@ std::pair<bool, bool> CodeGenerator::TryMergeBlocks(CodeBlock *pre, CodeBlock *t
         std::set<IL::SSAVariable *> temp;
         std::set_difference(to->var_uses.begin(), to->var_uses.end(),
                         pre->var_defs.begin(), pre->var_defs.end(),
-                        Utilities::associative_inserter(pre->var_uses));
+                        Utilities::associative_inserter(pre->var_uses), SeqLess<IL::SSAVariable>());
         pre->var_uses.swap(to->var_uses);
 
         std::copy(pre->var_throwuses.begin(), pre->var_throwuses.end(),
                         Utilities::associative_inserter(to->var_throwuses));
 
         CODEGENPRINT("Final to: " << *to);
-
         return std::make_pair(true, modified_loads);
 }
 
@@ -325,7 +324,7 @@ void CodeGenerator::DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block)
         std::set<IL::SSAVariable *> exitvardeps;
         std::set_difference(liveanalyzer->exitlivedata[block].begin(), liveanalyzer->exitlivedata[block].end(),
                             liveanalyzer->entrylivedata[block].begin(), liveanalyzer->entrylivedata[block].end(),
-                            std::inserter(exitvardeps, exitvardeps.begin()) );
+                            std::inserter(exitvardeps, exitvardeps.begin()) , SeqLess<IL::SSAVariable>());
 
         // Build the intra-codeblock dependencies, and
         for (std::set<CodeBlock *>::iterator it = cblocks.begin(); it != cblocks.end(); ++it)
@@ -627,7 +626,7 @@ void CodeGenerator::InstructionTranslator::Translate(IL::ILInstruction *instr, C
 
                 std::set_difference(except_vars.begin(), except_vars.end(),
                         block->var_defs.begin(), block->var_defs.end(),
-                        Utilities::associative_inserter(block->var_throwuses));
+                        Utilities::associative_inserter(block->var_throwuses), SeqLess<IL::SSAVariable>());
 
                 block->var_uses.insert(block->var_throwuses.begin(), block->var_throwuses.end());
 

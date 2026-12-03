@@ -92,14 +92,14 @@ void FlowState::FilterByVariables(std::set<Variable *> const &vars)
 
 void UseDefTracker::AddUse(SSAVariable *var)
 {
-        std::vector< SSAVariable * >::iterator it = std::lower_bound(uses.begin(), uses.end(), var);
+        std::vector< SSAVariable * >::iterator it = std::lower_bound(uses.begin(), uses.end(), var, SeqLess<SSAVariable>());
         if (it == uses.end() || *it != var)
             uses.insert(it, var);
 }
 
 void UseDefTracker::AddDef(AssignSSAVariable *var)
 {
-        std::vector< AssignSSAVariable * >::iterator it = std::lower_bound(defs.begin(), defs.end(), var);
+        std::vector< AssignSSAVariable * >::iterator it = std::lower_bound(defs.begin(), defs.end(), var, SeqLess<AssignSSAVariable>());
         if (it == defs.end() || *it != var)
             defs.insert(it, var);
 }
@@ -125,7 +125,7 @@ void UseDefTracker::ReplaceUses(FlowState const &flowstate)
                 *it = new_var->second;
         }
 
-        std::sort(uses.begin(), uses.end());
+        std::sort(uses.begin(), uses.end(), SeqLess<SSAVariable>());
         uses.erase(std::unique(uses.begin(), uses.end()), uses.end());
 
 //        DEBUGPRINT("to: " << uses);

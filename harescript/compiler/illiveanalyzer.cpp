@@ -39,7 +39,7 @@ std::vector<IL::SSAVariable *> GetUses(IL::BasicBlock *block)
         for (std::vector<ILInstruction *>::reverse_iterator it = block->instructions.rbegin(); it != block->instructions.rend(); ++it)
             (*it)->AppendUsed(&uses);
 
-        std::sort(uses.begin(), uses.end());
+        std::sort(uses.begin(), uses.end(), SeqLess<SSAVariable>());
 
         return uses;
 }
@@ -65,7 +65,7 @@ std::vector<IL::SSAVariable *> GetDefinitions(IL::BasicBlock *block)
         for (std::vector<ILInstruction *>::reverse_iterator it = block->instructions.rbegin(); it != block->instructions.rend(); ++it)
             (*it)->AppendDefined(&defs);
 
-        std::sort(defs.begin(), defs.end());
+        std::sort(defs.begin(), defs.end(), SeqLess<SSAVariable>());
 
         return defs;
 }
@@ -177,7 +177,7 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
 
                         std::set_difference(block_live_in.begin(), block_live_in.end(),
                                             block_phi_defs.begin(), block_phi_defs.end(),
-                                            std::inserter(live_in, live_in.begin() ));
+                                            std::inserter(live_in, live_in.begin() ), SeqLess<SSAVariable>());
                 }
 
                 LAPRINT("live_exit of successors "<<live_in);
@@ -191,7 +191,7 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
 
                                 std::set_difference(exception_live.begin(), exception_live.end(),
                                                     defs.begin(), defs.end(),
-                                                    std::inserter(live_in, live_in.begin() ));
+                                                    std::inserter(live_in, live_in.begin() ), SeqLess<SSAVariable>());
                         }
                 }
                 LAPRINT("+live_exit of throws "<<live_in);
@@ -207,7 +207,7 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
                         block_live_in.insert( entrylivedata[*it].begin(), entrylivedata[*it].end() );
                         std::set_difference(block_live_in.begin(), block_live_in.end(),
                                             block_phi_defs.begin(), block_phi_defs.end(),
-                                            std::inserter(live_in, live_in.begin() ));
+                                            std::inserter(live_in, live_in.begin() ), SeqLess<SSAVariable>());
                 }*/
                 exitlivedata[current] = live_in;
 
@@ -219,7 +219,7 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
                 live_in.insert( uses.begin(), uses.end() );
                 std::set_difference(live_in.begin(), live_in.end(),
                         defs.begin(), defs.end(),
-                        Utilities::associative_inserter(live_entry));
+                        Utilities::associative_inserter(live_entry), SeqLess<SSAVariable>());
                 // We now have the updated live data (of AFTER the phi-functions) in live_entry.
 
                 LAPRINT("live_entry = live_exit + uses - defs: " <<live_entry);

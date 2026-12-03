@@ -107,11 +107,12 @@ template <class InputIterator1, class InputIterator2>
  bool intersects(InputIterator1 begin1, InputIterator1 end1,
                 InputIterator2 begin2, InputIterator2 end2)
 {
+        std::less<typename std::iterator_traits<InputIterator1>::value_type> cmp; // like the std::set's order (see ptrorder.h)
         while (begin1 != end1 && begin2 != end2)
         {
-                if (*begin1 < *begin2)
+                if (cmp(*begin1, *begin2))
                     ++begin1;
-                else if (*begin2 < *begin1)
+                else if (cmp(*begin2, *begin1))
                     ++begin2;
                 else
                     return true;
