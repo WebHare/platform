@@ -17,7 +17,10 @@ an alias such as `iw` stays `iw` and `en_US` is not a valid site language. If a 
 same language (eg. after one was moved to another site), the oldest one (by creation date) is the translation for that
 language.
 
-- `getTranslations(id)` returns the other language versions with their URLs.
+- `getTranslations(id)` returns the other language versions with their URLs. With `{ fallback: true }` it also returns,
+  for each language without a translation, the translation of the closest parent folder that has one, or that parent
+  folder itself (marked `isFallback: true`). Use those to link visitors to the closest page in their language, but not
+  for `rel="alternate"`.
 - `setTranslations(id, links)` sets the complete set of language versions: the object joins the translation group of
   the objects in `links` (or starts a new one), objects in `links` without a group join too, and members of that group
   that aren't in `links` leave it. With no links the object leaves its group. Translations from different groups fail

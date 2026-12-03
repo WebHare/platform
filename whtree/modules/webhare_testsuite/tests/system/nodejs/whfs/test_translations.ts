@@ -2,11 +2,12 @@ import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { beginWork, commitWork, db, rollbackWork, runInWork } from "@webhare/whdb";
 import { getTranslations, openFile, openFileOrFolder, planTranslations, setTranslations, translationsMutex, whfsType, type WHFSFolder } from "@webhare/whfs";
 import { openWorkflowManager } from "@webhare/whfs/src/workflow";
-import { getSiteLang, getTranslationGroup } from "@webhare/whfs/src/translations";
+import { getParentChain, getSiteLang, getTranslationGroup } from "@webhare/whfs/src/translations";
 import { isQueuedForPublication } from "@webhare/whfs/src/support";
 import { isLikeRandomId } from "@webhare/std";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { loadlib } from "@webhare/harescript";
+import { createTranslationsTestTree } from "@mod-webhare_testsuite/js/translations";
 
 /** Get the stored translation group of an object ("" if none) */
 async function getStoredGroup(id: number): Promise<string> {
@@ -105,7 +106,7 @@ async function testSetTranslations() {
   test.assert(group && isLikeRandomId(group));
   test.eq(group, await getStoredGroup(nl.id));
   test.eq(group, await getStoredGroup(en.id));
-  test.eq([{ lang: "en", id: en.id, link: en.link }, { lang: "es", id: es.id, link: es.link }], await getTranslations(nl.id));
+  test.eq([{ lang: "en", id: en.id, link: en.link, isFallback: false }, { lang: "es", id: es.id, link: es.link, isFallback: false }], await getTranslations(nl.id));
   test.eq([{ lang: "es", id: es.id }, { lang: "nl", id: nl.id }], await getGroup(en.id));
   test.eq({ group, ownLang: "nl", members: [{ id: en.id, lang: "en", path: en.whfsPath }, { id: es.id, lang: "es", path: es.whfsPath }, { id: nl.id, lang: "nl", path: nl.whfsPath }], duplicates: [] }, await getTranslationGroup(nl.id));
   test.eq(group, await setTranslations(nl.id, { en: en.id, es: es.id }), "Nothing changes");
@@ -330,10 +331,55 @@ async function testRepublishMembers() {
   await test.waitForPublishCompletion(jsTemp.id);
 }
 
+// Verifies that getTranslations with fallback adds the translations of parent folders for the missing languages.
+// See createTranslationsTestTree for the structure
+async function testFallback() {
+  await beginWork({ mutex: translationsMutex });
+  const { enFolder, deFolder, nlFolder, deep, privacy, uwGegevens, untranslated, dutchInEnglish } = await createTranslationsTestTree(await test.getTestSiteJSTemp());
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without fallback, only the translations of the page itself are returned
+  test.eq([{ lang: "nl", id: uwGegevens.id, link: uwGegevens.link, isFallback: false }], await getTranslations(privacy.id));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: With fallback, missing languages are filled in by the closest parent folder with translations
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true },
+    { lang: "nl", id: uwGegevens.id, link: uwGegevens.link, isFallback: false },
+  ], await getTranslations(privacy.id, { fallback: true }));
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true },
+    { lang: "nl", id: nlFolder.id, link: nlFolder.link, isFallback: true },
+  ], await getTranslations(untranslated.id, { fallback: true }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The closest parent folder wins
+  const deDeep = await deFolder.createFolder("tief");
+  await setTranslations(deep.id, { de: deDeep.id });
+  test.eq([
+    { lang: "de", id: deDeep.id, link: deDeep.link, isFallback: true },
+    { lang: "nl", id: uwGegevens.id, link: uwGegevens.link, isFallback: false },
+  ], await getTranslations(privacy.id, { fallback: true }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: No fallback for the language of the page itself (here: its site language). The parent folder itself is the
+  // fallback for its own language
+  test.eq([
+    { lang: "de", id: deDeep.id, link: deDeep.link, isFallback: true },
+    { lang: "en", id: deep.id, link: deep.link, isFallback: true },
+  ], await getTranslations(dutchInEnglish.id, { fallback: true }));
+  test.eq(["de", "nl"], (await getTranslations(enFolder.id, { fallback: true })).map(translation => translation.lang));
+  await commitWork();
+
+  test.eq([deep.id, enFolder.id, ...await getParentChain(enFolder.id)], await getParentChain(privacy.id));
+  test.eq([], await getParentChain(999999999));
+}
+
 test.runTests([
   test.resetWTS,
   testSetTranslations,
   testDuplicates,
   testRecycledAndSnapshots,
   testRepublishMembers,
+  testFallback,
 ]);
