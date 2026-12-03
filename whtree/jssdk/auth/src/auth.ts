@@ -36,7 +36,12 @@ export interface AuthEventData {
   "platform:secondfactor.challenge": { challenge: string };
   "platform:secondfactor.ok": { code: string };
   "platform:secondfactor.failed": { failurecode: string };
+  /** Two-factor authentication was disabled for the user by an administrator */
+  "platform:secondfactor.disabled": void;
   "platform:testuser-created": { rights: string[]; roles: string[]; expires: Temporal.Instant };
+  /** A user was created by an administrator, in the user management application or using `wh user add`. The unit and rights
+      are only logged by `wh user add` */
+  "platform:createuser": { unit?: number | null; rights?: string[] };
   //FIXME old style, remove
   "wrd:loginbyid:ok": void;
 }
