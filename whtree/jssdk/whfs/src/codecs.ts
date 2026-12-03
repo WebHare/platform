@@ -2,6 +2,7 @@ import type * as kysely from "kysely";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { uploadBlob } from "@webhare/whdb";
 import { appendToArray, isPromise, isTruthy, Money, omit, parseTyped, stringify, throwError } from "@webhare/std";
+import { recordRange } from "@webhare/hscompat/src/algorithms.ts";
 import { encodeHSON, decodeHSON } from "@webhare/hscompat/src/hson.ts";
 import { dateToParts, makeDateFromParts, } from "@webhare/hscompat/src/datetime.ts";
 import { buildRTDFromCompoundDocument, exportRTDAsCompoundDocument } from "@webhare/hscompat/src/richdocument.ts";
@@ -58,6 +59,9 @@ export type EncoderAsyncReturnValue = Promise<EncoderBaseReturnValue>;
 export type EncoderReturnValue = EncoderBaseReturnValue | EncoderAsyncReturnValue;
 
 export type DecoderContext = {
+  /** All settings of the instance, sorted by parent (null first), then member, then ordering. getData finds the settings of
+      a member with a binary search on parent and member, and relies on ordering for the order of array rows.
+      getCurrentSettings() returns settings in this order. */
   allsettings: readonly FSSettingsRow[];
   /* Creationdate code used for link generation */
   cc: number;
@@ -872,7 +876,8 @@ export async function getData(members: WHFSTypeMember[], elementSettingId: numbe
   const retval: Record<string, unknown> = {};
 
   for (const member of members) {
-    const settings = context.allsettings.filter(_ => _.fs_member === member.id && _.parent === elementSettingId);
+    //allsettings is sorted by parent (null first) and member, so the settings of a member form one range
+    const settings = recordRange(context.allsettings, { parent: elementSettingId, fs_member: member.id }, ["parent", "fs_member"]);
     let setval;
 
     try {
