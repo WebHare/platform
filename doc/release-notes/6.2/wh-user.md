@@ -22,3 +22,9 @@ Disabling a user's two-factor authentication in the authentication settings scre
 log as `platform:secondfactor.disabled` instead of `wrd:authsettings.disabletotp`, the same event `wh user
 disable-2fa` logs. If you search or export the audit log for `wrd:authsettings.disabletotp`, also look for the new
 type. Existing events keep their old type.
+
+### `wh users adduser` uses a tagged default unit
+`wh user add` and `wh users adduser` place new users in the unit tagged `WHUSER_DEFAULTUNIT`, and create it (titled
+'Users') if it doesn't exist. `wh users adduser` used to look for a unit titled 'Users' instead. If a unit titled
+'Users' without the tag already exists, both commands refuse to add the user, so you don't get two 'Users' units.
+Give the existing unit the `WHUSER_DEFAULTUNIT` tag to make it the default, or use `wh user add --unit <tag or title>`.

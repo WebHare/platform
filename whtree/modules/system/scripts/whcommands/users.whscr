@@ -32,9 +32,18 @@ MACRO AddUser(STRING ARRAY params)
   IF(RecordExists(userapi->LookupUserByLogin(subargs.username)))
     TerminateScriptWithError(`A user with login '${subargs.username}' already exists`);
 
-  INTEGER usersunit := userapi->wrdschema->^whuser_unit->Search("WRD_TITLE","Users", [ matchcase := FALSE ]);
+  // Same default unit as `wh user add` (see ensureDefaultUnit in @webhare/auth/src/users.ts)
+  INTEGER usersunit := userapi->wrdschema->^whuser_unit->Search("WRD_TAG", "WHUSER_DEFAULTUNIT");
   IF(usersunit = 0)
-    usersunit := userapi->wrdschema->^whuser_unit->CreateEntity([wrd_title := "Users"])->id;
+  {
+    // Units with the same parent must have different titles. Don't guess whether an existing 'Users' unit may receive new users
+    IF(RecordExists(userapi->wrdschema->^whuser_unit->RunQuery([ filters := [ [ field := "WRD_LEFTENTITY", value := 0 ]
+                                                                             , [ field := "WRD_TITLE", value := "Users", matchcase := FALSE ]
+                                                                             ]
+                                                                ])))
+      TerminateScriptWithError(`There already is a unit 'Users' that isn't tagged WHUSER_DEFAULTUNIT. Use 'wh user add --unit Users', or tag the unit WHUSER_DEFAULTUNIT`);
+    usersunit := userapi->wrdschema->^whuser_unit->CreateEntity([ wrd_tag := "WHUSER_DEFAULTUNIT", wrd_title := "Users" ])->id;
+  }
 
   RECORD newuser := [ whuser_unit := usersunit ];
   newuser := CellInsert(newuser, userapi->wrdschema->accountlogintag, subargs.username);
