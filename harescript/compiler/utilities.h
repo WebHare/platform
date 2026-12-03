@@ -85,14 +85,6 @@ template <class A>
         return a;
 }
 
-template <class A>
- std::set<A> merge_sets(const std::set<A> &a1, const std::set<A> &a2)
-{
-        std::set<A> a(a1);
-        a.insert(a2.begin(), a2.end());
-        return a;
-}
-
 // -----------------------------------------------------------------------------
 // -- Algorithms
 //

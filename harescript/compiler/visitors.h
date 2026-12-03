@@ -210,11 +210,11 @@ template <class BaseType, class StoredDataType, class Compare = std::less<BaseTy
     public:
         const StoredDataType & operator [](BaseType const *key) const
         {
-                typename std::map<BaseType *, StoredDataType, Compare>::iterator it = data.find(key);
+                typename std::map<BaseType *, StoredDataType, Compare>::const_iterator it = data.find(const_cast<BaseType *>(key));
                 if (it == data.end())
                     throw std::runtime_error("non existing attribute accessed");
-                return *it;
-        };
+                return it->second;
+        }
         StoredDataType & operator [](BaseType *key)
         {
                 return data[key];

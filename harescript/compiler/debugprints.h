@@ -34,10 +34,10 @@
 
     LineColumn
 
-    std::set<A>
+    std::set<A, C> (any comparator, eg. SeqSet<T>)
     std::vector<A>
     std::pair<A, B>
-    std::map<A, B>
+    std::map<A, B, C> (any comparator, eg. SeqMap<K, V>)
 
     composites:
     Iterator range: MakeRange(A begin, A end)
