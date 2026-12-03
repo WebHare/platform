@@ -18,7 +18,7 @@ import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import { isLitty, litty, littyToString, rawLitty, type Litty } from "@webhare/litty";
 import type { InstanceData, WHFSTypes } from "@webhare/whfs/src/contenttypes";
 import { getWHFSObjRef } from "@webhare/whfs/src/support";
-import { isPromise, stringify, throwError, toCLocaleLowercase, toSnakeCase } from "@webhare/std";
+import { compareProperties, isPromise, stringify, throwError, toCLocaleLowercase, toSnakeCase } from "@webhare/std";
 import { type LegacyResponseInsertable, type ResponseInsertable, type ResponseInsertPoints, type SiteResponse, SiteResponseSettings } from "./sitereponse";
 import { renderRTD } from "@webhare/services/src/richdocument-rendering";
 import { PageMetadata, getOpenGraphData, type StructuredDataItem } from "./metadata";
@@ -27,6 +27,7 @@ import type { WebHareDBLocation } from "@webhare/services/src/descriptor";
 import { debugFlags, dtapStage, setAssetBase } from "@webhare/env";
 import type { RawPluginSettings } from "@webhare/whfs/src/siteprofiles";
 import { getWebHareDBLocation } from "@webhare/whfs/src/objects";
+import { getTranslationsAndOwnLanguage } from "@webhare/whfs/src/translations";
 import type { Timings } from "@mod-platform/js/logging/timings";
 import { minify } from 'html-minifier-next';
 import { setTidLanguage } from "@webhare/gettid";
@@ -218,7 +219,9 @@ export class CPageRequest {
   async _preparePageRequestBase() {
     this._applyTester = await getApplyTesterForObject(this.targetObject, { type: this._contentObject.type });
     this._renderinfo = await this._applyTester.getObjRenderInfo();
-    this._siteLanguage = await this._applyTester.getSiteLanguage(); //FIXME we need to be in a CodeContext and set tid!
+    //The translations need to know whether the site has a language at all, everything else defaults to 'en'
+    const siteLangIfSet = await this._applyTester.getSiteLanguage({ allowMissing: true });
+    this._siteLanguage = siteLangIfSet ?? "en"; //FIXME we need to be in a CodeContext and set tid!
     this._publicationSettings = await this._applyTester.getWebDesignInfo();
     this.#pageMetadata = new PageMetadata(await this._applyTester.getPageMetadata());
 
@@ -265,6 +268,20 @@ export class CPageRequest {
 
     // Build path to the target. We'll need it to initialize the breadcrumb and inital SEO settings
     this.targetPath.push(...await buildTargetPath(this.targetObject));
+
+    // Language versions of this page, with the fallbacks from the parent folders up to the site root. An index document
+    // without translations of its own represents its folder, so it gets the folder's translations
+    // Use the site language as the translations library does: unknown (not 'en') if the site has no language
+    const siteLang = siteLangIfSet ?? "";
+    const parents = this.targetPath.slice(0, -1).map(entry => entry.id).reverse(); //closest first
+    const { ownLang, translations } = await getTranslationsAndOwnLanguage(this.targetObject.id, { fallback: true, siteLang, parents, notSnapshot: true, parentIfNoOwn: isIndex, cacheSiteLangs: true });
+    if (translations.length) {
+      this.pageMetadata.translations = translations.map(translation => ({ ...translation, isCurrent: false }));
+      if (ownLang) {
+        this.pageMetadata.translations.push({ lang: ownLang, id: this.targetObject.id, link: this.targetObject.link, isFallback: false, isCurrent: true });
+        this.pageMetadata.translations.sort(compareProperties(["lang"]));
+      }
+    }
 
     // Initialize robots tag
     const seoItems = (await whfsType("platform:web.config").enrich(this.targetPath.slice(0, this.targetPath.length - 1), "id", ["noIndex", "noFollow", "noArchive", "customRobots", "canonical"]));
