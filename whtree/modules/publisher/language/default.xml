@@ -2307,6 +2307,7 @@
         <text tid="seotab_heading">SEO / Meta tags</text>
         <text tid="sitenotpublished">The 'live' version of this file has been updated. Please note that the website containing this file is not being published.</text>
         <text tid="tasksettings">Tasks</text>
+        <text tid="translationstab">Translations</text>
         <text tid="trashnotpublished">Deleted files cannot be published</text>
         <text tid="type">Type</text>
         <text tid="typenotpublished">Files of type '<param p="1"/>' cannot be published</text>
@@ -2325,6 +2326,21 @@
           <text tid="siteprofileerrors">The following errors occured processing the site profiles:<br/><br/><param p="1"/></text>
           <text tid="submitversionedfiletoapplychanges">Your changes are not yet visible online: they need to be submitted (and approved) first.</text>
           <text tid="unpinconfirm">Are you sure you want to remove the object protection?</text>
+          <text tid="translationsunlinkconfirm">'<param p="1"/>' is the '<param p="2"/>' version of those translations, like this page. If you continue, it will no longer be a translation.<br/><br/>Do you want to continue?</text>
+        </textgroup>
+        <textgroup gid="translations">   <!-- tolliumapps.objectprops.objectprops.translations -->
+          <text tid="checkfailed">The translations could not be checked: <param p="1"/></text>
+          <text tid="differentgroups">These pages belong to different translations, so they can't all be translations of this page</text>
+          <text tid="duplicate">This page is already used as a translation for another language</text>
+          <text tid="noanchor">The translations of this page can't be changed here: none of its folders has translations.</text>
+          <text tid="nofullaccess">You need full access to '<param p="1"/>' to remove it from the translations</text>
+          <text tid="nositelanguage">'<param p="1"/>' has no site language, so it can't be a translation</text>
+          <text tid="ownlanguage">This is the language of this page itself, so it can't have a translation for it</text>
+          <text tid="self">A page cannot be its own translation</text>
+          <text tid="sitelanguagetaken">'<param p="1"/>' has site language '<param p="2"/>', which another translation (or this page) already has</text>
+          <text tid="unknownlang">This page can't have translations: it has no site language.</text>
+          <text tid="updatefailed">The other changes have been saved, but the translations could not be updated: <param p="1"/></text>
+          <text tid="wronglanguage">'<param p="1"/>' has site language '<param p="2"/>', so it can't be the translation for '<param p="3"/>'</text>
         </textgroup>
         <textgroup gid="tasks">   <!-- tolliumapps.objectprops.objectprops.tasks -->
           <text tid="notasks">No tasks have been scheduled</text>

@@ -31,3 +31,12 @@ oldest one (by creation date) is the translation for that language.
 
 In the WHFS OpenAPI and `wh whfs get-object`/`update-object`, `translationGroup` is an ordinary field: setting it
 changes only the object itself, without the checks of `setTranslations`.
+
+The object properties have a Translations tab to link the language versions. Below a folder with translations, a file
+or folder gets a field for each language of the translations of the highest such folder, and picks from the folder in
+that language (so folders below it can be linked too, without limiting where their files pick from).
+Other folders get a field for each language listed in the siteprofile with `baseProps: { alternateLanguages: [...] }`.
+There's no field for the object's own language, nor for a more general one (an `en-GB` page gets no field for `en`).
+A file without a parent folder with translations can't change its translations there. Picking a page that has
+translations shows those translations in the other fields: saving makes this page one of them. Taking a page out of
+the translations requires full access to it.

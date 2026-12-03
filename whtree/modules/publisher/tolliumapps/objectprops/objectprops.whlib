@@ -1,6 +1,7 @@
 <?wh
 
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/logging.whlib";
@@ -158,6 +159,24 @@ PUBLIC STATIC OBJECTTYPE ObjectProps EXTEND PublisherEditorBase <
   /// Whether this is specifically a duplication action
   BOOLEAN isduplicate;
 
+  /// Fields on the Translations tab: lang, startid (the translation when the dialog opened), lastid (the translation
+  /// before the latest change, to undo a change the user cancels) and comp
+  RECORD ARRAY translationfields;
+
+  /// Whether the translations can't be changed
+  BOOLEAN translationsreadonly;
+
+  /// The field whose pick filled the other fields with the translations of the picked page ("" if none), and the fields
+  /// (lang, id) before that, to restore them if that field is changed to a page without translations
+  STRING translationsfilledby;
+  RECORD ARRAY translationsbeforefill;
+
+  /// Our own language as the Translations tab determined it ("" if unknown). For a new object the check needs it
+  STRING translationsownlang;
+
+  /// The objects that CheckTranslationChanges found to join and leave the translation group (joining, leaving)
+  RECORD translationchecked;
+
   /// system.sites record for the parentsite of the parentfolder
   RECORD parentsite;
 
@@ -306,6 +325,7 @@ PUBLIC STATIC OBJECTTYPE ObjectProps EXTEND PublisherEditorBase <
     // Extensions
     this->InitializeExtensions();
     this->InitSeoSettings(); //setup the SEO Tab and the 2 additional title fields
+    this->InitTranslations();
 
     this->PrepareDialog();
 
@@ -1133,6 +1153,16 @@ PUBLIC STATIC OBJECTTYPE ObjectProps EXTEND PublisherEditorBase <
         RETURN 0;
       }
 
+      // Translations are updated after the other changes have been committed, but check them now
+      BOOLEAN translationschanged := this->TranslationsChanged();
+      IF(translationschanged) {
+        this->CheckTranslationChanges(work);
+        IF(work->HasFailed()) {
+          work->Finish();
+          RETURN 0;
+        }
+      }
+
       RECORD indexactions;
       IF(NOT this->isfolder) {
         IF (^publish->visible) {
@@ -1278,8 +1308,225 @@ PUBLIC STATIC OBJECTTYPE ObjectProps EXTEND PublisherEditorBase <
       IF (NOT work->Finish())
         RETURN 0;
 
+      IF(translationschanged)
+        this->ApplyTranslationChanges(objid);
       RETURN objid;
     } //while(TRUE)
+  }
+
+  // ---------------------------------------------------------------------------
+  //
+  // Translations tab
+  //
+
+  MACRO InitTranslations() {
+    IF(RecordExists(this->recyclebininfo))
+      RETURN;
+
+    RECORD state := CallJS([ camelcase := TRUE ], "./translations.ts#getTranslationsEditState",
+                           [ object_id := this->isnew ? 0 : this->sourceitem->id
+                           , parent := this->parentfolder->id
+                           , is_folder := this->isfolder
+                           , type := this->curtype.id
+                           ], this->renderer->metatabsconfig.base_properties.alternate_languages, GetTidLanguage());
+    IF(Length(state.fields) = 0)
+      RETURN;
+
+    this->translationsownlang := state.own_lang;
+    //A file can only change its translations below a folder with translations (state.no_anchor). An existing object
+    //can't have translations without knowing its own language. A new object may get one from its name (sitelanguage rules
+    //can match on it), CheckTranslationChanges decides that when saving. Without write access the whole dialog is
+    //read-only (PrepareDialog decides that later, so check it ourselves)
+    this->translationsreadonly := state.no_anchor OR (NOT this->isnew AND (state.own_lang = "" OR NOT this->CanWriteCurrentItem()));
+    FOREVERY(RECORD field FROM state.fields)
+      this->AddTranslationField(field.lang, field.title, field.id, field.root);
+
+    ^translationsunknownlang->visible := NOT this->isnew AND state.own_lang = "";
+    ^translationsnoanchor->visible := state.no_anchor AND state.own_lang != "";
+    ^translationstab->visible := TRUE;
+  }
+
+  /** Add a field to the Translations tab
+      @param root - Folder to pick the translation from, 0 for any */
+  MACRO AddTranslationField(STRING lang, STRING title, INTEGER id, INTEGER root) {
+    OBJECT comp := this->CreateCustomComponent("http://www.webhare.net/xmlns/publisher/components", "browseforobject");
+    comp->title := title;
+    comp->acceptfiles := NOT this->isfolder;
+    comp->acceptfolders := this->isfolder;
+    comp->acceptunpublished := TRUE;
+    comp->showclear := TRUE;
+    comp->width := "1pr";
+    IF(root != 0)
+      comp->roots := [ root ];
+    comp->value := id;
+    comp->readonly := this->translationsreadonly;
+    comp->onchange := PTR this->OnTranslationFieldChange(lang);
+    ^translationfields->InsertComponentAfter(comp, Length(this->translationfields) > 0 ? this->translationfields[END - 1].comp : DEFAULT OBJECT, TRUE);
+    INSERT CELL[ lang, startid := id, lastid := id, comp ] INTO this->translationfields AT END;
+  }
+
+  /// Whether an object with site language 'sitelang' can be the translation for 'lang' (see matchesSiteLang in translations.ts)
+  BOOLEAN FUNCTION MatchesSiteLang(STRING lang, STRING sitelang) {
+    RETURN ToUppercase(sitelang) = ToUppercase(lang) OR ToUppercase(sitelang) LIKE ToUppercase(lang) || "-*";
+  }
+
+  /** A translation was picked (or cleared). If the picked object has translations of its own, this object joins them
+      when saving, so the other fields show those translations */
+  MACRO OnTranslationFieldChange(STRING lang) {
+    INTEGER myid := this->isnew ? 0 : this->sourceitem->id;
+    INTEGER fieldpos := (SELECT AS INTEGER #translationfields + 1 FROM this->translationfields WHERE translationfields.lang = VAR lang) - 1;
+    INTEGER id := this->translationfields[fieldpos].comp->value;
+    RECORD ARRAY others := id > 0 AND id != myid
+      ? CallJS([ camelcase := TRUE ], "./translations.ts#getPickedTranslations", id, myid, GetTidLanguage())
+      : RECORD[];
+
+    IF(Length(others) = 0 AND lang = this->translationsfilledby) {
+      //The page that filled the other fields was replaced by one without translations: undo the filling
+      FOREVERY(RECORD field FROM this->translationfields)
+        IF(#field != fieldpos) {
+          RECORD before := SELECT * FROM this->translationsbeforefill WHERE translationsbeforefill.lang = field.lang;
+          field.comp->value := RecordExists(before) ? before.id : 0;
+        }
+      this->translationsfilledby := "";
+    }
+
+    IF(Length(others) > 0) {
+      //A member in our own language leaves the group when we join it. Only the exact language: an 'en-GB' page can have an
+      //'en' translation
+      RECORD ownmember := SELECT * FROM others WHERE ToUppercase(others.lang) = ToUppercase(this->translationsownlang);
+      IF(RecordExists(ownmember)
+         AND this->RunSimpleScreen("confirm", this->GetTid(".messageboxes.translationsunlinkconfirm", this->GetTranslationObjectLabel(ownmember.id, ownmember.path), ownmember.lang)) != "yes") {
+        this->translationfields[fieldpos].comp->value := this->translationfields[fieldpos].lastid;
+        RETURN;
+      }
+      DELETE FROM others WHERE ToUppercase(others.lang) = ToUppercase(this->translationsownlang);
+      IF(this->translationsfilledby = "") {
+        this->translationsbeforefill := SELECT lang := translationfields.lang, id := lastid FROM this->translationfields;
+        this->translationsfilledby := lang;
+      }
+
+      //Show the members of the picked object's group in the other fields: exact languages first, then the fields for a
+      //more general language
+      FOREVERY(RECORD field FROM this->translationfields)
+        IF(#field != fieldpos) {
+          RECORD match := SELECT * FROM others WHERE ToUppercase(others.lang) = ToUppercase(field.lang);
+          field.comp->value := RecordExists(match) ? match.id : 0;
+          IF(RecordExists(match))
+            DELETE FROM others WHERE others.id = match.id;
+        }
+      FOREVERY(RECORD field FROM this->translationfields)
+        IF(#field != fieldpos AND field.comp->value = 0) {
+          RECORD match := SELECT * FROM others WHERE this->MatchesSiteLang(field.lang, others.lang);
+          IF(RecordExists(match)) {
+            field.comp->value := match.id;
+            DELETE FROM others WHERE others.id = match.id;
+          }
+        }
+      //Languages without a field get one
+      FOREVERY(RECORD other FROM others)
+        this->AddTranslationField(other.lang, other.title, other.id, 0);
+    }
+
+    UPDATE this->translationfields SET lastid := comp->value;
+  }
+
+  /// Get the translations as set on the tab: lang + id of the fields that have one
+  RECORD ARRAY FUNCTION GetTranslationLinks() {
+    RETURN SELECT lang, id := comp->value
+             FROM this->translationfields
+            WHERE comp->value > 0;
+  }
+
+  /// Whether the translations were changed
+  BOOLEAN FUNCTION TranslationsChanged() {
+    RETURN NOT this->translationsreadonly AND RecordExists(SELECT FROM this->translationfields WHERE comp->value != startid);
+  }
+
+  /// Check the translations before saving
+  MACRO CheckTranslationChanges(OBJECT work) {
+    INTEGER myid := this->isnew ? 0 : this->sourceitem->id;
+    INTEGER ARRAY seen;
+    FOREVERY(RECORD field FROM this->translationfields) {
+      INTEGER id := field.comp->value;
+      IF(id <= 0)
+        CONTINUE;
+      IF(id = myid)
+        work->AddErrorFor(field.comp, this->GetTid(".translations.self"));
+      ELSE IF(id IN seen)
+        work->AddErrorFor(field.comp, this->GetTid(".translations.duplicate"));
+      INSERT id INTO seen AT END;
+    }
+    IF(work->HasFailed())
+      RETURN;
+
+    //For a new object, determine its language again now that we know its name, as sitelanguage rules may match on it
+    STRING ownlang := this->isnew
+      ? CallJS([ camelcase := TRUE ], "./translations.ts#getNewObjectLanguage", this->parentfolder->id, this->isfolder, this->curtype.id, ^name->value)
+      : this->translationsownlang;
+    RECORD ARRAY links := this->GetTranslationLinks();
+    IF(ownlang = "" AND Length(links) > 0) {
+      work->AddError(this->GetTid(".translations.unknownlang"));
+      RETURN;
+    }
+    //A new object may turn out to have the language of one of the fields (its name decides it): it can't link that one.
+    //Only the exact language: an 'en-GB' page can have an 'en' translation
+    FOREVERY(RECORD field FROM this->translationfields)
+      IF(field.comp->value > 0 AND ToUppercase(ownlang) = ToUppercase(field.lang))
+        work->AddErrorFor(field.comp, this->GetTid(".translations.ownlanguage"));
+    IF(work->HasFailed())
+      RETURN;
+
+    RECORD check;
+    TRY {
+      check := CallJS([ camelcase := TRUE ], "./translations.ts#checkTranslationChanges", myid, links, [ own_lang := ownlang, is_folder := this->isfolder ]);
+    } CATCH(OBJECT e) { //eg. a page that was picked has been deleted since
+      work->AddError(this->GetTid(".translations.checkfailed", e->what));
+      RETURN;
+    }
+    FOREVERY(RECORD problem FROM check.problems) {
+      STRING label := problem.id > 0 ? this->GetTranslationObjectLabel(problem.id, problem.path) : "";
+      //No site language for this page itself (eg. it disappeared after the dialog was opened), or for a translation
+      STRING message := problem.code = "no-site-language" AND problem.id IN [0, myid] ? this->GetTid(".translations.unknownlang")
+                      : problem.code = "no-site-language" ? this->GetTid(".translations.nositelanguage", label)
+                      : problem.code = "language-mismatch" ? this->GetTid(".translations.wronglanguage", label, problem.site_lang, problem.lang)
+                      : problem.code = "in-other-group" ? this->GetTid(".translations.differentgroups")
+                      : problem.code = "invalid-argument" AND problem.site_lang != "" ? this->GetTid(".translations.sitelanguagetaken", label, problem.site_lang)
+                      : this->GetTid(".translations.checkfailed", problem.message);
+      RECORD field := SELECT * FROM this->translationfields WHERE lang = problem.lang;
+      IF(RecordExists(field))
+        work->AddErrorFor(field.comp, message);
+      ELSE
+        work->AddError(message);
+    }
+    //Taking an object out of the translations requires full access to it. Adding one that has no translations yet doesn't:
+    //that changes no existing translation
+    FOREVERY(RECORD obj FROM check.leaving)
+      IF(obj.id != myid AND NOT this->contexts->user->HasRightOn("system:fs_fullaccess", obj.id))
+        work->AddError(this->GetTid(".translations.nofullaccess", this->GetTranslationObjectLabel(obj.id, obj.path)));
+
+    INTEGER ARRAY checkedjoining := SELECT AS INTEGER ARRAY id FROM check.joining;
+    INTEGER ARRAY checkedleaving := SELECT AS INTEGER ARRAY id FROM check.leaving;
+    this->translationchecked := [ joining := checkedjoining, leaving := checkedleaving ];
+  }
+
+  /// How to refer to an object in a translations message: its path, or only its id if the user can't browse it
+  STRING FUNCTION GetTranslationObjectLabel(INTEGER id, STRING path) {
+    RETURN this->contexts->user->HasRightOn("system:fs_browse", id) ? path : "#" || id;
+  }
+
+  /** Update the translations in their own work, after the other changes were committed. objectprops doesn't run under
+      WASM yet, so CallJS can't share our work.
+      TODO once objectprops runs under WASM, update the translations inside our own work (holding the translations mutex).
+           Until then someone else may change the group between CheckTranslationChanges and this update. The update then
+           refuses (it checks again), but the other changes were already saved (the error is then shown untranslated)
+      TODO saving with changed translations updates the object visibly twice (our own save and this update), so it gets
+           two modification date bumps. We can't resolve that properly without doing both in one work */
+  MACRO ApplyTranslationChanges(INTEGER objid) {
+    TRY {
+      CallJS([ camelcase := TRUE ], "./translations.ts#applyTranslationChanges", objid, this->GetTranslationLinks(), [ checked := this->translationchecked ]);
+    } CATCH(OBJECT e) {
+      this->RunSimpleScreen("error", this->GetTid(".translations.updatefailed", e->what));
+    }
   }
 
   // ---------------------------------------------------------------------------

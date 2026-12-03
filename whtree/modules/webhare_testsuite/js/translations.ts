@@ -1,6 +1,7 @@
 /* Helpers for testing translations (language versions) */
 
-import { setTranslations, type WHFSFolder } from "@webhare/whfs";
+import { runInWork } from "@webhare/whdb";
+import { setTranslations, translationsMutex, type WHFSFolder } from "@webhare/whfs";
 
 async function createPublishedPage(folder: WHFSFolder, name: string) {
   return await folder.createFile(name, { type: "platform:filetypes.richdocument", title: name, data: null, publish: true });
@@ -43,4 +44,9 @@ export async function createTranslationsTestTree(parent: WHFSFolder) {
   await setTranslations(privacy.id, { nl: uwGegevens.id });
 
   return { enFolder, deFolder, nlFolder, deep, privacy, uwGegevens, untranslated, dutchInEnglish };
+}
+
+/** Set the translations of an object in its own work (eg. for HareScript tests, through CallJS) */
+export async function linkTranslations(id: number, links: Record<string, number>) {
+  await runInWork(() => setTranslations(id, links), { mutex: translationsMutex });
 }

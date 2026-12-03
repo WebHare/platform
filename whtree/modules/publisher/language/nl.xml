@@ -2305,6 +2305,7 @@
         <text tid="seotab_heading">SEO / Meta-tags</text>
         <text tid="sitenotpublished">Het bestand bevindt zich niet in een site of de site wordt niet gepubliceerd</text>
         <text tid="tasksettings">Taken</text>
+        <text tid="translationstab">Vertalingen</text>
         <text tid="trashnotpublished">Verwijderde bestanden kunnen niet worden gepubliceerd</text>
         <text tid="type">Type</text>
         <text tid="typenotpublished">Bestanden van het type '<param p="1"/>' kunnen niet gepubliceerd worden</text>
@@ -2323,6 +2324,21 @@
           <text tid="siteprofileerrors">De volgende fouten zijn opgetreden bij het uitvoeren van de site profielen:<br/><br/><param p="1"/></text>
           <text tid="submitversionedfiletoapplychanges">De wijzigingen zijn nog niet online zichtbaar: u dient het bestand nog in te dienen voor beoordeling.</text>
           <text tid="unpinconfirm">Weet u zeker dat u de bescherming op dit object wilt opheffen?</text>
+          <text tid="translationsunlinkconfirm">'<param p="1"/>' is net als deze pagina de '<param p="2"/>'-versie van die vertalingen. Als u doorgaat, is die pagina geen vertaling meer.<br/><br/>Wilt u doorgaan?</text>
+        </textgroup>
+        <textgroup gid="translations">   <!-- tolliumapps.objectprops.objectprops.translations -->
+          <text tid="checkfailed">De vertalingen konden niet gecontroleerd worden: <param p="1"/></text>
+          <text tid="differentgroups">Deze pagina's horen bij verschillende vertalingen en kunnen daarom niet allemaal vertalingen van deze pagina zijn</text>
+          <text tid="duplicate">Deze pagina is al als vertaling voor een andere taal gekozen</text>
+          <text tid="noanchor">De vertalingen van deze pagina kunnen hier niet gewijzigd worden: geen van de mappen erboven heeft vertalingen.</text>
+          <text tid="nofullaccess">U heeft volledige toegang tot '<param p="1"/>' nodig om die uit de vertalingen te halen</text>
+          <text tid="nositelanguage">'<param p="1"/>' heeft geen sitetaal en kan daarom geen vertaling zijn</text>
+          <text tid="ownlanguage">Dit is de taal van deze pagina zelf, dus daarvoor kan zij geen vertaling hebben</text>
+          <text tid="self">Een pagina kan niet zijn eigen vertaling zijn</text>
+          <text tid="sitelanguagetaken">'<param p="1"/>' heeft sitetaal '<param p="2"/>', die een andere vertaling (of deze pagina) al heeft</text>
+          <text tid="unknownlang">Deze pagina kan geen vertalingen hebben: ze heeft geen sitetaal.</text>
+          <text tid="updatefailed">De overige wijzigingen zijn opgeslagen, maar de vertalingen konden niet worden bijgewerkt: <param p="1"/></text>
+          <text tid="wronglanguage">'<param p="1"/>' heeft sitetaal '<param p="2"/>' en kan daarom niet de vertaling voor '<param p="3"/>' zijn</text>
         </textgroup>
         <textgroup gid="tasks">   <!-- tolliumapps.objectprops.objectprops.tasks -->
           <text tid="notasks">Er zijn geen taken ingesteld</text>
