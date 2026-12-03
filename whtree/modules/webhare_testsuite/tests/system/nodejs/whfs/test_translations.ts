@@ -1,11 +1,12 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
-import { beginWork, commitWork, db, rollbackWork } from "@webhare/whdb";
+import { beginWork, commitWork, db, rollbackWork, runInWork } from "@webhare/whdb";
 import { getTranslations, openFile, openFileOrFolder, planTranslations, setTranslations, translationsMutex, whfsType, type WHFSFolder } from "@webhare/whfs";
 import { openWorkflowManager } from "@webhare/whfs/src/workflow";
 import { getSiteLang, getTranslationGroup, isValidLang, matchesSiteLang, toCanonicalLang } from "@webhare/whfs/src/translations";
 import { isQueuedForPublication } from "@webhare/whfs/src/support";
 import { isLikeRandomId } from "@webhare/std";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
+import { loadlib } from "@webhare/harescript";
 
 /** Get the stored translation group of an object ("" if none) */
 async function getStoredGroup(id: number): Promise<string> {
@@ -244,6 +245,25 @@ async function testRecycledAndSnapshots() {
   test.eqPartial({ problems: [{ code: "object-not-found", id: z.id }] }, await planTranslations(x.id, { en: y.id, de: z.id }), "It can't be linked");
   await test.throws(/No such file or folder/, setTranslations(z.id, { en: y.id }));
   test.eqPartial({ join: [], leave: [] }, await planTranslations(x.id, { en: y.id }), "Leaving it out doesn't change it");
+  await commitWork();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Restoring a member makes it a member again, unless its group got another page in its language meanwhile
+  const restoreWHFSObjects = loadlib("mod::publisher/lib/internal/actions.whlib").RestoreWHFSObjects;
+  const w = await runInWork(() => createPage(hsTemp, "snapshot-w-fr"));
+  await runInWork(async () => {
+    await setTranslations(x.id, { en: y.id, fr: w.id });
+    await (await openFile(w.id)).recycle();
+  }, { mutex: translationsMutex });
+  await runInWork(() => restoreWHFSObjects([w.id]));
+  test.eq([{ lang: "en", id: y.id }, { lang: "fr", id: w.id }], await getGroup(x.id));
+
+  const z2 = await runInWork(() => createPage(hsTemp, "snapshot-z2-de"));
+  await runInWork(() => setTranslations(x.id, { en: y.id, fr: w.id, de: z2.id }), { mutex: translationsMutex });
+  await runInWork(() => restoreWHFSObjects([z.id]));
+  test.eq("", await getStoredGroup(z.id), "z leaves the group: z2 is its 'de' version now");
+  test.eq([{ lang: "de", id: z2.id }, { lang: "en", id: y.id }, { lang: "fr", id: w.id }], await getGroup(x.id));
+  await beginWork({ mutex: translationsMutex });
 
   ////////////////////////////////////////////////////////////////
   // STORY: Snapshots have a copy of the group, but aren't language versions
@@ -256,7 +276,7 @@ async function testRecycledAndSnapshots() {
     test.eq(group, await getStoredGroup(snapshot), "The snapshot has a copy of the group of x");
     test.eq([], await getTranslations(snapshot), "A snapshot isn't a language version");
   }
-  test.eq([{ lang: "en", id: y.id }], await getGroup(x.id), "The snapshots aren't members");
+  test.eq([{ lang: "de", id: z2.id }, { lang: "en", id: y.id }, { lang: "fr", id: w.id }], await getGroup(x.id), "The snapshots aren't members");
   await commitWork();
 }
 

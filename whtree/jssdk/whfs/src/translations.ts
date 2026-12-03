@@ -4,9 +4,9 @@ import { selectFSLink, selectFSWHFSPath } from "@webhare/whdb/src/functions";
 import { compareProperties, generateRandomId } from "@webhare/std";
 import { whfsType } from "./contenttypes";
 import { parseLanguageTag } from "@webhare/dompack/src/tree";
-import { getApplyTesterForObject } from "./applytester";
+import { getApplyTesterForMockedObject, getApplyTesterForObject } from "./applytester";
 import { describeWHFSType } from "./describe";
-import { openFile, openFileOrFolder } from "./objects";
+import { openFile, openFileOrFolder, openFolder } from "./objects";
 import { WHFSError } from "./error";
 import { isHistoricWHFSSpace } from "./support";
 
@@ -17,7 +17,8 @@ import { isHistoricWHFSSpace } from "./support";
    A group id is a random id (generateRandomId), created when a group is started.
 
    Objects in the recycle bin and snapshots aren't members of a group, even though they still have the field (snapshots
-   have a copy of it, as platform:web.config is cloned on archiving). A restored object is a member again.
+   have a copy of it, as platform:web.config is cloned on archiving). A restored object is a member again, unless its
+   group already has a member in its language by then (see isTranslationLanguageTaken).
 
    A group can end up with more than one member with the same language (eg. after moving one into another site). The
    oldest one (by creation date, then id) is then the translation for that language, the others are ignored until the
@@ -259,6 +260,28 @@ export async function getTranslationGroup(id: number): Promise<{ group: string |
     members: resolved?.members.map(toMember) ?? [],
     duplicates: resolved?.duplicates.map(toMember) ?? []
   };
+}
+
+/** Check whether an object in the recycle bin would duplicate a language of its translation group when restored: whether
+ * the group already has a live member with the language the object gets at that location. Restoring code should clear
+ * the object's translation group then, so the restore doesn't take the translation away from that member
+ * @param id - The object in the recycle bin
+ * @param destination - The folder it's restored to (0 for the root folder)
+ * @param name - The name it gets there (sitelanguage rules may match on it)
+ */
+export async function isTranslationLanguageTaken(id: number, destination: number, name: string): Promise<boolean> {
+  const group = (await readGroups([id])).get(id);
+  const obj = group ? await openFileOrFolder(id, { allowMissing: true, allowHistoric: true }) : null;
+  if (!group || !obj)
+    return false;
+
+  const tester = await getApplyTesterForMockedObject(await openFolder(destination, { allowRoot: true }), obj.isFolder, obj.type, name);
+  const siteLang = await tester.getSiteLanguage({ allowMissing: true });
+  const lang = siteLang && toCanonicalLang(siteLang);
+  if (!lang)
+    return false;
+  const members = (await resolveGroups([group], new Map)).get(group)?.members ?? [];
+  return members.some(member => member.id !== id && member.lang === lang);
 }
 
 /** Check what setTranslations will do, eg. to check rights or ask for confirmation first
