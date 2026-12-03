@@ -162,6 +162,11 @@ export class AuthenticationSettings {
     return Boolean(this.#totp);
   }
 
+  /** Remove the TOTP (two-factor authentication) setup, including its backup codes. The passwords are kept */
+  clearTOTP(): void {
+    this.#totp = null;
+  }
+
   getLastPasswordChange(): Temporal.Instant | null {
     return this.#passwords.at(-1)?.validFrom?.toTemporalInstant() ?? null;
   }
