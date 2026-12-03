@@ -4,7 +4,8 @@
 `@webhare/whfs` has a new API to link language versions (translations) of files and folders, including across sites.
 Language versions share a translation group: the `translationGroup` field of `platform:web.config`, a random id. All
 live files and folders with the same translation group are translations of each other. Objects in the recycle bin and
-snapshots aren't, and copies don't get the translation group of their original.
+snapshots aren't, and copies don't get the translation group of their original. A restored object (or an object inside
+a restored folder) leaves its group if the group got another member in its language while it was in the recycle bin.
 
 The language of a translation is its site language: set up a `siteLanguage` for the sites (or parts of them) that use
 translations. Files and folders without a site language are never translations. Files can only be translations of

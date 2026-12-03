@@ -1,5 +1,5 @@
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
-import { db, workHasMutex } from "@webhare/whdb";
+import { db, sql, workHasMutex } from "@webhare/whdb";
 import { selectFSLink, selectFSWHFSPath } from "@webhare/whdb/src/functions";
 import { compareProperties, generateRandomId } from "@webhare/std";
 import { whfsType } from "./contenttypes";
@@ -17,7 +17,8 @@ import { isHistoricWHFSSpace } from "./support";
    A group id is a random id (generateRandomId), created when a group is started.
 
    Objects in the recycle bin and snapshots aren't members of a group, even though they still have the field (snapshots
-   have a copy of it, as platform:web.config is cloned on archiving). A restored object is a member again.
+   have a copy of it, as platform:web.config is cloned on archiving). A restored object is a member again, unless its
+   group already has a member in its language by then (see getTakenTranslationLanguages).
 
    A group can end up with more than one member with the same language (eg. after moving one into another site). The
    oldest one (by creation date, then id) is then the translation for that language, the others are ignored until the
@@ -218,6 +219,36 @@ export async function getTranslationGroup(id: number): Promise<{ group: string |
     members: resolved?.members.map(toMember) ?? [],
     duplicates: resolved?.duplicates.map(toMember) ?? []
   };
+}
+
+/** Get what restoring an object from the recycle bin needs to check so it doesn't duplicate a language of a translation
+ * group: the objects it restores (the object itself and, for a folder, everything inside it) whose group has live members,
+ * with the languages of those members. Restoring code should clear the translation group of the objects whose site
+ * language after the restore is one of these, so the restore doesn't take the translation away from that member
+ * @param id - The object in the recycle bin
+ * @returns The objects whose group has live members, with the languages of those members in lowercase (site languages
+ *   in siteprofiles aren't always written in their canonical casing)
+ */
+export async function getTakenTranslationLanguages(id: number): Promise<Array<{ id: number; langs: string[] }>> {
+  const tree = await sql<{ id: number }>`
+    WITH RECURSIVE tree(id) AS (
+      SELECT id FROM system.fs_objects WHERE id = ${id}
+      UNION ALL
+      SELECT fs_objects.id FROM system.fs_objects JOIN tree ON fs_objects.parent = tree.id
+    )
+    SELECT id FROM tree`.execute(db());
+  const groups = await readGroups(tree.rows.map(row => row.id));
+  const resolved = await resolveGroups(groups.values(), new Map);
+
+  //The restored objects are still in the recycle bin, so all live members of their groups are other objects
+  const result: Array<{ id: number; langs: string[] }> = [];
+  for (const [obj, group] of groups) {
+    const live = [...resolved.get(group)?.members ?? [], ...resolved.get(group)?.duplicates ?? []];
+    const langs = [...new Set(live.map(member => member.lang.toLowerCase()))];
+    if (langs.length)
+      result.push({ id: obj, langs });
+  }
+  return result;
 }
 
 /** Check what setTranslations will do, eg. to check rights or ask for confirmation first
