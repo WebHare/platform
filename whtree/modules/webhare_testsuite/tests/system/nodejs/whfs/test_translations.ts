@@ -1,0 +1,25 @@
+import * as test from "@mod-webhare_testsuite/js/wts-backend";
+import { isValidLang, matchesSiteLang, toCanonicalLang } from "@webhare/whfs/src/translations";
+
+function testLanguageCodes() {
+  test.eq(true, matchesSiteLang("en", "en-GB"));
+  test.eq(true, matchesSiteLang("en-GB", "en-gb"), "Compared case-insensitively");
+  test.eq(false, matchesSiteLang("en-GB", "en"));
+  test.eq(false, matchesSiteLang("en-GB", "en-US"));
+  test.eq(false, matchesSiteLang("en", "eng"), "Only on subtag boundaries");
+
+  test.eq("en-US", toCanonicalLang("en-us"));
+  test.eq("nl", toCanonicalLang("NL"));
+  test.eq(null, toCanonicalLang("en_US"));
+  test.eq("zh-Hant-TW", toCanonicalLang("zh-hant-tw"));
+  test.eq("iw", toCanonicalLang("iw"), "Only the casing changes, aliases are kept");
+
+  for (const goodLang of ["en", "nl", "en-GB", "zh-Hant", "zh-Hant-TW", "es-419", "fil"])
+    test.eq(true, isValidLang(goodLang), `'${goodLang}' should be valid`);
+  for (const badLang of ["", " en", "EN", "en-us", "en_US", "zh-hant", "english", "e"])
+    test.eq(false, isValidLang(badLang), `'${badLang}' should be invalid`);
+}
+
+test.runTests([
+  testLanguageCodes,
+]);
