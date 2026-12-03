@@ -167,6 +167,76 @@ function resolveModule(arg: string): MountedModule {
   return { name: path.basename(root), root };
 }
 
+/** Everything 'create' needs to set up a container, and 'recreate' needs to set it up again the same way */
+interface ContainerSettings {
+  name: string;
+  checkout: string;
+  /** A worktree's main repository .git directory, mounted at the same path */
+  gitCommonDir: string | null;
+  writableGit: boolean;
+  modules: MountedModule[];
+  hostPort: number;
+  image: string;
+  privileged: boolean;
+  /** Set WEBHARE_CI=1 in the container */
+  ci: boolean;
+}
+
+/** Create (but don't start) a container. Its volume must already exist
+    @param podmanName - Name for the podman container, if it shouldn't be the usual containerPrefix + name */
+function createContainer(settings: ContainerSettings, podmanName = containerPrefix + settings.name) {
+  runPodman([
+    "create",
+    "--name", podmanName,
+    "--hostname", containerPrefix + settings.name,
+    "--label", `${labelPrefix}.name=${settings.name}`,
+    "--label", `${labelPrefix}.checkout=${settings.checkout}`,
+    "--label", `${labelPrefix}.hostport=${settings.hostPort}`,
+    "--label", `${labelPrefix}.modules=${JSON.stringify(settings.modules)}`,
+    "--security-opt", "label=disable",
+    "-e", "WEBHARE_RESCUEPORT_BINDIP=0.0.0.0",
+    // Containers don't activate the devkit module by default (see enableDevKit()), but this container is a dev environment
+    "-e", "WEBHARE_ENABLE_DEVKIT=1",
+    ...(settings.ci ? ["-e", "WEBHARE_CI=1"] : []),
+    "-p", `127.0.0.1:${settings.hostPort}:13679`,
+    "-v", `${settings.checkout}:${sourceRootInContainer}`,
+    ...(settings.gitCommonDir ? ["-v", `${settings.gitCommonDir}:${settings.gitCommonDir}${settings.writableGit ? "" : ":ro"}`] : []),
+    ...settings.modules.flatMap(module => ["-v", `${module.root}:${path.posix.join(modulesRootInContainer, module.name)}`]),
+    ...volumeMounts.flatMap(mount => ["--mount", `type=volume,src=${getVolumeName(settings.name)},dst=${mount.target},subpath=${mount.subpath}`]),
+    "-v", `${buildRootVolume}:/opt/whbuildroot`,
+    ...(settings.privileged ? ["--privileged"] : []),
+    settings.image,
+    "sleep", "infinity",
+  ]);
+}
+
+/** Read back the settings an existing container was created with */
+function getContainerSettings(container: DevkitContainer): ContainerSettings {
+  const [info] = JSON.parse(runPodman(["inspect", "--type", "container", container.containerName]).stdout) as Array<{
+    Config: { Image: string; Env: string[] | null };
+    HostConfig: { Privileged: boolean };
+    Mounts: Array<{ Type: string; Source: string; Destination: string; RW: boolean }>;
+  }>;
+  // The only bind mount at the same path inside and outside the container is a worktree's main repository .git directory
+  const gitMount = info.Mounts.find(mount => mount.Type === "bind" && mount.Source === mount.Destination);
+  return {
+    name: container.name,
+    checkout: container.checkout,
+    gitCommonDir: gitMount?.Source ?? null,
+    writableGit: gitMount?.RW ?? false,
+    modules: container.modules,
+    hostPort: container.hostPort,
+    image: info.Config.Image,
+    privileged: info.HostConfig.Privileged,
+    ci: Boolean(info.Config.Env?.includes("WEBHARE_CI=1")),
+  };
+}
+
+function getImageId(image: string): string | null {
+  const result = runPodman(["image", "inspect", "--format", "{{.Id}}", image], { allowFail: true });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
 function allocateHostPort(): number {
   const inUse = new Set(listContainers().map(container => container.hostPort));
   let port = firstHostPort;
@@ -190,6 +260,7 @@ runCli({
       shortDescription: "Create and start a container for a checkout",
       flags: {
         "privileged": "Run the container in privileged mode",
+        "ci": "Set WEBHARE_CI=1 in the container",
         "force": "Allow using the checkout this WebHare runs from",
         "writable-git": "Mount a worktree's main repository .git directory read-write instead of read-only, so git commands inside the container can change the repository",
       },
@@ -213,31 +284,8 @@ runCli({
         if (duplicate)
           throw new CLIRuntimeError(`Module '${duplicate.name}' was specified more than once`);
         const hostPort = allocateHostPort();
-        const volume = prepareVolume(args.name, opts.image);
-
-        const createArgs = [
-          "create",
-          "--name", containerPrefix + args.name,
-          "--hostname", containerPrefix + args.name,
-          "--label", `${labelPrefix}.name=${args.name}`,
-          "--label", `${labelPrefix}.checkout=${checkout}`,
-          "--label", `${labelPrefix}.hostport=${hostPort}`,
-          "--label", `${labelPrefix}.modules=${JSON.stringify(modules)}`,
-          "--security-opt", "label=disable",
-          "-e", "WEBHARE_RESCUEPORT_BINDIP=0.0.0.0",
-          // Containers don't activate the devkit module by default (see enableDevKit()), but this container is a dev environment
-          "-e", "WEBHARE_ENABLE_DEVKIT=1",
-          "-p", `127.0.0.1:${hostPort}:13679`,
-          "-v", `${checkout}:${sourceRootInContainer}`,
-          ...(gitCommonDir ? ["-v", `${gitCommonDir}:${gitCommonDir}${opts.writableGit ? "" : ":ro"}`] : []),
-          ...modules.flatMap(module => ["-v", `${module.root}:${path.posix.join(modulesRootInContainer, module.name)}`]),
-          ...volumeMounts.flatMap(mount => ["--mount", `type=volume,src=${volume},dst=${mount.target},subpath=${mount.subpath}`]),
-          "-v", `${buildRootVolume}:/opt/whbuildroot`,
-          ...(opts.privileged ? ["--privileged"] : []),
-          opts.image,
-          "sleep", "infinity",
-        ];
-        runPodman(createArgs);
+        prepareVolume(args.name, opts.image);
+        createContainer({ name: args.name, checkout, gitCommonDir, writableGit: opts.writableGit, modules, hostPort, image: opts.image, privileged: opts.privileged, ci: opts.ci });
         await startContainer(getContainer(args.name));
 
         console.log(`Created devkit container '${args.name}' for ${checkout}`);
@@ -281,6 +329,47 @@ runCli({
         await stopWatcher(container.name);
         if (container.state === "running")
           runPodman(["stop", "-t", "30", container.containerName]);
+      }
+    },
+    "recreate": {
+      shortDescription: "Recreate a container from the current image, keeping its volume",
+      description: "Recreate a container with the same settings, from the image it was created with (eg. after rebuilding it with build-devcontainer.sh) or the one given with --image. Its volume (database, build directory, node_modules) and checkout are kept as they are. A running container is stopped first, including any WebHare running in it. The container is started afterwards",
+      flags: {
+        "ci": "Set WEBHARE_CI=1 in the container (a container already set up this way keeps it)",
+      },
+      options: {
+        "image": { description: "Switch to this image instead of the one the container was created with" },
+      },
+      arguments: [{ name: "<name>", description: "Container name", type: containerNameArg }],
+      async main({ args, opts }) {
+        const container = getContainer(args.name);
+        const settings = getContainerSettings(container);
+        if (opts.image)
+          settings.image = opts.image;
+        if (opts.ci)
+          settings.ci = true;
+        const imageId = getImageId(settings.image);
+        if (!imageId)
+          throw new CLIRuntimeError(`Image ${settings.image} not found, build it first using addons/docker-build/build-devcontainer.sh`);
+        if (runPodman(["volume", "exists", getVolumeName(container.name)], { allowFail: true }).status !== 0)
+          throw new CLIRuntimeError(`The volume of '${container.name}' (${getVolumeName(container.name)}) is missing, so recreating it would start without a database and build. Remove the container and create it again instead`);
+        const oldImageId = runPodman(["inspect", "--type", "container", "--format", "{{.Image}}", container.containerName]).stdout.trim();
+
+        // Create the new container before removing the old one, so a failing create leaves the old container in place
+        const podmanName = containerPrefix + container.name;
+        const tempName = `${podmanName}-recreating`;
+        runPodman(["rm", "-f", tempName], { allowFail: true }); //left behind by an earlier attempt that failed
+        createContainer(settings, tempName);
+
+        await stopWatcher(container.name);
+        if (runPodman(["container", "exists", podmanName], { allowFail: true }).status === 0) //not if only a leftover existed, which was removed above
+          runPodman(["rm", "-f", "-t", "30", podmanName]);
+        runPodman(["rename", tempName, podmanName]);
+        await startContainer(getContainer(container.name));
+
+        console.log(oldImageId === imageId
+          ? `Recreated devkit container '${container.name}', it already used the current ${settings.image} (${imageId.substring(0, 12)})`
+          : `Recreated devkit container '${container.name}' from ${settings.image}, image ${oldImageId.substring(0, 12)} -> ${imageId.substring(0, 12)}`);
       }
     },
     "remove": {

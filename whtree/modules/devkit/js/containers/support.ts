@@ -76,7 +76,9 @@ export function listContainers(): DevkitContainer[] {
 }
 
 export function getContainer(name: string): DevkitContainer {
-  const match = listContainers().find(container => container.name === name);
+  //A failed 'recreate' can leave a '-recreating' container behind with the same label, so prefer the container under its regular name
+  const matches = listContainers().filter(container => container.name === name);
+  const match = matches.find(container => container.containerName === containerPrefix + name) ?? matches[0];
   if (!match)
     throw new CLIRuntimeError(`No devkit container named '${name}', see 'wh devkit:container list'`);
   return match;
