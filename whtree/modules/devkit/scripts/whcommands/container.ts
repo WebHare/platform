@@ -4,7 +4,7 @@
    can be built and tested on Linux without touching the host's own WebHare installation. See doc/devkit-containers.md
 */
 
-import { runCli, CLIRuntimeError, type CLIArgumentType } from "@webhare/cli";
+import { runCli, CLIRuntimeError, type CLIArgumentType, CLISyntaxError } from "@webhare/cli";
 import { formatTable } from "@mod-platform/js/cli/output";
 import { backendConfig } from "@webhare/services";
 import { regExpFromWildcards } from "@webhare/std";
@@ -18,12 +18,12 @@ const firstHostPort = 14700;
 const hostPortStep = 10;
 /** Podman container states in which nothing runs inside the container */
 const stoppedStates = ["created", "configured", "exited", "stopped"];
-const watcherScript ="mod::devkit/scripts/libexec/container-watcher.ts";
+const watcherScript = "mod::devkit/scripts/libexec/container-watcher.ts";
 
 const containerNameArg = {
-  parseValue(arg) {
+  parseValue(arg, options) {
     if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(arg))
-      throw new Error(`Invalid container name '${arg}', use up to 40 lowercase letters, digits, '-' and '_'`);
+      throw new CLISyntaxError(`Invalid container name '${arg}', use up to 40 lowercase letters, digits, '-' and '_'`, options.command);
     return arg;
   },
   autoComplete(startsWith) {
@@ -33,6 +33,15 @@ const containerNameArg = {
       return []; //eg. podman isn't available, don't break tab completion
     }
   },
+} satisfies CLIArgumentType<string>;
+
+const containerWildcardArg = {
+  parseValue(arg, options) {
+    if (!/^[a-z0-9*?][a-z0-9_?*-]*$/.test(arg))
+      throw new CLISyntaxError(`Invalid container mask '${arg}', use lowercase letters, digits, '-', '_', '?' and '*'`, options.command);
+    return arg;
+  },
+  autoComplete: containerNameArg.autoComplete,
 } satisfies CLIArgumentType<string>;
 
 /** The name of a container that doesn't exist yet, so don't suggest the names of existing containers */
@@ -380,7 +389,7 @@ runCli({
         "keep-volumes": "Keep their volumes (database, build directory, node_modules), so a container created with the same name reuses its volume",
         "v,verbose": "Report each step before taking it",
       },
-      arguments: [{ name: "<mask>", description: "Container name or wildcard mask, eg. 'feature-*'" }],
+      arguments: [{ name: "<mask>", description: "Container name or wildcard mask, eg. 'feature-*'", type: containerWildcardArg }],
       async main({ args, opts }) {
         const verbose = (message: string) => opts.verbose && console.log(message);
         const mask = regExpFromWildcards(args.mask);
