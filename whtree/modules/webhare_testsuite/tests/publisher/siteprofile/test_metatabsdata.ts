@@ -112,7 +112,7 @@ async function testMetadataReader() {
   await beginWork();
   const tmpfolder = await test.getTestSiteJSTemp();
   const seoTitleImage = await tmpfolder.createFile("seotitle-image", { type: "platform:filetypes.image" });
-  test.eq({ seoTitle: false, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: false },
+  test.eq({ seoTitle: false, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: false, alternateLanguages: [] },
     (await describeMetaTabs(await getApplyTesterForObject(seoTitleImage), { mode: "objectProps" })).baseProperties);
 
   //we name it manualtabs just to trigger base_test_props (HS testsite has it everywhere)
@@ -120,9 +120,9 @@ async function testMetadataReader() {
 
   //An RTD may show seoTitle/description in the Editor, but *not* in objevtprops
   const seoTitleRTD = await tmpfolder.createFile("seotitle-rtd", { type: "platform:filetypes.richdocument" });
-  test.eq({ seoTitle: true, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: true },
+  test.eq({ seoTitle: true, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: true, alternateLanguages: [] },
     (await describeMetaTabs(await getApplyTesterForObject(seoTitleRTD), { mode: "editor" })).baseProperties);
-  test.eq({ seoTitle: false, description: false, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: true },
+  test.eq({ seoTitle: false, description: false, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: true, alternateLanguages: [] },
     (await describeMetaTabs(await getApplyTesterForObject(seoTitleRTD), { mode: "objectProps" })).baseProperties);
 
   await commitWork();
@@ -132,7 +132,7 @@ async function testMetadataReader() {
   const metatabs = await describeMetaTabs(applytester, { mode: "editor" });
 
   test.assert(metatabs.workflowEditor);
-  test.eq({ seoTitle: true, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: true }, metatabs.baseProperties);
+  test.eq({ seoTitle: true, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: true, alternateLanguages: [] }, metatabs.baseProperties);
 
   test.eqPartial({
     types: [
@@ -253,7 +253,7 @@ async function testMetadataReader() {
   ], richdocfilelinkObjectProps.extendProps.toSorted((a, b) => a.extension.localeCompare(b.extension)));
 
   test.eq(null, richdocfilelinkObjectProps.workflowEditor);
-  test.eq({ seoTitle: true, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: true }, richdocfilelinkObjectProps.baseProperties);
+  test.eq({ seoTitle: true, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: true, alternateLanguages: [] }, richdocfilelinkObjectProps.baseProperties);
 
   const imageContentLinkObjectProps = await describeMetaTabs(await getApplyTesterForObject(imageContentLink), { user: test.getUser("sysop").auth, mode: "objectProps" });
   test.eqPartial([
@@ -261,7 +261,7 @@ async function testMetadataReader() {
   ], imageContentLinkObjectProps.extendProps.toSorted((a, b) => a.extension.localeCompare(b.extension)));
 
   test.eq(null, imageContentLinkObjectProps.workflowEditor);
-  test.eq({ seoTitle: false, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: false }, imageContentLinkObjectProps.baseProperties);
+  test.eq({ seoTitle: false, description: true, keywords: false, pageHeading: false, isUnlisted: false, requireTitle: false, seoTab: false, alternateLanguages: [] }, imageContentLinkObjectProps.baseProperties);
   test.eqPartial([
     { whfsType: "platform:publisher.lifecycle" },
   ], imageContentLinkObjectProps.extendProps.toSorted((a, b) => a.extension.localeCompare(b.extension)));
