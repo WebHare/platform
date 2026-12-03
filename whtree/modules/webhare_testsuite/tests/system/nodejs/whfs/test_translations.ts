@@ -2,9 +2,10 @@ import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { beginWork, commitWork, db, rollbackWork, runInWork } from "@webhare/whdb";
 import { getTranslations, openFile, openFileOrFolder, openFolder, planTranslations, setTranslations, translationsMutex, whfsType, type WHFSFolder } from "@webhare/whfs";
 import { openWorkflowManager } from "@webhare/whfs/src/workflow";
-import { getParentChain, getSiteLang, getTranslationGroup, getTranslationsAndOwnLanguage, isValidLang, matchesSiteLang, toCanonicalLang } from "@webhare/whfs/src/translations";
+import { checkTranslations, getParentChain, getSiteLang, getTranslationGroup, getTranslationsAndOwnLanguage, isValidLang, matchesSiteLang, toCanonicalLang } from "@webhare/whfs/src/translations";
 import { isQueuedForPublication } from "@webhare/whfs/src/support";
-import { isLikeRandomId } from "@webhare/std";
+import { generateRandomId, isLikeRandomId } from "@webhare/std";
+import { spawnSync } from "node:child_process";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { loadlib } from "@webhare/harescript";
 import { createTranslationsTestTree } from "@mod-webhare_testsuite/js/translations";
@@ -419,6 +420,84 @@ async function testObjectPropsApply() {
   test.eq([{ lang: "de", id: c.id }, { lang: "en", id: b.id }], await getGroup(d.id));
 }
 
+// Verifies that checkTranslations (wh whfs check-translations) reports duplicate languages, splits groups with both
+// folders and files and clears unused groups
+async function testCheckTranslations() {
+  await beginWork({ mutex: translationsMutex });
+  const jsTemp = await test.getTestSiteJSTemp();
+  const [a, b, c, d, e] = [await createPage(jsTemp, "check-a-nl"), await createPage(jsTemp, "check-b-en"), await createPage(jsTemp, "check-c-en"), await createPage(jsTemp, "check-d-nolang"), await createPage(jsTemp, "check-e-de")];
+  const group = (await setTranslations(a.id, { en: b.id }))!;
+  await setStoredGroup(c.id, group); //c is newer than b, so b is the 'en' translation
+  await setStoredGroup(d.id, group);
+  const aloneGroup = generateRandomId();
+  await setStoredGroup(e.id, aloneGroup);
+  //A group with a member in the recycle bin isn't alone (restoring it works), nor is one without a site language left
+  const [f, g, h, i] = [await createPage(jsTemp, "check-f-fr"), await createPage(jsTemp, "check-g-it"), await createPage(jsTemp, "check-h-es"), await createPage(jsTemp, "check-i-nolang")];
+  const recycledGroup = (await setTranslations(f.id, { it: g.id }))!;
+  await (await openFile(g.id)).recycle();
+  const halfGroup = generateRandomId();
+  await setStoredGroup(h.id, halfGroup);
+  await setStoredGroup(i.id, halfGroup);
+  //Groups with both folders and files (setTranslations refuses that, but earlier builds of this feature allowed it): two of each, and
+  //two folders with one file
+  const [j, k, l, m] = [await jsTemp.createFolder("check-folder-j-nl"), await jsTemp.createFolder("check-folder-k-en"), await createPage(jsTemp, "check-l-nl"), await createPage(jsTemp, "check-m-en")];
+  const mixedGroup = generateRandomId();
+  for (const obj of [j, k, l, m])
+    await setStoredGroup(obj.id, mixedGroup);
+  const [n, o, p] = [await jsTemp.createFolder("check-folder-n-nl"), await jsTemp.createFolder("check-folder-o-en"), await createPage(jsTemp, "check-p-de")];
+  const mixedSingleGroup = generateRandomId();
+  for (const obj of [n, o, p])
+    await setStoredGroup(obj.id, mixedSingleGroup);
+  await commitWork();
+
+  const getOurIssues = async () => (await checkTranslations()).filter(issue => [group, aloneGroup, recycledGroup, halfGroup, mixedGroup, mixedSingleGroup].includes(issue.group)).sort((x, y) => x.type.localeCompare(y.type) || x.ids[0] - y.ids[0]);
+  test.eqPartial([
+    { type: "alone", group: aloneGroup, ids: [e.id], fixed: false },
+    { type: "alone", group: halfGroup, ids: [h.id], fixed: false },
+    { type: "duplicateLang", group, lang: "en", kept: b.id, ids: [c.id], fixed: false },
+    { type: "mixedKinds", group: mixedGroup, ids: [l.id, m.id], fixed: false },
+    { type: "mixedKinds", group: mixedSingleGroup, ids: [p.id], fixed: false },
+    { type: "noSiteLang", group, ids: [d.id], fixed: false },
+    { type: "noSiteLang", group: halfGroup, ids: [i.id], fixed: false },
+  ], await getOurIssues());
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The CLI reports a duplicate language on stderr and fails
+  const cli = spawnSync("wh", ["whfs", "check-translations"], { shell: false, encoding: "utf-8" });
+  test.eq(1, cli.status);
+  test.eq(new RegExp(`'${group}' has more than one member with language 'en': #${b.id} '.*check-b-en' is used, ignored: #${c.id}`), cli.stderr);
+  test.eq(new RegExp(`Unused translation group '${aloneGroup}' of #${e.id}`), cli.stdout);
+  test.eq(new RegExp(`'${mixedGroup}' has both folders and files.*#${l.id} '.*check-l-nl', #${m.id}`), cli.stderr);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Fixing clears the unused groups, but leaves the duplicate for someone to decide
+  await beginWork();
+  await test.throws(/platform:whfs.translations/, checkTranslations({ fix: true }));
+  await rollbackWork();
+  const fixed = await runInWork(() => checkTranslations({ fix: true }), { mutex: translationsMutex });
+  test.eq("", await getStoredGroup(d.id));
+  test.eq("", await getStoredGroup(e.id));
+  test.eq("", await getStoredGroup(h.id));
+  test.eq("", await getStoredGroup(i.id));
+  test.eq(group, await getStoredGroup(c.id));
+  test.eq(recycledGroup, await getStoredGroup(f.id));
+  test.eqPartial([{ type: "duplicateLang", ids: [c.id] }], await getOurIssues());
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Fixing splits the groups with both folders and files: the folders keep it, the files get their own group
+  const newGroup = await getStoredGroup(l.id);
+  test.assert(isLikeRandomId(newGroup) && newGroup !== mixedGroup);
+  test.eqPartial([{ type: "mixedKinds", newGroup, ids: [l.id, m.id], fixed: true }], fixed.filter(issue => issue.group === mixedGroup));
+  test.eq([{ lang: "en", id: k.id }], await getGroup(j.id));
+  test.eq([{ lang: "en", id: m.id }], await getGroup(l.id));
+  test.eq([{ lang: "en", id: o.id }], await getGroup(n.id));
+  test.eq("", await getStoredGroup(p.id), "A single file gets no group");
+  test.eq([], await getGroup(p.id));
+
+  await runInWork(() => setTranslations(a.id, { en: b.id }), { mutex: translationsMutex });
+  test.eq([], await getOurIssues(), "Setting the translations takes c out");
+}
+
 test.runTests([
   test.resetWTS,
   testLanguageCodes,
@@ -428,4 +507,5 @@ test.runTests([
   testRepublishMembers,
   testFallback,
   testObjectPropsApply,
+  testCheckTranslations,
 ]);

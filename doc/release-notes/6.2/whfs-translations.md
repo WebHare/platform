@@ -47,3 +47,8 @@ There's no field for the object's own language, nor for a more general one (an `
 A file without a parent folder with translations can't change its translations there. Picking a page that has
 translations shows those translations in the other fields: saving makes this page one of them. Taking a page out of
 the translations requires full access to it.
+
+`wh whfs check-translations` reports translation groups with more than one member with the same language and groups
+with both folders and files (on stderr, and exits with an error), and translation groups that don't do anything: on
+objects without a site language, or on the only object with that group. `--fix` splits the groups with both folders and
+files (the files get a group of their own) and clears the groups that don't do anything.
