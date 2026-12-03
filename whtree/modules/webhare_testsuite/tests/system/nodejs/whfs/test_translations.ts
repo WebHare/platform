@@ -8,6 +8,7 @@ import { isLikeRandomId } from "@webhare/std";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { loadlib } from "@webhare/harescript";
 import { createTranslationsTestTree } from "@mod-webhare_testsuite/js/translations";
+import { applyTranslationChanges, checkTranslationChanges } from "@mod-publisher/tolliumapps/objectprops/translations";
 
 /** Get the stored translation group of an object ("" if none) */
 async function getStoredGroup(id: number): Promise<string> {
@@ -378,6 +379,37 @@ async function testFallback() {
   test.eq([], await getParentChain(999999999));
 }
 
+// Verifies that the object properties apply only what they checked (and the user confirmed)
+async function testObjectPropsApply() {
+  await beginWork();
+  const jsTemp = await test.getTestSiteJSTemp();
+  const [a, b, c] = [await createPage(jsTemp, "apply-a-nl"), await createPage(jsTemp, "apply-b-en"), await createPage(jsTemp, "apply-c-de")];
+  await commitWork();
+
+  const links = [{ lang: "en", id: b.id }];
+  const check = await checkTranslationChanges(a.id, links);
+  test.eqPartial({ problems: [], joining: [{ id: a.id }, { id: b.id }], leaving: [] }, check);
+  const checked = { joining: check.joining.map(obj => obj.id), leaving: check.leaving.map(obj => obj.id) };
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Someone else changes the translations in the meantime: nothing is applied
+  await runInWork(() => setTranslations(b.id, { de: c.id }), { mutex: translationsMutex });
+  await test.throws(/changed these translations in the meantime/, applyTranslationChanges(a.id, links, { checked }));
+  test.eq([], await getGroup(a.id));
+
+  const recheck = await checkTranslationChanges(a.id, links);
+  test.eqPartial({ problems: [], joining: [{ id: a.id }], leaving: [{ id: c.id }] }, recheck, "Saving this now takes c out");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A new object is checked as id 0, which applying maps to the created object
+  const newLinks = [{ lang: "en", id: b.id }, { lang: "de", id: c.id }];
+  const newCheck = await checkTranslationChanges(0, newLinks, { ownLang: "fr", isFolder: false });
+  test.eqPartial({ problems: [], joining: [{ id: 0, lang: "fr" }], leaving: [] }, newCheck);
+  const d = await runInWork(() => createPage(jsTemp, "apply-d-fr"));
+  await applyTranslationChanges(d.id, newLinks, { checked: { joining: newCheck.joining.map(obj => obj.id), leaving: [] } });
+  test.eq([{ lang: "de", id: c.id }, { lang: "en", id: b.id }], await getGroup(d.id));
+}
+
 test.runTests([
   test.resetWTS,
   testLanguageCodes,
@@ -386,4 +418,5 @@ test.runTests([
   testRecycledAndSnapshots,
   testRepublishMembers,
   testFallback,
+  testObjectPropsApply,
 ]);
