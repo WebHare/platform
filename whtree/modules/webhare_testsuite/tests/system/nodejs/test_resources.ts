@@ -263,6 +263,12 @@ async function testResourceDescriptors() {
       height: 236
     }, clone3.getMetadata());
 
+    //ensureHash calculates a missing hash once, and keeps the hash that's already there
+    test.eq(null, clone2.hash);
+    test.eq("aO16Z_3lvnP2CfebK-8DUPpm-1Va6ppSF0RtPPctxUY", await clone2.ensureHash());
+    test.eq("aO16Z_3lvnP2CfebK-8DUPpm-1Va6ppSF0RtPPctxUY", clone2.hash);
+    test.eq("aO16Z_3lvnP2CfebK-8DUPpm-1Va6ppSF0RtPPctxUY", await clone3.ensureHash());
+
     const clone4 = await fish.clone({ fileName: "x.png", mediaType: "image/png" });
     test.eqPartial({
       mediaType: "image/png",

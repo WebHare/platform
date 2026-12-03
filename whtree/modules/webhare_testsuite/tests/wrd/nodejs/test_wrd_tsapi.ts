@@ -2,15 +2,15 @@ import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import * as whdb from "@webhare/whdb";
 import { createWRDTestSchema, getExtendedWRDSchema, getMetaWritableWRDSchema, testSchemaTag, type CustomExtensions, type CustomExtensionsModern } from "@mod-webhare_testsuite/js/wrd/testhelpers";
 import type { WRDAttributeTypeId, SelectionResultRow, IsRequired, WRDAttr, Combine, WRDTypeBaseSettingsModern, WRDBaseAttributeTypeId } from "@webhare/wrd/src/types";
-import { describeEntity, listSchemas, openSchemaById, getSchemaSettings, updateSchemaSettings, type WRDInsertable, type WRDSchemaTypeOf, type WRDUpdatable, type WRDInsertType, type WRDUpdateType, wrd, type WRDSchemaLike, type AnySchemaType } from "@webhare/wrd";
+import { AuthenticationSettings, describeEntity, listSchemas, openSchemaById, getSchemaSettings, updateSchemaSettings, type WRDInsertable, type WRDSchemaTypeOf, type WRDUpdatable, type WRDInsertType, type WRDUpdateType, wrd, type WRDSchemaLike, type AnySchemaType } from "@webhare/wrd";
 import * as wrdsupport from "@webhare/wrd/src/wrdsupport";
 import { buildRTD, ResourceDescriptor, toResourcePath, IntExtLink, type Instance } from "@webhare/services";
 import { loadlib } from "@webhare/harescript/src/contextvm";
 import { decodeWRDGuid, encodeWRDGuid } from "@webhare/wrd/src/wrdsupport";
-import { isChange, type WRDSchemaType, type WRDTypeMetadata } from "@webhare/wrd/src/schema";
+import type { WRDSchemaType, WRDTypeMetadata } from "@webhare/wrd/src/schema";
 import * as util from "node:util";
 import type { AddressValue } from "@webhare/address";
-import { generateRandomId, isValidUUID, compare, Money, throwError, type ComparableType, isTemporalInstant } from "@webhare/std";
+import { generateRandomId, isValidUUID, compare, Money, pick, throwError, type ComparableType, isTemporalInstant } from "@webhare/std";
 import type { PSPAddressFormat } from "@webhare/psp-base";
 import { SettingsStorer } from "@webhare/wrd/src/entitysettings";
 import { buildRTDFromHareScriptRTD, exportRTDToRawHTML, defaultDateTime, maxDateTime, type HareScriptRTD } from "@webhare/hscompat";
@@ -76,40 +76,6 @@ async function testSupportAPI() {
 
   test.eq("0700400000004000a00000bea61ef00d", decodeWRDGuid("07004000-0000-4000-a000-00bea61ef00d").toString("hex"));
   test.eq("07004000-0000-4000-a000-00bea61ef00d", encodeWRDGuid(decodeWRDGuid("07004000-0000-4000-a000-00bea61ef00d")));
-
-  test.eq(false, isChange({ mixedCase: [1, 'yes!'] }, { mixedCase: [1, 'yes!'] }));
-  // a JSON Value does see a difference between undefined/null/''
-  test.eq(true, isChange({ testEmail: '', testFree: '' }, { testEmail: '' }));
-  test.eq(true, isChange({ testEmail: '', testFree: '' }, { testEmail: '', testFree: null }));
-  // an array considers missing and empty equal
-  test.eq(false, isChange([{ testEmail: '', testFree: '' }], [{ testEmail: '', testFree: null }]));
-  //an empty array is equivalent to missing
-  test.eq(false, isChange([], undefined));
-  test.eq(false, isChange([
-    {
-      testInt: 0,
-      testFree: '',
-      testArray2: [],
-      testSingle: null,
-      testImage: null,
-      testSingleOther: null,
-      testMultiple: [],
-      testEmail: 'email1@example.net'
-    },
-    {
-      testInt: 0,
-      testFree: '',
-      testArray2: [],
-      testSingle: null,
-      testImage: null,
-      testSingleOther: null,
-      testMultiple: [],
-      testEmail: 'email2@example.net'
-    }
-  ], [
-    { testEmail: 'email1@example.net', testFree: '' },
-    { testEmail: 'email2@example.net' }
-  ]));
 
   test.eq(true, wrdsupport.isValidWRDTag("JUST_A_TAG"));
   test.eq(false, wrdsupport.isValidWRDTag("JUST-A-TAG"));
@@ -1544,6 +1510,75 @@ async function testTypeSync() { //this is WRDType::ImportEntities
   await whdb.rollbackWork();
 }
 
+/** sync() compares the incoming values with the current ones per attribute type: only real changes are written */
+async function testSyncCompareValues() {
+  const schema = await getExtendedWRDSchema();
+  await whdb.beginWork();
+  await schema.delete("wrdPerson", await schema.query("wrdPerson").select("wrdId").historyMode("all").execute());
+
+  const firstUnitId = await schema.search("whuserUnit", "wrdTag", "FIRSTUNIT") ?? throwError("FIRSTUNIT not found");
+  const [domain1, domain2, domain3] = await Promise.all(["TEST_DOMAINVALUE_2_1", "TEST_DOMAINVALUE_2_2", "TEST_DOMAINVALUE_2_3"].map(async tag => await schema.search("testDomain_2", "wrdTag", tag) ?? throwError(`${tag} not found`)));
+  const fixedFields = { testJsonRequired: { mixedCase: [1, "yes!"] }, whuserUnit: firstUnitId, wrdauthAccountStatus: { status: "active" }, wrdContactEmail: "compare@example.net" } as const;
+  const sync = (row: object) => schema.modify("wrdPerson").sync("wrdContactEmail", [{ ...fixedFields, ...row }]);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: the same values in another form count as unchanged
+  const initial = {
+    testMultipleDomain: [domain2, domain3],
+    testEnumarray: ["enumarray1" as const],
+    testMoney: new Money("1.50"),
+    testInteger64: 12345678901234n,
+    testPassword: AuthenticationSettings.fromPasswordHash("PLAIN:secret"),
+    testDate: Temporal.PlainDate.from("2024-01-02"),
+    testDatetime: Temporal.Instant.from("2024-01-02T03:04:05Z"),
+    testArray: [{ testEmail: "a@example.net" }]
+  };
+  const personId = (await sync(initial)).created[0];
+  test.assert(personId);
+
+  const sameValues = {
+    testMultipleDomain: [domain3, domain2, domain3], //order and duplicates don't matter, they're stored sorted and deduplicated
+    testEnumarray: ["enumarray1" as const],
+    testMoney: "1.5",
+    testInteger64: "12345678901234",
+    testPassword: AuthenticationSettings.fromPasswordHash("PLAIN:secret"),
+    testDate: "2024-01-02",
+    testDatetime: "2024-01-02T03:04:05Z",
+    testArray: [{ testEmail: "a@example.net", testFree: "", testInt: 0, testSingle: null }] //members left out equal their default
+  };
+  for (const [field, value] of Object.entries(sameValues))
+    test.eq({ updated: [], matched: [personId] }, pick(await sync({ [field]: value }), ["updated", "matched"]), `${field} should be unchanged`);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: a changed value is detected and written, also when an array keeps its length
+  const changes = {
+    testMultipleDomain: [domain1, domain3],
+    testEnumarray: ["enumarray2" as const],
+    testMoney: new Money("2.50"),
+    testInteger64: 12345678901235n,
+    testPassword: AuthenticationSettings.fromPasswordHash("PLAIN:other"),
+    testDate: Temporal.PlainDate.from("2024-01-03"),
+    testDatetime: Temporal.Instant.from("2024-01-02T03:04:06Z"),
+    testArray: [{ testEmail: "b@example.net" }]
+  };
+  for (const [field, value] of Object.entries(changes)) {
+    test.eq({ updated: [personId], matched: [] }, pick(await sync({ [field]: value }), ["updated", "matched"]), `${field} should be changed`);
+    test.eq({ updated: [], matched: [personId] }, pick(await sync({ [field]: value }), ["updated", "matched"]), `${field} should now be unchanged`);
+  }
+  test.eqPartial({
+    testMultipleDomain: [domain1, domain3],
+    testEnumarray: ["enumarray2"],
+    testMoney: new Money("2.50"),
+    testInteger64: 12345678901235n,
+    testDate: Temporal.PlainDate.from("2024-01-03"),
+    testDatetime: Temporal.Instant.from("2024-01-02T03:04:06Z"),
+    testArray: [{ testEmail: "b@example.net" }]
+  }, await schema.getFields("wrdPerson", personId, ["testMultipleDomain", "testEnumarray", "testMoney", "testInteger64", "testDate", "testDatetime", "testArray"]));
+  test.eq(true, await (await schema.getFields("wrdPerson", personId, "testPassword"))?.verifyPassword("other"));
+
+  await whdb.rollbackWork();
+}
+
 async function testComparisons() {
   const schema = await getExtendedWRDSchema();
 
@@ -1872,6 +1907,7 @@ test.runTests([
   testOrgs,
   testUpsert,
   testTypeSync,
+  testSyncCompareValues,
   testComparisons,
   testGeneratedWebHareWRDAPI,
   testImportMode,

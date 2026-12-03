@@ -8,10 +8,10 @@ import { type WRD_TestschemaSchemaType, type System_Usermgmt_WRDAuthdomainSamlId
 import { buildRTD, ResourceDescriptor, toResourcePath, IntExtLink, type Instance } from "@webhare/services";
 import { loadlib } from "@webhare/harescript/src/contextvm";
 import { decodeWRDGuid, encodeWRDGuid } from "@webhare/wrd/src/wrdsupport";
-import { isChange, type WRDTypeMetadata } from "@webhare/wrd/src/schema";
+import type { WRDTypeMetadata } from "@webhare/wrd/src/schema";
 import * as util from "node:util";
 import type { AddressValue } from "@webhare/address";
-import { generateRandomId, isValidUUID, compare, Money, throwError, type ComparableType } from "@webhare/std";
+import { generateRandomId, isValidUUID, compare, Money, pick, throwError, type ComparableType } from "@webhare/std";
 import type { PSPAddressFormat } from "@webhare/psp-base";
 import { SettingsStorer } from "@webhare/wrd/src/entitysettings";
 import { buildRTDFromHareScriptRTD, exportRTDToRawHTML, defaultDateTime, maxDateTime, type HareScriptRTD } from "@webhare/hscompat";
@@ -77,40 +77,6 @@ async function testSupportAPI() {
 
   test.eq("0700400000004000a00000bea61ef00d", decodeWRDGuid("07004000-0000-4000-a000-00bea61ef00d").toString("hex"));
   test.eq("07004000-0000-4000-a000-00bea61ef00d", encodeWRDGuid(decodeWRDGuid("07004000-0000-4000-a000-00bea61ef00d")));
-
-  test.eq(false, isChange({ mixedCase: [1, 'yes!'] }, { mixedCase: [1, 'yes!'] }));
-  // a JSON Value does see a difference between undefined/null/''
-  test.eq(true, isChange({ testEmail: '', testFree: '' }, { testEmail: '' }));
-  test.eq(true, isChange({ testEmail: '', testFree: '' }, { testEmail: '', testFree: null }));
-  // an array considers missing and empty equal
-  test.eq(false, isChange([{ testEmail: '', testFree: '' }], [{ testEmail: '', testFree: null }]));
-  //an empty array is equivalent to missing
-  test.eq(false, isChange([], undefined));
-  test.eq(false, isChange([
-    {
-      testInt: 0,
-      testFree: '',
-      testArray2: [],
-      testSingle: null,
-      testImage: null,
-      testSingleOther: null,
-      testMultiple: [],
-      testEmail: 'email1@example.net'
-    },
-    {
-      testInt: 0,
-      testFree: '',
-      testArray2: [],
-      testSingle: null,
-      testImage: null,
-      testSingleOther: null,
-      testMultiple: [],
-      testEmail: 'email2@example.net'
-    }
-  ], [
-    { testEmail: 'email1@example.net', testFree: '' },
-    { testEmail: 'email2@example.net' }
-  ]));
 
   test.eq(true, wrdsupport.isValidWRDTag("JUST_A_TAG"));
   test.eq(false, wrdsupport.isValidWRDTag("JUST-A-TAG"));
@@ -1354,6 +1320,46 @@ async function testTypeSync() { //this is WRDType::ImportEntities
   await whdb.rollbackWork();
 }
 
+/** sync() compares the incoming values with the current ones per attribute type. Legacy schemas use Date values for
+ * dates and datetimes and numbers for times */
+async function testSyncCompareValues() {
+  const schema = await getLegacyExtendedWRDSchema();
+  await whdb.beginWork();
+  await schema.delete("wrdPerson", await schema.query("wrdPerson").select("wrdId").historyMode("all").execute());
+
+  const firstUnitId = await schema.search("whuserUnit", "wrdTag", "FIRSTUNIT") ?? throwError("FIRSTUNIT not found");
+  const fixedFields = { testJsonRequired: { mixedCase: [1, "yes!"] }, whuserUnit: firstUnitId, wrdauthAccountStatus: { status: "active" }, wrdContactEmail: "compare@example.net" } as const;
+  const sync = (row: object) => schema.modify("wrdPerson").sync("wrdContactEmail", [{ ...fixedFields, ...row }]);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: the same values in another form count as unchanged
+  const personId = (await sync({
+    testDate: new Date("2024-01-02T00:00:00Z"),
+    testDatetime: new Date("2024-01-02T03:04:05Z"),
+    testTime: ((3 * 60 + 4) * 60 + 5) * 1000
+  })).created[0];
+  test.assert(personId);
+
+  const sameValues = { testDate: "2024-01-02", testDatetime: "2024-01-02T03:04:05Z", testTime: "03:04:05" };
+  for (const [field, value] of Object.entries(sameValues))
+    test.eq({ updated: [], matched: [personId] }, pick(await sync({ [field]: value }), ["updated", "matched"]), `${field} should be unchanged`);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: a changed value is detected and written
+  const changes = { testDate: "2024-01-03", testDatetime: "2024-01-02T03:04:06Z", testTime: "03:04:06" };
+  for (const [field, value] of Object.entries(changes)) {
+    test.eq({ updated: [personId], matched: [] }, pick(await sync({ [field]: value }), ["updated", "matched"]), `${field} should be changed`);
+    test.eq({ updated: [], matched: [personId] }, pick(await sync({ [field]: value }), ["updated", "matched"]), `${field} should now be unchanged`);
+  }
+  test.eq({
+    testDate: new Date("2024-01-03T00:00:00Z"),
+    testDatetime: new Date("2024-01-02T03:04:06Z"),
+    testTime: ((3 * 60 + 4) * 60 + 6) * 1000
+  }, await schema.getFields("wrdPerson", personId, ["testDate", "testDatetime", "testTime"]));
+
+  await whdb.rollbackWork();
+}
+
 async function testComparisons() {
   const schema = await getLegacyExtendedWRDSchema();
 
@@ -1681,6 +1687,7 @@ test.runTests([
   testOrgs,
   testUpsert,
   testTypeSync,
+  testSyncCompareValues,
   testComparisons,
   testGeneratedWebHareWRDAPI,
   testImportMode,

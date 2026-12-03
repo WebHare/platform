@@ -7,7 +7,7 @@ import { fenceEvents } from "@webhare/services/src/backendevents";
 import bridge from "@mod-system/js/internal/whmanager/bridge";
 import { getPaymentPrivateData, makePaymentProviderValueFromEntitySetting, makePaymentValueFromEntitySetting } from "@webhare/wrd/src/paymentstore";
 import type { IsRequired, WRDAttr, WRDAttributeTypeId, WRDTypeBaseSettingsModern } from "@webhare/wrd/src/types";
-import { Money, regExpFromWildcards } from "@webhare/std";
+import { Money, pick, regExpFromWildcards } from "@webhare/std";
 
 async function testSettingReuse() {
   function assertHasSettingIds<T extends object>(obj: T[]): asserts obj is Array<T & { [wrdSettingId]: number }> {
@@ -141,23 +141,19 @@ async function testPaymentTypes() {
 
   await whdb.commitWork();
 
-  const payment = makePaymentValueFromEntitySetting([
-    {
-      setting: paymentProviderId,
-      data: {
-        a: new Money("13.44"),
-        d: new Date(Date.parse("2024-06-05T12:34:56Z")),
-        h: "h",
-        m: {
-          paymeta: "paymeta"
-        },
-        o: "o",
-        p: "p",
-        s: "approved",
-        u: "u",
-      }
-    }
-  ]);
+  const paymentData = {
+    a: new Money("13.44"),
+    d: new Date(Date.parse("2024-06-05T12:34:56Z")),
+    h: "h",
+    m: {
+      paymeta: "paymeta"
+    },
+    o: "o",
+    p: "p",
+    s: "approved",
+    u: "u",
+  };
+  const payment = makePaymentValueFromEntitySetting([{ setting: paymentProviderId, data: paymentData }]);
 
   await whdb.beginWork();
   const paymentId = await wrdschema.insert("testPayment", {
@@ -173,6 +169,23 @@ async function testPaymentTypes() {
   test.eq(payment[getPaymentPrivateData](), paymentFields2.payment[getPaymentPrivateData]());
 
   await whdb.commitWork();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: sync compares payment providers and payments by their export: the exported form is unchanged, other data is a change
+  await whdb.beginWork();
+  const syncProvider = (data: typeof paymentProvider | typeof providerFieldsExport.data) => wrdschema.modify("testPaymentProvider").sync("wrdTag", [{ wrdTag: "SYNCPROVIDER", data }]);
+  const syncedProviderId = (await syncProvider(paymentProvider)).created[0];
+  test.assert(syncedProviderId);
+  test.eq({ updated: [], matched: [syncedProviderId] }, pick(await syncProvider(providerFieldsExport.data), ["updated", "matched"]));
+  test.eq({ updated: [syncedProviderId], matched: [] }, pick(await syncProvider(makePaymentProviderValueFromEntitySetting({ type: "X", x: "2" })), ["updated", "matched"]));
+
+  const syncPayment = (value: typeof payment | typeof paymentFieldsExport.payment) => wrdschema.modify("testPayment").sync("wrdTag", [{ wrdTag: "SYNCPAYMENT", payment: value }]);
+  const syncedPaymentId = (await syncPayment(payment)).created[0];
+  test.assert(syncedPaymentId);
+  test.eq({ updated: [], matched: [syncedPaymentId] }, pick(await syncPayment(paymentFieldsExport.payment), ["updated", "matched"]));
+  const changedPayment = makePaymentValueFromEntitySetting([{ setting: paymentProviderId, data: { ...paymentData, a: new Money("13.45") } }]);
+  test.eq({ updated: [syncedPaymentId], matched: [] }, pick(await syncPayment(changedPayment), ["updated", "matched"]));
+  await whdb.rollbackWork();
 }
 
 

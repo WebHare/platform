@@ -2,7 +2,7 @@ import { AuthenticationSettings, importIntoWRDSchema, wrd, type WRDImportOptions
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import * as whdb from "@webhare/whdb";
 import { createWRDTestSchema, testSchemaTag, type CustomExtensions } from "@mod-webhare_testsuite/js/wrd/testhelpers";
-import type { Combine, WRDInsertable } from "@webhare/wrd/src/types";
+import type { Combine, WRDInsertable, WRDUpdatable } from "@webhare/wrd/src/types";
 import { buildRTD, IntExtLink, ResourceDescriptor } from "@webhare/services";
 import { throwError } from "@webhare/std";
 import type { WebHareBlob } from "@webhare/services";
@@ -426,11 +426,12 @@ async function testImportOptions() {
   const doc = await ResourceDescriptor.from("EenDoc", { mediaType: "application/msword", fileName: "options.doc", getHash: true });
   const [docHash, imageHash] = [doc.hash ?? throwError("doc has no hash"), image.hash ?? throwError("image has no hash")];
   const { rtd, instance } = await buildLinkingContent(whconstant_whfsid_private);
-  const optionFields = ["testFile", "testImage", "richie", "testinstance", "testlink", "linkie"] as const;
+  const optionFields = ["testFile", "testImage", "richie", "testinstance", "testlink", "linkie", "testDatetime"] as const;
 
   await whdb.beginWork();
   const unitGuid = wrdschema.getNextGuid("whuserUnit");
   const unit = await wrdschema.insert("whuserUnit", { wrdTitle: "Import options unit", wrdTag: "IMPORTOPTIONSUNIT", wrdGuid: unitGuid });
+  const otherUnit = await wrdschema.insert("whuserUnit", { wrdTitle: "Other import options unit", wrdTag: "IMPORTOPTIONSOTHERUNIT" });
   const sourceId = await wrdschema.insert("wrdPerson", {
     whuserUnit: unit,
     wrdauthAccountStatus: { status: "active" },
@@ -441,7 +442,8 @@ async function testImportOptions() {
     richie: rtd,
     testinstance: instance,
     testlink: whconstant_whfsid_private,
-    linkie: new IntExtLink(whconstant_whfsid_private, { append: "#options" })
+    linkie: new IntExtLink(whconstant_whfsid_private, { append: "#options" }),
+    testDatetime: Temporal.Instant.from("2024-05-06T07:08:09.123Z")
   });
   await whdb.commitWork();
 
@@ -508,12 +510,62 @@ async function testImportOptions() {
   takeExported();
 
   ////////////////////////////////////////////////////////////////
-  // STORY: sync with the import options updates an existing entity
-  await wrdschema.update("wrdPerson", firstSync.created[0], { testFile: null, richie: null });
-  const secondSync = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", syncRows, importOptions);
-  test.assert(secondSync.updated.includes(firstSync.created[0]), "the cleared values should have been seen as changes");
+  // STORY: a second sync of the same export sees no changes, and imports every row again
+  const unchangedSync = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", syncRows, importOptions);
+  test.eq({ created: [], updated: [], matched: firstSync.created }, { created: unchangedSync.created, updated: unchangedSync.updated, matched: unchangedSync.matched });
+  const importedForSync = takeImported();
+  test.eq({ files: [...expectExported.files, ...expectExported.files].toSorted(), links: [...expectExported.links, ...expectExported.links].toSorted() },
+    { files: importedForSync.files.toSorted(), links: importedForSync.links.toSorted() });
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: sync treats a member that is undefined as not set, instead of as a change or an error
+  const undefinedSync = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", syncRows.map(row => ({ ...row, wrdFirstName: undefined, testArray: undefined })), importOptions);
+  test.eq({ created: [], updated: [], matched: firstSync.created }, { created: undefinedSync.created, updated: undefinedSync.updated, matched: undefinedSync.matched });
   takeImported();
-  test.eq(exported, await getExported(firstSync.created[0]));
+
+  //also for a row that creates a new entity
+  const newUndefinedSync = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", [{ ...newPerson("UndefinedNew"), wrdFirstName: undefined, testArray: undefined }], importOptions);
+  test.eq(1, newUndefinedSync.created.length);
+  takeImported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: sync calculates the hash of a file that doesn't have one, to see it's unchanged
+  const unhashedFile = await ResourceDescriptor.from("EenDoc", { mediaType: "application/msword", fileName: "options.doc" });
+  test.eq(null, unhashedFile.hash);
+  const unhashedSync = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", syncRows.map(row => ({ ...row, testFile: unhashedFile })), importOptions);
+  test.eq({ created: [], updated: [], matched: firstSync.created }, { created: unhashedSync.created, updated: unhashedSync.updated, matched: unhashedSync.matched });
+  takeImported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: sync compares an image without hash and image metadata as it would be stored
+  const unscannedImage = await ResourceDescriptor.fromResource("mod::system/web/tests/goudvis.png", { sourceFile: imgEditFile.id });
+  test.eq({ hash: null, width: null, height: null, dominantColor: null }, { hash: unscannedImage.hash, width: unscannedImage.width, height: unscannedImage.height, dominantColor: unscannedImage.dominantColor });
+  const unscannedSync = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", syncRows.map(row => ({ ...row, testImage: unscannedImage })), importOptions);
+  test.eq({ created: [], updated: [], matched: firstSync.created }, { created: unscannedSync.created, updated: unscannedSync.updated, matched: unscannedSync.matched });
+  takeImported();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: sync sees a change to each type of value, and restores it
+  const syncedId = firstSync.created[0];
+  const changes: Array<WRDUpdatable<TestSchemaType["wrdPerson"]>> = [
+    { testFile: await ResourceDescriptor.from("AnderDoc", { mediaType: "application/msword", fileName: "options.doc", getHash: true }) },
+    { testImage: await ResourceDescriptor.fromResource("mod::system/web/tests/webhare.png", { getImageMetadata: true, getHash: true }) },
+    { richie: await buildRTD([{ p: ["Changed text"] }]) },
+    { testinstance: (await buildLinkingContent(whconstant_whfsid_webharebackend)).instance },
+    { testlink: whconstant_whfsid_webharebackend },
+    { linkie: new IntExtLink("https://www.example.net/") },
+    { testDatetime: Temporal.Instant.from("2020-01-01T00:00:00Z") },
+    { whuserUnit: otherUnit } //the sync rows refer to the unit by its GUID
+  ];
+  for (const change of changes) {
+    const field = Object.keys(change)[0];
+    await wrdschema.update("wrdPerson", syncedId, change);
+    const changedSync = await wrdschema.modify("wrdPerson").sync("wrdContactEmail", syncRows, importOptions);
+    test.eq({ updated: [syncedId], matched: [firstSync.created[1]] }, { updated: changedSync.updated, matched: changedSync.matched }, `a changed ${field} should be seen as a change`);
+    test.eq(exported, await getExported(syncedId), `sync should have restored ${field}`);
+  }
+  test.eq(unit, await wrdschema.getFields("wrdPerson", syncedId, "whuserUnit"));
+  takeImported();
   takeExported();
 
   ////////////////////////////////////////////////////////////////

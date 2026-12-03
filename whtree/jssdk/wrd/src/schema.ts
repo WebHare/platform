@@ -7,7 +7,7 @@ import { ensureScopedResource, setScopedResource } from "@webhare/services/src/c
 import { tagToHS, tagToJS, checkValidWRDTag, type WRDAttributeConfiguration, isValidWRDSchemaTag } from "./wrdsupport";
 import { getSchemaData, schemaExists, type SchemaData } from "./db";
 import { getDefaultJoinRecord, runSimpleWRDQuery } from "./queries";
-import { attempt, generateRandomId, isPromise, isTemporalInstant, isTruthy, omit, pick, stringify, throwError } from "@webhare/std";
+import { attempt, generateRandomId, isPromise, isTemporalInstant, isTruthy, omit, pick, throwError } from "@webhare/std";
 import { type EnrichmentResult, executeEnrichment, type RequiredKeys } from "@mod-system/js/internal/util/algorithms";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { __internalUpdEntity } from "./updates";
@@ -157,42 +157,6 @@ function validateModernOutputMap(toUpdate: OutputMap<any>) {
     throw new Error(`Cannot use legacy field '${badCell}' in output map for modern schemas, use '${Object.entries(legacyTranslations).find(([_, v]) => v === badCell)?.[0]}' instead.`);
 }
 
-export function isChange(curval: any, setval: any) {
-  if (curval === setval)
-    return false; //not a change
-  if (!curval && !setval)
-    return false; //not a change (it doesn't matter whether a value is its default value or null)
-
-  if (typeof curval === 'object') {
-    if (typeof setval !== 'object')
-      return false;
-
-    //NOTE this is a heuristic, we really need attribute information to properly do this.we'll assume that an Array is a WRD array and any other Object is a JSON
-    //     in a WRD Array, leaving a value out is equal to setting it to its default.
-    //     in a JSON value, leaving a property out is not the same as setting it empty
-    //
-    if (Array.isArray(curval)) {
-      if (!setval && !curval.length)
-        return false;
-      if (!Array.isArray(setval) || curval.length !== setval.length)
-        return true; //a change
-      for (const [i, row] of curval.entries()) {
-        for (const [key, value] of Object.entries(row)) {
-          if (isChange(value, setval[i][key])) {
-            // console.log(key, value, setval[i][key]); //debug where the change appeared
-            return true;
-          }
-        }
-      }
-      return false;
-    } else {
-      return stringify(curval, { stable: true, typed: true }) !== stringify(setval, { stable: true, typed: true });
-    }
-  }
-
-  return curval !== setval;
-}
-
 type Invalidation = { type: "schema"; id: number };
 
 function isSchemaDataInvalidatedBy(schemaData: SchemaData, invalidation: Invalidation) {
@@ -301,8 +265,10 @@ export function invalidateSchemaCachesAfterMetadataChange(schemaId: number, exce
 }
 
 type CallbackValue<T> = T | (() => T) | (() => Promise<T>);
+const wrdImportOptionKeys = ["importFile", "unmapWhfsLink", "allowResourceImports"] as const;
+
 /** Import options accepted by WRD writes, to write back values exported with `exportFile` and `mapWhfsLink` */
-export type WRDImportOptions = Pick<ImportOptions, "importFile" | "unmapWhfsLink" | "allowResourceImports">;
+export type WRDImportOptions = Pick<ImportOptions, typeof wrdImportOptionKeys[number]>;
 /** Options for insert */
 export type WRDInsertOptions = WRDImportOptions & { temp?: boolean; importMode?: boolean };
 /** Options for update */
@@ -310,7 +276,7 @@ export type WRDUpdateOptions = WRDImportOptions & { importMode?: boolean };
 
 /** Take the import options from an options object that also holds other options (eg. upsert or sync options) */
 function pickImportOptions(options: WRDImportOptions | undefined): WRDImportOptions {
-  return options ? pick(options, ["importFile", "unmapWhfsLink", "allowResourceImports"]) : {};
+  return options ? pick(options, [...wrdImportOptionKeys]) : {};
 }
 
 type UpsertOptions<T extends object, Other extends object> = object extends T ? [{ ifNew?: CallbackValue<T> } & Other] | [] : [{ ifNew: CallbackValue<T> } & Other];
@@ -1051,15 +1017,13 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
     return new WRDSingleQueryBuilder(this.type, recordmapping, this.wheres, this._historyMode, null);
   }
 
-  /** Run the values of entity rows through their attributes' importValue, eg. to turn exported values (GUIDs, mapped
-   * WHFS links, exported files) into the values they would be stored as, so they can be compared with the current values.
-   * Fields that aren't attributes of this type are returned unchanged and left for the update code to reject.
-   */
-  private async importValues(rows: object[], importOptions: WRDImportOptions): Promise<Array<Record<string, unknown>>> {
+  /** Returns a function that looks up (and caches) the accessor for a field of this type, or null if the type has no
+   * such attribute */
+  private async getFieldAccessorLookup(): Promise<(key: string) => AnyWRDAccessor | null> {
     const schemadata = await this.type.schema.__ensureSchemaData();
     const typeRec = schemadata.typeTagMap.get(this.type.tag) ?? throwError(`No such type ${JSON.stringify(this.type.tag)}`);
     const accessors = new Map<string, AnyWRDAccessor | null>;
-    const getFieldAccessor = (key: string) => {
+    return (key: string) => {
       let accessor = accessors.get(key);
       if (accessor === undefined) {
         //rootAttrMap uses the legacy names of the base attributes
@@ -1069,12 +1033,20 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
       }
       return accessor;
     };
+  }
 
+  /** Run the values of entity rows through their attributes' importValue, eg. to turn exported values (GUIDs, mapped
+   * WHFS links, exported files) into the values they would be stored as, so they can be compared with the current values.
+   * Fields that aren't attributes of this type are returned unchanged and left for the update code to reject.
+   */
+  private async importValues(rows: object[], getFieldAccessor: (key: string) => AnyWRDAccessor | null, importOptions: WRDImportOptions): Promise<Array<Record<string, unknown>>> {
     const out = new Array<Record<string, unknown>>;
     for (const row of rows) {
       const imported: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(row)) {
-        const accessor = value !== undefined ? getFieldAccessor(key) : null;
+        if (value === undefined) //an undefined member means the value isn't set by this row
+          continue;
+        const accessor = getFieldAccessor(key);
         let importedValue = accessor ? accessor.importValue(value, importOptions) : value;
         if (isPromise(importedValue)) //sequentially, the import callbacks may not expect to run in parallel
           importedValue = await importedValue;
@@ -1183,7 +1155,8 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
        createEntity/updateEntity import these values again when writing them, so every accessor's importValue must
        accept (and leave unchanged) a value that was already imported. */
     const importOptions = pickImportOptions(options);
-    const importedRows = await this.importValues(inrows, importOptions);
+    const getFieldAccessor = await this.getFieldAccessorLookup();
+    const importedRows = await this.importValues(inrows, getFieldAccessor, importOptions);
 
     //gather rows to sync
     const currentCells = new Set<string>;
@@ -1242,9 +1215,17 @@ export class WRDModificationBuilder<S extends SchemaTypeDefinition, T extends ke
         if (currentRow["wrdClosed"]) //we renamed it on selection but need to use right name when setting
           changes[this.type.legacySchema ? "wrdLimitDate" : "wrdClosed"] = null;
 
-        for (const key of currentCells)
-          if (key in inrow && isChange(currentRow.current[key], inrow[key]))
+        for (const key of currentCells) {
+          if (inrow[key] === undefined) //a missing value or undefined means the value isn't set by this row
+            continue;
+          //fields that aren't attributes of this type are passed on, so the update rejects them
+          const accessor = getFieldAccessor(key);
+          let isSame = accessor ? accessor.isEqualValue(currentRow.current[key], inrow[key]) : false;
+          if (isPromise(isSame))
+            isSame = await isSame;
+          if (!isSame)
             changes[key] = inrow[key];
+        }
 
         if (Object.keys(changes).length) { // we need to update
           await this.type.updateEntity(currentRow.wrdId, changes, importOptions);

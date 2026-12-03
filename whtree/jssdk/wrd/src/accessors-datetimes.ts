@@ -235,6 +235,14 @@ abstract class WRDDBDateValueBase<Required extends boolean, ModernSchema extends
 // DATETIMEs: type DateTime, field wrdCreationDate, wrdLimitDate, wrdModificationDate
 
 abstract class WRDDBDateTimeValueBase<Required extends boolean, ModernSchema extends boolean> extends WRDDBDateValueBase<Required, ModernSchema> {
+  /** importValue returns a Date, also for modern schemas that return a Temporal.Instant, so compare by time */
+  isEqualValue(lhs: Temporal.Instant | Date | null, rhs: Temporal.Instant | Date | null): boolean {
+    if (!lhs || !rhs)
+      return lhs === rhs;
+    const toEpochMilliseconds = (value: Temporal.Instant | Date) => isDate(value) ? value.getTime() : value.epochMilliseconds;
+    return toEpochMilliseconds(lhs) === toEpochMilliseconds(rhs);
+  }
+
   exportValue(value: Temporal.Instant | Date | NullIfNotRequired<Required>): string | NullIfNotRequired<Required> {
     if (value === null)
       return null as unknown as string; //pretend it's all right, we shouldn't receive a null anyway if Required was set
