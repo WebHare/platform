@@ -103,7 +103,7 @@ struct Constant
 };
 
 // The address of a variable object uniquely identifies that variable
-struct Variable
+struct Variable : public Sequenced<Variable>
 {
         enum StorageType
         {
@@ -127,7 +127,7 @@ struct Variable
     identified by it's address; if lhs==rhs -> &lhs == &rhs, except when id is 0.
     Id can only be zero during code generation, outside code generation no SSAVariable
     object with id 0 may be reachable! */
-struct SSAVariable
+struct SSAVariable : public Sequenced<SSAVariable>
 {
         Variable *variable;
 
@@ -217,7 +217,7 @@ struct UseDefTracker
 
 /** The base class for all intermediate language instructions.
     ADDME: Rob, should this perhaps be an ABC ? */
-struct ILInstruction
+struct ILInstruction : public Sequenced<ILInstruction>
 {
         private:
         UseDefTracker usedefs;
@@ -587,7 +587,7 @@ struct ILObjectMemberInsert: public ILInstruction
 };
 
 
-struct BasicBlock
+struct BasicBlock : public Sequenced<BasicBlock>
 {
         static const int start_frequency = 256;
         unsigned frequency;                             ///< Frequency of entrancy. 50% for ifs, x10 in loops. Starts at start_frequency, 0 is just a low frequency, not a 'will never be called'!

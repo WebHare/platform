@@ -115,7 +115,7 @@ SSAVariable * ILGenerator::GetVariable(Symbol *symbol)
 //                if (currentfunc)
 //                    currentfunc->allvariables.insert(var);
 
-                if (std::binary_search(vuanalyzer->globalsymbols.begin(), vuanalyzer->globalsymbols.end(), symbol))
+                if (std::binary_search(vuanalyzer->globalsymbols.begin(), vuanalyzer->globalsymbols.end(), symbol, SeqLess<Symbol>()))
                     var->storagetype = Variable::Global;
                 else
                     var->storagetype = Variable::Stack;
@@ -292,7 +292,7 @@ IL::ILReturn * ILGenerator::CreateReturn(LineColumn _position, IL::SSAVariable *
         std::set<AssignSSAVariable *> modifiedvars;
         std::set_difference(visible_ssavars.begin(), visible_ssavars.end(),
                             function_globals.begin(), function_globals.end(),
-                            std::inserter(modifiedvars, modifiedvars.begin()) );
+                            std::inserter(modifiedvars, modifiedvars.begin()) , SeqLess<AssignSSAVariable>());
 
         // Add all variables that are globals
         std::set<AssignSSAVariable *> modifiedglobals;
@@ -518,7 +518,9 @@ SSAVariable * ILGenerator::V_BinaryOperator (AST::BinaryOperator *obj, Empty)
             throw std::runtime_error("this binary operator type (OpNullCoalesce) may not reach this stage (run complex node translator!)");
 
         AssignSSAVariable *var = GetAssignedTemporary(typestorage[obj]);
-        ILBinaryOperator *il = Adopt(new ILBinaryOperator(obj->position, var, obj->operation, Visit(obj->lhs, Empty()), Visit(obj->rhs, Empty())));
+        SSAVariable *lhs = Visit(obj->lhs, Empty()); // explicit order, argument evaluation order is unspecified
+        SSAVariable *rhs = Visit(obj->rhs, Empty());
+        ILBinaryOperator *il = Adopt(new ILBinaryOperator(obj->position, var, obj->operation, lhs, rhs));
         AddInstruction(il, true, false);
         return var;
 }
@@ -1267,10 +1269,12 @@ SSAVariable * ILGenerator::V_ObjectMemberConst(AST::ObjectMemberConst *obj, Empt
 
 SSAVariable * ILGenerator::V_ObjectMemberSet(AST::ObjectMemberSet *obj, Empty)
 {
+        SSAVariable *object = Visit(obj->object, Empty()); // explicit order, argument evaluation order is unspecified
+        SSAVariable *value = Visit(obj->value, Empty());
         ILObjectMemberSet *oms = Adopt(new ILObjectMemberSet(
             obj->position,
-            Visit(obj->object, Empty()),
-            Visit(obj->value, Empty()),
+            object,
+            value,
             obj->name,
             obj->via_this));
 
@@ -1298,10 +1302,12 @@ SSAVariable * ILGenerator::V_ObjectMemberDelete(AST::ObjectMemberDelete *obj, Em
 
 SSAVariable * ILGenerator::V_ObjectMemberInsert(AST::ObjectMemberInsert *obj, Empty)
 {
+        SSAVariable *object = Visit(obj->object, Empty()); // explicit order, argument evaluation order is unspecified
+        SSAVariable *value = Visit(obj->value, Empty());
         ILObjectMemberInsert *instr = Adopt(new ILObjectMemberInsert(
             obj->position,
-            Visit(obj->object, Empty()),
-            Visit(obj->value, Empty()),
+            object,
+            value,
             obj->name,
             obj->is_private,
             obj->via_this));
@@ -1315,12 +1321,14 @@ SSAVariable * ILGenerator::V_ObjectMemberInsert(AST::ObjectMemberInsert *obj, Em
 SSAVariable * ILGenerator::V_RecordCellSet(AST::RecordCellSet *obj, Empty)
 {
         AssignSSAVariable *target = GetLValueTarget(obj->record);
+        SSAVariable *record = Visit(obj->record, Empty()); // explicit order, argument evaluation order is unspecified
+        SSAVariable *value = Visit(obj->value, Empty());
         AddInstruction(Adopt(new ILRecordCellSet(
             obj->position,
             target,
-            Visit(obj->record, Empty()),
+            record,
             obj->name,
-            Visit(obj->value, Empty()),
+            value,
             obj->cancreate,
             obj->check_type)), true, false);
         return target;

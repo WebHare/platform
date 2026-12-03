@@ -241,7 +241,7 @@ void OptILLoopInvariantCodeMotion::Optimize(BasicBlock *baseblock, VarDeps &deps
                         // Motion is possible when the dominator has all the used variables live at exit
                         uses.clear();
                         (*it)->InsertUsed(&uses);
-                        if (std::includes(tempexitlivedata.begin(), tempexitlivedata.end(), uses.begin(), uses.end()))
+                        if (std::includes(tempexitlivedata.begin(), tempexitlivedata.end(), uses.begin(), uses.end(), SeqLess<SSAVariable>()))
                         {
                                 candidates.push_back(*it);
                                 (*it)->InsertDefined(&tempexitlivedata);
@@ -286,7 +286,7 @@ void OptILLoopInvariantCodeMotion::Optimize(BasicBlock *baseblock, VarDeps &deps
                         PRINT("uses: " << uses);
                         PRINT("gdefs: " << gdefs);
 
-                        if (std::includes(exitlivedata.begin(), exitlivedata.end(), uses.begin(), uses.end()) &&
+                        if (std::includes(exitlivedata.begin(), exitlivedata.end(), uses.begin(), uses.end(), SeqLess<SSAVariable>()) &&
                                 !Utilities::intersects(hazards.begin(), hazards.end(), uses.begin(), uses.end())&&
                                 !Utilities::intersects(globalhazards.begin(), globalhazards.end(), gdefs.begin(), gdefs.end()))
                         {

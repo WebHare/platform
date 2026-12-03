@@ -110,10 +110,10 @@ void Opt_BlockMerger::CheckStructure(BasicBlock *block)
         for (std::map< BasicBlock *, std::vector< BasicBlock * > >::iterator it = preds.begin(); it != preds.end(); ++it)
         {
                 std::vector< BasicBlock * > a = it->second;
-                std::sort(a.begin(), a.end());
+                std::sort(a.begin(), a.end(), SeqLess<BasicBlock>());
 
                 std::vector< BasicBlock * > b = it->first->predecessors;
-                std::sort(b.begin(), b.end());
+                std::sort(b.begin(), b.end(), SeqLess<BasicBlock>());
 
                 if (a != b)
                 {
@@ -416,7 +416,7 @@ void Opt_BlockMerger::ExecuteFunction (IL::CodedFunction* function)
         }
 
         // Sort for quick access to find nodes
-        std::sort(remainingblocks.begin(), remainingblocks.end());
+        std::sort(remainingblocks.begin(), remainingblocks.end(), SeqLess<BasicBlock>());
 
         // Kill unneeded conditionals, and dead predecessors
         for (std::vector<BasicBlock *>::iterator it = remainingblocks.begin(); it != remainingblocks.end(); ++it)
@@ -436,7 +436,7 @@ void Opt_BlockMerger::ExecuteFunction (IL::CodedFunction* function)
                 // Kill all non-remaining nodes from predecessors of remaining nodes
                 for (std::vector<BasicBlock *>::iterator it2 = current->predecessors.begin(); it2 != current->predecessors.end();)
                 {
-                        if (!std::binary_search(remainingblocks.begin(), remainingblocks.end(), *it2))
+                        if (!std::binary_search(remainingblocks.begin(), remainingblocks.end(), *it2, SeqLess<BasicBlock>()))
                             it2 = current->predecessors.erase(it2);
                         else
                             ++it2;

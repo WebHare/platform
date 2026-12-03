@@ -2,6 +2,7 @@
 #define blex_webhare_compiler_symboltable
 
 #include "compiler.h"
+#include "ptrorder.h"
 //#include "hs_lexer.h"
 
 /** The symboltable administrates all used symbols (variables, functions, tables)
@@ -84,7 +85,7 @@ struct TableDef;
 struct ObjectDef;
 struct Library;
 
-struct Library
+struct Library : public Sequenced<Library>
 {
         std::string liburi;
         LineColumn loadlibposition;
@@ -276,7 +277,7 @@ struct ObjectDef : public Scope
 } // End of namespace SymbolDef
 
 /** Captures ALL info we have about a particular symbol */
-struct Symbol
+struct Symbol : public Sequenced<Symbol>
 {
         Symbol(std::string const &name, SymbolType::Types type);
 

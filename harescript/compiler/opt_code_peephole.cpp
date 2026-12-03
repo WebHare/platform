@@ -59,7 +59,7 @@ bool OptCodePeephole::UsesGlobalSymbol(Code::Instruction const &instr, Symbol *s
                     // Don't destruct if (possibly) used by a function
                     if (instr.data.function->symbol &&
                             std::binary_search(useanalyzer.data[instr.data.function->symbol].usedsymbols.begin(),
-                                useanalyzer.data[instr.data.function->symbol].usedsymbols.end(), symbol))
+                                useanalyzer.data[instr.data.function->symbol].usedsymbols.end(), symbol, SeqLess<Symbol>()))
                         return true;
             } break;
         default: ;

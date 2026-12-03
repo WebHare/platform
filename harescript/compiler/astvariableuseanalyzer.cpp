@@ -112,14 +112,14 @@ void ASTVariabeleUseAnalyzer::FindAllGlobals()
             ++itr)
             imports.push_back(itr->second);
 
-        std::sort(imports.begin(), imports.end());
+        std::sort(imports.begin(), imports.end(), SeqLess<Symbol>());
 
         // Create a sorted vector of all variable symbols defined in the initfunction (created from set, so already sorted)
         std::vector< Symbol * > filter;
         filter.reserve(imports.size() + initdata->internal_defdsymbols.size());
         std::set_union(imports.begin(), imports.end(),
                 initdata->internal_defdsymbols.begin(), initdata->internal_defdsymbols.end(),
-                std::back_inserter(filter));
+                std::back_inserter(filter), SeqLess<Symbol>());
 
         // Filter all functions (except initfunction)
         for (std::map<Symbol *, FunctionData>::iterator fit = data.begin(); fit != data.end(); ++fit)
@@ -129,7 +129,7 @@ void ASTVariabeleUseAnalyzer::FindAllGlobals()
                         // Copy all symbols that also exist in the initfunction back into globalsymbols
                         std::set_intersection(fit->second.internal_usedsymbols.begin(), fit->second.internal_usedsymbols.end(),
                                 filter.begin(), filter.end(),
-                                std::back_inserter(globalsymbols));
+                                std::back_inserter(globalsymbols), SeqLess<Symbol>());
                 }
         }
 
@@ -142,7 +142,7 @@ void ASTVariabeleUseAnalyzer::FindAllGlobals()
         globalsymbols.push_back(mdl->outsidestate);
 
         // Sort and remove duplicates
-        std::sort(globalsymbols.begin(), globalsymbols.end());
+        std::sort(globalsymbols.begin(), globalsymbols.end(), SeqLess<Symbol>());
         globalsymbols.erase(std::unique(globalsymbols.begin(), globalsymbols.end()), globalsymbols.end());
 }
 
@@ -162,14 +162,14 @@ void ASTVariabeleUseAnalyzer::FilterRawVariableUseDefs()
                         // Copy only the globals back
                         std::set_intersection(s.begin(), s.end(),
                                               globalsymbols.begin(), globalsymbols.end(),
-                                              Utilities::associative_inserter(currentdata->internal_usedsymbols));
+                                              Utilities::associative_inserter(currentdata->internal_usedsymbols), SeqLess<Symbol>());
 
                         // The same for internal_defdsymbols
                         s.clear();
                         s.swap(currentdata->internal_defdsymbols);
                         std::set_intersection(s.begin(), s.end(),
                                               globalsymbols.begin(), globalsymbols.end(),
-                                              Utilities::associative_inserter(currentdata->internal_defdsymbols));
+                                              Utilities::associative_inserter(currentdata->internal_defdsymbols), SeqLess<Symbol>());
                 }
         }
 }
