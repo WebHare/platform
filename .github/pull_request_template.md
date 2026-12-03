@@ -1,7 +1,7 @@
 ## Changes
 <!-- One line per meaningful change, grouped by area if needed. Mention new commands, APIs and options by name.
-     Link GitLab issues in full (https://gitlab.webhare.com/<group>/<project>/-/work_items/<n>):
-     a bare #123 links to a GitHub issue instead. -->
+     Link GitHub issues as #123. Link GitLab issues in full (https://gitlab.webhare.com/<group>/<project>/-/work_items/<n>),
+     as a bare #123 refers to a GitHub issue. -->
 -
 
 ## Testing
