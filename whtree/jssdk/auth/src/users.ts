@@ -1,18 +1,34 @@
-/* User management for the user management application. Not exported through @webhare/auth (yet) */
+/* User management for `wh user`, the test users library and the user management application. Not exported through @webhare/auth (yet) */
 
-import { convertWaitPeriodToDate, type WaitPeriod } from "@webhare/std";
+import { loadlib } from "@webhare/harescript/src/contextvm";
+import { convertWaitPeriodToDate, isValidEmail, type WaitPeriod } from "@webhare/std";
 import { readRegistryKey } from "@webhare/services";
+import { runInWork } from "@webhare/whdb";
 import { lookupURL, openSite } from "@webhare/whfs";
 import { getApplyTesterForURL } from "@webhare/whfs/src/applytester";
-import type { AnyWRDSchema, WRDSchemaType } from "@webhare/wrd";
+import { AuthenticationSettings, type AnyWRDSchema, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
 import type { SchemaTypeDefinition } from "@webhare/wrd/src/types";
-import type { AuthAuditContext } from "./audit";
-import { IdentityProvider } from "./identity";
+import type { WRDAuthAccountStatus } from "./auth";
+import { writeAuthAuditEvent, type AuthAuditContext } from "./audit";
+import { IdentityProvider, type WRDAuthSettings } from "./identity";
 import { getAuthSettings } from "./settings";
 import { prepAuthForURL, resolveLoginPageURL } from "./support";
+import { ensureAuthObject, getAuthorizationInterface } from "./userrights";
+
+/** wrdTag of the unit that receives new users if no unit is specified */
+export const defaultUnitTag = "WHUSER_DEFAULTUNIT";
+/** Title given to the default unit when it's created */
+const defaultUnitTitle = "Users";
 
 /** Expected failures (unknown user, unit or schema setup) that callers can report without a stack trace */
 export class UserManagementError extends Error {
+}
+
+type UserMgmtSchema = WRDSchemaType<WRDSchemaLike["system:usermgmt"]>;
+
+/** The usermgmt types (units, roles) of a schema containing users */
+function getUserMgmtSchema<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>): UserMgmtSchema {
+  return wrdSchema as unknown as UserMgmtSchema;
 }
 
 /** Untyped access to a schema containing users, as the attributes of its account type depend on the schema */
@@ -20,17 +36,310 @@ function getAnySchema<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S
   return wrdSchema as unknown as AnyWRDSchema;
 }
 
-/** Get the language of a user, if the account type has a wrdLanguage attribute and it's set */
-async function getUserLanguage<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, userId: number): Promise<string | null> {
+/** Authentication settings of a schema containing users */
+export type UserAuthSettings = WRDAuthSettings & { loginAttribute: string };
+
+/** Get the authentication settings of a schema containing users
+ * @param wrdSchema - Schema containing the users
+ * @throws UserManagementError if the schema doesn't exist or isn't configured for logins
+ */
+export async function getUserAuthSettings<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>): Promise<UserAuthSettings> {
+  if (!await wrdSchema.exists())
+    throw new UserManagementError(`WRD schema '${wrdSchema.tag}' does not exist`);
+
   const authSettings = await getAuthSettings(wrdSchema);
   if (!authSettings)
     throw new UserManagementError(`WRD schema '${wrdSchema.tag}' is not configured for authentication`);
+  if (!authSettings.loginAttribute)
+    throw new UserManagementError(`WRD schema '${wrdSchema.tag}' has no login attribute`);
+  return { ...authSettings, loginAttribute: authSettings.loginAttribute };
+}
 
-  const anySchema = getAnySchema(wrdSchema);
-  if (!(await anySchema.getType(authSettings.accountType).listAttributes()).some(_ => _.tag === "wrdLanguage"))
+/** The password attribute, if it stores authentication settings */
+function getPasswordAttribute(authSettings: WRDAuthSettings): string | null {
+  return authSettings.passwordIsAuthSettings ? authSettings.passwordAttribute : null;
+}
+
+/** Description of a user, safe to show (no password hashes or TOTP secrets) */
+export interface UserDescription {
+  wrdId: number;
+  wrdGuid: string;
+  login: string;
+  /** Email address, if the schema has a separate email attribute. Otherwise the login is the email address (or there's none) */
+  email: string | null;
+  unit: { wrdId: number; wrdTag: string; wrdTitle: string } | null;
+  accountStatus: WRDAuthAccountStatus["status"] | null;
+  language: string | null;
+  wrdCreated: Temporal.Instant | null;
+  wrdClosed: Temporal.Instant | null;
+  has2FA: boolean;
+  lastPasswordChange: Temporal.Instant | null;
+}
+
+async function findByLogin<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, authSettings: UserAuthSettings, login: string, historyMode: "now" | "all"): Promise<number | null> {
+  const matches = await getAnySchema(wrdSchema).query(authSettings.accountType)
+    .select("wrdId")
+    .where(authSettings.loginAttribute, "=", login, { matchCase: false })
+    .historyMode(historyMode)
+    .execute() as number[];
+  if (matches.length > 1)
+    throw new UserManagementError(`Multiple users have login '${login}' in schema '${wrdSchema.tag}'`);
+  return matches[0] ?? null;
+}
+
+/** Find a user
+ * @param wrdSchema - Schema to search
+ * @param spec - The user's login, wrdId or wrdGuid
+ * @returns The user's wrdId, or null if no current user matches
+ * @throws If the spec matches one user by wrdId or wrdGuid and another by login
+ */
+export async function findUser<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, spec: string): Promise<number | null> {
+  const authSettings = await getUserAuthSettings(wrdSchema);
+  const byLogin = await findByLogin(wrdSchema, authSettings, spec, "now");
+  const isId = /^\d+$/.test(spec);
+  if (!isId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(spec))
+    return byLogin;
+
+  const [byId] = await getAnySchema(wrdSchema).query(authSettings.accountType)
+    .select("wrdId")
+    .where(isId ? "wrdId" : "wrdGuid", "=", isId ? parseInt(spec) : spec.toLowerCase())
+    .execute() as number[];
+  /* Logins needn't be email addresses (eg. employee numbers), so a login can look like the id of another user. Don't
+     pick one: these users are about to have their password reset or 2FA disabled */
+  if (byId && byLogin && byId !== byLogin)
+    throw new UserManagementError(`'${spec}' is the login of user #${byLogin} and the id of user #${byId} in schema '${wrdSchema.tag}'. Specify the user by its wrdGuid`);
+  return byId ?? byLogin;
+}
+
+/** Find a user, throwing if it doesn't exist
+ * @param wrdSchema - Schema to search
+ * @param spec - The user's login, wrdId or wrdGuid
+ * @returns The user's wrdId
+ */
+export async function getUser<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, spec: string): Promise<number> {
+  const userId = await findUser(wrdSchema, spec);
+  if (!userId)
+    throw new UserManagementError(`No user '${spec}' in schema '${wrdSchema.tag}'`);
+  return userId;
+}
+
+async function getAuthenticationSettings<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, authSettings: UserAuthSettings, userId: number): Promise<AuthenticationSettings | null> {
+  const passwordAttribute = getPasswordAttribute(authSettings);
+  if (!passwordAttribute)
     return null;
-  const user = await anySchema.getFields(authSettings.accountType, userId, { language: "wrdLanguage" }, { historyMode: "all" }) as { language: string } | null;
-  return user?.language || null;
+  return await getAnySchema(wrdSchema).getFields(authSettings.accountType, userId, passwordAttribute, { historyMode: "all" }) as AuthenticationSettings | null;
+}
+
+async function hasAttribute<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, type: string, tag: string): Promise<boolean> {
+  return (await getAnySchema(wrdSchema).getType(type).listAttributes()).some(_ => _.tag === tag);
+}
+
+/** Describe a user
+ * @param wrdSchema - Schema containing the user
+ * @param userId - The user's wrdId
+ */
+export async function describeUser<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, userId: number): Promise<UserDescription> {
+  const authSettings = await getUserAuthSettings(wrdSchema);
+  const user = await getAnySchema(wrdSchema).getFields(authSettings.accountType, userId, {
+    wrdId: "wrdId",
+    wrdGuid: "wrdGuid",
+    wrdCreated: "wrdCreated",
+    wrdClosed: "wrdClosed",
+    login: authSettings.loginAttribute,
+    ...(authSettings.emailAttribute ? { email: authSettings.emailAttribute } : {}),
+    ...(authSettings.hasWhuserUnit ? { unit: "whuserUnit" } : {}),
+    ...(authSettings.hasAccountStatus ? { accountStatus: "wrdauthAccountStatus" } : {}),
+    ...(await hasAttribute(wrdSchema, authSettings.accountType, "wrdLanguage") ? { language: "wrdLanguage" } : {}),
+  }, { historyMode: "all" }) as {
+    wrdId: number;
+    wrdGuid: string;
+    wrdCreated: Temporal.Instant | null;
+    wrdClosed: Temporal.Instant | null;
+    login: string;
+    email?: string;
+    unit?: number | null;
+    accountStatus?: WRDAuthAccountStatus | null;
+    language?: string;
+  };
+
+  const unit = user.unit ? await getUserMgmtSchema(wrdSchema).getFields("whuserUnit", user.unit, ["wrdId", "wrdTag", "wrdTitle"], { historyMode: "all" }) : null;
+  const authenticationSettings = await getAuthenticationSettings(wrdSchema, authSettings, userId);
+  return {
+    wrdId: user.wrdId,
+    wrdGuid: user.wrdGuid,
+    login: user.login,
+    email: user.email || null,
+    unit,
+    accountStatus: user.accountStatus?.status ?? null,
+    language: user.language || null,
+    wrdCreated: user.wrdCreated,
+    wrdClosed: user.wrdClosed,
+    has2FA: authenticationSettings?.hasTOTP() ?? false,
+    lastPasswordChange: authenticationSettings?.getLastPasswordChange() ?? null
+  };
+}
+
+/** Look up a unit by wrdTag or title */
+async function lookupUnit<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, unit: string): Promise<number> {
+  const userMgmtSchema = getUserMgmtSchema(wrdSchema);
+  const matches = new Set([
+    ...await userMgmtSchema.query("whuserUnit").where("wrdTag", "=", unit).select("wrdId").execute(),
+    ...await userMgmtSchema.query("whuserUnit").where("wrdTitle", "=", unit, { matchCase: false }).select("wrdId").execute()
+  ]);
+  if (matches.size === 0)
+    throw new UserManagementError(`No unit with tag or title '${unit}' in schema '${wrdSchema.tag}'`);
+  if (matches.size > 1)
+    throw new UserManagementError(`Multiple units match '${unit}' in schema '${wrdSchema.tag}'`);
+  return [...matches][0];
+}
+
+/** Ensure the default unit for new users exists. Requires open work
+ * @returns The id of the default unit
+ */
+export async function ensureDefaultUnit<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>): Promise<number> {
+  const userMgmtSchema = getUserMgmtSchema(wrdSchema);
+  const unitId = await userMgmtSchema.search("whuserUnit", "wrdTag", defaultUnitTag);
+  if (unitId)
+    return unitId;
+
+  //A closed unit still holds the tag. Don't reopen it, an admin closed it for a reason
+  if (await userMgmtSchema.search("whuserUnit", "wrdTag", defaultUnitTag, { historyMode: "all" }))
+    throw new UserManagementError(`The unit tagged ${defaultUnitTag} in schema '${wrdSchema.tag}' is closed. Specify the unit to use, or reopen it`);
+
+  /* Units with the same parent must have different titles (the HareScript user API enforces this). Don't guess whether
+     an existing 'Users' unit (eg. created by an older `wh users adduser`) may receive new users */
+  const sameTitle = await userMgmtSchema.query("whuserUnit")
+    .select("wrdId")
+    .where("wrdLeftEntity", "=", null)
+    .where("wrdTitle", "=", defaultUnitTitle, { matchCase: false })
+    .execute();
+  if (sameTitle.length)
+    throw new UserManagementError(`Schema '${wrdSchema.tag}' already has a unit '${defaultUnitTitle}' that isn't tagged ${defaultUnitTag}. Specify the unit to use, or give the unit that should receive new users the tag ${defaultUnitTag}`);
+
+  return await userMgmtSchema.insert("whuserUnit", { wrdTag: defaultUnitTag, wrdTitle: defaultUnitTitle });
+}
+
+export interface CreateUserOptions {
+  /** Initial password. Without a password the user can't log in until it's set (eg. with a password reset link) */
+  password?: string;
+  /** Unit to place the user in, by wrdTag or title. Defaults to the default unit (tagged WHUSER_DEFAULTUNIT) */
+  unit?: string;
+  /** Grant the user system:sysop (with grant option) */
+  sysop?: boolean;
+}
+
+/** Create a user
+ * @param wrdSchema - Schema to create the user in
+ * @param login - Login name. If it's an email address and the schema has a separate email attribute, the email address is set too
+ * @param options - Password, unit and rights for the new user
+ * @returns The new user's wrdId
+ */
+export async function createUser<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, login: string, options?: CreateUserOptions): Promise<number> {
+  const authSettings = await getUserAuthSettings(wrdSchema);
+  const anySchema = getAnySchema(wrdSchema);
+  const attrs = await anySchema.getType(authSettings.accountType).listAttributes();
+  const passwordAttribute = getPasswordAttribute(authSettings);
+  //The attribute we copy the login to, if it's an email address
+  const emailAttr = authSettings.emailAttribute && authSettings.emailAttribute !== authSettings.loginAttribute ? attrs.find(_ => _.tag === authSettings.emailAttribute) : undefined;
+
+  login = login.trim();
+  if (!login)
+    throw new UserManagementError(`The login name cannot be empty`);
+  if (attrs.some(_ => _.tag === authSettings.loginAttribute && _.attributeType === "email") && !isValidEmail(login))
+    throw new UserManagementError(`WRD schema '${wrdSchema.tag}' uses email addresses to log in, and '${login}' isn't a valid email address`);
+  //Rights and roles are managed through units, so a schema without units can't grant them
+  if (!authSettings.hasWhuserUnit && (options?.unit || options?.sysop))
+    throw new UserManagementError(`WRD schema '${wrdSchema.tag}' has no units, so its users cannot be placed in a unit or be granted rights`);
+  if (options?.password !== undefined && !passwordAttribute)
+    throw new UserManagementError(`WRD schema '${wrdSchema.tag}' does not store passwords as authentication settings`);
+
+  let authenticationSettings: AuthenticationSettings | undefined;
+  if (options?.password !== undefined) {
+    authenticationSettings = new AuthenticationSettings;
+    await authenticationSettings.updatePassword(options.password);
+  }
+
+  const rights = options?.sysop ? ["system:sysop"] : [];
+
+  /* Hold the usermgmt mutex (the same one the HareScript userApi->Create* takes) for the whole transaction so concurrent
+     creations can't create the same login or default unit twice */
+  return await runInWork(async () => {
+    //Include closed users so we never reuse a login that's still retained
+    if (await findByLogin(wrdSchema, authSettings, login, "all"))
+      throw new UserManagementError(`A user with login '${login}' already exists in schema '${wrdSchema.tag}'`);
+
+    //Check the email attribute we copy the login to, so these fail with an explanation instead of a WRD validation error
+    const setEmail = Boolean(emailAttr && isValidEmail(login));
+    if (emailAttr?.isRequired && !setEmail)
+      throw new UserManagementError(`WRD schema '${wrdSchema.tag}' requires an email address, and '${login}' isn't a valid email address`);
+    if (setEmail && emailAttr!.isUnique) {
+      const sameEmail = await anySchema.query(authSettings.accountType)
+        .select("wrdId")
+        .where(emailAttr!.tag, "=", login, { matchCase: false })
+        .execute(); //Only current users: WRD frees a unique value when its entity is closed, so closed users don't block it
+      if (sameEmail.length)
+        throw new UserManagementError(`A user with email address '${login}' already exists in schema '${wrdSchema.tag}'`);
+    }
+
+    const unitId = authSettings.hasWhuserUnit ? options?.unit ? await lookupUnit(wrdSchema, options.unit) : await ensureDefaultUnit(wrdSchema) : null;
+    const wrdId = await anySchema.insert(authSettings.accountType, {
+      [authSettings.loginAttribute]: login,
+      ...(setEmail ? { [emailAttr!.tag]: login } : {}),
+      ...(authenticationSettings ? { [passwordAttribute!]: authenticationSettings } : {}),
+      ...(unitId ? { whuserUnit: unitId } : {}),
+      ...(authSettings.hasAccountStatus ? { wrdauthAccountStatus: { status: "active", since: Temporal.Now.instant() } } : {})
+    });
+
+    if (unitId) {
+      await ensureAuthObject(getAuthorizationInterface(wrdId));
+
+      /* We created the user (and maybe its unit) through the raw WRD API, which doesn't build the authorization objects
+         the usermgmt UI needs. Sync them */
+      const hsWRDSchema = await loadlib("mod::wrd/lib/api.whlib").openWRDSchema(wrdSchema.tag);
+      const userApi = await loadlib("mod::wrd/lib/auth.whlib").GetWRDAuthUserAPI(hsWRDSchema);
+      await userApi.SyncUserAfterUpdate(wrdId);
+
+      if (rights.length) {
+        /* There's no TS API to grant rights yet, so we use the HareScript APIs. We grant as the override user, which
+           always has system:sysop */
+        const grantor = await loadlib("mod::system/lib/internal/backend/users.whlib").EnsureCreatedMagicSysop("<overrideuser>");
+        const grantee = await userApi.GetUser(wrdId);
+        for (const right of rights)
+          await grantor.UpdateGrant("grant", right, 0, grantee, { withgrantoption: true, comment: "Granted when the user was created" });
+      }
+    }
+
+    await writeAuthAuditEvent(wrdSchema, {
+      type: "platform:createuser",
+      entity: wrdId,
+      entityLogin: login,
+      data: { unit: unitId, rights }
+    });
+
+    return wrdId;
+  }, { mutex: "wrd:usermgmt" });
+}
+
+/** Disable a user's two-factor authentication (TOTP), including its backup codes
+ * @param wrdSchema - Schema containing the user
+ * @param userId - The user's wrdId
+ */
+export async function disableSecondFactor<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, userId: number): Promise<void> {
+  const authSettings = await getUserAuthSettings(wrdSchema);
+  await runInWork(async () => {
+    const authenticationSettings = await getAuthenticationSettings(wrdSchema, authSettings, userId);
+    if (!authenticationSettings?.hasTOTP()) {
+      const login = await getAnySchema(wrdSchema).getFields(authSettings.accountType, userId, authSettings.loginAttribute, { historyMode: "all" }) as string;
+      throw new UserManagementError(`User '${login}' has no two-factor authentication set up`);
+    }
+
+    authenticationSettings.clearTOTP();
+    await getAnySchema(wrdSchema).update(authSettings.accountType, userId, { [getPasswordAttribute(authSettings)!]: authenticationSettings });
+    await writeAuthAuditEvent(wrdSchema, {
+      type: "platform:secondfactor.disabled",
+      entity: userId
+    });
+  });
 }
 
 /** Get the wrdauth settings of the site that should handle password resets at siteURL
@@ -77,16 +386,16 @@ export interface PasswordResetLinkOptions {
   authAuditContext?: AuthAuditContext;
 }
 
-/** Create a link with which a user can set a new password, for the 'Get reset link' action in the user management
- *  application. The link points to the login page of the site at siteURL (or to siteURL itself if the site has no
- *  login page), in the user's language
+/** Create a link with which a user can set a new password, for `wh user reset-password` and the 'Get reset link' action
+ *  in the user management application. The link points to the login page of the site at siteURL (or to siteURL itself
+ *  if the site has no login page), in the user's language
  * @param wrdSchema - Schema containing the user
  * @param userId - The user's wrdId
  * @param siteURL - URL of a page on the site that should handle the password reset. Its wrdauth configuration must use the user's schema
  * @param options - Expiry, verification code and audit context
- * @returns The link and the verification code (if requested)
+ * @returns The link, the verification code (if requested) and when the link expires
  */
-export async function createPasswordResetLink<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, userId: number, siteURL: string, options?: PasswordResetLinkOptions): Promise<{ link: string; verifier: string | null }> {
+export async function createPasswordResetLink<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, userId: number, siteURL: string, options?: PasswordResetLinkOptions): Promise<{ link: string; verifier: string | null; expires: Temporal.Instant }> {
   const settings = await getPasswordResetSiteSettings(siteURL);
   if (settings.wrdSchema !== wrdSchema.tag)
     throw new UserManagementError(`'${siteURL}' uses WRD schema '${settings.wrdSchema}' for logins, not '${wrdSchema.tag}'`);
@@ -95,7 +404,7 @@ export async function createPasswordResetLink<S extends SchemaTypeDefinition>(wr
     throw new UserManagementError(`The password reset link must expire in the future`);
 
   //Open the link in the language of the user. Like the backend, use the default language for new users if they have none
-  const language = await getUserLanguage(wrdSchema, userId)
+  const language = (await describeUser(wrdSchema, userId)).language
     || await readRegistryKey("system:userrights.newuserdefaults_language")
     || "en";
 
