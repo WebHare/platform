@@ -2,6 +2,7 @@ import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { createTestUser, createTestUserLoginLink, findTestUser, TestUserError } from "@webhare/auth/src/testusers";
 import { getAuthorizationInterface } from "@webhare/auth";
 import { ensureAuthObject } from "@webhare/auth/src/userrights";
+import { createUser, setupUserAuthorization } from "@webhare/auth/src/users";
 import { IdentityProvider } from "@webhare/auth/src/identity";
 import { loadlib } from "@webhare/harescript/src/contextvm";
 import type { HSVMObject } from "@webhare/harescript/src/harescript";
@@ -61,6 +62,12 @@ async function testCreateTestUser() {
   test.eq([{ role: roleAuthObjectId }], roleGrants);
 
   ////////////////////////////////////////////////////////////////
+  // STORY: Roles can be combined with withGrantOption, which only applies to rights
+  await runInWork(() => setupUserAuthorization(testSchema, regularUserId, { rights: ["platform:debug"], roles: ["TESTUSERS_ROLE"], withGrantOption: true, comment: "Granted by test" }));
+  const regularAuthObjectId = await runInWork(() => ensureAuthObject(getAuthorizationInterface(regularUserId)));
+  test.eq([{ role: roleAuthObjectId, comment: "Granted by test" }], await db<PlatformDB>().selectFrom("system.rolegrants").select(["role", "comment"]).where("grantee", "=", regularAuthObjectId).execute());
+
+  ////////////////////////////////////////////////////////////////
   // STORY: The creation is recorded in the audit log
   test.eqPartial({
     entity: user1.wrdId,
@@ -80,6 +87,17 @@ async function testCreateTestUser() {
   ////////////////////////////////////////////////////////////////
   // STORY: Unknown roles are rejected before anything is created
   await test.throws(/No role with tag or title 'NO_SUCH_ROLE'/, createTestUser({ schema, roles: ["NO_SUCH_ROLE"] }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An empty role name is refused, and doesn't match a role without a tag
+  await runInWork(() => testSchema.insert("whuserRole", { wrdLeftEntity: fields.whuserUnit!, wrdTitle: "Untagged role" }));
+  for (const role of ["", " "])
+    await test.throws(/The role to look up cannot be empty/, createTestUser({ schema, roles: [role] }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An empty unit is refused, instead of placing the user in the default unit
+  for (const unit of ["", " "])
+    await test.throws(/The unit to look up cannot be empty/, createUser(testSchema, "emptyunit@beta.webhare.net", { unit }));
 }
 
 // Verifies the different ways to refer to a test user, and that real users are refused
@@ -120,6 +138,7 @@ async function testSchemaWithoutUnits() {
   const numUsers = await countUsers();
   await test.throws(e => e instanceof TestUserError && /has no units/.test(e.message), createTestUser({ schema: noUnitsSchema, rights: ["system:sysop"] }));
   await test.throws(e => e instanceof TestUserError && /has no units/.test(e.message), createTestUser({ schema: noUnitsSchema, roles: ["TESTUSERS_ROLE"] }));
+  await test.throws(/has no units/, createUser(anySchema, "emptyunit@beta.webhare.net", { unit: "" }));
   test.eq(numUsers, await countUsers());
 
   ////////////////////////////////////////////////////////////////

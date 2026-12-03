@@ -1,16 +1,13 @@
 /* Temporary test users for developers. Not exported through @webhare/auth (yet) */
 
-import { loadlib } from "@webhare/harescript/src/contextvm";
-import type { HSVMObject } from "@webhare/harescript/src/harescript";
 import { backendConfig, createServerSession, getServerSession } from "@webhare/services";
 import { throwError } from "@webhare/std";
 import { runInWork } from "@webhare/whdb";
-import { wrd, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
+import { wrd, type AnyWRDSchema, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
 import { writeAuthAuditEvent } from "./audit";
 import { IdentityProvider, prepareLogin, type SetAuthCookies } from "./identity";
-import { getAuthSettings } from "./settings";
 import { getPrimaryUserSchemaTag, prepAuthForURL } from "./support";
-import { ensureAuthObject, getAuthorizationInterface } from "./userrights";
+import { getUserAuthSettings, setupUserAuthorization, UserManagementError, type UserAuthSettings } from "./users";
 
 declare module "@webhare/services" {
   interface SessionScopes {
@@ -36,8 +33,9 @@ export const testUserDomain = "beta.webhare.net";
 /** Prefix used by createTestUserLoginLink for URLs that should point to the local installation */
 const localInstallationPrefix = "https://my.webhare.dev/";
 
-/** Expected failures (bad user, role or link) that callers can report without a stack trace */
-export class TestUserError extends Error {
+/** Expected failures (bad user, role or link) that callers can report without a stack trace. Failures shared with
+    the user management library (eg. an unknown role) are reported as its UserManagementError, which this extends */
+export class TestUserError extends UserManagementError {
 }
 
 const firstNames = [
@@ -74,41 +72,14 @@ function pickRandom<T>(list: T[]): T {
   return list[Math.floor(Math.random() * list.length)];
 }
 
-async function openSchema(schema?: string): Promise<UserMgmtSchema> {
-  return wrd<WRDSchemaLike["system:usermgmt"]>(schema || await getPrimaryUserSchemaTag());
-}
-
-type AnyUserSchema = WRDSchemaType<WRDSchemaLike["*"]>;
-
-interface TestUserSchemaInfo {
-  /** Schema for the usermgmt types (units, roles) */
-  wrdSchema: UserMgmtSchema;
-  /** Untyped schema for the account type, as its login and email fields depend on the schema */
-  anySchema: AnyUserSchema;
-  loginAttribute: string;
-  emailAttribute: string | null;
-  /** Whether the schema has units. If so, test users are placed in the test users unit */
-  hasWhuserUnit: boolean;
-  /** Whether the account type has a wrdauthAccountStatus. If so, test users are made active */
-  hasAccountStatus: boolean;
-}
-
-async function getTestUserSchemaInfo(wrdSchema: UserMgmtSchema): Promise<TestUserSchemaInfo> {
-  const authsettings = await getAuthSettings(wrdSchema);
-  if (!authsettings)
-    throw new TestUserError(`WRD schema '${wrdSchema.tag}' is not configured for authentication`);
-  if (authsettings.accountType !== "wrdPerson")
-    throw new TestUserError(`WRD schema '${wrdSchema.tag}' uses '${authsettings.accountType}' for accounts, test users require 'wrdPerson'`);
-  if (!authsettings.loginAttribute)
-    throw new TestUserError(`WRD schema '${wrdSchema.tag}' has no login attribute`);
-  return {
-    wrdSchema,
-    anySchema: wrd<"*">(wrdSchema.tag),
-    loginAttribute: authsettings.loginAttribute,
-    emailAttribute: authsettings.emailAttribute,
-    hasWhuserUnit: authsettings.hasWhuserUnit,
-    hasAccountStatus: authsettings.hasAccountStatus
-  };
+/** Open the schema for test users, by default the primary user management schema */
+async function getTestUserSchema(schema?: string): Promise<{ wrdSchema: UserMgmtSchema; anySchema: AnyWRDSchema; authSettings: UserAuthSettings }> {
+  const wrdSchema = wrd<WRDSchemaLike["system:usermgmt"]>(schema || await getPrimaryUserSchemaTag());
+  const authSettings = await getUserAuthSettings(wrdSchema);
+  if (authSettings.accountType !== "wrdPerson")
+    throw new TestUserError(`WRD schema '${wrdSchema.tag}' uses '${authSettings.accountType}' for accounts, test users require 'wrdPerson'`);
+  //Test users are always wrdPerson, but the attributes used for logging in depend on the schema
+  return { wrdSchema, anySchema: wrdSchema as unknown as AnyWRDSchema, authSettings };
 }
 
 /** Ensure the unit holding all test users exists. Requires open work
@@ -119,11 +90,11 @@ export async function ensureTestUsersUnit(wrdSchema: UserMgmtSchema): Promise<nu
   return unitId;
 }
 
-async function getNextTestUserNumber(info: TestUserSchemaInfo): Promise<number> {
+async function getNextTestUserNumber(anySchema: AnyWRDSchema, authSettings: UserAuthSettings): Promise<number> {
   //Include closed users so we never reuse a login that's still retained
-  const existing = await info.anySchema.query("wrdPerson").
-    where(info.loginAttribute, "like", `test*@${testUserDomain}`).
-    select(info.loginAttribute).
+  const existing = await anySchema.query("wrdPerson").
+    where(authSettings.loginAttribute, "like", `test*@${testUserDomain}`).
+    select(authSettings.loginAttribute).
     historyMode("all").
     execute() as string[];
 
@@ -136,59 +107,19 @@ async function getNextTestUserNumber(info: TestUserSchemaInfo): Promise<number> 
   return highest + 1;
 }
 
-async function grantRightsAndRoles(wrdSchema: UserMgmtSchema, userId: number, rights: string[], roles: string[]) {
-  //Look up the roles first so we can fail before granting anything
-  const roleIds: number[] = [];
-  for (const role of roles) {
-    const matches = new Set([
-      ...await wrdSchema.query("whuserRole").where("wrdTag", "=", role).select("wrdId").execute(),
-      ...await wrdSchema.query("whuserRole").where("wrdTitle", "=", role).select("wrdId").execute()
-    ]);
-    if (matches.size === 0)
-      throw new TestUserError(`No role with tag or title '${role}' in schema '${wrdSchema.tag}'`);
-    if (matches.size > 1)
-      throw new TestUserError(`Multiple roles match '${role}' in schema '${wrdSchema.tag}'`);
-    roleIds.push([...matches][0]);
-  }
-
-  await ensureAuthObject(getAuthorizationInterface(userId));
-
-  /* There's no TS API to grant rights and roles yet, so we use the HareScript APIs. We grant as the override user
-     (which is created at startup and always has system:sysop) as granting roles requires system:manageroles */
-  const hsWRDSchema = await loadlib("mod::wrd/lib/api.whlib").openWRDSchema(wrdSchema.tag);
-  const userApi = await loadlib("mod::wrd/lib/auth.whlib").GetWRDAuthUserAPI(hsWRDSchema);
-  const grantor = await loadlib("mod::system/lib/internal/backend/users.whlib").EnsureCreatedMagicSysop("<overrideuser>");
-
-  /* We created the user and its unit through the raw WRD API, which doesn't build the authorization objects the
-     usermgmt UI needs. Sync them (both the user and its unit) so eg. New User/New Role stay enabled on the unit */
-  await userApi.SyncUserAfterUpdate(userId);
-
-  const grantee = await userApi.GetUser(userId);
-  const comment = "Granted by createTestUser";
-
-  for (const right of rights)
-    await grantor.UpdateGrant("grant", right, 0, grantee, { comment });
-
-  for (const roleId of roleIds) {
-    const roleAuthObjectId = await (await userApi.GetRole(roleId) as HSVMObject).$get<number>("authobjectid");
-    if (!roleAuthObjectId)
-      throw new Error(`Role #${roleId} has no corresponding authobject`);
-    await grantor.UpdateRoleGrant("grant", roleAuthObjectId, grantee, { comment });
-  }
-}
-
 /** Create a temporary test user. The user is closed when a login started now would expire (by default: the next day)
  * @param options - Schema, rights and roles for the new user
  * @returns The new user
+ * @throws TestUserError for test user specific failures, and its base class UserManagementError for failures shared
+ *   with the user management library (eg. an unknown role or schema). Catch UserManagementError to handle both
  */
 export async function createTestUser(options?: CreateTestUserOptions): Promise<TestUser> {
-  const info = await getTestUserSchemaInfo(await openSchema(options?.schema));
-  const { wrdSchema } = info;
+  const { wrdSchema, anySchema, authSettings } = await getTestUserSchema(options?.schema);
   /* Rights and roles are managed through units, so a schema without units (eg. one only used for website logins)
      can't grant them. Test users are used to verify changes, so where we can, always give access to the debugging options */
-  if (!info.hasWhuserUnit && (options?.rights?.length || options?.roles?.length))
+  if (!authSettings.hasWhuserUnit && (options?.rights?.length || options?.roles?.length))
     throw new TestUserError(`WRD schema '${wrdSchema.tag}' has no units, so test users in it cannot be granted rights or roles`);
-  const rights = info.hasWhuserUnit ? [...new Set(["platform:debug", ...options?.rights || []])] : [];
+  const rights = authSettings.hasWhuserUnit ? [...new Set(["platform:debug", ...options?.rights || []])] : [];
   const roles = options?.roles || [];
 
   //Close the user when a normal first party login would expire
@@ -197,21 +128,21 @@ export async function createTestUser(options?: CreateTestUserOptions): Promise<T
   /* Hold the usermgmt mutex (the same one userApi.Create* takes) for the whole transaction so concurrent
      creations don't pick the same unit or username. We don't use the locking userApi.Create* here ourselves */
   return await runInWork(async () => {
-    const unitId = info.hasWhuserUnit ? await ensureTestUsersUnit(wrdSchema) : null;
-    const username = `test${await getNextTestUserNumber(info)}@${testUserDomain}`;
+    const unitId = authSettings.hasWhuserUnit ? await ensureTestUsersUnit(wrdSchema) : null;
+    const username = `test${await getNextTestUserNumber(anySchema, authSettings)}@${testUserDomain}`;
 
-    const wrdId = await info.anySchema.insert("wrdPerson", {
-      [info.loginAttribute]: username,
-      ...(info.emailAttribute ? { [info.emailAttribute]: username } : {}),
+    const wrdId = await anySchema.insert("wrdPerson", {
+      [authSettings.loginAttribute]: username,
+      ...(authSettings.emailAttribute ? { [authSettings.emailAttribute]: username } : {}),
       wrdFirstName: pickRandom(firstNames),
       wrdLastName: pickRandom(lastNames),
       ...(unitId ? { whuserUnit: unitId } : {}),
-      ...(info.hasAccountStatus ? { wrdauthAccountStatus: { status: "active", since: Temporal.Now.instant() } } : {}),
+      ...(authSettings.hasAccountStatus ? { wrdauthAccountStatus: { status: "active", since: Temporal.Now.instant() } } : {}),
       wrdClosed: expires
     });
 
-    if (info.hasWhuserUnit)
-      await grantRightsAndRoles(wrdSchema, wrdId, rights, roles);
+    if (authSettings.hasWhuserUnit)
+      await setupUserAuthorization(wrdSchema, wrdId, { rights, roles, comment: "Granted by createTestUser" });
 
     await writeAuthAuditEvent(wrdSchema, {
       type: "platform:testuser-created",
@@ -229,22 +160,22 @@ export async function createTestUser(options?: CreateTestUserOptions): Promise<T
  * @param spec - The user's wrdId, wrdGuid, login name, or login name without the `@beta.webhare.net` suffix
  * @param options - Schema to search. Defaults to the primary user management schema
  * @returns The test user
- * @throws If the user doesn't exist or isn't a test user
+ * @throws TestUserError if the user doesn't exist or isn't a test user, and its base class UserManagementError for
+ *   failures shared with the user management library (eg. an unknown or unconfigured schema)
  */
 export async function findTestUser(spec: string, options?: { schema?: string }): Promise<TestUser> {
-  const info = await getTestUserSchemaInfo(await openSchema(options?.schema));
-  const { wrdSchema } = info;
+  const { wrdSchema, anySchema, authSettings } = await getTestUserSchema(options?.schema);
 
   const [matchField, matchValue]: [string, string | number] =
     /^\d+$/.test(spec) ? ["wrdId", parseInt(spec)]
       : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(spec) ? ["wrdGuid", spec.toLowerCase()]
-        : [info.loginAttribute, spec.includes("@") ? spec : `${spec}@${testUserDomain}`];
+        : [authSettings.loginAttribute, spec.includes("@") ? spec : `${spec}@${testUserDomain}`];
 
-  const user = (await info.anySchema.query("wrdPerson").select({
+  const user = (await anySchema.query("wrdPerson").select({
     wrdId: "wrdId",
     wrdGuid: "wrdGuid",
-    username: info.loginAttribute,
-    ...(info.hasWhuserUnit ? { whuserUnit: "whuserUnit" } : {}),
+    username: authSettings.loginAttribute,
+    ...(authSettings.hasWhuserUnit ? { whuserUnit: "whuserUnit" } : {}),
     wrdClosed: "wrdClosed"
   }).where(matchField, "=", matchValue).execute())[0] as { wrdId: number; wrdGuid: string; username: string; whuserUnit?: number | null; wrdClosed: Temporal.Instant | null } | undefined;
   if (!user)
@@ -252,7 +183,7 @@ export async function findTestUser(spec: string, options?: { schema?: string }):
 
   /* With units, test users are recognized by their unit. Without units we can only go by the test user login name
      (test<number>@beta.webhare.net) and the closing date that createTestUser always sets */
-  const isTestUser = info.hasWhuserUnit
+  const isTestUser = authSettings.hasWhuserUnit
     ? Boolean(user.whuserUnit) && (await wrdSchema.getFields("whuserUnit", user.whuserUnit!, ["wrdTag"])).wrdTag === testUsersUnitTag
     : new RegExp(`^test\\d+@${testUserDomain.replaceAll(".", "\\.")}$`).test(user.username);
   if (!isTestUser || !user.wrdClosed)
@@ -268,7 +199,7 @@ export async function findTestUser(spec: string, options?: { schema?: string }):
  * @returns The login link and its expiry, which matches the user's expiry
  */
 export async function createTestUserLoginLink(user: string | number, link: string, options?: { schema?: string }): Promise<{ loginLink: string; expires: Temporal.Instant }> {
-  const wrdSchema = await openSchema(options?.schema);
+  const { wrdSchema } = await getTestUserSchema(options?.schema);
   const testUser = await findTestUser(String(user), { schema: wrdSchema.tag });
 
   if (link.startsWith(localInstallationPrefix)) {
