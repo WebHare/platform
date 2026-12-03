@@ -35,6 +35,8 @@ export type WRDAuthPluginSettings = {
   cacheFields: string[] | null;
   firstLoginField: string | null;
   lastLoginField: string | null;
+  /** Lifetime of password reset links in minutes, if configured */
+  passwordResetLifetime: number | null;
 };
 
 interface PluginData extends CSPPlugin {
@@ -103,7 +105,6 @@ export function getWRDPlugindata(rows: RawPluginSettings[]): WRDAuthPluginSettin
   const cookieName = (data?.cookieName as string | null) || (wrdSchema ? "webharelogin-" + slugify(wrdSchema.replaceAll(":", "-")) : "webharelogin");
 
   /* Unparsed so far:
-  - passwordresetlifetime := ToInteger(node->GetAttribute("passwordresetlifetime"), 3 * 24 * 60) //in minutes
   - servicemailtemplate := siteprofile->ParseFSPath(node, "servicemailtemplate")
   - routerfeatures := ParseXSList(node->GetAttribute("routerfeatures"))
   - authpageswitty := siteprofile->ParseFSPath(node, "authpageswitty")
@@ -118,7 +119,8 @@ export function getWRDPlugindata(rows: RawPluginSettings[]): WRDAuthPluginSettin
     cacheFields: data?.cacheFields as string[] || null,
     sameSite: (data?.sameSite || "Lax") as CookieOptions["sameSite"],
     firstLoginField: data?.firstLoginField ? tagToJS(data?.firstLoginField as string) : null,
-    lastLoginField: data?.lastLoginField ? tagToJS(data?.lastLoginField as string) : null
+    lastLoginField: data?.lastLoginField ? tagToJS(data?.lastLoginField as string) : null,
+    passwordResetLifetime: data?.passwordResetLifetime ?? null
   };
 }
 
