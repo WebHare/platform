@@ -53,4 +53,6 @@ the translations requires full access to it.
 `wh whfs check-translations` reports translation groups with more than one member with the same language and groups
 with both folders and files (on stderr, and exits with an error), and translation groups that don't do anything: on
 objects without a site language, or on the only object with that group. `--fix` splits the groups with both folders and
-files (the files get a group of their own) and clears the groups that don't do anything.
+files (the files get a group of their own) and clears the groups that don't do anything. A timed task
+(`platform:checktranslations`) runs the check (without `--fix`) every Sunday, and fails if a group has more than one
+member with the same language or both folders and files.
