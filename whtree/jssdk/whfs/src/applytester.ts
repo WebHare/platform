@@ -507,6 +507,7 @@ export class WHFSApplyTester {
       requiretitle: false,
       seotitle: false,
       pageheading: false,
+      alternatelanguages: [],
     };
     for (const apply of await this.getMatchingRules('baseproperties'))
       for (const fld of apply.baseproperties.haslist) {
