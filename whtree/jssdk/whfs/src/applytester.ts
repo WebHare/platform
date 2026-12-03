@@ -558,13 +558,19 @@ export class WHFSApplyTester {
     return getWRDPlugindata(data);
   }
 
-  async getSiteLanguage() {
-    let lang = 'en';
+  /** Get the site language. Returns 'en' if no siteprofile sets the language
+   * @param options - allowMissing: return null instead of 'en' if no siteprofile sets the language
+   */
+  async getSiteLanguage(options: { allowMissing: true }): Promise<string | null>;
+  async getSiteLanguage(options?: { allowMissing?: false }): Promise<string>;
+  async getSiteLanguage(options?: { allowMissing?: boolean }): Promise<string | null>;
+  async getSiteLanguage(options?: { allowMissing?: boolean }): Promise<string | null> {
+    let lang: string | null = null;
     for (const apply of await this.getMatchingRules('sitelanguage')) {
       if (apply.sitelanguage.has_lang)
         lang = apply.sitelanguage.lang;
     }
-    return lang;
+    return lang ?? (options?.allowMissing ? null : 'en');
   }
 
   async getWebDesignInfo() {
