@@ -1,0 +1,62 @@
+# Site languages for the translation tests (tests/system/nodejs/whfs/test_translations.ts and others) in the tmp folders
+# of the test sites, from the name suffix:
+# - a file named '*-xx' gets that language (the '/tmp/*-xx' rules; they don't match folders, as folder site paths end
+#   with a '/')
+# - everything below a folder named '*-xx' gets that language, and so does the folder itself (the '/tmp/*-xx/*' rules).
+#   With nested folders the order of these rules decides, not the closest folder: '/tmp/a-nl/b-en/' gets 'nl'
+# - the rules for file names come last, so a file's own name wins over its folder
+# The siteprofile of the JS test site's webdesign (basetestjs.siteprl.xml) adds its own rules on top of these: '*-nl*'
+# gives 'nl' to any file whose path contains '-nl', '*-en-gb' gives 'en-GB'. '*-en-us' below deliberately uses a
+# non-canonical casing, to test that site languages are normalised
+apply:
+  - to:
+      sitePath: "/tmp/*-en/*"
+    siteLanguage: en
+  - to:
+      sitePath: "/tmp/*-nl/*"
+    siteLanguage: nl
+  - to:
+      sitePath: "/tmp/*-de/*"
+    siteLanguage: de
+  - to:
+      sitePath: "/tmp/*-fr/*"
+    siteLanguage: fr
+  - to:
+      sitePath: "/tmp/*-it/*"
+    siteLanguage: it
+  - to:
+      sitePath: "/tmp/*-fy/*"
+    siteLanguage: fy
+  - to:
+      sitePath: "/tmp/*-es/*"
+    siteLanguage: es
+  - to:
+      sitePath: "/tmp/*-pt/*"
+    siteLanguage: pt
+  - to:
+      sitePath: "/tmp/*-en"
+    siteLanguage: en
+  - to:
+      sitePath: "/tmp/*-nl"
+    siteLanguage: nl
+  - to:
+      sitePath: "/tmp/*-de"
+    siteLanguage: de
+  - to:
+      sitePath: "/tmp/*-fr"
+    siteLanguage: fr
+  - to:
+      sitePath: "/tmp/*-it"
+    siteLanguage: it
+  - to:
+      sitePath: "/tmp/*-fy"
+    siteLanguage: fy
+  - to:
+      sitePath: "/tmp/*-es"
+    siteLanguage: es
+  - to:
+      sitePath: "/tmp/*-pt"
+    siteLanguage: pt
+  - to:
+      sitePath: "/tmp/*-en-us"
+    siteLanguage: en-us
