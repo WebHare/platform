@@ -1,8 +1,8 @@
 // @webhare/cli: Manage module deployment
 
 import { runCli } from "@webhare/cli";
+import { formatTable } from "@mod-platform/js/cli/output";
 import { loadlib } from "@webhare/harescript";
-import { pick } from "@webhare/std";
 
 runCli({
   flags: {
@@ -31,7 +31,7 @@ runCli({
         if (opts.json)
           console.log(JSON.stringify(result, null, 2));
         else
-          console.table(pick(result, ["name", "version", "revision"]));
+          console.log(formatTable(result, ["name", "version", "revision"]));
       }
     }
   }

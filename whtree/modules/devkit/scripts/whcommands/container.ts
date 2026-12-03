@@ -5,6 +5,7 @@
 */
 
 import { runCli, CLIRuntimeError, type CLIArgumentType } from "@webhare/cli";
+import { formatTable } from "@mod-platform/js/cli/output";
 import { backendConfig } from "@webhare/services";
 import { regExpFromWildcards } from "@webhare/std";
 import { containerBinary, containerPrefix, getContainer, getFindWatcherHint, getWatcherFiles, getWatcherState, isWatcherRunning, labelPrefix, listContainers, modulesRootInContainer, runGit, runPodman, sendWatcherCommand, sourceRootInContainer, type DevkitContainer, type MountedModule } from "@mod-devkit/js/containers/support";
@@ -262,7 +263,7 @@ runCli({
           console.log("No devkit containers. Create one with 'wh devkit:container create <name> <checkout>'");
           return;
         }
-        console.table(containers.map(container => ({ name: container.name, state: container.state, watcher: container.watcher, rescue: container.rescueURL, checkout: container.checkout, modules: container.modules.map(module => module.name).join(", ") })));
+        console.log(formatTable(containers.map(container => ({ name: container.name, state: container.state, watcher: container.watcher, rescue: container.rescueURL, checkout: container.checkout, modules: container.modules.map(module => module.name).join(", ") }))));
       }
     },
     "start": {
