@@ -65,7 +65,8 @@ PUBLIC RECORD FUNCTION GetSecondFactorState(OBJECT wrdschema, INTEGER entityid)
 
       Needed events:
       - platform:secondfactor.*
-      - wrd:authsettings.setuptotp and wrd:authsettings.disabletotp, which restart the failure count
+      - wrd:authsettings.setuptotp and platform:secondfactor.disabled (wrd:authsettings.disabletotp before WebHare 6.2),
+        which restart the failure count
   */
   RECORD ARRAY auditevents :=
       SELECT creationdate
@@ -74,7 +75,7 @@ PUBLIC RECORD FUNCTION GetSecondFactorState(OBJECT wrdschema, INTEGER entityid)
         FROM wrd.auditevents
        WHERE COLUMN entity = VAR entityid
          AND creationdate >= AddDaysToDate(-1, GetCurrentDateTime())
-         AND (type LIKE "platform:secondfactor.*" OR type IN [ "wrd:authsettings.setuptotp", "wrd:authsettings.disabletotp" ])
+         AND (type LIKE "platform:secondfactor.*" OR type IN [ "wrd:authsettings.setuptotp", "wrd:authsettings.disabletotp" ]) //platform:secondfactor.disabled matches the LIKE
      ORDER BY creationdate DESC;
 
   // current open second factor login
@@ -89,7 +90,7 @@ PUBLIC RECORD FUNCTION GetSecondFactorState(OBJECT wrdschema, INTEGER entityid)
       INSERT rec.data.challenge INTO used_challenges AT END;
     }
     // If TOTP settings are changed, all previous challenges are invalidated
-    IF (rec.type IN [ "wrd:authsettings.setuptotp", "wrd:authsettings.disabletotp" ]) {
+    IF (rec.type IN [ "wrd:authsettings.setuptotp", "platform:secondfactor.disabled", "wrd:authsettings.disabletotp" ]) {
       BREAK;
     }
     // Get the last emitted challenge, but only if it hasn't been used yet
@@ -126,7 +127,7 @@ PUBLIC RECORD FUNCTION GetSecondFactorState(OBJECT wrdschema, INTEGER entityid)
       IF (rec.data.failurecode = "TOTPINVALIDCODE" OR rec.data.failurecode = "TOTPLOCKED")
         totpfailures := totpfailures + 1;
     }
-    IF (rec.type IN [ "platform:secondfactor.ok", "wrd:authsettings.setuptotp", "wrd:authsettings.disabletotp" ])
+    IF (rec.type IN [ "platform:secondfactor.ok", "wrd:authsettings.setuptotp", "platform:secondfactor.disabled", "wrd:authsettings.disabletotp" ])
       BREAK;
   }
 
