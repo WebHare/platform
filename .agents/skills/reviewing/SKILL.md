@@ -80,6 +80,10 @@ without naming the customer, module, site or path.
 
 ## What to look for
 
+Points below that are about style (eg. using `Map.groupBy`) describe how to write new code. Only suggest rewriting
+code that already works when the result is clearly easier to read. A suggestion that turns a few readable lines into one long expression is not an
+improvement, whatever guideline it follows.
+
 ### Storage formats shared by HareScript and TypeScript
 
 WHFS and WRD data is read and written by both languages, and by older WebHare versions that sync with or roll back to
@@ -149,9 +153,11 @@ interpreted.
 - Avoid magic numbers: a literal number with a meaning (eg. `source IN [ 2, 3 ]`, or a WHFS id) should be a named
   constant from `mod::system/js/internal/webhareconstants.ts` / `mod::system/lib/internal/webhareconstants.whlib`, or
   from the library that defines the value. If no constant exists yet, consider adding one there.
-- Group with `Map.groupBy` (or `Object.groupBy` for string keys) instead of filling a `Map` in a loop or computing
-  slice offsets by hand. The callback also gets the item's index, so splitting into batches is
-  `Map.groupBy(items, (_, idx) => Math.floor(idx / batchSize)).values()`.
+- Group on a single key with `Map.groupBy` (or `Object.groupBy` for string keys) instead of filling a `Map` in a loop
+  or computing slice offsets by hand. The callback also gets the item's index, so splitting into batches is
+  `Map.groupBy(items, (_, idx) => Math.floor(idx / batchSize)).values()`. This is about readability: when grouping
+  on more than one level, a loop that fills nested maps is usually clearer than nesting `Map.groupBy` calls inside
+  `Array.from` and `new Map`, so don't suggest that rewrite.
 - A `beginWork` and its commit should be visible together. When a called function manages its own work, the calling
   code must make that clear.
 - Static imports stay static. Don't turn them into `require()` or dynamic imports to get around the cyclic dependency
