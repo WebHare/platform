@@ -29,6 +29,9 @@ export interface FSObjectPolicy {
 export interface ReportContext {
   /** Language code for user-visible texts in the report (eg column titles) */
   langCode: string;
+  /** WRD entity id of the user running the report (0 for a user without one). Reports should only show what this user may
+   * see. Not set if the report isn't run by a user (eg. from a script) */
+  userId?: number;
 }
 
 /** Signature for the onGenerate function of a report with outputFormat application/x-webhare-spreadsheet

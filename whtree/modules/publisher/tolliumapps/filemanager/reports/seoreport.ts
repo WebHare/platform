@@ -2,6 +2,8 @@ import { getTid } from "@webhare/gettid";
 import type { SpreadsheetColumn, SpreadsheetData } from "@webhare/office-formats";
 import { listWHFSObjects, openFolder, whfsType } from "@webhare/whfs";
 import type { ReportContext } from "@webhare/backend-integration";
+import { getAuthorizationInterface } from "@webhare/auth";
+import { getTranslationsOfObjects } from "@webhare/whfs/src/translations";
 
 /* Note: row keys are kept lowercase without word separators so they survive the camelcase conversion
    when this report is returned to HareScript (column names are values and are not converted) */
@@ -32,7 +34,7 @@ export async function getSEOReport(params: { folder: number }, settings: object,
   const fileFolderTypeFile = getTid("publisher:common.publisherfields.filefoldertype-file", { langCode });
   const fileFolderTypeFolder = getTid("publisher:common.publisherfields.filefoldertype-folder", { langCode });
 
-  const listKeys = ["title", "description", "sitePath", "link", "objectBaseURL", "publish"] as const;
+  const listKeys = ["title", "description", "sitePath", "link", "objectBaseURL", "publish", "indexDoc"] as const;
   const objects = [
     ...await listWHFSObjects([...listKeys], { ids: [startingFolderId] }),
     ...await startingFolder.listRecursive([...listKeys])
@@ -90,6 +92,25 @@ export async function getSEOReport(params: { folder: number }, settings: object,
         row.canonical = canonicalUrls.get(row.canonicalid) || "";
   }
 
+  //Add the translations, as the hreflang links of the pages list them. An index document without translations of its own gets those of its folder
+  const parentIfNoOwn = new Map(objects.filter(obj => obj.isFolder && obj.indexDoc).map(obj => [obj.indexDoc!, obj.id]));
+  const translations = await getTranslationsOfObjects(rows.map(row => row.id), { parentIfNoOwn, cacheSiteLangs: true }); //a report only needs committed data
+  const langs = [...new Set([...translations.values()].flat().map(translation => translation.lang))].sort();
+  //Row keys are numbered, as language codes such as 'en-GB' wouldn't survive the camelcase conversion
+  const translationColumns = langs.map((lang, idx) => ({ lang, name: `translation${idx + 1}` }));
+  //Translations can be in other sites, so only show the WHFS path of an unpublished translation if the user can browse it
+  const unpublishedTranslations = [...new Set([...translations.values()].flat().filter(translation => !translation.link).map(translation => translation.id))];
+  const browsable = new Set(context.userId === undefined ? unpublishedTranslations
+    : context.userId && unpublishedTranslations.length ? await getAuthorizationInterface(context.userId).filterRightOn("system:fs_browse", unpublishedTranslations)
+      : []);
+  const rowsWithTranslations = rows.map(row => ({
+    ...row,
+    ...Object.fromEntries(translationColumns.map(col => {
+      const translation = translations.get(row.id)?.find(t => t.lang === col.lang);
+      return [col.name, !translation ? "" : translation.link || (browsable.has(translation.id) ? translation.path : `#${translation.id}`)]; //show the WHFS path (or id) if it has no URL
+    }))
+  }));
+
   const columns: SpreadsheetColumn[] = [
     { name: "id", type: "number", title: getTid("publisher:common.publisherfields.whfsid", { langCode }) },
     { name: "fullpath", type: "string", title: getTid("publisher:common.publisherfields.fullpath", { langCode }) },
@@ -104,12 +125,13 @@ export async function getSEOReport(params: { folder: number }, settings: object,
     { name: "canonical", type: "string", title: getTid("publisher:common.seosettings.canonical", { langCode }) },
     { name: "customrobots", type: "string", title: getTid("publisher:common.seosettings.customrobots", { langCode }) },
     { name: "comments", type: "string", title: getTid("~comments", { langCode }) },
-    { name: "words", type: "string", title: getTid("consilio:objectprops.boostwords.words", { langCode }) }
+    { name: "words", type: "string", title: getTid("consilio:objectprops.boostwords.words", { langCode }) },
+    ...translationColumns.map(col => ({ name: col.name, type: "string" as const, title: getTid("publisher:tolliumapps.filemanager.seoreport.translation", [col.lang], { langCode }) }))
   ];
 
   const name = startingFolder.id === startingFolder.parentSite ? startingFolder.name : startingFolder.sitePath || "";
   return {
-    rows: rows.map(({ isfolder, canonicalid, ...row }) => row),
+    rows: rowsWithTranslations.map(({ isfolder, canonicalid, ...row }) => row),
     columns,
     title: getTid("publisher:tolliumapps.filemanager.seoreport.exporttitle", [name], { langCode })
   };

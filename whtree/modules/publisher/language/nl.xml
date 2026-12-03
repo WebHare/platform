@@ -1935,6 +1935,7 @@
         <text tid="exporttitle">SEO rapportage voor <param p="1"/></text>
         <text tid="isinheritedfrom">Is ingeschakeld vanaf <param p="1"/></text>
         <text tid="isset">Is ingeschakeld</text>
+        <text tid="translation">Vertaling (<param p="1"/>)</text>
       </textgroup>
       <textgroup gid="syncedfolders">   <!-- tolliumapps.filemanager.syncedfolders -->
         <text tid="editfolder">Gesynchroniseerde map</text>
