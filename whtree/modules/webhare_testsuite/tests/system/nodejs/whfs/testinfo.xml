@@ -12,5 +12,6 @@
   <test script="test_whfs_cli.ts" />
   <test script="test_whfs_sites.ts" />
   <test script="test_langtags.ts" />
+  <test script="test_translations.ts" />
   <test script="test_site_cli.ts" />
 </group>

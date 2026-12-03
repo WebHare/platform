@@ -1,0 +1,439 @@
+import type { PlatformDB } from "@mod-platform/generated/db/platform";
+import { db, workHasMutex } from "@webhare/whdb";
+import { selectFSLink, selectFSWHFSPath } from "@webhare/whdb/src/functions";
+import { compareProperties, generateRandomId } from "@webhare/std";
+import { whfsType } from "./contenttypes";
+import { isValidLang, matchesSiteLang, toCanonicalLang } from "./langtags";
+import { getApplyTesterForObject } from "./applytester";
+import { describeWHFSType } from "./describe";
+import { openFile, openFileOrFolder } from "./objects";
+import { WHFSError } from "./error";
+import { isHistoricWHFSSpace } from "./support";
+
+/* Translations are stored as a translation group: the `translationGroup` field of platform:web.config. All live files
+   and folders with the same translation group are translations of each other. Their language is their site language,
+   so files and folders without a site language are never translations (they're ignored, even if they have a group).
+   A group contains either files or folders: a file can't be the translation of a folder or the other way round.
+   A group id is a random id (generateRandomId), created when a group is started.
+
+   Objects in the recycle bin and snapshots aren't members of a group, even though they still have the field (snapshots
+   have a copy of it, as platform:web.config is cloned on archiving). A restored object is a member again.
+
+   A group can end up with more than one member with the same language (eg. after moving one into another site). The
+   oldest one (by creation date, then id) is then the translation for that language, the others are ignored until the
+   group is changed. Copies don't get the group of their original: platform:web.config isn't cloned on copy. */
+
+/** Mutex that callers of setTranslations must hold */
+export const translationsMutex = "platform:whfs.translations";
+
+/** A language version */
+export type TranslationRef = { lang: string; id: number };
+
+/** A language version of a file or folder */
+export type Translation = TranslationRef & {
+  /** URL of the translation, or null if it isn't published (for a folder: it has no published index document) or isn't
+   * in a site. Don't link to translations without a URL */
+  link: string | null;
+};
+
+/** A member of a translation group */
+export interface TranslationGroupMember {
+  id: number;
+  /** The language of the member: its site language */
+  lang: string;
+  /** Path of the member, for messages. Callers showing it to a user should show the id instead for objects the user
+   * can't browse */
+  path: string;
+}
+
+/** A problem that makes setTranslations refuse a change */
+export interface TranslationProblem {
+  code: "invalid-argument" | "object-not-found" | "no-site-language" | "language-mismatch" | "in-other-group";
+  /** The language involved, if any */
+  lang?: string;
+  /** The object involved, if any */
+  id?: number;
+  /** The site language of the object involved, for language-mismatch */
+  siteLang?: string;
+  message: string;
+}
+
+/** What setTranslations will do */
+export interface TranslationPlan {
+  /** The objects that can't be changed like this. If there are any, setTranslations refuses */
+  problems: TranslationProblem[];
+  /** The objects that get the translation group (the object itself, if its group changes, and the translations that
+   * weren't in it yet) */
+  join: TranslationGroupMember[];
+  /** The objects that leave the translation group: the members of the resulting group that aren't in `links` */
+  leave: TranslationGroupMember[];
+}
+
+interface LiveObject {
+  id: number;
+  isFolder: boolean;
+  link: string | null;
+  path: string;
+  creationDate: Date;
+}
+
+function requireMutex(func: string) {
+  if (!workHasMutex(translationsMutex))
+    throw new Error(`${func} requires work holding the mutex '${translationsMutex}', eg. beginWork({ mutex: translationsMutex })`);
+}
+
+/** Get the objects that can be members of a translation group: live objects. Objects that don't exist, objects in the
+ * recycle bin, snapshots and other historic objects are left out */
+async function getLiveObjects(ids: Iterable<number>): Promise<Map<number, LiveObject>> {
+  const idList = [...new Set(ids)];
+  if (!idList.length)
+    return new Map;
+
+  const rows = await db<PlatformDB>()
+    .selectFrom("system.fs_objects")
+    .select(["id", "isfolder", "creationdate", selectFSLink().as("link"), selectFSWHFSPath().as("whfsPath")])
+    .where("id", "in", idList)
+    .execute();
+
+  const result = new Map<number, LiveObject>();
+  for (const row of rows)
+    if (!isHistoricWHFSSpace(row.whfsPath))
+      result.set(row.id, { id: row.id, isFolder: row.isfolder, link: row.link || null, path: row.whfsPath, creationDate: row.creationdate });
+  return result;
+}
+
+/** Read the translation groups of objects
+ * @returns The translation group per object, for the objects that have one */
+async function readGroups(ids: Iterable<number>): Promise<Map<number, string>> {
+  const idList = [...new Set(ids)];
+  if (!idList.length)
+    return new Map;
+
+  const rows = await whfsType("platform:web.config").enrich(idList.map(id => ({ id })), "id", ["translationGroup"]);
+  return new Map(rows.filter(row => row.translationGroup).map(row => [row.id, row.translationGroup]));
+}
+
+/** Find all objects that have one of these translation groups, including objects that aren't live */
+async function findGroupObjects(groups: Iterable<string>): Promise<Map<string, number[]>> {
+  const groupList = [...new Set(groups)];
+  if (!groupList.length)
+    return new Map;
+
+  const descr = await describeWHFSType("platform:web.config");
+  const member = descr.members.find(m => m.name === "translationGroup");
+  if (!descr.id || !member)
+    throw new Error(`Type 'platform:web.config' has no field 'translationGroup'`);
+
+  const rows = await db<PlatformDB>()
+    .selectFrom("system.fs_settings")
+    .innerJoin("system.fs_instances", "system.fs_instances.id", "system.fs_settings.fs_instance")
+    .select(["system.fs_instances.fs_object", "system.fs_settings.setting"])
+    .where("system.fs_instances.fs_type", "=", descr.id)
+    .where("system.fs_settings.fs_member", "=", member.id)
+    .where("system.fs_settings.setting", "in", groupList)
+    .execute();
+
+  const result = new Map<string, number[]>();
+  for (const row of rows)
+    result.set(row.setting, [...result.get(row.setting) ?? [], row.fs_object]);
+  return result;
+}
+
+/** Cache for site languages within a single call */
+type SiteLangCache = Map<number, Promise<string>>;
+
+async function lookupSiteLang(id: number): Promise<string> {
+  const obj = await openFileOrFolder(id, { allowMissing: true, allowHistoric: true });
+  if (!obj || isHistoricWHFSSpace(obj.whfsPath))
+    return "";
+  const lang = await (await getApplyTesterForObject(obj)).getSiteLanguage({ allowMissing: true });
+  return lang && toCanonicalLang(lang) || "";
+}
+
+/** Get the site language of a live object in its canonical casing, or "" if it has none (or an invalid one) */
+function getCachedSiteLang(id: number, cache: SiteLangCache): Promise<string> {
+  let result = cache.get(id);
+  if (!result) {
+    result = lookupSiteLang(id);
+    cache.set(id, result);
+  }
+  return result;
+}
+
+/** Get the site language an object has for translations
+ * @returns The site language in its canonical casing, or "" if it has none (or an invalid one), is in the recycle bin
+ *   or doesn't exist */
+export async function getSiteLang(id: number): Promise<string> {
+  return getCachedSiteLang(id, new Map);
+}
+
+interface ResolvedGroup {
+  /** The members that are the translation for their language (one per language), sorted by language */
+  members: Array<LiveObject & { lang: string }>;
+  /** Members ignored because an older member has the same language */
+  duplicates: Array<LiveObject & { lang: string }>;
+}
+
+/** Determine the members of translation groups and their languages */
+async function resolveGroups(groups: Iterable<string>, cache: SiteLangCache): Promise<Map<string, ResolvedGroup>> {
+  const objectsPerGroup = await findGroupObjects(groups);
+  const live = await getLiveObjects([...objectsPerGroup.values()].flat());
+  const result = new Map<string, ResolvedGroup>();
+  for (const [group, ids] of objectsPerGroup) {
+    const candidates = ids.map(id => live.get(id)).filter(obj => obj !== undefined)
+      .sort((a, b) => a.creationDate.getTime() - b.creationDate.getTime() || a.id - b.id); //the oldest member wins
+    const resolved: ResolvedGroup = { members: [], duplicates: [] };
+    for (const candidate of candidates) {
+      const lang = await getCachedSiteLang(candidate.id, cache);
+      if (!lang)
+        continue;
+      if (resolved.members.some(member => member.lang === lang))
+        resolved.duplicates.push({ ...candidate, lang });
+      else
+        resolved.members.push({ ...candidate, lang });
+    }
+    resolved.members.sort(compareProperties(["lang"]));
+    result.set(group, resolved);
+  }
+  return result;
+}
+
+function toMember(obj: LiveObject & { lang: string }): TranslationGroupMember {
+  return { id: obj.id, lang: obj.lang, path: obj.path };
+}
+
+/** Get the translation group of a file or folder and its members
+ * @returns The translation group (null if it has none), the language of the object ("" if it has none), and the members
+ *   of the group including the object itself, sorted by language. Members with the same language as an older member are
+ *   left out (they're in `duplicates`)
+ */
+export async function getTranslationGroup(id: number): Promise<{ group: string | null; ownLang: string; members: TranslationGroupMember[]; duplicates: TranslationGroupMember[] }> {
+  const cache: SiteLangCache = new Map;
+  const ownLang = await getCachedSiteLang(id, cache);
+  const group = (await readGroups([id])).get(id) ?? null;
+  const resolved = group ? (await resolveGroups([group], cache)).get(group) : null;
+  return {
+    group,
+    ownLang,
+    members: resolved?.members.map(toMember) ?? [],
+    duplicates: resolved?.duplicates.map(toMember) ?? []
+  };
+}
+
+/** Check what setTranslations will do, eg. to check rights or ask for confirmation first
+ * @param id - The file or folder, 0 for an object that is still being created
+ * @param links - See setTranslations
+ * @param options - ownLang: the language of a new object (id 0), as it will be once it's created. isFolder: whether a
+ *   new object is a folder (required for a new object with links)
+ */
+export async function planTranslations(id: number, links: Record<string, number>, options?: { ownLang?: string; isFolder?: boolean }): Promise<TranslationPlan & { group: string | null; ownGroup: string | null }> {
+  const cache: SiteLangCache = new Map;
+  const problems: TranslationProblem[] = [];
+  const entries: Array<[string, number]> = [];
+  for (const [lang, target] of Object.entries(links)) {
+    if (!isValidLang(lang))
+      problems.push({ code: "invalid-argument", lang, message: `Invalid language code '${lang}', expected a language tag in its canonical casing such as 'en' or 'en-US'` });
+    else if (!(Number.isSafeInteger(target) && target > 0))
+      problems.push({ code: "invalid-argument", lang, message: `Invalid object id '${target}' for language '${lang}'` });
+    else if (target !== id) //a link to the object itself is ignored
+      entries.push([lang, target]);
+  }
+
+  const self = id ? (await getLiveObjects([id])).get(id) : null;
+  if (id && !self)
+    throw new WHFSError("object-not-found", `No such file or folder #${id}`);
+  const ownLang = id ? await getCachedSiteLang(id, cache) : options?.ownLang && toCanonicalLang(options.ownLang) || "";
+  const isFolder = self ? self.isFolder : options?.isFolder;
+  if (isFolder === undefined && entries.length)
+    throw new Error(`planTranslations needs the isFolder option for a new object`);
+  if (!ownLang && entries.length)
+    problems.push({ code: "no-site-language", id, message: `${id ? `#${id}` : "The new object"} has no site language, so it can't have translations` });
+
+  const targets = await getLiveObjects(entries.map(([, target]) => target));
+  const langOf = new Map<number, string>();
+  const siteLangs = new Map<string, number>();
+  for (const [lang, target] of entries) {
+    if (langOf.has(target)) {
+      problems.push({ code: "invalid-argument", lang, id: target, message: `#${target} can't be the translation for both '${langOf.get(target)}' and '${lang}'` });
+      continue;
+    }
+    langOf.set(target, lang);
+    if (ownLang && lang.toLowerCase() === ownLang.toLowerCase()) {
+      problems.push({ code: "invalid-argument", lang, id: target, message: `'${lang}' is the language of the object itself, so #${target} can't be its translation for it` });
+      continue;
+    }
+    if (!targets.has(target)) {
+      problems.push({ code: "object-not-found", lang, id: target, message: `No such file or folder #${target}` });
+      continue;
+    }
+    if (targets.get(target)!.isFolder !== isFolder) {
+      problems.push({ code: "invalid-argument", lang, id: target, message: `'${targets.get(target)!.path}' is a ${isFolder ? "file" : "folder"}, so it can't be the translation of a ${isFolder ? "folder" : "file"}` });
+      continue;
+    }
+    const siteLang = await getCachedSiteLang(target, cache);
+    if (!siteLang) {
+      problems.push({ code: "no-site-language", lang, id: target, message: `'${targets.get(target)!.path}' has no site language, so it can't be a translation` });
+      continue;
+    }
+    if (!matchesSiteLang(lang, siteLang)) {
+      problems.push({ code: "language-mismatch", lang, id: target, siteLang, message: `'${targets.get(target)!.path}' has site language '${siteLang}', so it can't be the translation for '${lang}'` });
+      continue;
+    }
+    if (siteLang === ownLang || siteLangs.has(siteLang)) {
+      problems.push({ code: "invalid-argument", lang, id: target, siteLang, message: `'${targets.get(target)!.path}' has site language '${siteLang}', which ${siteLang === ownLang ? "the object itself" : `#${siteLangs.get(siteLang)}`} already has` });
+      continue;
+    }
+    siteLangs.set(siteLang, target);
+  }
+
+  const currentGroups = await readGroups([...(id ? [id] : []), ...langOf.keys()]);
+  const ownGroup = id ? currentGroups.get(id) ?? null : null;
+  const targetGroups = new Set([...langOf.keys()].map(target => currentGroups.get(target)).filter(group => group !== undefined));
+  if (targetGroups.size > 1)
+    problems.push({ code: "in-other-group", message: `The translations belong to different translation groups: ${[...langOf.keys()].filter(target => currentGroups.has(target)).map(target => `#${target}`).join(", ")}` });
+
+  if (problems.length)
+    return { problems, join: [], leave: [], group: null, ownGroup };
+
+  if (!entries.length) //leave the group
+    return { problems, join: [], leave: ownGroup && self ? [{ id, lang: ownLang, path: self.path }] : [], group: null, ownGroup };
+
+  //Join the group of the translations, or else keep our own group. null: start a new group
+  const group = [...targetGroups][0] ?? ownGroup;
+  const join: TranslationGroupMember[] = [];
+  if (!group || ownGroup !== group)
+    join.push({ id, lang: ownLang, path: self?.path ?? "" });
+  for (const target of langOf.keys())
+    if (!group || currentGroups.get(target) !== group)
+      join.push({ id: target, lang: [...siteLangs].find(([, member]) => member === target)![0], path: targets.get(target)!.path }); //its site language, like the members of a group
+
+  const leave: TranslationGroupMember[] = [];
+  if (group) {
+    const resolved = (await resolveGroups([group], cache)).get(group);
+    for (const member of [...resolved?.members ?? [], ...resolved?.duplicates ?? []])
+      if (member.id !== id && !langOf.has(member.id))
+        leave.push(toMember(member));
+  }
+  return { problems, join, leave: leave.sort((a, b) => a.id - b.id), group, ownGroup };
+}
+
+/** Republish a member of a group whose translations changed, without giving it a new modification date: its published
+ * pages need the new links. For a folder that's its index document.
+ * @param options - indexDocOnly: only republish a folder's index document (a visible edit already republishes a file) */
+async function republishMember(id: number, { indexDocOnly = false } = {}) {
+  const obj = await openFileOrFolder(id, { allowMissing: true });
+  if (obj?.isFile && !indexDocOnly)
+    await obj.republish();
+  else if (obj?.isFolder && obj.indexDoc)
+    await (await openFile(obj.indexDoc, { allowMissing: true }))?.republish();
+}
+
+/** Set the language versions (translations) of a file or folder.
+ *
+ * Translations are stored as a translation group shared by all language versions, so this changes the translations of
+ * the other members too. The caller must be in a transaction and hold the mutex "platform:whfs.translations"
+ * (`translationsMutex`), eg. `await beginWork({ mutex: translationsMutex })`.
+ *
+ * `links` is the complete set of translations: the object joins the translation group of the objects in `links`
+ * (starting a new group if none of them has one), objects in `links` without a group join it too, and the members of
+ * that group that aren't in `links` leave it. If the objects in `links` belong to different groups, it refuses
+ * ("in-other-group"). With no links the object leaves its group, and the other members stay together.
+ *
+ * Files can only have files as translations, and folders only folders.
+ *
+ * Only objects with a site language can have translations: the language of an object is its site language. The
+ * language you give an object in `links` must equal its site language, or be a more general one: an 'en-GB' page can be
+ * given for 'en', but not the other way round, and not for 'en-US'.
+ *
+ * Throws a WHFSError with the code of the first problem (see planTranslations): "no-site-language" if the object or a
+ * translation has no site language, "language-mismatch" if a translation has a site language that doesn't match,
+ * "in-other-group" if the translations belong to different groups, "object-not-found" if the object or a translation
+ * doesn't exist or isn't live, and "invalid-argument" for invalid language codes or ids, a folder given for a file
+ * (or a file for a folder), an object given for two languages, two objects with the same site language, or another object given for the language of the object itself.
+ *
+ * Only `id` itself is updated visibly (modification date, republishing): the other objects are updated silently.
+ *
+ * @param id - File or folder whose translations to set
+ * @param links - Language codes mapped to the file or folder for that language. Language codes are BCP 47 language
+ *   tags in their canonical casing, eg. 'en' or 'en-US'. A link to `id` itself is ignored.
+ * @param options - expect: refuse (with an Error) unless the objects that join and leave the group are exactly these
+ *   (eg. the ones the user confirmed or had their rights checked on, see planTranslations)
+ * @returns The translation group of the object, or null if it has none (after leaving its group)
+ * @example
+ * ```ts
+ * await setTranslations(nlPage, { en: enPage });             // start a group: nlPage has site language 'nl'
+ * await setTranslations(dePage, { en: enPage });             // dePage joins the group of nlPage and enPage
+ * await setTranslations(nlPage, { de: dePage });             // enPage leaves the group
+ * await setTranslations(nlPage, {});                         // nlPage leaves the group, dePage stays alone
+ * ```
+ */
+export async function setTranslations(id: number, links: Record<string, number>, options?: { expect?: { join: number[]; leave: number[] } }): Promise<string | null> {
+  requireMutex("setTranslations");
+  if (!id)
+    throw new WHFSError("invalid-argument", `Invalid object id '${id}'`);
+
+  const plan = await planTranslations(id, links);
+  if (plan.problems.length)
+    throw new WHFSError(plan.problems[0].code, plan.problems[0].message);
+  if (options?.expect) {
+    const toKey = (ids: number[]) => ids.toSorted((a, b) => a - b).join(",");
+    if (toKey(plan.join.map(obj => obj.id)) !== toKey(options.expect.join) || toKey(plan.leave.map(obj => obj.id)) !== toKey(options.expect.leave))
+      throw new Error("Someone else changed these translations in the meantime. Check them and save again");
+  }
+  if (!plan.join.length && !plan.leave.length)
+    return plan.ownGroup;
+
+  const leaving = plan.leave.some(obj => obj.id === id);
+  const group = leaving ? null : plan.group ?? generateRandomId();
+  //The members of the old and the new group get other translations, so they need to be republished
+  const affectedGroups = [plan.ownGroup, group].filter(g => g !== null);
+  const before = await findGroupObjects(affectedGroups);
+
+  for (const obj of plan.join)
+    await whfsType("platform:web.config").set(obj.id, { translationGroup: group! }, { isVisibleEdit: obj.id === id });
+  for (const obj of plan.leave)
+    await whfsType("platform:web.config").set(obj.id, { translationGroup: "" }, { isVisibleEdit: obj.id === id });
+
+  //A visible edit of the object itself already republishes it, but not a folder's index document. If only other
+  //objects joined or left, the object itself wasn't edited, but its pages need the new links too
+  const selfEdited = plan.join.some(obj => obj.id === id) || plan.leave.some(obj => obj.id === id);
+  const live = await getLiveObjects([...before.values()].flat().concat(plan.join.map(obj => obj.id), [id]));
+  for (const member of live.keys())
+    await republishMember(member, { indexDocOnly: member === id && selfEdited });
+  return group;
+}
+
+/** Get the other language versions of a file or folder
+ * @param id - File or folder
+ * @returns The other language versions with their URLs, sorted by language. Returns an empty array if there are none.
+ *  Returns an empty array for snapshots and objects in the recycle bin.
+ * @throws WHFSError with code "object-not-found" if the object doesn't exist
+ * @example
+ * ```ts
+ * // /en/privacy is in a group with /nl/uw-gegevens and /de/datenschutz
+ * await getTranslations(privacy.id);
+ * // [ { lang: "de", id: <id of /de/datenschutz>, link: "https://example.net/de/datenschutz/" },
+ * //   { lang: "nl", id: <id of /nl/uw-gegevens>, link: "https://example.net/nl/uw-gegevens/" } ]
+ * ```
+ */
+export async function getTranslations(id: number): Promise<Translation[]> {
+  const obj = await db<PlatformDB>().selectFrom("system.fs_objects").select(selectFSWHFSPath().as("whfsPath"))
+    .where("id", "=", id).executeTakeFirst();
+  if (!obj)
+    throw new WHFSError("object-not-found", `No such file or folder #${id}`);
+  //Snapshots have a copy of the group of the object they were taken from, but they aren't language versions
+  if (isHistoricWHFSSpace(obj.whfsPath))
+    return [];
+
+  const group = (await readGroups([id])).get(id);
+  if (!group)
+    return [];
+  const cache: SiteLangCache = new Map;
+  const siteLang = await getCachedSiteLang(id, cache);
+  //Without a site language the object isn't a member of its group, so it has no translations
+  if (!siteLang)
+    return [];
+
+  const members = (await resolveGroups([group], cache)).get(group)?.members ?? [];
+  return members.filter(member => member.lang !== siteLang).map(member => ({ lang: member.lang, id: member.id, link: member.link }));
+}

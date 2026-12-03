@@ -193,6 +193,7 @@
           <text tid="no_archive">Do not archive/cache (noarchive)</text>
           <text tid="no_follow">Don't follow links (nofollow)</text>
           <text tid="no_index">Don't store in index (noindex)</text>
+          <text tid="translation_group">Translation group</text>
         </textgroup>
         <textgroup gid="metadata">   <!-- siteprofiles.types.web.metadata -->
           <text tid="metadata">Web/SEO metadata</text>
