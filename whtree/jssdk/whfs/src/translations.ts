@@ -9,7 +9,8 @@ import { getApplyTesterForObject } from "./applytester";
 import { describeWHFSType } from "./describe";
 import { openFile, openFileOrFolder } from "./objects";
 import { WHFSError } from "./error";
-import { isHistoricWHFSSpace } from "./support";
+import { isHistoricWHFSSpace, isRecycleBinWHFSPath } from "./support";
+import { whconstant_whfsid_whfs_snapshots } from "@mod-system/js/internal/webhareconstants";
 
 /* Translations are stored as a translation group: the `translationGroup` field of platform:web.config. All live files
    and folders with the same translation group are translations of each other. Their language is their site language,
@@ -94,8 +95,9 @@ function requireMutex(func: string) {
 }
 
 /** Get the objects that can be members of a translation group: live objects. Objects that don't exist, objects in the
- * recycle bin, snapshots and other historic objects are left out */
-async function getLiveObjects(ids: Iterable<number>): Promise<Map<number, LiveObject>> {
+ * recycle bin, snapshots and other historic objects are left out
+ * @param options - recycled: add the objects in the recycle bin to this map (id to whether it's a folder) */
+async function getLiveObjects(ids: Iterable<number>, options?: { recycled?: Map<number, boolean> }): Promise<Map<number, LiveObject>> {
   const idList = [...new Set(ids)];
   if (!idList.length)
     return new Map;
@@ -110,6 +112,8 @@ async function getLiveObjects(ids: Iterable<number>): Promise<Map<number, LiveOb
   for (const row of rows)
     if (!isHistoricWHFSSpace(row.whfsPath))
       result.set(row.id, { id: row.id, isFolder: row.isfolder, link: row.link || null, path: row.whfsPath, creationDate: row.creationdate });
+    else if (isRecycleBinWHFSPath(row.whfsPath))
+      options?.recycled?.set(row.id, row.isfolder);
   return result;
 }
 
@@ -124,10 +128,12 @@ async function readGroups(ids: Iterable<number>): Promise<Map<number, string>> {
   return new Map(rows.filter(row => row.translationGroup).map(row => [row.id, row.translationGroup]));
 }
 
-/** Find all objects that have one of these translation groups, including objects that aren't live */
-async function findGroupObjects(groups: Iterable<string>): Promise<Map<string, number[]>> {
-  const groupList = [...new Set(groups)];
-  if (!groupList.length)
+/** Find all objects that have one of these translation groups, including objects that aren't live
+ * @param groups - The groups, or null for all objects with a translation group (leaving out snapshots, which have a copy
+ *   of the group of the object they were taken from) */
+async function findGroupObjects(groups: Iterable<string> | null): Promise<Map<string, number[]>> {
+  const groupList = groups ? [...new Set(groups)] : null;
+  if (groupList && !groupList.length)
     return new Map;
 
   const descr = await describeWHFSType("platform:web.config");
@@ -141,7 +147,15 @@ async function findGroupObjects(groups: Iterable<string>): Promise<Map<string, n
     .select(["system.fs_instances.fs_object", "system.fs_settings.setting"])
     .where("system.fs_instances.fs_type", "=", descr.id)
     .where("system.fs_settings.fs_member", "=", member.id)
-    .where("system.fs_settings.setting", "in", groupList)
+    .$if(groupList !== null, qb => qb.where("system.fs_settings.setting", "in", groupList!))
+    .$if(groupList === null, qb => qb
+      .where("system.fs_settings.setting", "!=", "")
+      //Snapshots are stored directly in a folder per site in the snapshots folder
+      .innerJoin("system.fs_objects", "system.fs_objects.id", "system.fs_instances.fs_object")
+      .where(eb => eb.or([
+        eb("system.fs_objects.parent", "is", null),
+        eb("system.fs_objects.parent", "not in", eb.selectFrom("system.fs_objects as snapshotfolders").select("snapshotfolders.id").where("snapshotfolders.parent", "=", whconstant_whfsid_whfs_snapshots))
+      ])))
     .execute();
 
   const result = new Map<string, number[]>();
@@ -566,4 +580,116 @@ export async function getTranslationsAndOwnLanguage(id: number, options: GetTran
       }
   }
   return { ownLang, translations: translations.sort(compareProperties(["lang"])) };
+}
+
+/** A problem found by checkTranslations */
+export interface TranslationIssue {
+  /** duplicateLang: more than one member has the same language. The oldest one (`kept`) is the translation for it, the
+   *    others (`ids`) are ignored until the group is changed. Not fixed by `fix`: someone needs to decide which one to keep.
+   *  noSiteLang: objects (`ids`) have a translation group but no site language, so they aren't translations.
+   *  alone: the only object (`ids`) with this translation group, so it has no translations.
+   *  mixedKinds: the group has both folders and files (`ids`), which can't be translations of each other. `fix` splits
+   *    the group: the folders keep it, the files get a new group (`newGroup`), or no group if there's only one file.
+   */
+  type: "duplicateLang" | "noSiteLang" | "alone" | "mixedKinds";
+  group: string;
+  /** The group the files got, for a fixed mixedKinds ("" if they got none) */
+  newGroup?: string;
+  /** The language, for duplicateLang */
+  lang?: string;
+  /** The member that is the translation for `lang`, for duplicateLang */
+  kept?: number;
+  ids: number[];
+  message: string;
+  /** Whether `fix` cleared (or for mixedKinds: changed) the translation group of `ids` */
+  fixed: boolean;
+}
+
+/** Check all translation groups for members with the same language, for groups with both folders and files, and for
+ * translation groups that don't do anything (on objects without a site language, or on the only object with that
+ * group). Objects in the recycle bin count as members here, so restoring them still works.
+ * @param options - fix: split groups with both folders and files, and clear the translation groups that don't do
+ *   anything. Requires work holding `translationsMutex`
+ * @returns The problems found
+ */
+export async function checkTranslations(options?: { fix?: boolean }): Promise<TranslationIssue[]> {
+  if (options?.fix)
+    requireMutex("checkTranslations");
+
+  const cache: SiteLangCache = new Map;
+  const issues: TranslationIssue[] = [];
+  const objectsPerGroup = await findGroupObjects(null);
+  //Objects in the recycle bin count as members (they're members again when restored), other historic objects (eg.
+  //versions, which have a copy of the group) don't
+  const recycled = new Map<number, boolean>();
+  const live = await getLiveObjects([...objectsPerGroup.values()].flat(), { recycled });
+  const isFolder = (id: number) => live.get(id)?.isFolder ?? recycled.get(id)!;
+
+  /** Check the members of a group (all files or all folders) */
+  const checkMembers = async (group: string, ids: number[]) => {
+    if (ids.length === 1) {
+      issues.push({ type: "alone", group, ids, message: `#${ids[0]} is the only object with translation group '${group}'`, fixed: false });
+      return;
+    }
+
+    const liveObjects = ids.map(id => live.get(id)).filter(obj => obj !== undefined)
+      .sort((a, b) => a.creationDate.getTime() - b.creationDate.getTime() || a.id - b.id); //the oldest member wins
+    const noSiteLang: number[] = [];
+    const byLang = new Map<string, number[]>();
+    for (const obj of liveObjects) {
+      const lang = await getCachedSiteLang(obj.id, cache);
+      if (lang)
+        byLang.set(lang, [...byLang.get(lang) ?? [], obj.id]);
+      else
+        noSiteLang.push(obj.id);
+    }
+    if (noSiteLang.length) {
+      issues.push({ type: "noSiteLang", group, ids: noSiteLang, message: `${noSiteLang.map(id => `#${id}`).join(", ")} ${noSiteLang.length > 1 ? "have" : "has"} translation group '${group}' but no site language`, fixed: false });
+      const remaining = ids.filter(id => !noSiteLang.includes(id));
+      if (remaining.length === 1) //it's alone once those leave
+        issues.push({ type: "alone", group, ids: remaining, message: `#${remaining[0]} is the only object with translation group '${group}' that has a site language`, fixed: false });
+    }
+    for (const [lang, members] of byLang)
+      if (members.length > 1)
+        issues.push({ type: "duplicateLang", group, lang, kept: members[0], ids: members.slice(1), message: `Translation group '${group}' has more than one member with language '${lang}': #${members[0]} is used, ${members.slice(1).map(id => `#${id}`).join(", ")} ${members.length > 2 ? "are" : "is"} ignored`, fixed: false });
+  };
+
+  for (const [group, allGroupIds] of objectsPerGroup) {
+    const ids = allGroupIds.filter(id => live.has(id) || recycled.has(id));
+    if (!ids.length)
+      continue;
+
+    const folders = ids.filter(id => isFolder(id));
+    const files = ids.filter(id => !isFolder(id));
+    if (!folders.length || !files.length) {
+      await checkMembers(group, ids);
+      continue;
+    }
+
+    //Folders and files can't be translations of each other: the folders keep the group, the files get their own
+    const fileList = files.map(id => `#${id}`).join(", ");
+    if (options?.fix) {
+      const newGroup = files.length > 1 ? generateRandomId() : "";
+      for (const id of files) //recycled objects too
+        await whfsType("platform:web.config").set(id, { translationGroup: newGroup }, { isVisibleEdit: false, ifReadOnly: "update" });
+      issues.push({ type: "mixedKinds", group, newGroup, ids: files, message: `Translation group '${group}' had both folders and files: ${newGroup ? `the files ${fileList} got translation group '${newGroup}'` : `cleared the translation group of the file ${fileList}`}`, fixed: true });
+      await checkMembers(group, folders);
+      if (newGroup)
+        await checkMembers(newGroup, files);
+    } else {
+      issues.push({ type: "mixedKinds", group, ids: files, message: `Translation group '${group}' has both folders and files: the files ${fileList} can't be translations of the folders ${folders.map(id => `#${id}`).join(", ")}`, fixed: false });
+      for (const part of [folders, files])
+        if (part.length > 1) //a single one is only alone once the group is split
+          await checkMembers(group, part);
+    }
+  }
+
+  if (options?.fix)
+    for (const issue of issues)
+      if (issue.type === "noSiteLang" || issue.type === "alone") {
+        for (const id of issue.ids) //recycled objects too (an object alone in its group may be in the recycle bin)
+          await whfsType("platform:web.config").set(id, { translationGroup: "" }, { isVisibleEdit: false, ifReadOnly: "update" });
+        issue.fixed = true;
+      }
+  return issues;
 }
