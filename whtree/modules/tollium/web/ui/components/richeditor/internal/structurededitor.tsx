@@ -3,7 +3,6 @@
 import { debugFlags } from "@webhare/env";
 import * as rtesupport from "./support";
 import * as richdebug from "./richdebug";
-import { getFormService } from "@webhare/forms/src/formservice";
 import * as dompack from "@webhare/dompack";
 import * as lists from './structured/lists';
 import { ParsedStructure } from "./parsedstructure";
@@ -145,16 +144,17 @@ export default class StructuredEditor extends EditorBase {
     undolock.close();
   }
 
-  gotPaste(event): void {
-    /* Paste event:
-       - if we have event.clipboardData & it supports getting type text/html we use that
-         (webkit)
-       - else we clear the iframe (saving the contents), let the paste flow into the iframe,
-         then put the old content back and insert the pasted data (ie, firefox, opera)
-     */
+  gotPaste(event: ClipboardEvent): void {
+    //We insert the pasted content ourselves. If we can't use it, block it anyway: we don't know what's coming in and we'd rather get user error reports
+    event.preventDefault();
+    if (!this.pasteDataTransfer(event.clipboardData))
+      throw new Error(`Paste detected, but no usable clipboardData (${JSON.stringify(Array.from(event.clipboardData?.types ?? ["no clipboardData"]))})`);
+  }
 
-    const clipboardData = event.clipboardData;
-
+  /** Insert pasted or dropped data at the selection, after cleaning it up
+      @param clipboardData - The data of the paste or drop
+      @returns False if it has no data we can use */
+  pasteDataTransfer(clipboardData: DataTransfer | null): boolean {
     if (clipboardData && clipboardData.getData) {
       const types = Array.from(clipboardData.types); //Edge compatibility - it's a DOMStringList there
 
@@ -179,7 +179,6 @@ export default class StructuredEditor extends EditorBase {
           console.log("[rte] [" + htmltext + "]");
           console.log("[rte] end of clipboardData");
         }
-        event.preventDefault();
 
         /* Parse the clipboard HTML in an inert document: setting innerHTML on an element owned by our document
            would already load images and run event handlers (eg <img src=x onerror=...>) before paste cleanup runs */
@@ -200,7 +199,7 @@ export default class StructuredEditor extends EditorBase {
           if (objecturl) //release it if paste cleanup dropped the image (imported images have already released it)
             this.releasePastedObjectURL(objecturl);
         });
-        return;
+        return true;
       } else if (types.includes("Files")) {
         for (let idx = 0; idx < clipboardData.items.length; ++idx) {
           const item = clipboardData.items[idx];
@@ -215,8 +214,7 @@ export default class StructuredEditor extends EditorBase {
             pastecontent.appendChild(repl);
 
             void this.uploadImageToServer(item.getAsFile(), repl).then(() => this._pasteContent(pastecontent));
-            event.preventDefault();
-            return;
+            return true;
           }
         }
       } else if (dompack.getBrowser().name === "safari" && types.includes("image/tiff") && types.includes("text/uri-list")) {
@@ -232,8 +230,7 @@ export default class StructuredEditor extends EditorBase {
         pastecontent.appendChild(dompack.create("img", { src: url }));
         this._pasteContent(pastecontent);
 
-        event.preventDefault();
-        return;
+        return true;
       } else if (types.includes('text/plain')) {
         const text = clipboardData.getData('text/plain');
         if (debugFlags.rte) {
@@ -241,8 +238,6 @@ export default class StructuredEditor extends EditorBase {
           console.log("[rte] [" + text + "]");
           console.log("[rte] end of clipboardData");
         }
-
-        event.preventDefault();
 
         const pastecontent = document.createElement('div');
 
@@ -261,12 +256,22 @@ export default class StructuredEditor extends EditorBase {
         }
 
         this._pasteContent(pastecontent);
-        return;
+        return true;
       }
     }
 
-    event.preventDefault(); //block it, we don't know what's coming in and we'd rather get user error reports
-    throw new Error(`Paste detected, but no usable clipboardData (${JSON.stringify(Array.from(clipboardData?.types ?? ["no clipboardData"]))})`);
+    return false;
+  }
+
+  override acceptsDroppedData() {
+    return true;
+  }
+
+  /** Insert data dropped from outside this editor at the drop point, as if it was pasted there */
+  override _insertDroppedData(data: DataTransfer, target: domlevel.Locator) {
+    this.setCursorAtLocator(target);
+    if (!this.pasteDataTransfer(data))
+      console.warn(`Ignoring drop without usable data`, Array.from(data.types));
   }
 
   _pasteContent(pastecontent: HTMLDivElement) {
@@ -289,32 +294,50 @@ export default class StructuredEditor extends EditorBase {
     return this._pasteContentAt(pastecontent, locator).finally(() => undolock.close());
   }
 
-  //validate all our embedded objects on the server, make sure none are broken (eg by bad pastes)
-  async _validateEmbeddedObjects() {
+  /** Have the server render the previews of pasted embedded objects (which are still showing a placeholder), removing those
+      it can't render, and remove embedded objects without an instanceref. Only the pasted embedded objects are sent to the
+      server: embedded objects that were already in the document were rendered by the server when the document was loaded or
+      when they were inserted, so we don't validate their instanceref again. */
+  async _renderPastedEmbeddedObjects() {
     //FIXME also handle duplicates? but not sure yet how to reproduce/test those
-    let embobjs = domlevel.queryEmbeddedObjects(this.getBody());
-    if (embobjs.length === 0)
+    const embobjs = domlevel.queryEmbeddedObjects(this.getBody());
+
+    //Embedded objects without an instanceref are broken, wherever they came from. Ignore nested ones, the server renders those as part of their parent
+    embobjs.filter(node => !node.dataset.instanceref && !node.parentElement?.closest(".wh-rtd-embeddedobject")).forEach(node => this.removeEmbeddedObject(node));
+
+    const placeholders = embobjs.filter(node => node.isConnected && node.dataset.instanceref && node.classList.contains("wh-rtd-embeddedobject--placeholder"));
+    if (!placeholders.length)
       return;
 
-    // Remove all nested embedded objects (keep those that aren't a child of the previously kept object)
-    embobjs = embobjs.reduce((acc, value) => {
-      if (!acc.length || !acc[acc.length - 1].contains(value))
-        acc.push(value);
-      return acc;
-    }, []);
+    const instancerefs = [...new Set(placeholders.map(node => node.dataset.instanceref!))];
+    //Look the placeholders up again after waiting for the server, as they may have been removed or replaced (eg. by moving them) in the meantime
+    const getPlaceholders = (refs: string[]) => [...this.getBody().querySelectorAll<HTMLElement>(".wh-rtd-embeddedobject--placeholder")].filter(node => refs.includes(node.dataset.instanceref!));
+    using lock = dompack.flagUIBusy();
+    void lock;
 
-    const lock = dompack.flagUIBusy();
     try {
-      const ids = embobjs.map(node => node.dataset.instanceref || "");
-      const res = await getFormService().validateEmbeddedObjects(ids);
-      if (res.tokill.length) { //there are broken embedded objects!
-        console.warn(`removing embedded objects`, res.tokill);
-        embobjs.filter(node => !node.dataset.instanceref || res.tokill.includes(node.dataset.instanceref)).forEach(el => el.remove());
+      //The server renders at most 8 embedded objects per call, so send them in batches
+      for (let start = 0; start < instancerefs.length; start += 8) {
+        const batch = instancerefs.slice(start, start + 8);
+        //Without a server to render them we can't tell whether they're valid, so we'll remove them too
+        const widgets = this.options.onRenderEmbeddedObjects ? await this.options.onRenderEmbeddedObjects(batch) : [];
+
+        for (const node of getPlaceholders(batch)) {
+          const widget = widgets.find(w => w.instanceref === node.dataset.instanceref);
+          if (widget)
+            this.updateEmbeddedObject(node, widget);
+          else {
+            console.warn(`removing broken embedded object`, node.dataset.instanceref);
+            this.removeEmbeddedObject(node);
+          }
+        }
       }
     } catch (e) {
-      console.log(`Error validating embedded objects`, e);
+      console.log(`Error rendering pasted embedded objects`, e);
+      //Mark the placeholders we didn't get a preview for, so the user can tell them apart from placeholders that are still loading
+      for (const node of getPlaceholders(instancerefs))
+        node.classList.add("wh-rtd-embeddedobject--renderfailed");
     }
-    lock.release();
   }
 
   _gotSelectionChange(event) {
@@ -486,7 +509,7 @@ export default class StructuredEditor extends EditorBase {
   }
 
   /// Removes a range, does not try to stitch everything together
-  removeRange(from, to, ancestor) {
+  removeRange(from, to, ancestor?, preservelocators?: domlevel.PreservedLocatorList) {
     if (from.element === to.element && from.offset === to.offset)
       return from.clone();
 
@@ -494,7 +517,7 @@ export default class StructuredEditor extends EditorBase {
 
     const splitlocators = [{ locator: from, toward: 'start' }, { locator: to, toward: 'end' }];
     // console.log('rs presplit: ', richdebug.getStructuredOuterHTML(ancestor, splitlocators));
-    const parts = domlevel.splitDom(ancestor, splitlocators);
+    const parts = domlevel.splitDom(ancestor, splitlocators, preservelocators);
     // console.log('rs postsplit: ', richdebug.getStructuredOuterHTML(ancestor, parts));
 
     const removestart = parts[1].start;
@@ -506,11 +529,37 @@ export default class StructuredEditor extends EditorBase {
     // console.log('rs removerange: ', richdebug.getStructuredOuterHTML(ancestor, { removestart: removestart, removeend: removeend }));
 
     for (let i = removeend.offset; i > removestart.offset; --i)
-      ancestor.removeChild(removestart.getPointedNode());
+      removestart.removeNode(preservelocators);
 
     // console.log('rs removerange after remove: ', richdebug.getStructuredOuterHTML(ancestor, { locator: removestart }));
 
     return removestart;
+  }
+
+  /** Move content dragged within this editor to where it was dropped. The content is our own, so unlike a paste its
+      embedded objects keep their preview, but it's inserted like a paste to keep the document's structure intact */
+  override _moveDraggedContent(source: Range, target: domlevel.Locator) {
+    if (target.compare(source.start) >= 0 && target.compare(source.end) <= 0)
+      return; //dropped onto itself
+
+    const content = document.createRange();
+    content.setStart(source.start.element, source.start.offset);
+    content.setEnd(source.end.element, source.end.offset);
+    const movecontent = document.createElement("div");
+    movecontent.append(content.cloneContents());
+
+    const droppoint = target.clone();
+    const undolock = this.getUndoLock();
+    try {
+      this.removeRange(source.start, source.end, undefined, [droppoint]);
+      const locator = this.insertContainerContents(droppoint, movecontent, {});
+      this.setCursorAtLocator(locator);
+      this._gotInternalDrop();
+    } catch (e) {
+      undolock.closeAfterError();
+      throw e;
+    }
+    undolock.close();
   }
 
   /// Removes the current selection, returns locator at insert point
@@ -874,6 +923,9 @@ export default class StructuredEditor extends EditorBase {
     if (debugFlags.rte)
       console.log('[rte] paste at block start: ', atblockstart ? 'yes' : 'no', downres, richdebug.getStructuredOuterHTML(this.getBody(), { down: down, insertlocator: insertlocator }));
 
+    // Never trust the previews of pasted embedded objects, have the server render them again
+    rtesupport.replaceEmbeddedObjectsWithPlaceholders(pastecontent);
+
     const cleanupper = new PasteCleanup;
     const res = cleanupper.applyCleanup(pastecontent);
 
@@ -890,7 +942,7 @@ export default class StructuredEditor extends EditorBase {
     this.stateHasChanged();
 
     void this.handlePasteDone(preexistingstylenodes);
-    await this._validateEmbeddedObjects();
+    await this._renderPastedEmbeddedObjects();
 
     if (undolock)
       undolock.close();

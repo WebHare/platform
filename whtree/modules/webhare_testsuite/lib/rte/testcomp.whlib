@@ -13,6 +13,8 @@ PUBLIC STATIC OBJECTTYPE RTDInstanceTestObj EXTEND WidgetBase
 
   UPDATE PUBLIC MACRO Render()
   {
+    IF(RecordExists(this->data) AND this->data.stringdata = "THROW") //lets tests check how a failing preview is handled
+      THROW NEW Exception("RTDInstanceTestObj was asked to fail");
     IF(RecordExists(this->data))
       Print("a <b>preview</b> rendering. your string data: <i>" || EncodeHTML(this->data.stringdata) || "</i>");
     ELSE
