@@ -606,6 +606,19 @@ export class CPageRequest {
     return '';
   }
 
+  /** Render the hreflang links to the language versions of this page */
+  private renderAlternateLinks(): Litty | "" {
+    //Only real translations: a parent folder's translation isn't a version of this page. Unpublished ones would be a 404
+    const alternates = this.pageMetadata.translations.filter(translation => !translation.isFallback && translation.link);
+    //Google requires the page to list itself too, and a list with just the page itself is pointless
+    if (alternates.length < 2 || !alternates.some(translation => translation.isCurrent))
+      return '';
+    //TODO these links are published with the page, but only setTranslations republishes the other members. They go stale
+    //     when a translation is unpublished, moved, renamed or deleted
+    //TODO if the canonical URL points to another page, hreflang links on this page contradict it. Leave them out then?
+    return litty`${alternates.map(translation => litty`<link rel="alternate" hreflang="${translation.lang}" href="${translation.link!}">`)}`;
+  }
+
   private async renderBodyFinale(): Promise<Litty> {
     const schemaOrgItems = this.#pageMetadata.getFinalStructuredData();
     // IF (IsRequest() AND IsWHDebugOptionSet("win"))
@@ -651,6 +664,7 @@ export class CPageRequest {
     ${this.pageMetadata.description ? litty`<meta name="description" content="${this.pageMetadata.description}">` : ''}
     ${this.pageMetadata.keywords ? litty`<meta name="keywords" content="${this.pageMetadata.keywords}">` : ''}
     ${this.pageMetadata.canonicalUrl ? litty`<link rel="canonical" href="${this.pageMetadata.canonicalUrl}">` : ''}
+    ${this.renderAlternateLinks()}
     ${ogData.map(item => litty`<meta property="${item.property}" content="${item.content}">`)}
     ${head ?? ''}
     ${this.renderRobotsTag()}

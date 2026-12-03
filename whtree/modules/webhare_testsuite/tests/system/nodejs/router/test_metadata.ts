@@ -390,7 +390,18 @@ async function testTranslations() {
   ], privacyReq.pageMetadata.translations);
 
   ////////////////////////////////////////////////////////////////
-  // STORY: A page with only fallbacks gets them in pageMetadata, with its site language as its own.
+  // STORY: Only the real translations get an hreflang link, including the page itself
+  test.eq([
+    { rel: "alternate", hreflang: "en", href: privacy.link! },
+    { rel: "alternate", hreflang: "nl", href: uwGegevens.link! },
+  ], (await getAsDoc(privacy.whfsPath)).linkMap.get("alternate"));
+  test.eq([
+    { rel: "alternate", hreflang: "en", href: privacy.link! },
+    { rel: "alternate", hreflang: "nl", href: uwGegevens.link! },
+  ], (await getAsDoc(uwGegevens.whfsPath)).linkMap.get("alternate"), "The translation links back");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A page with only fallbacks gets them in pageMetadata, with its site language as its own, but no hreflang links.
   //        Its own name gives about-nl the site language 'nl', although it's below fallback-en/, which is the fallback
   //        for 'en' itself
   const dutchReq = await createContentPageRequest(dutchInEnglish, { webRequest: new IncomingWebRequest(dutchInEnglish.link!) });
@@ -399,6 +410,7 @@ async function testTranslations() {
     { lang: "en", id: enFolder.id, link: enFolder.link, isFallback: true, isCurrent: false },
     { lang: "nl", id: dutchInEnglish.id, link: dutchInEnglish.link, isFallback: false, isCurrent: true },
   ], dutchReq.pageMetadata.translations);
+  test.eq(undefined, (await getAsDoc(dutchInEnglish.whfsPath)).linkMap.get("alternate"));
 
   ////////////////////////////////////////////////////////////////
   // STORY: A page below fallback-en/ has the site language 'en', so it lists itself as that
@@ -408,6 +420,7 @@ async function testTranslations() {
     { lang: "en", id: untranslated.id, link: untranslated.link, isFallback: false, isCurrent: true },
     { lang: "nl", id: nlFolder.id, link: nlFolder.link, isFallback: true, isCurrent: false },
   ], untranslatedReq.pageMetadata.translations);
+  test.eq(undefined, (await getAsDoc(untranslated.whfsPath)).linkMap.get("alternate"));
 
   ////////////////////////////////////////////////////////////////
   // STORY: A page without a site language can't be a translation, even if it has the translation group of others
@@ -419,9 +432,15 @@ async function testTranslations() {
   });
   const noLangReq = await createContentPageRequest(noLang, { webRequest: new IncomingWebRequest(noLang.link!) });
   test.eq([], noLangReq.pageMetadata.translations);
+  test.eq(undefined, (await getAsDoc(noLang.whfsPath)).linkMap.get("alternate"));
+  test.eq([
+    { rel: "alternate", hreflang: "en", href: privacy.link! },
+    { rel: "alternate", hreflang: "nl", href: uwGegevens.link! },
+  ], (await getAsDoc(privacy.whfsPath)).linkMap.get("alternate"), "It isn't a translation of the others either");
 
   ////////////////////////////////////////////////////////////////
-  // STORY: A newer member with the same language as an older one isn't a translation
+  // STORY: A newer member with the same language as an older one isn't a translation, so there's never more than one
+  //        hreflang link per language
   const duplicate = await runInWork(async () => {
     const page = await jsTemp.createFile("duplicate-nl", { type: "platform:filetypes.richdocument", data: null, publish: true });
     await whfsType("platform:web.config").set(page.id, { translationGroup: group });
@@ -429,6 +448,31 @@ async function testTranslations() {
   });
   const duplicateReq = await createContentPageRequest(duplicate, { webRequest: new IncomingWebRequest(duplicate.link!) });
   test.eq([{ lang: "en", id: privacy.id, link: privacy.link, isFallback: false, isCurrent: false }], duplicateReq.pageMetadata.translations);
+  test.eq(undefined, (await getAsDoc(duplicate.whfsPath)).linkMap.get("alternate"));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An index document without translations of its own gets the translations of its folder
+  const [enIndex, nlIndex] = await runInWork(async () => {
+    const indexes = [];
+    for (const folder of [enFolder, nlFolder]) {
+      const index = await folder.createFile("index.rtd", { type: "platform:filetypes.richdocument", data: null, publish: true });
+      await folder.update({ indexDoc: index.id });
+      indexes.push(await openFile(index.id));
+    }
+    return indexes;
+  });
+  test.eq([
+    { rel: "alternate", hreflang: "en", href: enIndex.link! },
+    { rel: "alternate", hreflang: "nl", href: nlIndex.link! },
+  ], (await getAsDoc(enIndex.whfsPath)).linkMap.get("alternate"), "fallback-de/ has no index document, so it has no link");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An unpublished translation gets no hreflang link
+  await runInWork(async () => {
+    const file = await openFile(uwGegevens.id);
+    await file.update({ publish: false });
+  });
+  test.eq([], (await getAsDoc(privacy.whfsPath)).linkMap.get("alternate") ?? [], "Only the page itself is left, so no links at all");
 }
 
 test.runTests([

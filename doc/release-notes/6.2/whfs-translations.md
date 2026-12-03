@@ -32,10 +32,12 @@ oldest one (by creation date) is the translation for that language.
 In the WHFS OpenAPI and `wh whfs get-object`/`update-object`, `translationGroup` is an ordinary field: setting it
 changes only the object itself, without the checks of `setTranslations`.
 
-For pages rendered by a TypeScript webdesign, `pageMetadata.translations` lists the page itself (`isCurrent: true`), its
+Pages rendered by a TypeScript webdesign get `<link rel="alternate" hreflang="...">` tags for their published
+translations, including the page itself. `pageMetadata.translations` lists the page itself (`isCurrent: true`), its
 translations and the fallbacks from its parent folders (`isFallback: true`), eg. for a language switcher. A page without
-a site language doesn't list itself. An index document without translations of its own uses those of its folder.
-HareScript webdesigns don't get these yet.
+a site language doesn't list itself and gets no hreflang tags. An index document without translations of its own uses
+those of its folder. HareScript webdesigns don't get these yet. If your webdesign renders hreflang tags, drop them
+once its pages are linked, or pages will get duplicate tags.
 
 The object properties have a Translations tab to link the language versions. Below a folder with translations, a file
 or folder gets a field for each language of the translations of the highest such folder, and picks from the folder in
