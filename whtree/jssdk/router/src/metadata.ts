@@ -69,7 +69,7 @@ export class PageMetadata {
 
   /** Language versions of this page, including the page itself (`isCurrent`) and, for languages without a
    * translation, the translation of the closest parent folder that has one or that folder itself (`isFallback`). Sorted by language. Empty if
-   * there are no translations */
+   * there are no translations. Used to generate the `<link rel="alternate" hreflang>` tags */
   translations: PageTranslation[] = [];
 
   /** H1/pageHeading to use for this page */
