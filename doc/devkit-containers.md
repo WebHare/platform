@@ -9,12 +9,7 @@ build directory and `node_modules` in a volume, so rebuilds are incremental.
 
 The devkit module is enabled in these containers (they set `WEBHARE_ENABLE_DEVKIT=1`), so devkit commands such as
 `wh devkit:lintchanged` work in them. Containers created before this was added don't have the variable: podman fixes a
-container's environment at `create`, so recreate them to pick it up. `remove --keep-volumes` keeps the build and database:
-
-```bash
-wh devkit:container remove --keep-volumes <name>
-wh devkit:container create <name> <checkout> # with the same --module options as before
-```
+container's environment at `create`, so pick it up with `wh devkit:container recreate <name>`.
 
 ## Requirements
 - [podman](https://podman.io/), with a running podman machine on macOS
@@ -43,9 +38,16 @@ wh devkit:container exec my-feature
 wh devkit:container exec my-feature wh runtest system.nodejs.test_rtd
 ```
 
+Pass `--ci` to `create` or `recreate` to set `WEBHARE_CI=1` in the container.
+
 Other subcommands:
 - `list` shows all devkit containers, whether they and their file watcher are running, and their rescue port URL
 - `stop <name>` and `start <name>` stop and restart a container. Its volume is kept
+- `recreate <name>` replaces a container with a new one with the same settings (checkout, modules, port, `--privileged`,
+  `--writable-git`, `--ci`), created from the current version of its image, eg. after you rebuilt the image with
+  `build-devcontainer.sh`. Pass `--image` to switch to another image. Its volume and checkout are kept as they are, but
+  anything else changed inside the container (eg. packages installed with `dnf`) is lost, as is a running WebHare. The
+  new container is started
 - `remove <mask>` removes the containers whose name matches the mask, which may contain `*` and `?` wildcards (eg.
   `wh devkit:container remove 'feature-*'`). If any of them is running, nothing is removed unless you add `--force`.
   Their volumes (database, build directory and `node_modules`) are removed too, unless you add `--keep-volumes`. A
