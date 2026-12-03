@@ -1,6 +1,7 @@
 /* User management for `wh user`, the test users library and the user management application. Not exported through @webhare/auth (yet) */
 
 import { loadlib } from "@webhare/harescript/src/contextvm";
+import type { HSVMObject } from "@webhare/harescript/src/harescript";
 import { convertWaitPeriodToDate, isValidEmail, type WaitPeriod } from "@webhare/std";
 import { readRegistryKey } from "@webhare/services";
 import { runInWork } from "@webhare/whdb";
@@ -179,18 +180,69 @@ export async function describeUser<S extends SchemaTypeDefinition>(wrdSchema: WR
   };
 }
 
-/** Look up a unit by wrdTag or title */
-async function lookupUnit<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, unit: string): Promise<number> {
+/** Look up a unit or role by wrdTag or title (case insensitive) */
+async function lookupByTagOrTitle<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, type: "whuserUnit" | "whuserRole", spec: string): Promise<number> {
+  const what = type === "whuserUnit" ? "unit" : "role";
   const userMgmtSchema = getUserMgmtSchema(wrdSchema);
   const matches = new Set([
-    ...await userMgmtSchema.query("whuserUnit").where("wrdTag", "=", unit).select("wrdId").execute(),
-    ...await userMgmtSchema.query("whuserUnit").where("wrdTitle", "=", unit, { matchCase: false }).select("wrdId").execute()
+    ...await userMgmtSchema.query(type).where("wrdTag", "=", spec).select("wrdId").execute(),
+    ...await userMgmtSchema.query(type).where("wrdTitle", "=", spec, { matchCase: false }).select("wrdId").execute()
   ]);
   if (matches.size === 0)
-    throw new UserManagementError(`No unit with tag or title '${unit}' in schema '${wrdSchema.tag}'`);
+    throw new UserManagementError(`No ${what} with tag or title '${spec}' in schema '${wrdSchema.tag}'`);
   if (matches.size > 1)
-    throw new UserManagementError(`Multiple units match '${unit}' in schema '${wrdSchema.tag}'`);
+    throw new UserManagementError(`Multiple ${what}s match '${spec}' in schema '${wrdSchema.tag}'`);
   return [...matches][0];
+}
+
+export interface GrantOptions {
+  /** Global rights to grant, eg. system:sysop */
+  rights?: string[];
+  /** Roles to grant, by wrdTag or title */
+  roles?: string[];
+  /** Allow the user to grant the rights to others */
+  withGrantOption?: boolean;
+  /** Comment stored with the grants */
+  comment: string;
+}
+
+/** Set up the authorization objects of a user created through the WRD API, and grant it rights and roles. Requires open
+ *  work, and a schema with units
+ * @param wrdSchema - Schema containing the user
+ * @param userId - The user's wrdId
+ * @param options - Rights and roles to grant
+ */
+export async function setupUserAuthorization<S extends SchemaTypeDefinition>(wrdSchema: WRDSchemaType<S>, userId: number, options: GrantOptions): Promise<void> {
+  //Look up the roles first so we can fail before granting anything
+  const roleIds: number[] = [];
+  for (const role of options.roles ?? [])
+    roleIds.push(await lookupByTagOrTitle(wrdSchema, "whuserRole", role));
+
+  await ensureAuthObject(getAuthorizationInterface(userId));
+
+  /* We created the user (and maybe its unit) through the raw WRD API, which doesn't build the authorization objects the
+     usermgmt UI needs. Sync them (both the user and its unit) so eg. New User/New Role stay enabled on the unit */
+  const hsWRDSchema = await loadlib("mod::wrd/lib/api.whlib").openWRDSchema(wrdSchema.tag);
+  const userApi = await loadlib("mod::wrd/lib/auth.whlib").GetWRDAuthUserAPI(hsWRDSchema);
+  await userApi.SyncUserAfterUpdate(userId);
+  if (!options.rights?.length && !roleIds.length)
+    return;
+
+  /* There's no TS API to grant rights and roles yet, so we use the HareScript APIs. We grant as the override user
+     (which is created at startup and always has system:sysop) as granting roles requires system:manageroles */
+  const grantor = await loadlib("mod::system/lib/internal/backend/users.whlib").EnsureCreatedMagicSysop("<overrideuser>");
+  const grantee = await userApi.GetUser(userId);
+  const grantOptions = { comment: options.comment, ...(options.withGrantOption ? { withgrantoption: true } : {}) };
+
+  for (const right of options.rights ?? [])
+    await grantor.UpdateGrant("grant", right, 0, grantee, grantOptions);
+
+  for (const roleId of roleIds) {
+    const roleAuthObjectId = await (await userApi.GetRole(roleId) as HSVMObject).$get<number>("authobjectid");
+    if (!roleAuthObjectId)
+      throw new Error(`Role #${roleId} has no corresponding authobject`);
+    await grantor.UpdateRoleGrant("grant", roleAuthObjectId, grantee, grantOptions);
+  }
 }
 
 /** Ensure the default unit for new users exists. Requires open work
@@ -281,7 +333,7 @@ export async function createUser<S extends SchemaTypeDefinition>(wrdSchema: WRDS
         throw new UserManagementError(`A user with email address '${login}' already exists in schema '${wrdSchema.tag}'`);
     }
 
-    const unitId = authSettings.hasWhuserUnit ? options?.unit ? await lookupUnit(wrdSchema, options.unit) : await ensureDefaultUnit(wrdSchema) : null;
+    const unitId = authSettings.hasWhuserUnit ? options?.unit ? await lookupByTagOrTitle(wrdSchema, "whuserUnit", options.unit) : await ensureDefaultUnit(wrdSchema) : null;
     const wrdId = await anySchema.insert(authSettings.accountType, {
       [authSettings.loginAttribute]: login,
       ...(setEmail ? { [emailAttr!.tag]: login } : {}),
@@ -290,24 +342,8 @@ export async function createUser<S extends SchemaTypeDefinition>(wrdSchema: WRDS
       ...(authSettings.hasAccountStatus ? { wrdauthAccountStatus: { status: "active", since: Temporal.Now.instant() } } : {})
     });
 
-    if (unitId) {
-      await ensureAuthObject(getAuthorizationInterface(wrdId));
-
-      /* We created the user (and maybe its unit) through the raw WRD API, which doesn't build the authorization objects
-         the usermgmt UI needs. Sync them */
-      const hsWRDSchema = await loadlib("mod::wrd/lib/api.whlib").openWRDSchema(wrdSchema.tag);
-      const userApi = await loadlib("mod::wrd/lib/auth.whlib").GetWRDAuthUserAPI(hsWRDSchema);
-      await userApi.SyncUserAfterUpdate(wrdId);
-
-      if (rights.length) {
-        /* There's no TS API to grant rights yet, so we use the HareScript APIs. We grant as the override user, which
-           always has system:sysop */
-        const grantor = await loadlib("mod::system/lib/internal/backend/users.whlib").EnsureCreatedMagicSysop("<overrideuser>");
-        const grantee = await userApi.GetUser(wrdId);
-        for (const right of rights)
-          await grantor.UpdateGrant("grant", right, 0, grantee, { withgrantoption: true, comment: "Granted when the user was created" });
-      }
-    }
+    if (unitId)
+      await setupUserAuthorization(wrdSchema, wrdId, { rights, withGrantOption: true, comment: "Granted when the user was created" });
 
     await writeAuthAuditEvent(wrdSchema, {
       type: "platform:createuser",
