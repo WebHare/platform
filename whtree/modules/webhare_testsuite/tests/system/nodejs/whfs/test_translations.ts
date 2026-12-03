@@ -1,8 +1,8 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { beginWork, commitWork, db, rollbackWork, runInWork } from "@webhare/whdb";
-import { getTranslations, openFile, openFileOrFolder, planTranslations, setTranslations, translationsMutex, whfsType, type WHFSFolder } from "@webhare/whfs";
+import { getTranslations, openFile, openFileOrFolder, openFolder, planTranslations, setTranslations, translationsMutex, whfsType, type WHFSFolder } from "@webhare/whfs";
 import { openWorkflowManager } from "@webhare/whfs/src/workflow";
-import { getParentChain, getSiteLang, getTranslationGroup } from "@webhare/whfs/src/translations";
+import { getParentChain, getSiteLang, getTranslationGroup, getTranslationsAndOwnLanguage } from "@webhare/whfs/src/translations";
 import { isQueuedForPublication } from "@webhare/whfs/src/support";
 import { isLikeRandomId } from "@webhare/std";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
@@ -374,6 +374,15 @@ async function testFallback() {
 
   test.eq([deep.id, enFolder.id, ...await getParentChain(enFolder.id)], await getParentChain(privacy.id));
   test.eq([], await getParentChain(999999999));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Page rendering caches the site languages, until an object or one of its folders is renamed or moved
+  const getCachedLangs = async () => (await getTranslationsAndOwnLanguage(privacy.id, { cacheSiteLangs: true })).translations.map(translation => translation.lang);
+  test.eq(["nl"], await getCachedLangs());
+  await beginWork();
+  await (await openFolder(nlFolder.id)).update({ name: "fallback-fr" });
+  await commitWork();
+  await test.wait(async () => JSON.stringify(await getCachedLangs()) === JSON.stringify(["fr"]));
 }
 
 // Verifies that the object properties apply only what they checked (and the user confirmed)

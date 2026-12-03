@@ -1,11 +1,16 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend.ts";
 import { fetchAsDoc, fetchPreviewAsDoc, getAsDoc } from "@mod-webhare_testsuite/js/whfs";
-import { openSite, openFile, whfsType } from "@webhare/whfs";
+import { openSite, openFile, whfsType, translationsMutex } from "@webhare/whfs";
 import { beginWork, commitWork, runInWork } from "@webhare/whdb";
 import { createContentPageRequest } from "@webhare/router";
 import { IncomingWebRequest } from "@webhare/router/src/request";
 import { IntExtLink, ResourceDescriptor } from "@webhare/services";
 import { fetchUCLink } from "../data/image-fetch";
+import { createTranslationsTestTree } from "@mod-webhare_testsuite/js/translations";
+
+async function getTranslationGroupOf(id: number) {
+  return (await whfsType("platform:web.config").get(id)).translationGroup;
+}
 
 
 async function testBreadCrumbs() {
@@ -370,10 +375,67 @@ async function testOpenGraph() {
   }
 }
 
+// Verifies pageMetadata.translations and the hreflang links. See createTranslationsTestTree for the structure
+async function testTranslations() {
+  const jsTemp = await test.getTestSiteJSTemp();
+  const { enFolder, deFolder, nlFolder, privacy, uwGegevens, untranslated, dutchInEnglish } = await runInWork(() => createTranslationsTestTree(jsTemp), { mutex: translationsMutex });
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: pageMetadata.translations lists the page itself, its translations and the fallbacks for missing languages
+  const privacyReq = await createContentPageRequest(privacy, { webRequest: new IncomingWebRequest(privacy.link!) });
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true, isCurrent: false },
+    { lang: "en", id: privacy.id, link: privacy.link, isFallback: false, isCurrent: true },
+    { lang: "nl", id: uwGegevens.id, link: uwGegevens.link, isFallback: false, isCurrent: false },
+  ], privacyReq.pageMetadata.translations);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A page with only fallbacks gets them in pageMetadata, with its site language as its own.
+  //        Its own name gives about-nl the site language 'nl', although it's below fallback-en/, which is the fallback
+  //        for 'en' itself
+  const dutchReq = await createContentPageRequest(dutchInEnglish, { webRequest: new IncomingWebRequest(dutchInEnglish.link!) });
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true, isCurrent: false },
+    { lang: "en", id: enFolder.id, link: enFolder.link, isFallback: true, isCurrent: false },
+    { lang: "nl", id: dutchInEnglish.id, link: dutchInEnglish.link, isFallback: false, isCurrent: true },
+  ], dutchReq.pageMetadata.translations);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A page below fallback-en/ has the site language 'en', so it lists itself as that
+  const untranslatedReq = await createContentPageRequest(untranslated, { webRequest: new IncomingWebRequest(untranslated.link!) });
+  test.eq([
+    { lang: "de", id: deFolder.id, link: deFolder.link, isFallback: true, isCurrent: false },
+    { lang: "en", id: untranslated.id, link: untranslated.link, isFallback: false, isCurrent: true },
+    { lang: "nl", id: nlFolder.id, link: nlFolder.link, isFallback: true, isCurrent: false },
+  ], untranslatedReq.pageMetadata.translations);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A page without a site language can't be a translation, even if it has the translation group of others
+  const group = await getTranslationGroupOf(privacy.id);
+  const noLang = await runInWork(async () => {
+    const page = await jsTemp.createFile("metadata-nolang", { type: "platform:filetypes.richdocument", data: null, publish: true });
+    await whfsType("platform:web.config").set(page.id, { translationGroup: group });
+    return await openFile(page.id);
+  });
+  const noLangReq = await createContentPageRequest(noLang, { webRequest: new IncomingWebRequest(noLang.link!) });
+  test.eq([], noLangReq.pageMetadata.translations);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A newer member with the same language as an older one isn't a translation
+  const duplicate = await runInWork(async () => {
+    const page = await jsTemp.createFile("duplicate-nl", { type: "platform:filetypes.richdocument", data: null, publish: true });
+    await whfsType("platform:web.config").set(page.id, { translationGroup: group });
+    return await openFile(page.id);
+  });
+  const duplicateReq = await createContentPageRequest(duplicate, { webRequest: new IncomingWebRequest(duplicate.link!) });
+  test.eq([{ lang: "en", id: privacy.id, link: privacy.link, isFallback: false, isCurrent: false }], duplicateReq.pageMetadata.translations);
+}
+
 test.runTests([
   test.resetWTS,
   testBreadCrumbs,
   testGTM,
   testPageMetadata,
-  testOpenGraph
+  testOpenGraph,
+  testTranslations,
 ]);

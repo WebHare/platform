@@ -1,5 +1,6 @@
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { db, sql, workHasMutex } from "@webhare/whdb";
+import { LocalCache } from "@webhare/services";
 import { selectFSLink, selectFSWHFSPath } from "@webhare/whdb/src/functions";
 import { compareProperties, generateRandomId } from "@webhare/std";
 import { whfsType } from "./contenttypes";
@@ -162,8 +163,14 @@ export async function getParentChain(id: number): Promise<number[]> {
   return rows.rows.map(row => row.id);
 }
 
-/** Cache for site languages within a single call */
-type SiteLangCache = Map<number, Promise<string>>;
+/** Site languages of objects, shared by the page renders in this process. An entry is invalidated when the object or one
+ * of its parent folders is renamed or moved (events for their parent folders), and the whole cache when the siteprofiles
+ * or sites change */
+const sharedSiteLangCache = new LocalCache<string>({ masks: ["publisher:internal.siteprofiles.recompiled", "system:whfs.sitemeta.*", "system:sites"], maxSize: 10_000 });
+
+/** Cache for site languages within a single call. shared: also use the site languages cached for this process (for
+ * page rendering: a change made in the current transaction isn't seen until it's committed) */
+type SiteLangCache = Map<number, Promise<string>> & { shared?: boolean };
 
 async function lookupSiteLang(id: number): Promise<string> {
   const obj = await openFileOrFolder(id, { allowMissing: true, allowHistoric: true });
@@ -177,7 +184,17 @@ async function lookupSiteLang(id: number): Promise<string> {
 function getCachedSiteLang(id: number, cache: SiteLangCache): Promise<string> {
   let result = cache.get(id);
   if (!result) {
-    result = lookupSiteLang(id);
+    result = cache.shared
+      ? sharedSiteLangCache.get(String(id), async () => {
+        const parents = await getParentChain(id);
+        return {
+          value: await lookupSiteLang(id),
+          //Renaming, retyping or moving an object (or recycling it) is an event for its parent folder, 0 for the root folder
+          //(eg. for a site root, which is a parent of every object in the site)
+          masks: [...parents, 0].map(parent => `system:whfs.folder.${parent}`)
+        };
+      })
+      : lookupSiteLang(id);
     cache.set(id, result);
   }
   return result;
@@ -473,21 +490,65 @@ export async function setTranslations(id: number, links: Record<string, number>,
  * ```
  */
 export async function getTranslations(id: number, options?: GetTranslationsOptions): Promise<Translation[]> {
-  const obj = await db<PlatformDB>().selectFrom("system.fs_objects").select(selectFSWHFSPath().as("whfsPath"))
-    .where("id", "=", id).executeTakeFirst();
-  if (!obj)
-    throw new WHFSError("object-not-found", `No such file or folder #${id}`);
-  //Snapshots have a copy of the group of the object they were taken from, but they aren't language versions
-  if (isHistoricWHFSSpace(obj.whfsPath))
-    return [];
+  return (await getTranslationsAndOwnLanguage(id, { fallback: options?.fallback })).translations;
+}
 
-  const parents = options?.fallback ? await getParentChain(id) : [];
+/** Options for getTranslationsAndOwnLanguage */
+export interface GetTranslationsAndOwnLanguageOptions {
+  /** Add the translations of the parent folders for languages without a translation */
+  fallback?: boolean;
+  /** The site language of the object ("" if its site has no language), if the caller already knows it */
+  siteLang?: string;
+  /** The parent folders to take fallbacks from, closest first, if the caller already knows them (eg. up to the site
+   * root, as a page request does). Defaults to all parent folders */
+  parents?: number[];
+  /** The caller knows the object exists and is live (eg. the target of a page request). Together with `parents` this
+   * saves looking up the object */
+  notSnapshot?: boolean;
+  /** For an index document: if the object has no translation group of its own, use that of its folder (`parents[0]`)
+   * and the folder's language, as the index document represents its folder then */
+  parentIfNoOwn?: boolean;
+  /** Use the site languages cached for this process (for page rendering). Changes made in the current transaction
+   * aren't seen until they're committed */
+  cacheSiteLangs?: boolean;
+}
+
+/** Get the translations of an object and the language of the object itself (null if it has no site language, or if
+ * an older member of its group has the same language).
+ * Runs for every page that is rendered, so it reads the groups of the object and its parents at once */
+export async function getTranslationsAndOwnLanguage(id: number, options: GetTranslationsAndOwnLanguageOptions = {}): Promise<{ ownLang: string | null; translations: Translation[] }> {
+  let parents: number[] = options.fallback && options.parents ? [...options.parents] : [];
+  if (!(options.notSnapshot && options.fallback && options.parents)) {
+    const obj = await db<PlatformDB>().selectFrom("system.fs_objects").select("parent")
+      .$if(!options.notSnapshot, qb => qb.select(selectFSWHFSPath().as("whfsPath")))
+      .where("id", "=", id).executeTakeFirst();
+    if (!obj)
+      throw new WHFSError("object-not-found", `No such file or folder #${id}`);
+    //Snapshots have a copy of the group of the object they were taken from, but they aren't language versions
+    if (obj.whfsPath !== undefined && isHistoricWHFSSpace(obj.whfsPath))
+      return { ownLang: null, translations: [] };
+
+    if (options.fallback && !options.parents)
+      parents = await getParentChain(id);
+  }
+
   const groups = await readGroups([id, ...parents]);
-  const cache: SiteLangCache = new Map;
-  const resolved = await resolveGroups([id, ...parents].map(member => groups.get(member)).filter(group => group !== undefined), cache);
-  const siteLang = await getCachedSiteLang(id, cache);
+  let subject = id;
+  if (options.parentIfNoOwn && !groups.has(id) && parents.length) {
+    subject = parents[0];
+    parents = parents.slice(1);
+  }
+
+  const cache: SiteLangCache = Object.assign(new Map, { shared: options.cacheSiteLangs });
+  const knownSiteLang = subject === id && options.siteLang !== undefined ? toCanonicalLang(options.siteLang) ?? "" : undefined;
+  if (knownSiteLang !== undefined)
+    cache.set(subject, Promise.resolve(knownSiteLang));
+  const resolved = await resolveGroups([subject, ...parents].map(obj => groups.get(obj)).filter(group => group !== undefined), cache);
+  const siteLang = await getCachedSiteLang(subject, cache);
   //Without a site language the object isn't a member of its group, so it has no translations of its own
-  const ownGroup = siteLang && groups.has(id) ? resolved.get(groups.get(id)!) : undefined;
+  const ownGroup = siteLang && groups.has(subject) ? resolved.get(groups.get(subject)!) : undefined;
+  //An object that's a duplicate in its group (an older member has its language) doesn't have its own language there
+  const ownLang = siteLang && !ownGroup?.members.some(member => member.lang === siteLang && member.id !== subject) ? siteLang : null;
 
   const translations: Translation[] = [];
   const covered = new Set<string>(siteLang ? [siteLang] : []);
@@ -504,5 +565,5 @@ export async function getTranslations(id: number, options?: GetTranslationsOptio
         translations.push({ lang: member.lang, id: member.id, link: member.link, isFallback: true });
       }
   }
-  return translations.sort(compareProperties(["lang"]));
+  return { ownLang, translations: translations.sort(compareProperties(["lang"])) };
 }
