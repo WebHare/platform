@@ -14,3 +14,11 @@
 - `AuthenticationSettings.clearTOTP()` removes the TOTP (two-factor authentication) setup and its backup codes
 - New audit event `platform:secondfactor.disabled` when an administrator disables a user's two-factor authentication.
   `wh user add` logs `platform:createuser`, like the user management application
+
+## Breaking changes
+
+### Disabling two-factor authentication is logged as `platform:secondfactor.disabled`
+Disabling a user's two-factor authentication in the authentication settings screen is now logged in the WRD audit
+log as `platform:secondfactor.disabled` instead of `wrd:authsettings.disabletotp`, the same event `wh user
+disable-2fa` logs. If you search or export the audit log for `wrd:authsettings.disabletotp`, also look for the new
+type. Existing events keep their old type.
