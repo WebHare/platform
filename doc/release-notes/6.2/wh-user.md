@@ -12,3 +12,11 @@
 
 ## Other API additions
 - `wh user add` logs the `platform:createuser` audit event, like the user management application
+
+## Breaking changes
+
+### `wh users adduser` uses a tagged default unit
+`wh user add` and `wh users adduser` place new users in the unit tagged `WHUSER_DEFAULTUNIT`, and create it (titled
+'Users') if it doesn't exist. `wh users adduser` used to look for a unit titled 'Users' instead. If a unit titled
+'Users' without the tag already exists, both commands refuse to add the user, so you don't get two 'Users' units.
+Give the existing unit the `WHUSER_DEFAULTUNIT` tag to make it the default, or use `wh user add --unit <tag or title>`.
