@@ -88,7 +88,7 @@ class ILGenerator: public AST::NodeVisitor<IL::SSAVariable *, Empty>
         IL::Module *mdl;
 
         /// Current mapping from symbol to a anonymous SSAVariable
-        std::map<Symbol *, IL::SSAVariable *> variablemappings;
+        SeqMap<Symbol, IL::SSAVariable *> variablemappings;
 
         std::vector< CatchBlock > *exception_catchers;
 
@@ -101,7 +101,7 @@ class ILGenerator: public AST::NodeVisitor<IL::SSAVariable *, Empty>
         unsigned tempcounter;
 #ifdef DEBUG_SSA_ID_NUMBERING
         /// Counter to name SSAVariable id's
-        std::map<IL::Variable *, unsigned> ssacounter;
+        SeqMap<IL::Variable, unsigned> ssacounter;
 #endif
 
         /** Returns a new assign id. Per variable, every id is only returned once.
@@ -282,10 +282,10 @@ class SSAFixupper: public IL::ILVisitor<void, IL::FlowState *>
         VariableReplacer replacer;
         IL::Module *module;
 
-        typedef AttributeStorage<IL::BasicBlock, IL::FlowState > ReachData;
+        typedef AttributeStorage<IL::BasicBlock, IL::FlowState, SeqLess<IL::BasicBlock> > ReachData;
         ReachData afterphi;
         ReachData afterblock;
-        std::map< IL::BasicBlock *, bool > visited;
+        SeqMap<IL::BasicBlock, bool > visited;
 
         void CalculateReachesIterate(IL::BasicBlock *block, IL::FlowState const &in_state);
         void ReplaceIterate(IL::BasicBlock *block);

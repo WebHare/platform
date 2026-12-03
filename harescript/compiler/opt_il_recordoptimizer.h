@@ -39,7 +39,7 @@ class OptILRecordOptimizer
                 std::set<std::string> accesses;
 
                 /** List of variables from which parts of this record(array) come from. */
-                std::set<IL::SSAVariable *> parents;
+                SeqSet<IL::SSAVariable> parents;
 
                 RecordDef() : has_unknown_access(false), exists(false) {}
         };
@@ -47,9 +47,9 @@ class OptILRecordOptimizer
     private:
         CompilerContext &context;
 
-        typedef std::map<IL::SSAVariable *, RecordDef> RecordDefs;
+        typedef SeqMap<IL::SSAVariable, RecordDef> RecordDefs;
         typedef std::vector<SourceDef> SourceDefs;
-        typedef std::map<IL::SSAVariable *, SourceDefs> SourceDefsMap;
+        typedef SeqMap<IL::SSAVariable, SourceDefs> SourceDefsMap;
 
         /** Adds the accessed from source to defs; adds parent to list of parents of defs
             @param defs Record access definition to add accesses to

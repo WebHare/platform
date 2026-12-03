@@ -40,12 +40,12 @@ class CodeDebugInfoBuilder
                   IL::SSAVariable *newvar;
 
                   /// List of store positions for all SSA assignments of this variable
-                  std::map< IL::SSAVariable *, std::set< unsigned > > ssavars;
+                  SeqMap<IL::SSAVariable, std::set< unsigned > > ssavars;
         };
 
         /** Stack position tracking data for all variables
         */
-        std::map< IL::Variable *, VarData > pos;
+        SeqMap<IL::Variable, VarData > pos;
 
         /** Calculate newcurrent and newvar for all variables that had their ssavars changed
         */

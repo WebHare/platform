@@ -94,7 +94,7 @@ void OptILRecordOptimizer::CalculateAccesses(RecordDefs &defs)
 
                 RecordDef &vardef = defs[var];
 
-                for (std::set<SSAVariable *>::iterator it = vardef.parents.begin(); it != vardef.parents.end(); ++it)
+                for (SeqSet<SSAVariable>::iterator it = vardef.parents.begin(); it != vardef.parents.end(); ++it)
                 {
                         SSAVariable *current = *it;
                         bool must_visit = false;
@@ -165,9 +165,9 @@ void OptILRecordOptimizer::Optimize(BasicBlock *baseblock)
         RecordDefs defs;
 
         // We need to know the contents of some constant variables
-        std::map<SSAVariable *, std::string> const_strings;
-        std::map<SSAVariable *, int32_t> const_ints;
-        std::map<SSAVariable *, DBTypeInfo *> typeinfos;
+        SeqMap<SSAVariable, std::string> const_strings;
+        SeqMap<SSAVariable, int32_t> const_ints;
+        SeqMap<SSAVariable, DBTypeInfo *> typeinfos;
 
         // Iterate over all blocks, breadth first over the dominator tree.
         std::vector<std::pair<BasicBlock *, SourceDefs> > worklist;
@@ -191,9 +191,9 @@ void OptILRecordOptimizer::Optimize(BasicBlock *baseblock)
                         PRINT(" " << **it);
                         // All global variables get an unknown access; we can't track their usage.
                         {
-                                std::set<SSAVariable*> globallist;
+                                SeqSet<SSAVariable> globallist;
                                 (*it)->InsertDefined(&globallist);
-                                for (std::set<SSAVariable*>::iterator it2 = globallist.begin(); it2 != globallist.end(); ++it2)
+                                for (SeqSet<SSAVariable>::iterator it2 = globallist.begin(); it2 != globallist.end(); ++it2)
                                      if ((*it2)->variable->storagetype == Variable::Global && CanContainColumns((*it2)->variable->type))
                                      {
                                             PRINT(" Unknown access for global var. " << (*it2)->variable->symbol->name);

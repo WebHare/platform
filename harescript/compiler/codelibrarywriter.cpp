@@ -116,7 +116,7 @@ signed CodeLibraryWriter::AddLibrary(HareScript::WrappedLibrary &wrapper, Symbol
             return -1;
         if (!addedlibs.count(library))
         {
-                for (std::map<SymbolDefs::Library *, unsigned>::iterator it = addedlibs.begin(); it != addedlibs.end(); ++it)
+                for (SeqMap<SymbolDefs::Library, unsigned>::iterator it = addedlibs.begin(); it != addedlibs.end(); ++it)
                     if (it->first->liburi == library->liburi)
                         return addedlibs[library] = std::distance(addedlibs.begin(), it);
 
@@ -195,9 +195,9 @@ void CodeLibraryWriter::AddGlobals(HareScript::WrappedLibrary &wrapper, HareScri
 {
         wrapper.resident.globalareasize = 0;
 
-        std::set<Symbol *> done;
+        SeqSet<Symbol> done;
 
-        for (std::set<IL::Variable *>::iterator it = module->globalvars.begin(); it != module->globalvars.end(); ++it)
+        for (SeqSet<IL::Variable>::iterator it = module->globalvars.begin(); it != module->globalvars.end(); ++it)
         {
                 if ((*it)->symbol->variabledef)
                 {
@@ -241,9 +241,9 @@ void CodeLibraryWriter::AddCodedFunctions(HareScript::WrappedLibrary &wrapper, H
         Blex::MapVector<uint32_t, LineColumn> *debugentries = &wrapper.debug.debugentries;
         std::map<unsigned, unsigned> codetranslation;
         std::vector<unsigned> jump_fixups;
-        std::map<Symbol *, unsigned> functions;                 // All called functions
+        SeqMap<Symbol, unsigned> functions;                 // All called functions
         unsigned functioncounter = 0;
-        std::map<Symbol *, unsigned> objects;                   // All referenced objects
+        SeqMap<Symbol, unsigned> objects;                   // All referenced objects
         unsigned objectcounter = 0;
 
 //        std::vector<TypeInfo> types;                 // All used types
@@ -429,7 +429,7 @@ void CodeLibraryWriter::AddCodedFunctions(HareScript::WrappedLibrary &wrapper, H
 
                 if (it->on_exception)
                 {
-                        std::map<IL::BasicBlock *, unsigned>::const_iterator it2 = cblinker->locations.find(it->on_exception);
+                        SeqMap<IL::BasicBlock, unsigned>::const_iterator it2 = cblinker->locations.find(it->on_exception);
                         if (it2 == cblinker->locations.end())
                         {
                                 DEBUGPRINT("Untranslated basic block: " << it->on_exception);
@@ -489,7 +489,7 @@ void CodeLibraryWriter::AddCodedFunctions(HareScript::WrappedLibrary &wrapper, H
         }
 
         std::map<unsigned, Symbol *> robjects;
-        for (std::map<Symbol *, unsigned>::iterator it = objects.begin(); it != objects.end(); ++it)
+        for (SeqMap<Symbol, unsigned>::iterator it = objects.begin(); it != objects.end(); ++it)
             robjects[it->second] = it->first;
 
         // Add all object types
@@ -609,7 +609,7 @@ void CodeLibraryWriter::AddCodedFunctions(HareScript::WrappedLibrary &wrapper, H
                 functions[(*it)->symbol] = functioncounter++;
 
         std::map<unsigned, Symbol *> rfunctions;
-        for (std::map<Symbol *, unsigned>::iterator it = functions.begin(); it != functions.end(); ++it)
+        for (SeqMap<Symbol, unsigned>::iterator it = functions.begin(); it != functions.end(); ++it)
             rfunctions[it->second] = it->first;
 
         for (std::map<unsigned, Symbol *>::iterator it = rfunctions.begin(); it != rfunctions.end(); ++it)
@@ -681,7 +681,7 @@ void CodeLibraryWriter::AddDebugInfo(HareScript::WrappedLibrary &wrapper, std::m
         unsigned scopectr = 0;
         unsigned varctr = 0;
         std::map< Scope const *, unsigned > scopes;
-        std::map< Symbol const *, std::pair< unsigned, unsigned > > variables;
+        SeqMap<Symbol const, std::pair< unsigned, unsigned > > variables;
 
         auto &scoperanges = context.symboltable->GetScopeRanges();
 

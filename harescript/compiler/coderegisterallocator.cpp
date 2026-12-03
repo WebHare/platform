@@ -43,7 +43,7 @@ void CodeRegisterAllocator::Execute(IL::Module *module, ILLiveAnalyzer* _liveana
 
         // Allocate storage for all the global variables (not to :outsidestate)
         signed counter = 0;
-        for (std::set<IL::Variable *>::iterator it = module->globalvars.begin(); it != module->globalvars.end(); ++it)
+        for (SeqSet<IL::Variable>::iterator it = module->globalvars.begin(); it != module->globalvars.end(); ++it)
             if ((*it)->symbol->variabledef)
                global_variable_positions[*it] = counter++;
 
@@ -81,13 +81,13 @@ void CodeRegisterAllocator::RecursiveAssignLocations(IL::BasicBlock *obj)
         */
         StackContents &contents(all_stackcontents[obj]);
 
-        std::set<IL::SSAVariable *> &entrylivedata = liveanalyzer->entrylivedata[obj];
-        for (std::set<IL::SSAVariable *>::iterator it = entrylivedata.begin(), end = entrylivedata.end(); it != end; ++it)
+        SeqSet<IL::SSAVariable> &entrylivedata = liveanalyzer->entrylivedata[obj];
+        for (SeqSet<IL::SSAVariable>::iterator it = entrylivedata.begin(), end = entrylivedata.end(); it != end; ++it)
         {
                 if ((*it)->variable->storagetype == IL::Variable::None)
                     continue;
 
-                std::map<IL::SSAVariable *, signed>::iterator lit = local_variable_positions.find(*it);
+                SeqMap<IL::SSAVariable, signed>::iterator lit = local_variable_positions.find(*it);
                 if (lit != local_variable_positions.end())
                     contents[lit->second] = *it;
         }
@@ -164,7 +164,7 @@ void CodeRegisterAllocator::RecursiveAssignLocations(IL::BasicBlock *obj)
 
         // 3. Construct data about which stack variable dies where. Adjust LOADS to LOADSD where applicable.
         // Modifies the instruction list, so we can't use pointers to the instructions yet
-        std::set<IL::SSAVariable *> livedata = liveanalyzer->exitlivedata[obj];
+        SeqSet<IL::SSAVariable> livedata = liveanalyzer->exitlivedata[obj];
 
         if (!code->elements.empty())
         {
@@ -209,9 +209,9 @@ void CodeRegisterAllocator::RecursiveAssignLocations(IL::BasicBlock *obj)
                         }
                         else if (it->on_exception)
                         {
-                                std::set<IL::SSAVariable *> &except_live(liveanalyzer->entrylivedata[it->on_exception]);
+                                SeqSet<IL::SSAVariable> &except_live(liveanalyzer->entrylivedata[it->on_exception]);
 
-                                for (std::set< IL::SSAVariable * >::iterator it2 = except_live.begin(), end = except_live.end(); it2 != end; ++it2)
+                                for (SeqSet<IL::SSAVariable>::iterator it2 = except_live.begin(), end = except_live.end(); it2 != end; ++it2)
                                 {
                                         if (livedata.insert(*it2).second && (*it2)->variable->storagetype == IL::Variable::Stack) // Not alive after this? -> then it dies after this instruction
                                         {
@@ -229,7 +229,7 @@ void CodeRegisterAllocator::RecursiveAssignLocations(IL::BasicBlock *obj)
                 }
 
                 // Get the data for which stack variable dies where
-                std::map<Code::Instruction *, std::set<IL::SSAVariable *> > die_data;
+                std::map<Code::Instruction *, SeqSet<IL::SSAVariable> > die_data;
                 for (std::vector<Code::Instruction>::iterator it = code->elements.begin(); it != code->elements.end(); ++it)
                     if (it->type == InstructionSet::LOADSD || it->type == InstructionSet::DESTROYS)
                         die_data[&*it].insert(it->data.var);
@@ -246,7 +246,7 @@ void CodeRegisterAllocator::RecursiveAssignLocations(IL::BasicBlock *obj)
                         RAPRINT(" > SD " << it->varpositions);
                         RAPRINT(" " << *it);
 
-                        std::set<IL::SSAVariable *> const &dies = die_data[&*it];
+                        SeqSet<IL::SSAVariable> const &dies = die_data[&*it];
 
                         if (!dies.empty())
                         {
@@ -254,7 +254,7 @@ void CodeRegisterAllocator::RecursiveAssignLocations(IL::BasicBlock *obj)
                         }
 
                         // Erase all variables that die here from the stack contents
-                        for (std::set<IL::SSAVariable *>::const_iterator it2 = dies.begin(); it2 != dies.end(); ++it2)
+                        for (SeqSet<IL::SSAVariable>::const_iterator it2 = dies.begin(); it2 != dies.end(); ++it2)
                         {
                                 it->varpositions.push_back(Code::VarPosition(*it2, local_variable_positions[*it2], Code::VarPosition::PostInstr | Code::VarPosition::Erase));
                                 contents.erase(local_variable_positions[*it2]);
@@ -266,7 +266,7 @@ void CodeRegisterAllocator::RecursiveAssignLocations(IL::BasicBlock *obj)
                                 bool have_hint = false;
                                 signed location = 0;
 
-                                std::map< IL::Variable *, std::pair< signed, bool > >::iterator uit = usedlocations.end();
+                                SeqMap<IL::Variable, std::pair< signed, bool > >::iterator uit = usedlocations.end();
 
                                 // Find an empty storage location. If there is a preferred location or a previously used, try to use that
                                 // or else allocate a fresh one

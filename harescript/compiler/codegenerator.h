@@ -102,21 +102,21 @@ struct InstructionBlock
 struct CodeBlock : public Sequenced<CodeBlock>
 {
         // Built by InstructionTranslator
-        std::set<IL::ILInstruction *> ilinstrs;                 // il instructions that this block contains
+        SeqSet<IL::ILInstruction> ilinstrs;                 // il instructions that this block contains
         std::vector<Code::Instruction> elements;                // Translated instructions
 
         std::vector<std::pair<IL::SSAVariable *, IL::ILInstruction *> > loads; // variables that must be on stack before executing this block, and the instruction that needs them
         std::vector<IL::SSAVariable *> stores;                  // variables that this codeblock has placed on the stack after execution
 
-        std::set<IL::SSAVariable *> var_uses;                   // variables that this codeblock uses
-        std::set<IL::SSAVariable *> var_throwuses;              // variables that throws in this codeblock use
-        std::set<IL::SSAVariable *> var_defs;                   // variables that this codeblock defines
+        SeqSet<IL::SSAVariable> var_uses;                   // variables that this codeblock uses
+        SeqSet<IL::SSAVariable> var_throwuses;              // variables that throws in this codeblock use
+        SeqSet<IL::SSAVariable> var_defs;                   // variables that this codeblock defines
 
-        std::map<IL::SSAVariable *, unsigned> load_counts;      // number of uses of a variable
+        SeqMap<IL::SSAVariable, unsigned> load_counts;      // number of uses of a variable
 
         // Built by CodeGenerator
-        std::set<CodeBlock *> dependencies;             // All instructions this block is dependent of
-        std::set<CodeBlock *> reverse_dependencies;     // All instructions this block is dependent of
+        SeqSet<CodeBlock> dependencies;             // All instructions this block is dependent of
+        SeqSet<CodeBlock> reverse_dependencies;     // All instructions this block is dependent of
 
         // Debuginfo
         Code::VarPositions beginpositions;
@@ -193,9 +193,9 @@ class CodeGenerator
         CompilerContext &context;
         InstructionTranslator translator;
 
-        std::map<IL::SSAVariable *, IL::ILInstruction *> defines;
-        std::map<IL::SSAVariable *, unsigned> usecount;                 //< usecount for variables defined in current block
-        std::map<IL::ILInstruction *, IL::SSAVariable *> value_defs;
+        SeqMap<IL::SSAVariable, IL::ILInstruction *> defines;
+        SeqMap<IL::SSAVariable, unsigned> usecount;                 //< usecount for variables defined in current block
+        SeqMap<IL::ILInstruction, IL::SSAVariable *> value_defs;
 
         ILLiveAnalyzer *liveanalyzer;
         IL::CodedFunction *curfunc;
@@ -210,7 +210,7 @@ class CodeGenerator
         /** Object adopting function */
         template <class A> A* Adopt(A* a) { context.owner.Adopt(a); return a; }
     public:
-        std::map<IL::BasicBlock *, CodeBlock *> translatedblocks;
+        SeqMap<IL::BasicBlock, CodeBlock *> translatedblocks;
 
         void Execute(IL::Module *mdl, ILLiveAnalyzer *_liveanalyzer);
         void DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block);

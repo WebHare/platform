@@ -88,7 +88,7 @@ void CodeGenerator::Execute(IL::Module *mdl, ILLiveAnalyzer *_liveanalyzer)
                         /* The data about which global variables are used and
                            defined must also be imported into the new code block */
                         CodeBlock *translatedblock = translatedblocks[back];
-                        for (std::set<IL::ILInstruction *>::iterator it2 = translatedblock->ilinstrs.begin(); it2 != translatedblock->ilinstrs.end(); ++it2)
+                        for (SeqSet<IL::ILInstruction>::iterator it2 = translatedblock->ilinstrs.begin(); it2 != translatedblock->ilinstrs.end(); ++it2)
                         {
                                 curfunction.defs_globals = curfunction.defs_globals || (*it2)->DefinesGlobals();
                                 curfunction.uses_globals = curfunction.uses_globals || (*it2)->UsesGlobals();
@@ -116,18 +116,18 @@ std::pair<bool, bool> CodeGenerator::TryMergeBlocks(CodeBlock *pre, CodeBlock *t
         {
                 CODEGENPRINT("Someone else depends on pre besides to");
                 CODEGENPRINT("Pre rdeps: " << pre->reverse_dependencies);
-                for (std::set<CodeBlock *>::iterator it = pre->reverse_dependencies.begin(); it != pre->reverse_dependencies.end(); ++it)
+                for (SeqSet<CodeBlock>::iterator it = pre->reverse_dependencies.begin(); it != pre->reverse_dependencies.end(); ++it)
                     CODEGENPRINT(**it);
                 return std::make_pair(false, modified_loads);
         }
 
         /* If pre defines or uses another version of a global variable than we use concatenation is forbidden; only
            one version of a global may be alive at a given time! (a use hidden by a def is ok) */
-        for (std::set<IL::SSAVariable *>::iterator it = to->var_uses.begin(); it != to->var_uses.end(); ++it)
+        for (SeqSet<IL::SSAVariable>::iterator it = to->var_uses.begin(); it != to->var_uses.end(); ++it)
             if ((*it)->variable->storagetype == IL::Variable::Global)
             {
                     bool isdefined = false;
-                    for (std::set<IL::SSAVariable *>::iterator it2 = pre->var_defs.begin(); it2 != pre->var_defs.end(); ++it2)
+                    for (SeqSet<IL::SSAVariable>::iterator it2 = pre->var_defs.begin(); it2 != pre->var_defs.end(); ++it2)
                         if ((*it)->variable == (*it2)->variable)
                         {
                               if (*it != *it2)
@@ -143,7 +143,7 @@ std::pair<bool, bool> CodeGenerator::TryMergeBlocks(CodeBlock *pre, CodeBlock *t
                         }
                     if (!isdefined)
                     {
-                            for (std::set<IL::SSAVariable *>::iterator it2 = pre->var_uses.begin(); it2 != pre->var_uses.end(); ++it2)
+                            for (SeqSet<IL::SSAVariable>::iterator it2 = pre->var_uses.begin(); it2 != pre->var_uses.end(); ++it2)
                                 if ((*it)->variable == (*it2)->variable && *it != *it2)
                                 {
                                         CODEGENPRINT("To uses " << *it << ", interferes with use of " << *it2 << " in pre");
@@ -155,7 +155,7 @@ std::pair<bool, bool> CodeGenerator::TryMergeBlocks(CodeBlock *pre, CodeBlock *t
         /* We must look out when 'pre' modifies :outsidestate, and a load of 'to' contains an imported variable; these MUST
            be ordered pre -> to. */
         bool pre_modifies_outsidestate = false;
-        for (std::set<IL::SSAVariable *>::iterator it = pre->var_defs.begin(); it != pre->var_defs.end(); ++it)
+        for (SeqSet<IL::SSAVariable>::iterator it = pre->var_defs.begin(); it != pre->var_defs.end(); ++it)
             pre_modifies_outsidestate = pre_modifies_outsidestate || (*it)->variable == curmodule->outsidestate;
 
         std::vector<std::pair<IL::SSAVariable *, IL::ILInstruction *> >::iterator it = to->loads.begin();
@@ -247,7 +247,7 @@ std::pair<bool, bool> CodeGenerator::TryMergeBlocks(CodeBlock *pre, CodeBlock *t
         signed stackposchange = to->loads.size();
 
         to->loads.insert(to->loads.end(), pre->loads.begin(), pre->loads.end());
-        for (std::map<IL::SSAVariable *, unsigned>::iterator it = pre->load_counts.begin(); it != pre->load_counts.end(); ++it)
+        for (SeqMap<IL::SSAVariable, unsigned>::iterator it = pre->load_counts.begin(); it != pre->load_counts.end(); ++it)
             to->load_counts[it->first] += it->second;
 
         // Correct lowstacksize of pre block instructions for added loads from to
@@ -261,7 +261,7 @@ std::pair<bool, bool> CodeGenerator::TryMergeBlocks(CodeBlock *pre, CodeBlock *t
         to->dependencies.insert(pre->dependencies.begin(), pre->dependencies.end());
         to->dependencies.erase(pre);
 
-        for (std::set<CodeBlock *>::const_iterator it = pre->dependencies.begin(); it != pre->dependencies.end(); ++it)
+        for (SeqSet<CodeBlock>::const_iterator it = pre->dependencies.begin(); it != pre->dependencies.end(); ++it)
         {
                 (*it)->reverse_dependencies.erase(pre);
                 (*it)->reverse_dependencies.insert(to);
@@ -275,7 +275,7 @@ std::pair<bool, bool> CodeGenerator::TryMergeBlocks(CodeBlock *pre, CodeBlock *t
         to->var_defs.insert(pre->var_defs.begin(), pre->var_defs.end());
         // The new to->var_uses are pre->var_uses + (to->var_uses - pre->var_defs)
 
-        std::set<IL::SSAVariable *> temp;
+        SeqSet<IL::SSAVariable> temp;
         std::set_difference(to->var_uses.begin(), to->var_uses.end(),
                         pre->var_defs.begin(), pre->var_defs.end(),
                         Utilities::associative_inserter(pre->var_uses), SeqLess<IL::SSAVariable>());
@@ -298,8 +298,8 @@ void CodeGenerator::DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block)
            the basic block to that code-block, and then merging all other instructions that are needed to the
            begin of that block. Minimizing unnecessary store-load pairs is the main idea here */
 
-        std::set<CodeBlock *> cblocks;
-        std::map<IL::ILInstruction *, CodeBlock *> imapping;
+        SeqSet<CodeBlock> cblocks;
+        SeqMap<IL::ILInstruction, CodeBlock *> imapping;
 
         // Translate all instructions, and build the mapping
         for (std::vector<IL::ILInstruction *>::iterator it = block->instructions.begin(); it != block->instructions.end(); ++it)
@@ -315,20 +315,20 @@ void CodeGenerator::DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block)
         }
 
         // Create a mapping from variables to the block where they are stored
-        std::map<IL::SSAVariable *, CodeBlock *> vardefineblock;
-        for (std::set<CodeBlock *>::iterator it = cblocks.begin(); it != cblocks.end(); ++it)
-            for (std::set<IL::SSAVariable *>::iterator it2 = (*it)->var_defs.begin(); it2 != (*it)->var_defs.end(); ++it2)
+        SeqMap<IL::SSAVariable, CodeBlock *> vardefineblock;
+        for (SeqSet<CodeBlock>::iterator it = cblocks.begin(); it != cblocks.end(); ++it)
+            for (SeqSet<IL::SSAVariable>::iterator it2 = (*it)->var_defs.begin(); it2 != (*it)->var_defs.end(); ++it2)
                 vardefineblock[*it2] = *it;
 
         // Build the exit dependencies
-        std::set<IL::SSAVariable *> exitvardeps;
+        SeqSet<IL::SSAVariable> exitvardeps;
         std::set_difference(liveanalyzer->exitlivedata[block].begin(), liveanalyzer->exitlivedata[block].end(),
                             liveanalyzer->entrylivedata[block].begin(), liveanalyzer->entrylivedata[block].end(),
                             std::inserter(exitvardeps, exitvardeps.begin()) , SeqLess<IL::SSAVariable>());
 
         // Build the intra-codeblock dependencies, and
-        for (std::set<CodeBlock *>::iterator it = cblocks.begin(); it != cblocks.end(); ++it)
-            for (std::set<IL::SSAVariable *>::iterator it2 = (*it)->var_uses.begin(); it2 != (*it)->var_uses.end(); ++it2)
+        for (SeqSet<CodeBlock>::iterator it = cblocks.begin(); it != cblocks.end(); ++it)
+            for (SeqSet<IL::SSAVariable>::iterator it2 = (*it)->var_uses.begin(); it2 != (*it)->var_uses.end(); ++it2)
                 if (vardefineblock.count(*it2))
                 {
                         (*it)->dependencies.insert(vardefineblock[*it2]);
@@ -336,15 +336,15 @@ void CodeGenerator::DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block)
                 }
 
         // build list of instructions that MUST be added (a return, a conditional jump or a definition of a exitdep)
-        std::set<CodeBlock *> exitdeps;
+        SeqSet<CodeBlock> exitdeps;
         CodeBlock *last(0);
-        for (std::set<CodeBlock *>::iterator it = cblocks.begin(); it != cblocks.end(); ++it)
+        for (SeqSet<CodeBlock>::iterator it = cblocks.begin(); it != cblocks.end(); ++it)
         {
                 // Add to worklist if it defines at least one of the exitdeps
-                if (Utilities::intersects((*it)->var_defs.begin(), (*it)->var_defs.end(), exitvardeps.begin(), exitvardeps.end()))
+                if (Utilities::intersects((*it)->var_defs.begin(), (*it)->var_defs.end(), exitvardeps.begin(), exitvardeps.end(), SeqLess<IL::SSAVariable>()))
                     exitdeps.insert(*it);
 
-                for (std::set<IL::ILInstruction *>::iterator it2 = (*it)->ilinstrs.begin(); it2 != (*it)->ilinstrs.end(); ++it2)
+                for (SeqSet<IL::ILInstruction>::iterator it2 = (*it)->ilinstrs.begin(); it2 != (*it)->ilinstrs.end(); ++it2)
                 {
                         IL::ILConditionalJump *jmp = dynamic_cast<IL::ILConditionalJump *>(*it2);
                         IL::ILReturn *ret = dynamic_cast<IL::ILReturn *>(*it2);
@@ -368,27 +368,27 @@ void CodeGenerator::DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block)
         // Add dependencies on exitvalues to endblock (also reversedeps!)
         endblock->dependencies.insert(exitdeps.begin(), exitdeps.end());
         endblock->var_uses.insert(exitvardeps.begin(), exitvardeps.end());
-        for (std::set<CodeBlock *>::iterator it = exitdeps.begin(); it != exitdeps.end(); ++it)
+        for (SeqSet<CodeBlock>::iterator it = exitdeps.begin(); it != exitdeps.end(); ++it)
             (*it)->reverse_dependencies.insert(endblock);
 
         // Enumerate all needed blocks
-        std::set<CodeBlock *> needed_nodes;
-        std::set<CodeBlock *> worklist;
+        SeqSet<CodeBlock> needed_nodes;
+        SeqSet<CodeBlock> worklist;
         worklist.insert(endblock);
         while (!worklist.empty())
         {
                 CodeBlock *current = *worklist.begin();
                 worklist.erase(worklist.begin());
                 needed_nodes.insert(current);
-                for (std::set<CodeBlock *>::iterator it = current->dependencies.begin(); it != current->dependencies.end(); ++it)
+                for (SeqSet<CodeBlock>::iterator it = current->dependencies.begin(); it != current->dependencies.end(); ++it)
                     if (!needed_nodes.count(*it))
                         worklist.insert(*it);
         }
 
         // Erase all unneeded blocks
-        for (std::set<CodeBlock *>::iterator it = needed_nodes.begin(); it != needed_nodes.end(); ++it)
+        for (SeqSet<CodeBlock>::iterator it = needed_nodes.begin(); it != needed_nodes.end(); ++it)
         {
-                for (std::set<CodeBlock *>::iterator it2 = (*it)->reverse_dependencies.begin(); it2 != (*it)->reverse_dependencies.end();)
+                for (SeqSet<CodeBlock>::iterator it2 = (*it)->reverse_dependencies.begin(); it2 != (*it)->reverse_dependencies.end();)
                 {
                         if (!needed_nodes.count(*it2))
                             (*it)->reverse_dependencies.erase(it2++);
@@ -398,7 +398,7 @@ void CodeGenerator::DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block)
         }
 
         // Merge all blocks into endblock
-        std::set<IL::SSAVariable *> eliminable;
+        SeqSet<IL::SSAVariable> eliminable;
         while (!endblock->dependencies.empty())
         {
                 CODEGENPRINT("\nCurrent dependencies: " << endblock->dependencies);
@@ -411,7 +411,7 @@ void CodeGenerator::DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block)
                 */
 
                 // For every loaded variable, calc the defining block and the ordering position for trying merges
-                std::map< CodeBlock *, unsigned > block_merge_positions;
+                SeqMap<CodeBlock, unsigned > block_merge_positions;
                 unsigned pos = 0;
                 for (auto &it: Utilities::reverse_range(endblock->loads))
                     if (vardefineblock.count(it.first))
@@ -449,12 +449,12 @@ void CodeGenerator::DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block)
                                 CODEGENPRINT("Direct merge fails");
 
                                 // Enumerate the block we need for loads
-                                std::set< CodeBlock * > loadblocks;
+                                SeqSet<CodeBlock> loadblocks;
                                 for (std::vector<std::pair<IL::SSAVariable *, IL::ILInstruction *> >::iterator it2 = endblock->loads.begin(); it2 != endblock->loads.end(); ++it2)
                                     if (vardefineblock.count(it2->first))
                                         loadblocks.insert(vardefineblock[it2->first]);
 
-                                for (std::set<CodeBlock *>::iterator it2 = endblock->dependencies.begin(); it2 != endblock->dependencies.end(); ++it2)
+                                for (SeqSet<CodeBlock>::iterator it2 = endblock->dependencies.begin(); it2 != endblock->dependencies.end(); ++it2)
                                     if (!loadblocks.count(*it2))
                                     {
                                             // Block needed for deps, but not for loads. Try and merge one of those
@@ -479,7 +479,7 @@ void CodeGenerator::DoBasicBlock(IL::Module *mdl, IL::BasicBlock *block)
                 }
 
                 if (!did_merge)
-                    for (std::set<CodeBlock *>::iterator it = endblock->dependencies.begin(); it != endblock->dependencies.end(); ++it)
+                    for (SeqSet<CodeBlock>::iterator it = endblock->dependencies.begin(); it != endblock->dependencies.end(); ++it)
                     {
                         CODEGENPRINT("Ili " << *it << ": " << (*it)->ilinstrs);
                         CODEGENPRINT("Deps of " << *it << ": " << (*it)->dependencies);
@@ -618,7 +618,7 @@ void CodeGenerator::InstructionTranslator::Translate(IL::ILInstruction *instr, C
 
         if (instr->on_exception)
         {
-                std::set<IL::SSAVariable *> &except_vars = liveanalyzer->entrylivedata[instr->on_exception];
+                SeqSet<IL::SSAVariable> &except_vars = liveanalyzer->entrylivedata[instr->on_exception];
 //                block->var_uses.insert(except_vars.begin(), except_vars.end());
 
                 CODEGENPRINT("Translating except ili " << *instr);

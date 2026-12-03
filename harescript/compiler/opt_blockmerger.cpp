@@ -41,7 +41,7 @@ void Opt_BlockMerger::CheckStructure(BasicBlock *block)
 
         BasicBlock *top_block = block;
 
-        std::map< BasicBlock *, BasicBlock * > dominators;
+        SeqMap<BasicBlock, BasicBlock * > dominators;
         dominators[top_block] = 0;
 
         std::list< BasicBlock * > worklist;
@@ -53,7 +53,7 @@ void Opt_BlockMerger::CheckStructure(BasicBlock *block)
 
                 for (std::vector<BasicBlock *>::iterator it = block->dominees.begin(); it != block->dominees.end(); ++it)
                 {
-                        std::map< BasicBlock *, BasicBlock * >::iterator it2 = dominators.find(*it);
+                        SeqMap<BasicBlock, BasicBlock * >::iterator it2 = dominators.find(*it);
                         if (it2 != dominators.end())
                         {
                                 BMSC_PRINT("Block " << *it << " is dominated twice, by " << block << " and " << it2->second);
@@ -70,8 +70,8 @@ void Opt_BlockMerger::CheckStructure(BasicBlock *block)
                 }
         }
 
-        std::map< BasicBlock *, std::vector< BasicBlock * > > preds;
-        std::set< BasicBlock * > visited;
+        SeqMap<BasicBlock, std::vector< BasicBlock * > > preds;
+        SeqSet<BasicBlock> visited;
         preds[top_block];
 
         worklist.push_back(top_block);
@@ -107,7 +107,7 @@ void Opt_BlockMerger::CheckStructure(BasicBlock *block)
                 }
         }
 
-        for (std::map< BasicBlock *, std::vector< BasicBlock * > >::iterator it = preds.begin(); it != preds.end(); ++it)
+        for (SeqMap<BasicBlock, std::vector< BasicBlock * > >::iterator it = preds.begin(); it != preds.end(); ++it)
         {
                 std::vector< BasicBlock * > a = it->second;
                 std::sort(a.begin(), a.end(), SeqLess<BasicBlock>());
@@ -127,7 +127,7 @@ void Opt_BlockMerger::CheckStructure(BasicBlock *block)
 //        std::cout << "Dominator relations:" << std::endl << dominators << std::endl;
 //        std::cout << "Predecessor relations:" << std::endl << preds << std::endl;
 
-        for (std::map< BasicBlock *, BasicBlock * >::iterator it = dominators.begin(); it != dominators.end(); ++it)
+        for (SeqMap<BasicBlock, BasicBlock * >::iterator it = dominators.begin(); it != dominators.end(); ++it)
         {
                 if (it->second && !preds.count(it->first))
                 {
@@ -361,7 +361,7 @@ void Opt_BlockMerger::Execute (Module* module)
 void Opt_BlockMerger::ExecuteFunction (IL::CodedFunction* function)
 {
         std::vector<BasicBlock *> remainingblocks;
-        std::set<BasicBlock *> visitedblocks;
+        SeqSet<BasicBlock> visitedblocks;
         std::vector<BasicBlock *> todolist;
         todolist.push_back(function->block);
 

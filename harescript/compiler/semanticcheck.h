@@ -35,10 +35,10 @@ class SemanticChecker: public AST::NodeVisitor<void, bool>
         unsigned loopdepth;
         unsigned arrayindexdepth;
         AST::Function *currentfunc;
-        std::set<Symbol *> checkedsymbols;
-        std::set<Symbol *> aggr_inaccessible_sv;
-        std::set<Symbol *> aggr_inaccessible_temporaries;
-        std::set<Symbol *> aggr_forbidden_inner; // Within a WHERE, aggregates function refer to outer select, may not refer to inner select
+        SeqSet<Symbol> checkedsymbols;
+        SeqSet<Symbol> aggr_inaccessible_sv;
+        SeqSet<Symbol> aggr_inaccessible_temporaries;
+        SeqSet<Symbol> aggr_forbidden_inner; // Within a WHERE, aggregates function refer to outer select, may not refer to inner select
         AST::SQLSelect *top_select;
         AST::SQLSelect *cur_select;
         unsigned yield_forbid_counter;

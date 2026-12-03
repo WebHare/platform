@@ -167,14 +167,14 @@ struct FlowState
         /** During code generation, a variable is NEVER live after it has a phi-function
             applied to it; this because of the form of the AST. Therefore, we can keep
             a map from variables to their current SSAVariable. */
-        typedef std::map<IL::Variable *, IL::AssignSSAVariable *> VisibleAssignmentsMap;
+        typedef SeqMap<IL::Variable, IL::AssignSSAVariable *> VisibleAssignmentsMap;
         VisibleAssignmentsMap visibleassignments;
 
         /** Exports the list of visbible variables */
-        void ExportVariables(std::set<Variable *> *vars);
+        void ExportVariables(SeqSet<Variable> *vars);
 
         /** Removes all variables not in vars */
-        void FilterByVariables(std::set<Variable *> const &vars);
+        void FilterByVariables(SeqSet<Variable> const &vars);
 };
 
 struct UseDefTracker
@@ -204,12 +204,12 @@ struct UseDefTracker
 
         /** Insert all defined variables into a set
             @param varlist Pointer to variable list in which to insert (ADDME: hmm.. why isn't it a Variable* set ? ) */
-        void InsertDefined(std::set<SSAVariable*> *varlist) const;
+        void InsertDefined(SeqSet<SSAVariable> *varlist) const;
         void AppendDefined(std::vector<SSAVariable*> *varlist) const;
 
         /** Insert all used variables into a set
             @param varlist Pointer to variable list in which to insert (ADDME: hmm.. why isn't it a Variable* set ? ) */
-        void InsertUsed(std::set<SSAVariable*> *varlist) const;
+        void InsertUsed(SeqSet<SSAVariable> *varlist) const;
         void AppendUsed(std::vector<SSAVariable*> *varlist) const;
 
         void DumpObject(CCostream &out) const;
@@ -221,8 +221,8 @@ struct ILInstruction : public Sequenced<ILInstruction>
 {
         private:
         UseDefTracker usedefs;
-//        std::set<AssignSSAVariable *> defs;          ///< Variables defined (or modified) by this instruction
-//        std::set<SSAVariable *> uses;                ///< Variables (possibly) used by this instruction (direct or indirect by function)
+//        SeqSet<AssignSSAVariable> defs;          ///< Variables defined (or modified) by this instruction
+//        SeqSet<SSAVariable> uses;                ///< Variables (possibly) used by this instruction (direct or indirect by function)
 
         public:
         LineColumn position;                         ///< Location in the source file this instruction is relevant to
@@ -231,7 +231,7 @@ struct ILInstruction : public Sequenced<ILInstruction>
         BasicBlock *on_exception;
 
         // Constructor
-        ILInstruction(LineColumn const &_position, const std::set<AssignSSAVariable *> &_defs, const std::set<SSAVariable *> &_uses);
+        ILInstruction(LineColumn const &_position, const SeqSet<AssignSSAVariable> &_defs, const SeqSet<SSAVariable> &_uses);
 
         // Virtual destructor to keep compilers from complaining
         virtual ~ILInstruction() {}
@@ -250,12 +250,12 @@ struct ILInstruction : public Sequenced<ILInstruction>
 
         /** Insert all defined variables into a set
             @param varlist Pointer to variable list in which to insert */
-        void InsertDefined(std::set<SSAVariable*> *varlist) const { usedefs.InsertDefined(varlist); }
+        void InsertDefined(SeqSet<SSAVariable> *varlist) const { usedefs.InsertDefined(varlist); }
         void AppendDefined(std::vector<SSAVariable*> *varlist) const { usedefs.AppendDefined(varlist); }
 
         /** Insert all used variables into a set
             @param varlist Pointer to variable list in which to insert */
-        void InsertUsed(std::set<SSAVariable*> *varlist) const { usedefs.InsertUsed(varlist); }
+        void InsertUsed(SeqSet<SSAVariable> *varlist) const { usedefs.InsertUsed(varlist); }
         void AppendUsed(std::vector<SSAVariable*> *varlist) const { usedefs.AppendUsed(varlist); }
 
         void DumpObject(CCostream &out) const;
@@ -279,14 +279,14 @@ struct ILConstant: public ILInstruction
         Constant constant;
 
         ILConstant(LineColumn _position, AssignSSAVariable *_target, VariableTypes::Type _type, VarId _constant)
-        : ILInstruction(_position, Utilities::make_set(_target), std::set<SSAVariable *>())
+        : ILInstruction(_position, Utilities::make_set(_target), SeqSet<SSAVariable>())
         , target(_target)
         , constant(_type, _constant)
         {
         }
 
         ILConstant(LineColumn _position, AssignSSAVariable *_target, Constant const &_constant)
-        : ILInstruction(_position, Utilities::make_set(_target), std::set<SSAVariable *>())
+        : ILInstruction(_position, Utilities::make_set(_target), SeqSet<SSAVariable>())
         , target(_target)
         , constant(_constant)
         {
@@ -408,7 +408,7 @@ struct ILConditionalJump: public ILInstruction
 {
         SSAVariable *rhs;
         ILConditionalJump(LineColumn _position, SSAVariable *_rhs)
-        : ILInstruction(_position, std::set<AssignSSAVariable *>(), Utilities::make_set(_rhs))
+        : ILInstruction(_position, SeqSet<AssignSSAVariable>(), Utilities::make_set(_rhs))
         , rhs(_rhs)
         {
         }
@@ -421,12 +421,12 @@ struct ILReturn: public ILInstruction
 {
         SSAVariable * returnvalue;
         explicit ILReturn(LineColumn _position)
-        : ILInstruction(_position, std::set<AssignSSAVariable *>(), std::set<SSAVariable *>())
+        : ILInstruction(_position, SeqSet<AssignSSAVariable>(), SeqSet<SSAVariable>())
         , returnvalue(NULL)
         {
         }
         ILReturn(LineColumn _position, SSAVariable &returnvalue)
-        : ILInstruction(_position, std::set<AssignSSAVariable *>(), Utilities::make_set(&returnvalue))
+        : ILInstruction(_position, SeqSet<AssignSSAVariable>(), Utilities::make_set(&returnvalue))
         , returnvalue(&returnvalue)
         {
         }
@@ -535,7 +535,7 @@ struct ILObjectMemberSet: public ILInstruction
         SSAVariable *value;
 
         ILObjectMemberSet(LineColumn _position, SSAVariable *_object, SSAVariable *_value, std::string const &_name, bool _via_this)
-        : ILInstruction(_position, std::set<AssignSSAVariable *>(), Utilities::make_set(_object, _value))
+        : ILInstruction(_position, SeqSet<AssignSSAVariable>(), Utilities::make_set(_object, _value))
         , object(_object)
         , membername(_name)
         , via_this(_via_this)
@@ -554,7 +554,7 @@ struct ILObjectMemberDelete: public ILInstruction
         bool via_this;
 
         ILObjectMemberDelete(LineColumn _position, SSAVariable *_object, std::string const &_name, bool _via_this)
-        : ILInstruction(_position, std::set<AssignSSAVariable *>(), Utilities::make_set(_object))
+        : ILInstruction(_position, SeqSet<AssignSSAVariable>(), Utilities::make_set(_object))
         , object(_object)
         , membername(_name)
         , via_this(_via_this)
@@ -574,7 +574,7 @@ struct ILObjectMemberInsert: public ILInstruction
         SSAVariable *value;
 
         ILObjectMemberInsert(LineColumn _position, SSAVariable *_object, SSAVariable *_value, std::string const &_name, bool _is_private, bool _via_this)
-        : ILInstruction(_position, std::set<AssignSSAVariable *>(), Utilities::make_set(_object, _value))
+        : ILInstruction(_position, SeqSet<AssignSSAVariable>(), Utilities::make_set(_object, _value))
         , object(_object)
         , membername(_name)
         , is_private(_is_private)
@@ -641,7 +641,7 @@ struct Module
         std::string orgsrcname;                         ///< Name of original source file
         Variable *outsidestate;                         ///< Variable representing the world outside the language. Used to model const functions.
         Symbol *deinitmacro;
-        std::set<Variable *> globalvars;                ///< Global variables
+        SeqSet<Variable> globalvars;                ///< Global variables
         std::vector<CodedFunction *> functions;
         std::vector<Symbol *> exportedvars;
         std::vector<SymbolDefs::Library *> loadlibs;

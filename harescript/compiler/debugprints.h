@@ -112,10 +112,10 @@ template <class Container>
 // Declarations first (need to be visible in a template definition if it is to be used at instantiation)
 template <class A>
  std::ostream & operator <<(std::ostream &out, PrintableRange<A> const &rhs);
-template <class A>
- std::ostream & operator <<(std::ostream &out, std::set<A> const &rhs);
-template <class A, class B>
- std::ostream & operator <<(std::ostream &out, std::map<A, B> const &rhs);
+template <class A, class C>
+ std::ostream & operator <<(std::ostream &out, std::set<A, C> const &rhs);
+template <class A, class B, class C>
+ std::ostream & operator <<(std::ostream &out, std::map<A, B, C> const &rhs);
 template <class A>
  std::ostream & operator <<(std::ostream &out, std::vector<A> const &rhs);
 template <class A, class B>
@@ -124,17 +124,17 @@ template <class A>
  std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper<A> const &rhs);
 template <class A>
  std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper< std::vector< A > > const &rhs);
-template <class A>
- std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper< std::set< A > > const &rhs);
-template <class A, class B>
- std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper< std::map< A, B > > const &rhs);
+template <class A, class C>
+ std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper< std::set<A, C> > const &rhs);
+template <class A, class B, class C>
+ std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper< std::map<A, B, C> > const &rhs);
 
 template <class A>
  CCostream & operator <<(CCostream &out, PrintableRange<A> const &rhs);
-template <class A>
- CCostream & operator <<(CCostream &out, std::set<A> const &rhs);
-template <class A, class B>
- CCostream & operator <<(CCostream &out, std::map<A, B> const &rhs);
+template <class A, class C>
+ CCostream & operator <<(CCostream &out, std::set<A, C> const &rhs);
+template <class A, class B, class C>
+ CCostream & operator <<(CCostream &out, std::map<A, B, C> const &rhs);
 template <class A>
  CCostream & operator <<(CCostream &out, std::vector<A> const &rhs);
 template <class A, class B>
@@ -143,10 +143,10 @@ template <class A>
  CCostream & operator <<(CCostream &out, PrintWithNLWrapper<A> const &rhs);
 template <class A>
  CCostream & operator <<(CCostream &out, PrintWithNLWrapper< std::vector< A > > const &rhs);
-template <class A>
- CCostream & operator <<(CCostream &out, PrintWithNLWrapper< std::set< A > > const &rhs);
-template <class A, class B>
- CCostream & operator <<(CCostream &out, PrintWithNLWrapper< std::map< A, B > > const &rhs);
+template <class A, class C>
+ CCostream & operator <<(CCostream &out, PrintWithNLWrapper< std::set<A, C> > const &rhs);
+template <class A, class B, class C>
+ CCostream & operator <<(CCostream &out, PrintWithNLWrapper< std::map<A, B, C> > const &rhs);
 
 
 std::ostream & operator <<(std::ostream &out, Symbol const &rhs);
@@ -178,22 +178,22 @@ template <class A>
         return out << "]";
 }
 
-template <class A>
- std::ostream & operator <<(std::ostream &out, std::set<A> const &rhs)
+template <class A, class C>
+ std::ostream & operator <<(std::ostream &out, std::set<A, C> const &rhs)
 {
         out << "{";
-        for (typename std::set<A>::const_iterator it = rhs.begin(); it != rhs.end(); ++it)
+        for (typename std::set<A, C>::const_iterator it = rhs.begin(); it != rhs.end(); ++it)
         {
                 if (it != rhs.begin()) out << ", ";
                 out << *it;
         }
         return out << "}";
 }
-template <class A, class B>
- std::ostream & operator <<(std::ostream &out, std::map<A, B> const &rhs)
+template <class A, class B, class C>
+ std::ostream & operator <<(std::ostream &out, std::map<A, B, C> const &rhs)
 {
         out << "{";
-        for (typename std::map<A, B>::const_iterator it = rhs.begin(); it != rhs.end(); ++it)
+        for (typename std::map<A, B, C>::const_iterator it = rhs.begin(); it != rhs.end(); ++it)
         {
                 if (it != rhs.begin()) out << ", ";
                 out << *it;
@@ -233,22 +233,22 @@ template <class A>
         }
         return out << "\n]";
 }
-template <class A>
- std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper< std::set< A > > const &rhs)
+template <class A, class C>
+ std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper< std::set<A, C> > const &rhs)
 {
         out << "{ ";
-        for (typename std::set< A >::const_iterator it = rhs.container.begin(); it != rhs.container.end(); ++it)
+        for (typename std::set<A, C>::const_iterator it = rhs.container.begin(); it != rhs.container.end(); ++it)
         {
                 if (it != rhs.container.begin()) out << "\n, ";
                 out << *it;
         }
         return out << "\n}";
 }
-template <class A, class B>
- std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper< std::map< A, B > > const &rhs)
+template <class A, class B, class C>
+ std::ostream & operator <<(std::ostream &out, PrintWithNLWrapper< std::map<A, B, C> > const &rhs)
 {
         out << "[ ";
-        for (typename std::map< A, B >::const_iterator it = rhs.container.begin(); it != rhs.container.end(); ++it)
+        for (typename std::map<A, B, C>::const_iterator it = rhs.container.begin(); it != rhs.container.end(); ++it)
         {
                 if (it != rhs.container.begin()) out << "\n, ";
                 out << *it;
@@ -269,22 +269,22 @@ template <class A>
         return out << "]";
 }
 
-template <class A>
- CCostream & operator <<(CCostream &out, std::set<A> const &rhs)
+template <class A, class C>
+ CCostream & operator <<(CCostream &out, std::set<A, C> const &rhs)
 {
         out << "{";
-        for (typename std::set<A>::const_iterator it = rhs.begin(); it != rhs.end(); ++it)
+        for (typename std::set<A, C>::const_iterator it = rhs.begin(); it != rhs.end(); ++it)
         {
                 if (it != rhs.begin()) out << ", ";
                 out << *it;
         }
         return out << "}";
 }
-template <class A, class B>
- CCostream & operator <<(CCostream &out, std::map<A, B> const &rhs)
+template <class A, class B, class C>
+ CCostream & operator <<(CCostream &out, std::map<A, B, C> const &rhs)
 {
         out << "{";
-        for (typename std::map<A, B>::const_iterator it = rhs.begin(); it != rhs.end(); ++it)
+        for (typename std::map<A, B, C>::const_iterator it = rhs.begin(); it != rhs.end(); ++it)
         {
                 if (it != rhs.begin()) out << ", ";
                 out << *it;
@@ -324,22 +324,22 @@ template <class A>
         }
         return out << "\n]";
 }
-template <class A>
- CCostream & operator <<(CCostream &out, PrintWithNLWrapper< std::set< A > > const &rhs)
+template <class A, class C>
+ CCostream & operator <<(CCostream &out, PrintWithNLWrapper< std::set<A, C> > const &rhs)
 {
         out << "{ ";
-        for (typename std::set< A >::const_iterator it = rhs.container.begin(); it != rhs.container.end(); ++it)
+        for (typename std::set<A, C>::const_iterator it = rhs.container.begin(); it != rhs.container.end(); ++it)
         {
                 if (it != rhs.container.begin()) out << "\n, ";
                 out << *it;
         }
         return out << "\n}";
 }
-template <class A, class B>
- CCostream & operator <<(CCostream &out, PrintWithNLWrapper< std::map< A, B > > const &rhs)
+template <class A, class B, class C>
+ CCostream & operator <<(CCostream &out, PrintWithNLWrapper< std::map<A, B, C> > const &rhs)
 {
         out << "[ ";
-        for (typename std::map< A, B >::const_iterator it = rhs.container.begin(); it != rhs.container.end(); ++it)
+        for (typename std::map<A, B, C>::const_iterator it = rhs.container.begin(); it != rhs.container.end(); ++it)
         {
                 if (it != rhs.container.begin()) out << "\n, ";
                 out << *it;

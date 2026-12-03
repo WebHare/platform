@@ -157,7 +157,7 @@ struct SQLTranslator::TreeDecomposeResult
         std::vector<SQLSource *> expr_sources;
 
         // Map from subsitution symbol to source
-        std::map<Symbol *, SQLSource *> subst_map;
+        SeqMap<Symbol, SQLSource *> subst_map;
 
         // Root condition level
         std::shared_ptr< TreeLevel > root;
@@ -664,12 +664,12 @@ class VariableUseFinder : protected AST::AllNodeVisitor
         bool Add(AST::Node *obj, SQLSources const &sources, SQLSelect *select);
         bool Execute(AST::Node *obj, SQLSources const &sources, SQLSelect *select);
 
-        std::set<Symbol *> used;
+        SeqSet<Symbol> used;
         bool uses_count;
         bool uses_function;
 
     private:
-        std::set<Symbol *> substparam;
+        SeqSet<Symbol> substparam;
 
         virtual void V_FunctionCall(AST::FunctionCall *obj, Empty)
         {
@@ -984,7 +984,7 @@ void SQLTranslator::DecomposeResult::CreateSourcesList(SQLSources const &origsou
 }
 
 
-bool SQLTranslator::DecomposeResult::ConvertToDBCondition(WhereElement &where_element, SQLSources const &sources, std::map<Symbol *, SQLSource *> const &subst_map, bool &ignored)
+bool SQLTranslator::DecomposeResult::ConvertToDBCondition(WhereElement &where_element, SQLSources const &sources, SeqMap<Symbol, SQLSource *> const &subst_map, bool &ignored)
 {
         ignored = false;
         // Check for TRUE
@@ -1164,7 +1164,7 @@ SQLTranslator::TreeDecomposeResult SQLTranslator::DecomposeWhere(Rvalue* oldwher
 //        result.CreateSourcesList(sources, typestorage);
 
         // Create the subst map
-//        std::map<Symbol *, SQLSource *> subst_map;
+//        SeqMap<Symbol, SQLSource *> subst_map;
 //        for (std::vector<SQLSource *>::const_iterator it = result.sources.begin(); it != result.sources.end(); ++it)
 //            subst_map[(*it)->symbol] = *it;
 

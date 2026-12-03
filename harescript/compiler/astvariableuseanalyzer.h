@@ -40,11 +40,11 @@ class ASTVariabeleUseAnalyzer: public AST::AllNodeVisitor
         class FunctionData // For all function symbols!
         {
             private:
-                std::set<Symbol *> internal_usedsymbols;        ///< List of all global variables used or assigned to (used for internal processing)
-                std::set<Symbol *> internal_defdsymbols;        ///< List of all global variables assigned to (used for internal processing)
+                SeqSet<Symbol> internal_usedsymbols;        ///< List of all global variables used or assigned to (used for internal processing)
+                SeqSet<Symbol> internal_defdsymbols;        ///< List of all global variables assigned to (used for internal processing)
 
-                std::set<Symbol *> calledfunctions;             ///< List of all called functions
-                std::set<Symbol *> callers;                     ///< List of all calling functions
+                SeqSet<Symbol> calledfunctions;             ///< List of all called functions
+                SeqSet<Symbol> callers;                     ///< List of all calling functions
 
                 bool invokes_function_ptr;                      ///< Indicates whether this function (indirectly) can call a function pointer
 
@@ -65,14 +65,14 @@ class ASTVariabeleUseAnalyzer: public AST::AllNodeVisitor
         void Execute(AST::Module *module);
 
         /// Function data for all function symbols
-        std::map< Symbol *, FunctionData > data;
+        SeqMap<Symbol, FunctionData > data;
 
         /// List of all global symbols
         std::vector< Symbol *> globalsymbols;
 
     private:
         /// Map for all symbols that represent functions that are written in HareScript in this module (no externals, no imports)
-        std::map<Symbol *, AST::Function *> functionsymbolmappings;
+        SeqMap<Symbol, AST::Function *> functionsymbolmappings;
 
         /// Function data of the initfunction, set by GatherPrivateFunctionData
         FunctionData* initdata;

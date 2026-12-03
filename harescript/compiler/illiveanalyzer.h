@@ -16,7 +16,7 @@ namespace Compiler
 class ILLiveAnalyzer
 {
     public:
-        typedef AttributeStorage<IL::BasicBlock, std::set<IL::SSAVariable *> > LiveData;
+        typedef AttributeStorage<IL::BasicBlock, SeqSet<IL::SSAVariable>, SeqLess<IL::BasicBlock> > LiveData;
         LiveData entrylivedata;         ///< List of variables live at entry
         LiveData exitlivedata;          ///< List of variables live at entry
 
@@ -36,18 +36,18 @@ class ILLiveAnalyzer
 
         /** Calculates for a basic block, and his dominated blocks which variables reach them
             @param obj Basic block */
-        void CalculateReachesIterate(IL::BasicBlock *obj, std::set<IL::SSAVariable *> const &reach);
+        void CalculateReachesIterate(IL::BasicBlock *obj, SeqSet<IL::SSAVariable> const &reach);
 
         /** Fills exits with all basic blocks dominated by obj that have no successors
             @param obj Basic block to start with
             @param exits Returns set of basic blocks that have no successors */
-        void IterateForExits(IL::BasicBlock *obj, std::set<IL::BasicBlock *> &exits);
+        void IterateForExits(IL::BasicBlock *obj, SeqSet<IL::BasicBlock> &exits);
 
         /** Fills blocks with all basic blocks dominated by obj
             @param obj Basic block to start with
             @param exits Returns set of basic blocks dominated by obj
             @param visited List of blocks that don't need to be returned (when .second is true) */
-        void IterateForAll(IL::BasicBlock *obj, std::set< IL::BasicBlock * > &blocks, std::map< IL::BasicBlock *, bool > const &visited);
+        void IterateForAll(IL::BasicBlock *obj, SeqSet<IL::BasicBlock> &blocks, SeqMap<IL::BasicBlock, bool > const &visited);
 };
 
 } // end of namespace Compiler
