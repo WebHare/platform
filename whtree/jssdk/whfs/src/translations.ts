@@ -1,5 +1,5 @@
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
-import { db, workHasMutex } from "@webhare/whdb";
+import { db, sql, workHasMutex } from "@webhare/whdb";
 import { selectFSLink, selectFSWHFSPath } from "@webhare/whdb/src/functions";
 import { compareProperties, generateRandomId } from "@webhare/std";
 import { whfsType } from "./contenttypes";
@@ -35,7 +35,16 @@ export type Translation = TranslationRef & {
   /** URL of the translation, or null if it isn't published (for a folder: it has no published index document) or isn't
    * in a site. Don't link to translations without a URL */
   link: string | null;
+  /** True if this isn't a translation of the object itself but of one of its parent folders (only with the `fallback`
+   * option). Use these to link to the closest page in that language, but not for rel="alternate" links */
+  isFallback: boolean;
 };
+
+export interface GetTranslationsOptions {
+  /** For languages that the object has no translation for, return the translation of the closest parent folder that
+   * has one (with `isFallback: true`), or that parent folder itself */
+  fallback?: boolean;
+}
 
 /** A member of a translation group */
 export interface TranslationGroupMember {
@@ -179,6 +188,19 @@ async function findGroupObjects(groups: Iterable<string>): Promise<Map<string, n
   for (const row of rows)
     result.set(row.setting, [...result.get(row.setting) ?? [], row.fs_object]);
   return result;
+}
+
+/** Get the parent folders of an object, closest first
+ * @returns The ids of the parent folders, empty for an object in the root folder (or an object that doesn't exist) */
+export async function getParentChain(id: number): Promise<number[]> {
+  const rows = await sql<{ id: number }>`
+    WITH RECURSIVE chain(id, parent, depth) AS (
+      SELECT id, parent, 0 FROM system.fs_objects WHERE id = ${id}
+      UNION ALL
+      SELECT fs_objects.id, fs_objects.parent, chain.depth + 1 FROM system.fs_objects JOIN chain ON fs_objects.id = chain.parent
+    )
+    SELECT id FROM chain WHERE depth > 0 ORDER BY depth`.execute(db());
+  return rows.rows.map(row => row.id);
 }
 
 /** Cache for site languages within a single call */
@@ -383,6 +405,8 @@ export async function planTranslations(id: number, links: Record<string, number>
 
 /** Republish a member of a group whose translations changed, without giving it a new modification date: its published
  * pages need the new links. For a folder that's its index document.
+ * TODO pages below a folder may show its translations as fallbacks (getTranslations with `fallback`), but they aren't
+ *      republished. Republishing a whole subtree for every link is expensive, so find a cheaper way first
  * @param options - indexDocOnly: only republish a folder's index document (a visible edit already republishes a file) */
 async function republishMember(id: number, { indexDocOnly = false } = {}) {
   const obj = await openFileOrFolder(id, { allowMissing: true });
@@ -469,18 +493,19 @@ export async function setTranslations(id: number, links: Record<string, number>,
 
 /** Get the other language versions of a file or folder
  * @param id - File or folder
+ * @param options - Options
  * @returns The other language versions with their URLs, sorted by language. Returns an empty array if there are none.
  *  Returns an empty array for snapshots and objects in the recycle bin.
  * @throws WHFSError with code "object-not-found" if the object doesn't exist
  * @example
  * ```ts
- * // /en/privacy is in a group with /nl/uw-gegevens and /de/datenschutz
- * await getTranslations(privacy.id);
- * // [ { lang: "de", id: <id of /de/datenschutz>, link: "https://example.net/de/datenschutz/" },
- * //   { lang: "nl", id: <id of /nl/uw-gegevens>, link: "https://example.net/nl/uw-gegevens/" } ]
+ * // /en/deep/privacy is in a group with /nl/uw-gegevens, and the folders /en/, /de/ and /nl/ are in a group
+ * await getTranslations(privacy.id, { fallback: true });
+ * // [ { lang: "de", id: <id of /de/>, link: "https://example.net/de/", isFallback: true },
+ * //   { lang: "nl", id: <id of /nl/uw-gegevens>, link: "https://example.net/nl/uw-gegevens/", isFallback: false } ]
  * ```
  */
-export async function getTranslations(id: number): Promise<Translation[]> {
+export async function getTranslations(id: number, options?: GetTranslationsOptions): Promise<Translation[]> {
   const obj = await db<PlatformDB>().selectFrom("system.fs_objects").select(selectFSWHFSPath().as("whfsPath"))
     .where("id", "=", id).executeTakeFirst();
   if (!obj)
@@ -489,15 +514,28 @@ export async function getTranslations(id: number): Promise<Translation[]> {
   if (isHistoricWHFSSpace(obj.whfsPath))
     return [];
 
-  const group = (await readGroups([id])).get(id);
-  if (!group)
-    return [];
+  const parents = options?.fallback ? await getParentChain(id) : [];
+  const groups = await readGroups([id, ...parents]);
   const cache: SiteLangCache = new Map;
+  const resolved = await resolveGroups([id, ...parents].map(member => groups.get(member)).filter(group => group !== undefined), cache);
   const siteLang = await getCachedSiteLang(id, cache);
-  //Without a site language the object isn't a member of its group, so it has no translations
-  if (!siteLang)
-    return [];
+  //Without a site language the object isn't a member of its group, so it has no translations of its own
+  const ownGroup = siteLang && groups.has(id) ? resolved.get(groups.get(id)!) : undefined;
 
-  const members = (await resolveGroups([group], cache)).get(group)?.members ?? [];
-  return members.filter(member => member.lang !== siteLang).map(member => ({ lang: member.lang, id: member.id, link: member.link }));
+  const translations: Translation[] = [];
+  const covered = new Set<string>(siteLang ? [siteLang] : []);
+  for (const member of ownGroup?.members ?? [])
+    if (!covered.has(member.lang)) {
+      covered.add(member.lang);
+      translations.push({ lang: member.lang, id: member.id, link: member.link, isFallback: false });
+    }
+  for (const parent of parents) { //closest parent first. The parent itself is a fallback too (for its own language)
+    const parentGroup = groups.has(parent) ? resolved.get(groups.get(parent)!) : undefined;
+    for (const member of parentGroup?.members ?? [])
+      if (!covered.has(member.lang)) {
+        covered.add(member.lang);
+        translations.push({ lang: member.lang, id: member.id, link: member.link, isFallback: true });
+      }
+  }
+  return translations.sort(compareProperties(["lang"]));
 }
