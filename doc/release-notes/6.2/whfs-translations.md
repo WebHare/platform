@@ -48,6 +48,9 @@ A file without a parent folder with translations can't change its translations t
 translations shows those translations in the other fields: saving makes this page one of them. Taking a page out of
 the translations requires full access to it.
 
+The SEO settings report in the Publisher has a column for each language with the translations of every file and folder,
+as their hreflang links list them: their URL, or their WHFS path if they aren't published.
+
 `wh whfs check-translations` reports translation groups with more than one member with the same language and groups
 with both folders and files (on stderr, and exits with an error), and translation groups that don't do anything: on
 objects without a site language, or on the only object with that group. `--fix` splits the groups with both folders and

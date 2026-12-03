@@ -1,7 +1,9 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { getSEOReport } from "@mod-publisher/tolliumapps/filemanager/reports/seoreport";
-import { openFile, whfsType } from "@webhare/whfs";
-import { beginWork, commitWork } from "@webhare/whdb";
+import { openFile, openFolder, setTranslations, translationsMutex, whfsType } from "@webhare/whfs";
+import { beginWork, commitWork, runInWork } from "@webhare/whdb";
+import { createTranslationsTestTree } from "@mod-webhare_testsuite/js/translations";
+import { throwError } from "@webhare/std";
 import { generateReport } from "@mod-platform/js/reports/reports";
 
 const emptyRow = { title: "", seotitle: "", pageheading: "", noindex: "", nofollow: "", noarchive: "", canonical: "", customrobots: "", comments: "", words: "" };
@@ -64,8 +66,55 @@ async function testSEOSettings() {
   ], report.rows);
 }
 
+async function testTranslations() {
+  const tmpfolder = await test.getTestSiteJSTemp();
+  const tree = await runInWork(() => createTranslationsTestTree(tmpfolder), { mutex: translationsMutex });
+
+  /** Get the translation columns of a row by language */
+  async function getTranslationCells() {
+    const report = await getSEOReport({ folder: tmpfolder.id }, {}, { langCode: "en" });
+    const columns = report.columns!.filter(col => col.name.startsWith("translation"));
+    test.eq(["Translation (de)", "Translation (en)", "Translation (nl)"], columns.map(col => col.title));
+    return (id: number) => {
+      const row = report.rows.find(r => r.id === id) ?? throwError(`No row for #${id}`);
+      return Object.fromEntries(columns.map((col, idx) => [["de", "en", "nl"][idx], row[col.name]]));
+    };
+  }
+
+  let cells = await getTranslationCells();
+  //The folders have no index document so no URL: the report shows their WHFS paths
+  test.eq({ de: tree.deFolder.whfsPath, en: "", nl: tree.nlFolder.whfsPath }, cells(tree.enFolder.id));
+  test.eq({ de: tree.deFolder.whfsPath, en: tree.enFolder.whfsPath, nl: "" }, cells(tree.nlFolder.id));
+  //Only real translations, so no fallback to fallback-de/ for privacy
+  test.eq({ de: "", en: "", nl: tree.uwGegevens.link }, cells(tree.privacy.id));
+  test.eq({ de: "", en: tree.privacy.link, nl: "" }, cells(tree.uwGegevens.id));
+  test.eq({ de: "", en: "", nl: "" }, cells(tree.untranslated.id));
+  test.eq({ de: "", en: "", nl: "" }, cells(tree.deep.id));
+
+  //Add index documents. The one in fallback-nl/ gets translations of its own, the others use those of their folder
+  const [enIndex, deIndex, nlIndex] = await runInWork(async () => {
+    const indexes = [];
+    for (const folder of [tree.enFolder, tree.deFolder, tree.nlFolder]) {
+      const index = await folder.createFile("index.rtd", { type: "platform:filetypes.richdocument", data: null, publish: true });
+      await folder.update({ indexDoc: index.id });
+      indexes.push(index);
+    }
+    await setTranslations(indexes[2].id, { de: indexes[1].id });
+    return Promise.all(indexes.map(index => openFile(index.id)));
+  }, { mutex: translationsMutex });
+  const [enFolder, deFolder, nlFolder] = await Promise.all([tree.enFolder, tree.deFolder, tree.nlFolder].map(folder => openFolder(folder.id)));
+  test.assert(enFolder.link && deFolder.link && nlFolder.link, "The folders have a URL now");
+
+  cells = await getTranslationCells();
+  test.eq({ de: deFolder.link, en: "", nl: nlFolder.link }, cells(enFolder.id));
+  test.eq({ de: deFolder.link, en: "", nl: nlFolder.link }, cells(enIndex.id), "An index document without translations of its own has those of its folder");
+  test.eq({ de: deIndex.link, en: "", nl: "" }, cells(nlIndex.id), "An index document with translations of its own");
+  test.eq({ de: "", en: "", nl: nlIndex.link }, cells(deIndex.id));
+}
+
 test.runTests([
   test.resetWTS,
   testSiteReport,
-  testSEOSettings
+  testSEOSettings,
+  testTranslations
 ]);

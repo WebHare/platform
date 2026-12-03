@@ -297,6 +297,46 @@ function toMember(obj: LiveObject & { lang: string }): TranslationGroupMember {
   return { id: obj.id, lang: obj.lang, path: obj.path };
 }
 
+/** A translation of an object in a list (see getTranslationsOfObjects) */
+export type ListedTranslation = TranslationRef & {
+  /** URL of the translation, or null if it isn't published (for a folder: it has no published index document) */
+  link: string | null;
+  /** WHFS path of the translation */
+  path: string;
+};
+
+/** Get the translations of many objects at once (eg. for a report), as the hreflang links of their pages list them: no
+ * fallbacks, and none for an object without a site language or whose language an older member of its group has
+ * @param ids - The objects
+ * @param options - parentIfNoOwn: index documents and their folders. An index document without a translation group of
+ *   its own gets the translations of its folder, as its page does
+ * @returns The translations per object, sorted by language, for the objects that have any */
+export async function getTranslationsOfObjects(ids: number[], options?: { parentIfNoOwn?: Map<number, number> }): Promise<Map<number, ListedTranslation[]>> {
+  const subjects = new Map<number, number>(ids.map(id => [id, id]));
+  const groups = await readGroups(ids);
+  const parentIds = [...new Set(ids.map(id => !groups.has(id) ? options?.parentIfNoOwn?.get(id) : undefined).filter(id => id !== undefined))];
+  for (const [id, group] of await readGroups(parentIds))
+    groups.set(id, group);
+  for (const id of ids) {
+    const parent = options?.parentIfNoOwn?.get(id);
+    if (parent && !groups.has(id) && groups.has(parent))
+      subjects.set(id, parent);
+  }
+
+  const resolved = await resolveGroups(new Set(groups.values()), new Map);
+  const result = new Map<number, ListedTranslation[]>();
+  for (const [id, subject] of subjects) {
+    const members = resolved.get(groups.get(subject) ?? "")?.members;
+    //Only a member of its group has translations: not an object without a site language or with a duplicate language
+    if (!members?.some(member => member.id === subject))
+      continue;
+    const translations = members.filter(member => member.id !== subject).map(member => ({ lang: member.lang, id: member.id, link: member.link, path: member.path }));
+    if (translations.length)
+      result.set(id, translations);
+  }
+  return result;
+}
+
 /** Get the translation group of a file or folder and its members
  * @returns The translation group (null if it has none), the language of the object ("" if it has none), and the members
  *   of the group including the object itself, sorted by language. Members with the same language as an older member are
