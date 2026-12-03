@@ -3,11 +3,12 @@
 import { loadlib } from "@webhare/harescript/src/contextvm";
 import type { HSVMObject } from "@webhare/harescript/src/harescript";
 import { convertWaitPeriodToDate, isValidEmail, updateURL, type WaitPeriod } from "@webhare/std";
+import { readRegistryKey } from "@webhare/services";
 import { runInWork } from "@webhare/whdb";
 import { lookupURL, openSite } from "@webhare/whfs";
 import { AuthenticationSettings, wrd, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
 import type { WRDAuthAccountStatus } from "./auth";
-import { writeAuthAuditEvent } from "./audit";
+import { writeAuthAuditEvent, type AuthAuditContext } from "./audit";
 import { IdentityProvider } from "./identity";
 import { getAuthSettings } from "./settings";
 import { getPrimaryUserSchemaTag, prepAuthForURL, resolveLoginPageURL } from "./support";
@@ -365,6 +366,8 @@ export interface PasswordResetLinkOptions {
   expires?: WaitPeriod;
   /** Require a separate verification code, which you should send to the user through a different channel than the link */
   withCode?: boolean;
+  /** Information about the source and actors of this request, for the audit log */
+  authAuditContext?: AuthAuditContext;
 }
 
 /** Create a link with which a user can set a new password, like the 'Get reset link' action in the user management
@@ -406,13 +409,16 @@ export async function createPasswordResetLink(userSchema: UserSchema, userId: nu
     expires,
     separateCode: options?.withCode,
     prefix: options?.withCode ? "VC" : undefined,
-    selfHosted: true
+    selfHosted: true,
+    authAuditContext: options?.authAuditContext
   });
 
-  //Open the link in the language of the user, like the user management application does
-  const { language } = await describeUser(userSchema, userId);
+  //Open the link in the language of the user. Like the backend, use the default language for new users if they have none
+  const language = (await describeUser(userSchema, userId)).language
+    || await readRegistryKey("system:userrights.newuserdefaults_language")
+    || "en";
   return {
-    link: language ? updateURL(result.link, { lang: language }).toString() : result.link,
+    link: updateURL(result.link, { lang: language }).toString(),
     verifier: result.verifier,
     expires
   };

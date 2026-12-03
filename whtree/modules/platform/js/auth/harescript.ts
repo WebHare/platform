@@ -16,6 +16,7 @@ import { tagToJS } from "@webhare/wrd/src/wrdsupport";
 import { parseTyped, toSnakeCase } from "@webhare/std";
 import type { PublicAuthData } from "@webhare/frontend/src/auth";
 import { runInWork } from "@webhare/whdb";
+import { createPasswordResetLink, openUserSchema } from "@webhare/auth/src/users";
 
 export type HSHeaders = Array<{ field: string; value: string; always_add: boolean }>;
 
@@ -123,6 +124,12 @@ export async function createResetPasswordLink(schemaTag: string, targetUrl: stri
     authAuditContext: mapHSAuditContext(auditContext)
   });
   return result;
+}
+
+/** Create a password reset link for the 'Get reset link' action in the user management application, which works like `wh user reset-password` */
+export async function createUserPasswordResetLink(schemaTag: string, userId: number, siteURL: string, withCode: boolean, auditContext: AuthAuditContextHS) {
+  const result = await createPasswordResetLink(await openUserSchema(schemaTag), userId, siteURL, { withCode, authAuditContext: mapHSAuditContext(auditContext) });
+  return { link: result.link, verifier: result.verifier ?? "" };
 }
 
 export async function verifyCurrentPassword(schemaTag: string, userId: number, password: string) {
