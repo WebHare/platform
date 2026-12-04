@@ -1,5 +1,3 @@
-/// @ts-nocheck -- Bulk rename to enable TypeScript validation
-
 import * as domlevel from "../domlevel";
 
 /** Updates a path with the next node. All elements that are not a proper ancestor of node are removed, then

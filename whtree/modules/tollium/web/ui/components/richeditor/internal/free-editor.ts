@@ -1,5 +1,3 @@
-/// @ts-nocheck -- Bulk rename to enable TypeScript validation
-
 import EditorBase, { type EditorBaseOptions } from './editorbase';
 import type Range from './dom/range';
 

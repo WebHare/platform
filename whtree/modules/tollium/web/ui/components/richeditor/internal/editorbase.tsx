@@ -1,5 +1,3 @@
-/// @ts-nocheck -- Bulk rename to enable TypeScript validation
-
 import * as dompack from "@webhare/dompack";
 import { debugFlags } from "@webhare/env";
 import * as scrollmonitor from '@mod-tollium/js/internal/scrollmonitor';

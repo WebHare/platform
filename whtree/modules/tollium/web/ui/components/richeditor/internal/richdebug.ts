@@ -1,5 +1,3 @@
-/// @ts-nocheck -- Bulk rename to enable TypeScript validation
-
 import * as domlevel from "./domlevel";
 import { encodeString } from "@webhare/std";
 import Range from './dom/range';

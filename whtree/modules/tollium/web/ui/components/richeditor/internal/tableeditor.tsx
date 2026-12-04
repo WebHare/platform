@@ -1,5 +1,3 @@
-/// @ts-nocheck -- Bulk rename to enable TypeScript validation
-
 import * as dompack from "@webhare/dompack";
 import * as movable from 'dompack/browserfix/movable';
 import type { DompackMoveEvent } from 'dompack/browserfix/movable';
