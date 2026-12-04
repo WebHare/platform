@@ -15,6 +15,8 @@ export function getTargetInfo(actiontarget: { __node: HTMLElement }): TargetInfo
   } else if (node.matches('td,th,caption')) {
     const tablenode = node.closest('table')!; //these element *have* to be inside a table in the RTD
     const editor = tablesupport.getEditorForNode(tablenode);
+    if (!editor)
+      return null; //the table isn't editable, so it has no properties to edit
     let targetinfo: TargetInfo = {
       tablecaption: editor.getCaption(),
       tablestyletag: tablenode.classList[0],
