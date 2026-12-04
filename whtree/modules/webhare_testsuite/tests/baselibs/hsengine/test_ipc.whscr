@@ -91,6 +91,11 @@ MACRO ThrowTest()
   linkb->SendMessage([ __exception := [ type := "myexception", what := "xmsg", extra := "b", trace := DEFAULT RECORD ARRAY ] ]);
   TestThrowsLike("xmsg - b", PTR linka->ReceiveMessage(DEFAULT DATETIME));
 
+  // DoRequest must check the reply id before throwing a received exception
+  linkb->SendExceptionReply(NEW Exception("late exception"), -1);
+  TestThrowsLike("received*reply*to*-1*but*for*", PTR linka->DoRequest([ type := "msg" ]));
+  TestEqMembers([ status := "ok", msg := [ type := "msg" ] ], linkb->ReceiveMessage(DEFAULT DATETIME), "*");
+
   port->Close();
   linka->Close();
   linkb->Close();
