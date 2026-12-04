@@ -1,6 +1,6 @@
 import { getTid } from "@webhare/gettid";
 import type { SpreadsheetColumn, SpreadsheetData } from "@webhare/office-formats";
-import { listWHFSObjects, openFolder, whfsType } from "@webhare/whfs";
+import { listInstances, listWHFSObjects, openFolder, whfsType } from "@webhare/whfs";
 import type { ReportContext } from "@webhare/backend-integration";
 import { getTranslationsOfObjects } from "@webhare/whfs/src/translations";
 
@@ -33,27 +33,41 @@ export async function getSEOReport(params: { folder: number }, settings: object,
   const fileFolderTypeFile = getTid("publisher:common.publisherfields.filefoldertype-file", { langCode });
   const fileFolderTypeFolder = getTid("publisher:common.publisherfields.filefoldertype-folder", { langCode });
 
-  const listKeys = ["title", "description", "sitePath", "link", "objectBaseURL", "publish", "indexDoc"] as const;
+  const listKeys = ["title", "sitePath", "link", "objectBaseURL", "publish", "indexDoc", "currentDraft"] as const;
   const objects = [
     ...await listWHFSObjects([...listKeys], { ids: [startingFolderId] }),
     ...await startingFolder.listRecursive([...listKeys])
   ];
 
+  /* A published file shows what we publish (the live object). An unpublished file shows its latest public draft, if any.
+     Only the title and workflow-managed instances (such as platform:web.metadata) differ between the live object
+     and a draft: platform:web.config and boost words are never part of a draft and the path and URL belong to the live object */
+  const drafts = new Map(objects.filter(obj => !obj.isFolder && !obj.publish && obj.currentDraft).map(obj => [obj.id, obj.currentDraft!]));
+  const draftMetadata = new Map(drafts.size ? (await listWHFSObjects(["title"], { ids: [...drafts.values()], allowHistoric: true })).map(draft => [draft.id, draft]) : []);
+  //A draft only contains the instances of the types that the workflow manages, so take the others from the live object
+  const draftInstances = drafts.size ? await listInstances([...drafts.values()]) : [];
+  const draftsWithWebMetadata = new Set(draftInstances.filter(instance => instance.scopedType === "platform:web.metadata").map(instance => instance.fsObject));
+
+  const published = getTid("~yes", { langCode });
+  const notPublished = getTid("~no", { langCode });
   const baseRows = objects
-    .filter(obj => obj.isFolder || obj.publish)
-    .map(obj => ({
-      id: obj.id,
-      fullpath: obj.sitePath,
-      title: obj.title,
-      description: obj.isFolder ? "" : obj.description,
-      link: obj.isFolder ? obj.objectBaseURL : obj.link || "", //for folders, make sure we don't show a redirecting url
-      filefoldertype: obj.isFolder ? fileFolderTypeFolder : fileFolderTypeFile,
-      isfolder: obj.isFolder
-    }))
+    .map(obj => {
+      const draft = draftMetadata.get(drafts.get(obj.id) ?? 0);
+      return {
+        id: obj.id,
+        fullpath: obj.sitePath,
+        title: (draft ?? obj).title,
+        link: obj.isFolder ? obj.objectBaseURL : obj.link || "", //for folders, make sure we don't show a redirecting url
+        filefoldertype: obj.isFolder ? fileFolderTypeFolder : fileFolderTypeFile,
+        published: obj.isFolder ? "" : obj.publish ? published : notPublished,
+        metadatasource: draft && draftsWithWebMetadata.has(draft.id) ? draft.id : obj.id,
+        isfolder: obj.isFolder
+      };
+    })
     .sort((lhs, rhs) => lhs.fullpath < rhs.fullpath ? -1 : lhs.fullpath > rhs.fullpath ? 1 : 0);
 
   const withConfig = await whfsType("platform:web.config").enrich(baseRows, "id", ["noIndex", "noFollow", "noArchive", "customRobots", "canonical", "comments"]);
-  const withMetadata = await whfsType("platform:web.metadata").enrich(withConfig, "id", ["seoTitle", "pageHeading"]);
+  const withMetadata = await whfsType("platform:web.metadata").enrich(withConfig, "metadatasource", ["seoTitle", "pageHeading"]);
   const withWords = await whfsType("platform:consilio.boostwords").enrich(withMetadata, "id", ["words"]);
 
   const robotPropIsSet = getTid("publisher:tolliumapps.filemanager.seoreport.isset", { langCode });
@@ -62,6 +76,7 @@ export async function getSEOReport(params: { folder: number }, settings: object,
     fullpath: row.fullpath,
     link: row.link,
     filefoldertype: row.filefoldertype,
+    published: row.published,
     title: row.title,
     seotitle: row.seoTitle || "",
     pageheading: row.pageHeading || "",
@@ -110,6 +125,7 @@ export async function getSEOReport(params: { folder: number }, settings: object,
     { name: "fullpath", type: "string", title: getTid("publisher:common.publisherfields.fullpath", { langCode }) },
     { name: "link", type: "string", title: getTid("~url", { langCode }) },
     { name: "filefoldertype", type: "string", title: getTid("publisher:common.publisherfields.filefoldertype", { langCode }) },
+    { name: "published", type: "string", title: getTid("publisher:tolliumapps.filemanager.seoreport.published", { langCode }) },
     { name: "title", type: "string", title: getTid("publisher:common.seosettings.navigationtitle", { langCode }) },
     { name: "seotitle", type: "string", title: getTid("platform:siteprofiles.types.web.metadata.seo_title", { langCode }) },
     { name: "pageheading", type: "string", title: getTid("platform:siteprofiles.types.web.metadata.page_heading", { langCode }) },
