@@ -135,7 +135,7 @@ function GetNodeXML_Attributes(node: Element) {
 }
 
 function undoMutationEvents(ancestor: Element, records: MutationRecord[], recordrecords: boolean) {
-  const redoRecords = [];
+  const redoRecords: MutationRecord[] = [];
   let redoObserver;
 
   if (recordrecords) {
@@ -327,7 +327,7 @@ export interface EditorBaseOptions {
   cssinstance: string | null;
   csslinks: string[] | null;
   csscode: string;
-  preloadedcss: { addcss: Array<{ type: string; src: string }> } | null;
+  preloadedcss: styleloader.CSSRefRequester | null;
   breakupnodes: string[];
   htmlclass: string;
   bodyclass: string;
@@ -390,6 +390,8 @@ export interface RTEAction {
   subaction?: string;
   rte?: EditorBase;
 }
+
+type PreservedLocators = domlevel.PreservedLocatorList | null | undefined;
 
 export default abstract class EditorBase extends RTECompBase implements RTEComponent {
   /** The parsed structure, only set by the structured editor */
@@ -888,7 +890,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return Array.from(this.getBody().querySelectorAll<T>(selector));
   }
 
-  getButtonNode(actionname) {
+  getButtonNode(actionname: string) {
     return this.toolbarnode.querySelector('.wh-rtd-button[data-button=' + actionname + ']');
   }
 
@@ -927,7 +929,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     this.bodydiv.focus();
   }
 
-  setEnabled(enabled) {
+  setEnabled(enabled: boolean) {
     if (enabled === this.options.enabled)
       return;
 
@@ -948,7 +950,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     }
   }
 
-  setReadonly(readonly) {
+  setReadonly(readonly: boolean) {
     if (readonly === this.options.readonly)
       return;
 
@@ -969,12 +971,12 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     }
   }
 
-  setHTMLClass(htmlclass) {
+  setHTMLClass(htmlclass: string) {
     support.replaceClasses(this.htmldiv, this.options.htmlclass, htmlclass);
     this.options.htmlclass = htmlclass;
   }
 
-  setBodyClass(bodyclass) {
+  setBodyClass(bodyclass: string) {
     support.replaceClasses(this.bodydiv, this.options.bodyclass, bodyclass);
     this.options.bodyclass = bodyclass;
   }
@@ -1054,14 +1056,14 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       clearTimeout(this.repeatupdatetabletimeout);
     }
 
-    this.bodydiv.contentEditable = false;
+    this.bodydiv.contentEditable = "false";
   }
 
 
-  execCommand(command, p1, p2) {
+  execCommand(command: string, showUI?: boolean, value?: string) {
     try {
       // execCommand should be called on the document, not the editable area (contenteditable/designmode)
-      this.bodydiv.ownerDocument.execCommand(command, p1, p2);
+      this.bodydiv.ownerDocument.execCommand(command, showUI, value);
     } catch (e) {
       if (this.options.log)
         console.log('ExecCommand exception', e);
@@ -1081,7 +1083,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       \@cell changed
       \@cell range
   */
-  _constrainRangeCrossTDSelections(range) {
+  _constrainRangeCrossTDSelections(range: Range) {
     let changed = false;
     let base = range.getAncestorElement();
 
@@ -1124,7 +1126,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   //
 
   hasFocus() {
-    let active = document.activeElement;
+    let active: Node | null = document.activeElement;
     while (active && active !== this.bodydiv)
       active = active.parentNode;
     return Boolean(active);
@@ -1153,7 +1155,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return this.selectionitf.getSelectionRange();
   }
 
-  _fixChromeInitialPositionBug(range) {
+  _fixChromeInitialPositionBug(range: Range) {
     const bodynode = this.getBody();
 
     // Fixes chrome positioning the cursor at the first node when the document starts with embedded blocks, and then selecting an empty paragraph after those blocks
@@ -1162,7 +1164,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       let modified = false;
       for (; ;) {
         const node = loc.getPointedNode();
-        if ((!node) || (node.nodeType !== 1) || node.isContentEditable)
+        if ((!node) || (node.nodeType !== 1) || (node as HTMLElement).isContentEditable)
           break;
         ++loc.offset;
         modified = true;
@@ -1237,7 +1239,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   /** Changes the current selection to the passed range
       @param range - Range to select
   */
-  selectRange(range, options?: { skipnormalize?: boolean }) {
+  selectRange(range: Range, options?: { skipnormalize?: boolean }) {
     if (!domlevel.isNodeSplittable(range.start.element))
       throw new Error("Trying to put start of selection within an unsplittable element (" + range.start.element.nodeName + ')');
     if (!domlevel.isNodeSplittable(range.end.element))
@@ -1274,19 +1276,19 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     this.stateHasChanged();
   }
 
-  setCursorAtLocator(locator) {
+  setCursorAtLocator(locator: domlevel.Locator) {
     this.selectRange(new Range(locator, locator));
   }
 
-  selectNodeInner(node) {
+  selectNodeInner(node: Node) {
     this.selectRange(Range.fromNodeInner(node));
   }
 
-  selectNodeOuter(node) {
+  selectNodeOuter(node: Node) {
     this.selectRange(Range.fromNodeOuter(node));
   }
 
-  collapseSelection(tostart) {
+  collapseSelection(tostart?: boolean) {
     const range = this.getSelectionRange();
     if (tostart)
       range.end.assign(range.start);
@@ -1299,12 +1301,12 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (this.options.readonly)
       this.bodydiv.tabIndex = 0; // Even if it's not editable, the body div is still focusable (e.g. for editing specific embedded components)
     else
-      this.bodydiv.contentEditable = true;
+      this.bodydiv.contentEditable = "true";
 
     // No Firefox, we don't want your fancy inline table editing or object resizing (can only be called _after_ editarea is
     // connected, i.e. contentEditable is set)
-    this.execCommand("enableInlineTableEditing", null, "false");
-    this.execCommand("enableObjectResizing", null, "false");
+    this.execCommand("enableInlineTableEditing", false, "false");
+    this.execCommand("enableObjectResizing", false, "false");
 
     this.stateHasChanged();
   }
@@ -1312,7 +1314,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (this.options.readonly)
       this.bodydiv.tabIndex = -1;
     else
-      this.bodydiv.contentEditable = false;
+      this.bodydiv.contentEditable = "false";
 
     this.stateHasChanged();
   }
@@ -1333,7 +1335,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     icons.loadMissingImages({ node: this.getBody() });
   }
 
-  SetBreakupNodes(nodenames) {
+  SetBreakupNodes(nodenames?: string[] | null) {
     if (nodenames && nodenames.length)
       this.breakupnodes = nodenames;
     else
@@ -1347,8 +1349,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     // Need to explicitly disable inline table editing here, doing it once just isn't enough.
     if (dompack.getBrowser().name === "firefox") {
-      document.execCommand("enableInlineTableEditing", null, "false");
-      document.execCommand("enableObjectResizing", null, "false");
+      document.execCommand("enableInlineTableEditing", false, "false");
+      document.execCommand("enableObjectResizing", false, "false");
     }
 
     this.ignorenextfocus = false;
@@ -1370,7 +1372,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   //
   //  Formatting
   //
-  applyTextStyle(textstyle, apply) {
+  applyTextStyle(textstyle: string, apply: boolean) {
     //ADDME proper list of textstyles we should prevent?
     if (!['b', 'i', 'u', 'strike', 'sub', 'sup'].includes(textstyle))
       console.warn("ADDME: Didn't test ApplyTextStyle for '" + textstyle + "' yet");
@@ -1389,14 +1391,14 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   //  Contents API
   //
 
-  setCursor(element, offset) {
+  setCursor(element: Node, offset?: number) {
     if (!element)
       throw new Error("Invalid element passed to setCursor");
 
     this.setCursorAtLocator(new domlevel.Locator(element, offset || 0));
   }
 
-  SetSelection(newrange) {
+  SetSelection(newrange: Parameters<typeof Range.fromDOMRange>[0]) {
     this.selectRange(Range.fromDOMRange(newrange));
   }
 
@@ -1405,7 +1407,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     this.stateHasChanged();
   }
 
-  insertTextAtCursor(text) {
+  insertTextAtCursor(text: string) {
     //console.log('setselt: ', richdebug.getStructuredOuterHTML(this.getBody(), Range.fromDOMRange(this.GetSelectionObject().GetRange())));
 
     const range = this.getSelectionRange();
@@ -1417,7 +1419,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     range.start.descendToLeafNode(this.getBody());
 
     // locators.start should now point to a text node, insert the text
-    let textnode = range.start.element;
+    let textnode: Node = range.start.element;
     let textoffset = range.start.offset;
     if (textnode.nodeType !== 3) { // If it's not a text node (e.g. in an empty document), create one
       if (textnode.childNodes.length)
@@ -1458,7 +1460,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   /** Ensures the actions within the undo lock are recorded into the browser undo buffer. Nested calls
       are allowed.
   */
-  getUndoLock() {
+  getUndoLock(): UndoLock {
     if (!this.options.allowundo)
       return new UndoLock(this, null);
 
@@ -1490,7 +1492,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     }
   }
 
-  changeUndoPosition(newpos) {
+  changeUndoPosition(newpos: number) {
     let nothrow = false;
     try {
       while (newpos < this.undopos) {
@@ -1532,7 +1534,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     blockparent: ParentNode;
     islist: boolean;
     isintable: boolean;
-    blockstyle: object | null;
+    blockstyle: BlockStyle | null;
   } {
     // Look out - can also be used within document fragments!
     let root: ParentNode = this.getBody();
@@ -1543,7 +1545,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     let res_blockparent: ParentNode | null = null;
     let res_islist = false;
     let res_isintable = false;
-    let res_blockstyle: object | null = null;
+    let res_blockstyle: BlockStyle | null = null;
 
     let curnode: Node | null = node;
     for (; curnode && curnode !== root; curnode = curnode.parentNode)
@@ -1606,9 +1608,9 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       @param locator -
       @param preservelocators -
   */
-  requireVisibleContentInBlockAfterLocator(locator, preservelocators) {
+  requireVisibleContentInBlockAfterLocator(locator: domlevel.Locator, preservelocators?: PreservedLocators) {
     const blocknode = this.getBlockAtNode(locator.element).contentnode;
-    domlevel.requireVisibleContentInBlockAfterLocator(locator, blocknode, preservelocators);
+    domlevel.requireVisibleContentInBlockAfterLocator(locator, blocknode, preservelocators ?? []);
   }
 
   /** Removes a range and move the contents after the ranges inside the block at the start range
@@ -1617,8 +1619,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       \@cell options.normalize Normalize the range before executing
       @returns Locator at place of removed range
   */
-  _removeRangeAndStitch(range: Range, preservelocators: domlevel.PreservedLocatorList, { normalize = true } = {}) {
-    preservelocators = (preservelocators || []).slice();
+  _removeRangeAndStitch(range: Range, inpreservelocators?: PreservedLocators, { normalize = true } = {}) {
+    let preservelocators = (inpreservelocators || []).slice();
 
     // No need to do work on empty selections
     if (normalize)
@@ -1637,7 +1639,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     // Determine which blocks we start&end in
     const startblock = this.getBlockAtNode(range.start.getNearestNode());
     const endblock = this.getBlockAtNode(range.end.getNearestNode());
-    let blockend = null;
+    let blockend: domlevel.Locator;
 
     // If range end is just before an inner node, we won't append that block
     const endbeforeinnernode = (endblock.node as Node) === range.end.getNearestNode();
@@ -1712,10 +1714,10 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   //
 
   /// Corrects whitespace around a locator, assuming the whitespace after the locator should be visible
-  _correctWhitespaceAroundLocator(locator) {
+  _correctWhitespaceAroundLocator(locator: domlevel.Locator) {
     // pointing to a text node?
     if ([3, 4].includes(locator.getNearestNode().nodeType))
-      locator = domlevel.combineAdjacentTextNodes(locator, null);
+      locator = domlevel.combineAdjacentTextNodes(locator, []);
 
     const prevlocator = locator.clone();
     const prevres = prevlocator.scanBackward(this.getBody(), {});
@@ -1732,14 +1734,14 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return locator;
   }
 
-  replaceRangeWithNode(range, newnode) {
+  replaceRangeWithNode(range: Range, newnode: Node | null) {
     if (newnode)
       range.insertBefore(newnode, []);
 
     return this._removeRangeAndStitch(range, null);
   }
 
-  replaceSelectionWithNode(newnode, select) {
+  replaceSelectionWithNode(newnode: Node, select?: boolean) {
     const undolock = this.getUndoLock();
     const res = this.replaceRangeWithNode(this.getSelectionRange(), newnode);
     if (select)
@@ -1784,7 +1786,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   /** Free RTE needs to break blockquotes - the rest of the browser implementation is good enough
       @returns Whether browser implementation is to be used
   */
-  executeHardEnter() {
+  executeHardEnter(): boolean {
     let range = this.getSelectionRange();
 
     // Find blockquotes at start - but don't break through tables
@@ -1818,8 +1820,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   //  Dom manipulation, rest
   //
 
-  insertImage(url, width, height) {
-    const img = <img src={url} class="wh-rtd__img" />;
+  insertImage(url: string, width?: number, height?: number) {
+    const img = <img src={url} class="wh-rtd__img" /> as HTMLImageElement;
     if (width && height) {
       img.height = height;
       img.width = width;
@@ -1829,7 +1831,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     this.stateHasChanged();
   }
 
-  insertHyperlink(url, options) {
+  insertHyperlink(url: string, options?: { target?: string }) {
     this._surroundSelection({
       element: 'a',
       wrapin: true,
@@ -1870,7 +1872,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     });
   }
 
-  insertTable(cols, rows) {
+  insertTable(cols: number, rows: number) {
     if (cols <= 0 || rows <= 0)
       return;
 
@@ -1996,7 +1998,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return <img class="wh-rtd__img wh-rtd__img--uploading" src={this._getImageDownloadURL()} />;
   }
 
-  _isStillImageDownloadNode(img) {
+  _isStillImageDownloadNode(img: Element) {
     return img.matches('.wh-rtd__img--uploading');
   }
 
@@ -2029,7 +2031,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     const busylock = dompack.flagUIBusy();
     try {
-      const replacementpromises = [];
+      const replacementpromises: Array<Promise<void>> = [];
       for (const img of imgs) {
         const downloadsrc = img.src;
         //The placeholder keeps the pasted width/height so it takes the space the image will take (they're removed once it's uploaded)
@@ -2082,7 +2084,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       URL.revokeObjectURL(url);
   }
 
-  _handleUploadedRemoteImage(img, properurl) {
+  _handleUploadedRemoteImage(img: HTMLImageElement, properurl: string | null) {
     img.classList.remove("wh-rtd__img--uploading");
     if (!properurl) {
       img.remove();
@@ -2095,7 +2097,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   }
   /* Surround selection directly if there is a selection, otherwise delay surrounding the selection until there was something
      typed */
-  DelayedSurroundSelection(elementinfo) {
+  DelayedSurroundSelection(elementinfo: SurroundElementInfo) {
     if (this.getSelectionRange().isCollapsed()) {
       //console.log('Delaying SurroundSelection');
 
@@ -2129,7 +2131,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       this.delayedsurrounds.pop();
   }
 
-  _createNodeFromElementInfo(elementinfo) {
+  _createNodeFromElementInfo(elementinfo: SurroundElementInfo) {
     const newnode = document.createElement(elementinfo.element);
     if (elementinfo.attrs) {
       const attrnames = Object.keys(elementinfo.attrs).sort();
@@ -2140,17 +2142,17 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return newnode;
   }
 
-  _canWrapNode(elementinfo, node) {
+  _canWrapNode(elementinfo: SurroundElementInfo, node: Node) {
     if (domlevel.isNodeBlockElement(node))
       return elementinfo.splitblockelements === true;
     return !(elementinfo.splitprohibits && elementinfo.splitprohibits.includes(node.nodeName.toLowerCase()));
   }
 
-  private surroundRange(range, elementinfo) {
+  private surroundRange(range: Range, elementinfo: SurroundElementInfo) {
     //console.log('surroundrange start', richdebug.getStructuredOuterHTML(this.getBody(), range));
     //var result = domlevel.surroundRange(range, elementinfo);
 
-    domlevel.removeNodesFromRange(range, this.getBody(), elementinfo.element, null);
+    domlevel.removeNodesFromRange(range, this.getBody(), elementinfo.element, []);
 
     if (elementinfo.wrapin) {
       domlevel.wrapRange(range, () => this._createNodeFromElementInfo(elementinfo), { onCanWrapNode: node => this._canWrapNode(elementinfo, node) });
@@ -2159,7 +2161,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     //console.log('surroundrange end', richdebug.getStructuredOuterHTML(this.getBody(), range));
   }
 
-  private _surroundSelection(elementinfo) {
+  protected _surroundSelection(elementinfo: SurroundElementInfo) {
     const undolock = this.getUndoLock();
 
     const range = this.getSelectionRange();
@@ -2176,7 +2178,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     undolock.close();
   }
 
-  selectionHasChanged(selection) {
+  selectionHasChanged(selection: Range) {
     //use this to update CSS etc after a selection change
   }
 
@@ -2199,7 +2201,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return this.lastselectionstate;
   }
 
-  getTextStyleRecordFromNode(node) {
+  getTextStyleRecordFromNode(node: HTMLElement): TextStyleRecord | null {
     let nodeName = node.nodeName.toLowerCase();
     if (nodeName === 'strong')
       nodeName = 'b';
@@ -2214,10 +2216,10 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return ({ nodeName: nodeName });
   }
 
-  getAvailableBlockStyles(selstate) {
+  getAvailableBlockStyles(selstate?: TextFormattingState): BlockStyle[] {
     return [];
   }
-  getAvailableCellStyles(selstate) {
+  getAvailableCellStyles(selstate?: TextFormattingState): CellStyle[] {
     return [];
   }
 
@@ -2261,7 +2263,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     const anchornode = locator.element && locator.getNearestNode();
 
-    for (let curnode: HTMLElement = anchornode; curnode && curnode !== this.bodydiv; curnode = curnode.parentNode) {
+    for (let curnode = anchornode as HTMLElement | null; curnode && curnode !== this.bodydiv; curnode = curnode.parentNode as HTMLElement | null) {
       switch (curnode.nodeName.toUpperCase()) {
         case 'B': case 'STRONG': /* FIXME shouldn't generate STRONGs! */
         case 'I': case 'EM': /* FIXME shouldn't generate EMs! */
@@ -2291,7 +2293,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
           break;
 
         case 'TABLE':
-          formatting.tables.push(curnode);
+          formatting.tables.push(curnode as HTMLTableElement);
           formatting.tablestyle = this.structure?.lookupTableStyle(curnode as HTMLTableElement) || null;
           break;
       }
@@ -2313,12 +2315,12 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
        - second from ancestor to root
     */
 
-    let relevantnodes = range.querySelectorAll('*');
+    let relevantnodes = range.querySelectorAll('*') as HTMLElement[];
 
     // Filter out non-contenteditable nodes (allow embbeded objects within a contenteditable parent)
-    relevantnodes = relevantnodes.filter(node => node.isContentEditable || (domlevel.isEmbeddedObject(node) && node.parentNode.isContentEditable));
+    relevantnodes = relevantnodes.filter(node => node.isContentEditable || (domlevel.isEmbeddedObject(node) && (node.parentNode as HTMLElement | null)?.isContentEditable));
 
-    for (let curnode = range.getAncestorElement(); curnode && curnode !== this.bodydiv; curnode = curnode.parentNode)
+    for (let curnode = range.getAncestorElement() as HTMLElement | null; curnode && curnode !== this.bodydiv; curnode = curnode.parentNode as HTMLElement | null)
       relevantnodes.push(curnode);
 
     if (Range.getLogLevel() & 16)
@@ -2366,7 +2368,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     const listoptions = this.getAvailableListActions(range);
 
-    const actionparent = domlevel.findParent(anchornode, ['ol', 'ul', 'td', 'th'], this.getBody());
+    const actionparent = domlevel.findParent(anchornode, ['ol', 'ul', 'td', 'th'], this.getBody()) as HTMLElement | null;
     formatting.actionparent = actionparent;
 
     // When the cursor is at the start of the next block, correct the end position to the end of the previous block element.
@@ -2378,7 +2380,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     const startblock = this.getBlockAtNode(range.start.element).contentnode;
     const limitblock = this.getBlockAtNode(end_locator.element).contentnode;
 
-    const tdparent = domlevel.findParent(anchornode, ['td', 'th'], this.getBody());
+    const tdparent = domlevel.findParent(anchornode, ['td', 'th'], this.getBody()) as HTMLTableCellElement | null;
     formatting.cellparent = tdparent;
 
     const allow_td_actions = Boolean(startblock === limitblock && tdparent);
@@ -2473,7 +2475,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return formatting;
   }
 
-  _isActionAllowed(action) {
+  _isActionAllowed(action: string) {
     if (!this.options.allowtags)
       return true;
 
@@ -2512,7 +2514,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return true;
   }
 
-  _stripDisallowedTags(formatting) {
+  _stripDisallowedTags(formatting: TextFormattingState) {
     if (formatting && this.options.allowtags) {
       Object.keys(formatting.actionstate).forEach(key => {
         if (!this._isActionAllowed(key))
@@ -2647,7 +2649,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   /** Check DOM structure
       @param range - Range (optional, if range not set, use (& restore!) current selection)
   */
-  checkDomStructure(range, preservelocators) {
+  checkDomStructure(range?: Range | null, preservelocators?: PreservedLocators) {
     // extension point for subclasses
   }
 
@@ -2679,13 +2681,13 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     this.tableeditors.push(editor);
   }
 
-  _getResizingOptionsForTable(tablenode) {
+  _getResizingOptionsForTable(tablenode: HTMLTableElement): string[] | null {
     return ['all'];
   }
 
   _getEditableTables() {
-    const retval = [];
-    for (const node of this.qSA("table")) {
+    const retval: Array<{ node: HTMLTableElement; tableresizing: string[] }> = [];
+    for (const node of this.qSA<HTMLTableElement>("table")) {
       if (!node.isContentEditable)
         continue;
       const tableresizing = this._getResizingOptionsForTable(node);
@@ -2738,7 +2740,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     this.updateTableEditors();
   }
 
-  _executeDeleteByKey(forward) {
+  _executeDeleteByKey(forward: boolean): boolean {
     return false; // let the browser handle it
   }
 
@@ -2820,7 +2822,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     const br = range.start.clone(); br.moveRight(this.getBody());
     const el = range.end.clone(); el.moveLeft(this.getBody());
 
-    console.log('inspectres', richdebug.getStructuredOuterHTML(this.getBody(), { range, b, e, br, el }, { indent: 1 }), bres, eres);
+    console.log('inspectres', richdebug.getStructuredOuterHTML(this.getBody(), { range, b, e, br, el }, { indent: true }), bres, eres);
     console.log({ b, e, br, el });
   }
 
@@ -2960,7 +2962,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     event.preventDefault();
   }
 
-  setInputEventAttach(attach) {
+  setInputEventAttach(attach: boolean) {
     if (this.attachedinputevents === attach)
       return;
 
@@ -2977,7 +2979,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     this.attachedinputevents = attach;
   }
 
-  scheduleCallbackOnInputOrDelay(callback, name) {
+  scheduleCallbackOnInputOrDelay(callback: () => void, name: string) {
     if (this.activeinputhandler === name)
       return;
 
@@ -3020,7 +3022,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     }
   }
 
-  setShowFormatting(show) {
+  setShowFormatting(show: boolean) {
     this.getBody().classList.toggle('wh-rtd-formatting', Boolean(show));
     this.stateHasChanged();
   }
@@ -3028,12 +3030,13 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   getShowFormatting() {
     return this.getBody().classList.contains("wh-rtd-formatting");
   }
-  executeDefaultPropertiesAction(event) {
+  executeDefaultPropertiesAction(event: { target: HTMLElement; detail: RTEAction }) {
     if (event.target.nodeName === 'A') {
+      const link = event.target as HTMLAnchorElement;
       // eslint-disable-next-line no-alert -- the RTE has no non-blocking dialog for this (yet)
-      const url = prompt(this.GetLanguageText('prompt_hyperlink'), event.target.href);
+      const url = prompt(this.GetLanguageText('prompt_hyperlink'), link.href);
       if (url)
-        event.target.href = url;
+        link.href = url;
       return;
     }
   }
@@ -3079,8 +3082,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     await dompack.loadImage(imgnode.src); //don't return until the upload is done!
   }
   //FIXME if we can select embeddedobjects, we can merge this into executeAction
-  launchActionPropertiesForNode(node, subaction) {
-    const action = {
+  launchActionPropertiesForNode(node: HTMLElement, subaction: string) {
+    const action: RTEAction = {
       action: 'action-properties',
       actiontarget: { __node: node },
       subaction: subaction,
@@ -3097,7 +3100,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     this.executeDefaultPropertiesAction({ target: node, detail: action });
   }
-  executeAction(action: string | { action: string; size?: { x: number; y: number } }, actiontarget?: TargetInfo | null): void {
+  executeAction(action: string | RTEAction, actiontarget?: TargetInfo | null): void {
     //actiontarget describes the target, and is currently only set for context menu actions but probably every action route should add this
 
     // Fallback for single string argument call without extra parameters - apparently everyone but the 'table' action doe sthis
@@ -3107,7 +3110,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (!this._isActionAllowed(action.action))
       return;
 
-    let actionnode = this.container; //FIXME legacy! should just fire to the closest event possible for all actions (so actiontarget needs to include this info?)
+    let actionnode: HTMLElement = this.container; //FIXME legacy! should just fire to the closest event possible for all actions (so actiontarget needs to include this info?)
     if (actiontarget) {
       action.actiontargetinfo = actiontarget;
     } else if (action) {
@@ -3247,7 +3250,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   /** Initialize a new table cell created by table-addrow/table-addcolumn
       @param cellnode - Table cell node (td or th)
   */
-  _initNewTableCell(cellnode) {
+  _initNewTableCell(cellnode: HTMLTableCellElement) {
     // extension point for subclasses
   }
 
@@ -3313,7 +3316,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return this._langtexts;
   }
 
-  GetLanguageText(name, param1, param2) {
+  GetLanguageText(name: string, param1 = "", param2 = "") {
     const langtexts = this._getLangTexts();
     if (langtexts[this.language] && langtexts[this.language][name])
       return (langtexts[this.language][name]).split('%1').join(param1).split('%2').join(param2);

@@ -180,7 +180,7 @@ export default class StructuredEditor extends EditorBase {
   /// Attributes to preserve, per text style
   textstylewhitelistedattributes: Record<string, string[]>;
 
-  constructor(element, options) {
+  constructor(element: HTMLElement, options: Partial<EditorBaseOptions>) {
     options =
     {
       structure: null,
@@ -228,7 +228,7 @@ export default class StructuredEditor extends EditorBase {
     const stylelist = selstate?.tablestyle?.allowstyles.length ? selstate.tablestyle?.allowstyles : this.structure.blockstyles;
     return stylelist.filter(style => !style.istable);
   }
-  getAvailableCellStyles(selstate) {
+  getAvailableCellStyles(selstate?: TextFormattingState) {
     return this.structure.cellstyles;
   }
 
@@ -477,21 +477,21 @@ export default class StructuredEditor extends EditorBase {
   }
 
   //apply wh-rtd-embeddedobject--selected in all the right places
-  selectionHasChanged(selection) {
+  selectionHasChanged(selection: Range) {
     //select all wh-rtd-embeddedobject unless they're in another wh-rtd-embeddedobject
-    const embeddedobjects_to_select = Array.from(selection.querySelectorAll(".wh-rtd-embeddedobject")).filter(_ => !_.parentNode.closest(".wh-rtd-embeddedobject"));
-    const currently_selected = Array.from(this.getBody().querySelectorAll(".wh-rtd-embeddedobject--selected"));
+    const embeddedobjects_to_select = (selection.querySelectorAll(".wh-rtd-embeddedobject") as HTMLElement[]).filter(_ => !_.parentElement?.closest(".wh-rtd-embeddedobject"));
+    const currently_selected = Array.from(this.getBody().querySelectorAll<HTMLElement>(".wh-rtd-embeddedobject--selected"));
     embeddedobjects_to_select.forEach(node => node.classList.add("wh-rtd-embeddedobject--selected"));
     currently_selected.filter(node => !embeddedobjects_to_select.includes(node)).forEach(node => node.classList.remove("wh-rtd-embeddedobject--selected"));
   }
 
   // Create an paragraph above/below the sibling and send the cursor there
-  insertEmptyParagraph(sibling, below) {
+  insertEmptyParagraph(sibling: Node, below: boolean) {
     const undolock = this.getUndoLock();
 
     const loc = below ? domlevel.Locator.newPointingAfter(sibling) : domlevel.Locator.newPointingTo(sibling);
-    const res = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, null);
-    this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(res.node), null);
+    const res = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, []);
+    this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(res.node));
     this.selectRange(Range.fromLocator(res.contentlocator));
 
     undolock.close();
@@ -550,23 +550,22 @@ export default class StructuredEditor extends EditorBase {
     super._gotDoubleClick(event);
   }
 
-  _getTopmostEmbeddedObject(target) {
-    if (target) {
-      // Find outer embedded object
-      let embobj = target.closest('.wh-rtd-embeddedobject');
-      if (embobj) {
-        for (; ;) {
-          const parentembobj = embobj.parentNode.closest('.wh-rtd-embeddedobject');
-          if (!parentembobj)
-            break;
-          embobj = parentembobj;
-        }
-      }
-      return embobj;
+  _getTopmostEmbeddedObject(target: EventTarget | null | undefined): HTMLElement | null {
+    if (!target)
+      return null;
+
+    // Find outer embedded object
+    let embobj = (target as Element).closest<HTMLElement>('.wh-rtd-embeddedobject');
+    while (embobj) {
+      const parentembobj: HTMLElement | null = embobj.parentElement?.closest<HTMLElement>('.wh-rtd-embeddedobject') ?? null;
+      if (!parentembobj)
+        break;
+      embobj = parentembobj;
     }
+    return embobj;
   }
 
-  executeDefaultPropertiesAction(event) {
+  executeDefaultPropertiesAction(event: { target: HTMLElement; detail: RTEAction }) {
     if (event.target.nodeName.toLowerCase() === 'div' && event.detail.subaction === "delete") {
       this.removeEmbeddedObject(event.target);
       return;
@@ -584,19 +583,19 @@ export default class StructuredEditor extends EditorBase {
       @param node -
       @param toright -
   */
-  canCombineNodes(denylist, left, right) {
+  canCombineNodes(denylist: Node[], left: Node, right: Node): boolean {
     let res;
     if (left.nodeName.toLowerCase() !== right.nodeName.toLowerCase())
       res = false;
     else {
       if (denylist.includes(left) || denylist.includes(right))
         res = false;
-      else if (['ol', 'ul'].includes(left.nodeName.toLowerCase()) && left.className === right.className)
+      else if (['ol', 'ul'].includes(left.nodeName.toLowerCase()) && (left as Element).className === (right as Element).className)
         res = true; // ol and ul: need classname match
       else if (!this.textstyletags.includes(left.nodeName.toLowerCase()))
         res = false;
       else
-        res = this.isNodeTextStyleMatch(left, this.getTextStyleRecordFromNode(right));
+        res = this.isNodeTextStyleMatch(left as HTMLElement, this.getTextStyleRecordFromNode(right as HTMLElement));
     }
     return res;
   }
@@ -607,19 +606,19 @@ export default class StructuredEditor extends EditorBase {
       @param keeplocators - Locators to keep at valid locations
       @returns locator, adjusted
   */
-  combineAtLocator(ancestor, locator, towardsend, denylist, preservelocators) {
-    domlevel.combineWithPreviousNodesAtLocator(locator, ancestor, towardsend, this.canCombineNodes.bind(this, denylist || []), preservelocators || []);
+  combineAtLocator(ancestor: Node, locator: domlevel.Locator, towardsend: boolean, denylist: Node[], preservelocators: PreservedLocators) {
+    domlevel.combineWithPreviousNodesAtLocator(locator, ancestor, towardsend, (left, right) => this.canCombineNodes(denylist || [], left, right), preservelocators || []);
     return locator;
   }
 
   /// Removes a range, does not try to stitch everything together
-  removeRange(from, to, ancestor?, preservelocators?: domlevel.PreservedLocatorList) {
+  removeRange(from: domlevel.Locator, to: domlevel.Locator, inancestor?: Node, preservelocators: domlevel.PreservedLocatorList = []) {
     if (from.element === to.element && from.offset === to.offset)
       return from.clone();
 
-    ancestor = ancestor || domlevel.Locator.findCommonAncestorElement(from, to);
+    const ancestor = inancestor || domlevel.Locator.findCommonAncestorElement(from, to);
 
-    const splitlocators = [{ locator: from, toward: 'start' }, { locator: to, toward: 'end' }];
+    const splitlocators = [{ locator: from, toward: 'start' as const }, { locator: to, toward: 'end' as const }];
     // console.log('rs presplit: ', richdebug.getStructuredOuterHTML(ancestor, splitlocators));
     const parts = domlevel.splitDom(ancestor, splitlocators, preservelocators);
     // console.log('rs postsplit: ', richdebug.getStructuredOuterHTML(ancestor, parts));
@@ -679,7 +678,7 @@ export default class StructuredEditor extends EditorBase {
       \@cell return.locator Locator pointing to new inserted node
       \@cell return.next Locator point to node after the newly inserted node
   */
-  insertNodeAutoSplit(locator, node, preservelocators) {
+  insertNodeAutoSplit(locator: domlevel.Locator, node: Node, preservelocators: PreservedLocators) {
     // Within the middle of a text node?
     if (!locator.parentIsElementOrFragmentNode() && !locator.moveToParent())
       locator = domlevel.splitDataNode(locator, preservelocators, 'end');
@@ -696,7 +695,7 @@ export default class StructuredEditor extends EditorBase {
   /** See if the locator points to the last segmentbreak of a block. If so, returns the range of the
       br (always a simple range)
   */
-  pointsToLastBlockBR(locator) {
+  pointsToLastBlockBR(locator: domlevel.Locator) {
     locator = locator.clone();
     const res = locator.scanForward(this.getBody(), {});
     if (res.type !== 'br')
@@ -714,7 +713,7 @@ export default class StructuredEditor extends EditorBase {
       \@cell return.node
       \@cell return.contentlocator
   */
-  insertBlockNode(locator, blockstyle, insertli, preservelocators) {
+  insertBlockNode(locator: domlevel.Locator, blockstyle: BlockStyle, insertli: boolean, preservelocators: PreservedLocators): InsertedBlock {
     //    console.log('insertBlockNode: ', blockstyle, insertli, richdebug.getStructuredOuterHTML(this.getBody(), { locator: locator }));
     //    console.log(locator);
 
@@ -722,7 +721,7 @@ export default class StructuredEditor extends EditorBase {
     const block = this.getBlockAtNode(locator.element);
 
     // Only search for last br when we're actually in a block
-    let segmentbreakrange = null;
+    let segmentbreakrange: Range | null = null;
     if (block.blockroot !== block.node)
       segmentbreakrange = this.pointsToLastBlockBR(locator);
 
@@ -826,7 +825,7 @@ export default class StructuredEditor extends EditorBase {
     }
 
     const blocknode = contentlocator.element;
-    let contentnode = blocknode;
+    let contentnode: Node = blocknode;
 
     if (blockstyle.islist && insertli) {
       contentnode = document.createElement('li');
@@ -848,7 +847,7 @@ export default class StructuredEditor extends EditorBase {
       });
   }
 
-  _insertEmbeddedObjectNode(locator, embobjnode, preservelocators) {
+  _insertEmbeddedObjectNode(locator: domlevel.Locator, embobjnode: HTMLElement, preservelocators: PreservedLocators) {
     // Get info about the current block & block root
     if (embobjnode.nodeName === 'SPAN') {
       const res = this.insertNodeAutoSplit(locator, embobjnode, preservelocators);
@@ -864,7 +863,7 @@ export default class StructuredEditor extends EditorBase {
       const block = this.getBlockAtNode(locator.element);
 
       // Only search for last br when we're actually in a block
-      let segmentbreakrange = null;
+      let segmentbreakrange: Range | null = null;
       if (block.blockroot !== block.node)
         segmentbreakrange = this.pointsToLastBlockBR(locator);
 
@@ -901,7 +900,7 @@ export default class StructuredEditor extends EditorBase {
   }
 
   // insert a new table with the given dimensions
-  insertTable(cols, rows) {
+  insertTable(cols: number, rows: number) {
     const undolock = this.getUndoLock();
 
     // Find the first table block style and default table cell block style
@@ -944,14 +943,14 @@ export default class StructuredEditor extends EditorBase {
     undolock.close();
   }
 
-  _insertTableNode(locator, tablenode, preservelocators) {
+  _insertTableNode(locator: domlevel.Locator, tablenode: HTMLTableElement, preservelocators: PreservedLocators): InsertedBlock {
     //This is based on _insertEmbeddedObjectNode. perhaps stuff can be merged ?
 
     // Get info about the current block & block root
     const block = this.getBlockAtNode(locator.element);
 
     // Only search for last br when we're actually in a block
-    let segmentbreakrange = null;
+    let segmentbreakrange: Range | null = null;
     if (block.blockroot !== block.node)
       segmentbreakrange = this.pointsToLastBlockBR(locator);
 
@@ -997,7 +996,7 @@ export default class StructuredEditor extends EditorBase {
       });
   }
 
-  _initNewTableCell(cellnode) {
+  _initNewTableCell(cellnode: HTMLTableCellElement) {
     cellnode.classList.add("wh-rtd__tablecell");
     const tablenode = cellnode.closest("table");
 
@@ -1056,7 +1055,7 @@ export default class StructuredEditor extends EditorBase {
   /** Creates a textstyle-record from a node
       Update: adds whitelisted attributes to the record
   */
-  getTextStyleRecordFromNode(curnode) {
+  getTextStyleRecordFromNode(curnode: HTMLElement): TextStyleRecord | null {
     if (curnode.nodeName.toLowerCase() === 'span')
       return null;
 
@@ -1073,9 +1072,9 @@ export default class StructuredEditor extends EditorBase {
     return rec;
   }
 
-  getImageStyleRecordFromNode(curnode) {
+  getImageStyleRecordFromNode(curnode: HTMLImageElement): Record<string, string> {
     //figure out the alignment. we prefer wh-rtd__img--floatleft/right, but accept legacy classes and float:left/right
-    let node = {
+    let node: Record<string, string> = {
       nodeName: "img",
       "class": "wh-rtd__img"
     };
@@ -1094,7 +1093,7 @@ export default class StructuredEditor extends EditorBase {
     return node;
   }
 
-  isNodeTextStyleMatch(node, textstyle) {
+  isNodeTextStyleMatch(node: HTMLElement, textstyle: TextStyleRecord | null) {
     const nodestyle = this.getTextStyleRecordFromNode(node);
     if (!nodestyle || nodestyle.nodeName !== textstyle.nodeName)
       return false;
@@ -1111,7 +1110,7 @@ export default class StructuredEditor extends EditorBase {
     return true;
   }
 
-  createTextStyleNode(textstyle) {
+  createTextStyleNode(textstyle: Record<string, string>) {
     const node = textstyle.nodeName === "a-href" ? "a" : textstyle.nodeName;
 
     const stylenode = document.createElement(node);
@@ -1125,13 +1124,13 @@ export default class StructuredEditor extends EditorBase {
     return stylenode;
   }
 
-  insertTextStyleNode(locator, textstyle, preservelocators) {
+  insertTextStyleNode(locator: domlevel.Locator, textstyle: TextStyleRecord, preservelocators: PreservedLocators) {
     const stylenode = this.createTextStyleNode(textstyle);
     locator.insertNode(stylenode, preservelocators);
     return new domlevel.Locator(stylenode);
   }
 
-  insertInlineFormattedNode(locator, node, formatting, preservelocators) {
+  insertInlineFormattedNode(locator: domlevel.Locator, node: Node, formatting: TextFormattingState, preservelocators: PreservedLocators) {
     //console.log('IIFN pre descend: ', richdebug.getStructuredOuterHTML(this.getBody(), { locator: locator }));
 
     // Go to leaf node. FIXME: detect and do not descend into img/other stuff
@@ -1159,7 +1158,7 @@ export default class StructuredEditor extends EditorBase {
 
       // See if the current path element has the correct tag
       const curelt = path.length && path[0];
-      if (!curelt || !this.isNodeTextStyleMatch(curelt, formatting.getTextStyleByNodeName(textstyletag)))
+      if (!curelt || !this.isNodeTextStyleMatch(curelt as HTMLElement, formatting.getTextStyleByNodeName(textstyletag)))
         break;
 
       // Yes, see next element in path
@@ -1169,7 +1168,7 @@ export default class StructuredEditor extends EditorBase {
     //console.log('IIFN post stylematching: ', richdebug.getStructuredOuterHTML(this.getBody(), { locator: locator }));
 
     if (path.length || !locator.parentIsElementOrFragmentNode()) {
-      const breaknode = path.length ? path[0].parentNode : locator.element.parentNode;
+      const breaknode = (path.length ? path[0].parentNode : locator.element.parentNode) as Node;
 
       // console.log('IIFN pre ascend html: ', richdebug.getStructuredOuterHTML(this.getBody(), { locator: locator, breaknode: breaknode }));
       locator.ascend(breaknode, true);
@@ -1194,13 +1193,13 @@ export default class StructuredEditor extends EditorBase {
       if (!formatting.hasTextStyle(textstyletag))
         continue;
 
-      const textstyle = formatting.getTextStyleByNodeName(textstyletag);
+      const textstyle = formatting.getTextStyleByNodeName(textstyletag) as TextStyleRecord; //hasTextStyle told us it exists
       locator = this.insertTextStyleNode(locator, textstyle, preservelocators);
     }
 
     // Insert the new element (first make sure the locator's parent element is an element)
     if (!locator.parentIsElementOrFragmentNode())
-      locator.ascend(locator.element.parentNode, false);
+      locator.ascend(locator.element.parentNode as Node, false);
 
     locator.insertNode(node, preservelocators);
     const next = locator.clone();
@@ -1215,7 +1214,7 @@ export default class StructuredEditor extends EditorBase {
     return res;
   }
 
-  DelayedSurroundSelection(elementinfo) {
+  DelayedSurroundSelection(elementinfo: SurroundElementInfo) {
     const pos = this.textstyletags.indexOf(elementinfo.element);
     if (pos)
       elementinfo.subtags = this.textstyletags.slice(pos + 1);
@@ -1233,10 +1232,10 @@ export default class StructuredEditor extends EditorBase {
       \@cell return.blockparent Parent of the block node
       \@cell return.blockroot Root ancestor of the blocks (body, td, th or content body)
   */
-  getBlockAtNode(node) {
+  getBlockAtNode(node: Node): BlockInfo {
     const res = super.getBlockAtNode(node);
     if (res.blockparent !== res.node)
-      res.blockstyle = this.structure.getBlockStyleByTag(res.node.className.split(' ')[0]);
+      res.blockstyle = this.structure.getBlockStyleByTag((res.node as HTMLElement).className.split(' ')[0]);
     else
       res.blockstyle = null;
 
@@ -1250,8 +1249,8 @@ export default class StructuredEditor extends EditorBase {
       \@cell range
       \@cell block
   */
-  getBlocksInRange(range, withinnerlists) {
-    range = range.clone();
+  getBlocksInRange(inrange: Range, withinnerlists: boolean): BlockOrRange[] {
+    const range = inrange.clone();
 
     /* minimize the range, so we're inside a block (when outside a block, the following code
        range moving can go into embedded objects) */
@@ -1274,18 +1273,18 @@ export default class StructuredEditor extends EditorBase {
       range.end.moveToNextBlockBoundary(this.getBody(), !withinnerlists);
     }
 
-    const blocknodes = [];
+    const blocknodes: HTMLElement[] = [];
 
     // FIXME: use something to limit maxancestor to nearest <body><td><th>
 
-    const elts = range.querySelectorAll('*');
+    const elts = range.querySelectorAll('*') as HTMLElement[];
     for (let i = 0; i < elts.length; ++i) {
       if (!elts[i].isContentEditable || !domlevel.isNodeBlockElement(elts[i]))
         continue;
       blocknodes.push(elts[i]);
     }
 
-    const blocks = [];
+    const blocks: BlockOrRange[] = [];
     for (let i = 0; i < blocknodes.length; ++i) {
       const block = this.getBlockAtNode(blocknodes[i]);
       if (block.islist && block.contentnode === block.node)
@@ -1302,14 +1301,14 @@ export default class StructuredEditor extends EditorBase {
         } else {
           const startrange = range.clone();
           startrange.end.assign(startrange.start);
-          startrange.end.moveToNextBlockBoundary(this.getBody());
+          startrange.end.moveToNextBlockBoundary(this.getBody(), false);
 
           if (!startrange.isCollapsed())
             blocks.unshift({ type: 'range', range: startrange });
 
           const endrange = range.clone();
           endrange.start.assign(startrange.start);
-          endrange.start.moveToPreviousBlockBoundary(this.getBody());
+          endrange.start.moveToPreviousBlockBoundary(this.getBody(), false);
 
           if (!endrange.isCollapsed())
             blocks.push({ type: 'range', range: endrange });
@@ -1321,22 +1320,23 @@ export default class StructuredEditor extends EditorBase {
     return blocks;
   }
 
-  getFormattingStateForRange(range) {
+  getFormattingStateForRange(range: Range) {
     const state = super.getFormattingStateForRange(range);
 
     // Preinit added fields
     state.blockstyle = null;
-    state.limited = { textstyles: this.textstyletags.slice().concat("img") };
+    const limited = { textstyles: this.textstyletags.slice().concat("img") };
+    state.limited = limited;
 
     // Gather all the blockstyles in range
     const blockranges = this.getBlocksInRange(range, false);
-    const blockstyles = [], blockstyletags = [];
+    const blockstyles: BlockStyle[] = [], blockstyletags: string[] = [];
 
     for (let i = 0; i < blockranges.length; ++i) {
-      if (blockranges[i].type !== 'block' || !blockranges[i].block.blockstyle)
+      const blockstyle = blockranges[i].block?.blockstyle;
+      if (blockranges[i].type !== 'block' || !blockstyle)
         continue;
 
-      const blockstyle = blockranges[i].block.blockstyle;
       if (!blockstyletags.includes(blockstyle.tag)) {
         blockstyles.push(blockstyle);
         blockstyletags.push(blockstyle.tag);
@@ -1350,12 +1350,12 @@ export default class StructuredEditor extends EditorBase {
           continue;
 
         const newtextstyles = [];
-        const btextstyles = blockstyles[i].def.textstyles;
+        const btextstyles = getAllowedTextStyles(blockstyles[i]);
         for (let a = 0; a < btextstyles.length; ++a)
-          if (state.limited.textstyles.includes(btextstyles[a])) {
+          if (limited.textstyles.includes(btextstyles[a])) {
             newtextstyles.push(btextstyles[a]);
           }
-        state.limited.textstyles = newtextstyles;
+        limited.textstyles = newtextstyles;
       }
 
       state.blockstyle = blockstyles.length > 1 ? null : blockstyles[0];
@@ -1365,19 +1365,19 @@ export default class StructuredEditor extends EditorBase {
     // Also apply the selections to the actionstates
     for (let i = 0; i < this.textstyletags.length; ++i) {
       const styletag = this.textstyletags[i];
-      if (state.actionstate[styletag] && (!state.limited.textstyles.includes(styletag) || state.isblockwidget))
+      if (state.actionstate[styletag] && (!limited.textstyles.includes(styletag) || state.isblockwidget))
         state.actionstate[styletag].available = false;
     }
 
     // Enable list toggles only when corresponding list style is available
-    const stylelisttypes = [];
+    const stylelisttypes: string[] = [];
     this.structure.blockstyles.forEach(item => { stylelisttypes.push(item.listtype); });
 
     if (!stylelisttypes.includes('unordered') || state.isblockwidget)
       state.actionstate.ul.available = false;
     if (!stylelisttypes.includes('ordered') || state.isblockwidget)
       state.actionstate.ol.available = false;
-    if (!state.limited.textstyles.includes("img") || state.isblockwidget)
+    if (!limited.textstyles.includes("img") || state.isblockwidget)
       state.actionstate.img.available = false;
 
     return state;
@@ -1993,7 +1993,7 @@ export default class StructuredEditor extends EditorBase {
       \@cell options.breakafter Add a new (default) paragraph after the inserted content (ADDME list?)
       @returns Locator pointing to node just after inserted content
   */
-  insertContainerContents(locator, node, options, preservelocators) {
+  insertContainerContents(locator: domlevel.Locator, node: Node, options: InsertContainerOptions, preservelocators: PreservedLocators = []) {
     preservelocators = preservelocators || [];
 
     locator = locator.clone();
@@ -2040,7 +2040,7 @@ export default class StructuredEditor extends EditorBase {
           const down = locator.clone();
           down.scanBackward(this.getBody(), { whitespace: true });
 
-          const splitres = domlevel.splitDom(block.blockparent, [{ locator: down, toward: 'start', preservetoward: 'end' }], null);
+          const splitres = domlevel.splitDom(block.blockparent, [{ locator: down, toward: 'start', preservetoward: 'end' }], []);
           locator = splitres[0].end;
         }
       }
@@ -2087,7 +2087,7 @@ export default class StructuredEditor extends EditorBase {
     if (debugicc)
       console.log('ICC postcheck, html: ', richdebug.getStructuredOuterHTML(this.getBody(), { locator: locator, res: res }));
 
-    domlevel.cleanupBogusBreaks(range.getAncestorElement(), [locator, res, ...(preservelocators || [])]);
+    domlevel.cleanupBogusBreaks(range.getAncestorElement() as HTMLElement, [locator, res, ...(preservelocators || [])]);
 
     return res;
   }
@@ -2117,7 +2117,7 @@ export default class StructuredEditor extends EditorBase {
     this._reprocessEmbeddedAutoElements();
   }
 
-  createBlockStyleElement(blockstyle, noli) {
+  createBlockStyleElement(blockstyle: BlockStyle, noli?: boolean) {
     const newel = document.createElement(blockstyle.def.containertag);
     newel.className = blockstyle.classname;
     let subnode = newel;
@@ -2142,14 +2142,14 @@ export default class StructuredEditor extends EditorBase {
     this.toggleList(this.structure.defaultorderedliststyle);
   }
 
-  toggleList(liststyle) {
+  toggleList(liststyle: BlockStyle | null) {
     this.setSelectionBlockStyle(liststyle, false);
   }
 
   /** Changes the block style of a single list. Removes all nodes between the range ancestor element and the ancestor param.
       Very crude function, but it does the trick.
   */
-  changeRangeBlockStyle(range, ancestor, newblockstyle, preservelocators) {
+  changeRangeBlockStyle(range: Range, ancestor: Node, newblockstyle: BlockStyle, preservelocators: PreservedLocators) {
     if (!ancestor.contains(range.getAncestorElement()))
       throw new Error("Ancestor not parent of range in changeRangeBlockStyle");
     if (range.start.element !== range.end.element)
@@ -2199,14 +2199,14 @@ export default class StructuredEditor extends EditorBase {
       @param forced - If not forced, and all selected blocks are of the same list style as the new blockstyle, everything
          is changed to the default blockstyle.
   */
-  setSelectionBlockStyle(newblockstyle, forced?: boolean) {
+  setSelectionBlockStyle(newblockstyle: BlockStyle | string | null, forced?: boolean) {
     const undolock = this.getUndoLock();
 
     let blockstyle = newblockstyle;
     if (typeof blockstyle === "string")
       blockstyle = this.structure.getBlockStyleByTag(blockstyle);
     if (!blockstyle)
-      throw new Error("Invalid blockstyle " + newblockstyle);
+      throw new Error(`Invalid blockstyle '${String(newblockstyle)}'`);
 
     //console.log('ssbs', newblockstyle);
 
@@ -2233,7 +2233,7 @@ export default class StructuredEditor extends EditorBase {
       const blockrange = blockranges[i];
       //      console.log(blockrange);
 
-      let ancestor, localrange;
+      let ancestor: Node, localrange: Range;
       if (blockrange.type === 'range') {
         ancestor = blockrange.range.getAncestorElement();
         localrange = blockrange.range;
@@ -2260,14 +2260,14 @@ export default class StructuredEditor extends EditorBase {
     return true;
   }
 
-  refilterContent(externalcontent) {
+  refilterContent(externalcontent: boolean) {
     const body = this.getBody();
     // console.log("before refilter", body.innerHTML);
 
     const oldcontent = document.createElement('div');
 
     // Use wrap instead of moving firstChild, firefox likes to invent <br>s when moving firstChild's
-    domlevel.wrapSimpleRangeInNewNode(Range.fromNodeInner(body), oldcontent);
+    domlevel.wrapSimpleRangeInNewNode(Range.fromNodeInner(body), oldcontent, []);
     body.removeChild(oldcontent);
 
     const insertlocator = new domlevel.Locator(body);
@@ -2283,13 +2283,13 @@ export default class StructuredEditor extends EditorBase {
     this._reprocessEmbeddedAutoElements();
   }
 
-  setCellStyle(cell, newstyle) {
+  setCellStyle(cell: HTMLElement, newstyle: string) {
     cell.className = "wh-rtd__tablecell" + (newstyle ? " " + newstyle : "");
   }
-  setSelectionCellStyle(newstyle) {
+  setSelectionCellStyle(newstyle: string) {
     const range = this.getSelectionRange();
-    const tablecells = range.querySelectorAll("tr,td"); //FIXME filter embedded tr/tds (eg preview objects)
-    const parent = range.getAncestorElement().closest("tr,td");
+    const tablecells = range.querySelectorAll("tr,td") as HTMLElement[]; //FIXME filter embedded tr/tds (eg preview objects)
+    const parent = range.getAncestorElement().closest<HTMLElement>("tr,td");
 
     for (const applyto of [parent, ...tablecells])
       if (applyto)
@@ -2301,12 +2301,12 @@ export default class StructuredEditor extends EditorBase {
   // Modification handlers
   //
 
-  executeHardEnter() {
+  executeHardEnter(): boolean {
     const range = this.getSelectionRange();
-    this._executeHardEnterOnRange(range);
+    return this._executeHardEnterOnRange(range);
   }
 
-  _executeHardEnterOnRange(range) {
+  _executeHardEnterOnRange(range: Range): boolean {
     const debughardenter = false;
     const undolock = this.getUndoLock();
     if (debughardenter)
@@ -2352,10 +2352,10 @@ export default class StructuredEditor extends EditorBase {
     // and then remove the range
 
     // Place where we need to insert the new block
-    let blockinsertlocator;
+    let blockinsertlocator: domlevel.Locator;
 
     // block we use as reference to get the style of the block to insert
-    let reference_block = startblock;
+    let reference_block: BlockInfo | null = startblock;
 
     let insert_li = startblock.islist;
     let perform_split = !selectfromblockstart;
@@ -2375,11 +2375,13 @@ export default class StructuredEditor extends EditorBase {
 
     if (!perform_split) {
       // insert a new block before the currently selected block
-      const prevblock = sres.type === "outerblock" && sres.data.previousElementSibling;
+      //we only get here if sres.type === "outerblock", so sres.data is the block element
+      const blocknode = sres.data as Element;
+      const prevblock = sres.type === "outerblock" && blocknode.previousElementSibling;
       if (prevblock)
         reference_block = this.getBlockAtNode(prevblock);
 
-      blockinsertlocator = domlevel.Locator.newPointingTo(sres.data);
+      blockinsertlocator = domlevel.Locator.newPointingTo(blocknode);
     } else {
       // split the currently selected block
       let splitroot = startblock.blockparent;
@@ -2392,7 +2394,7 @@ export default class StructuredEditor extends EditorBase {
     }
 
     // insert the new block
-    let newblockcontent;
+    let newblockcontent: domlevel.Locator;
     if (insert_li) {
       const newli = document.createElement('li');
       blockinsertlocator.insertNode(newli, [range]);
@@ -2437,7 +2439,7 @@ export default class StructuredEditor extends EditorBase {
   }
 
   /// Returns whether a block node has any visible content (other than a <br> that forces a visible empty line)
-  _isEmptyBlock(node) {
+  _isEmptyBlock(node: Node) {
     let locator = new domlevel.Locator(node);
     let res = locator.scanForward(node, { whitespace: true });
     if (res.type === "outerblock")
@@ -2451,7 +2453,7 @@ export default class StructuredEditor extends EditorBase {
   }
 
   // Scans backward, skipping over embedded blocks
-  _scanBackwardSkipEmbedded(ancestor, locator) {
+  _scanBackwardSkipEmbedded(ancestor: Node, locator: domlevel.Locator) {
     locator = locator.clone();
     for (; ;) {
       const bres = locator.scanBackward(this.getBody(), { whitespace: true, blocks: true });
@@ -2468,7 +2470,7 @@ export default class StructuredEditor extends EditorBase {
   }
 
   // Scans forward, skipping over embedded blocks
-  _scanForwardSkipEmbedded(ancestor, locator) {
+  _scanForwardSkipEmbedded(ancestor: Node, locator: domlevel.Locator) {
     locator = locator.clone();
     for (; ;) {
       const fres = locator.scanForward(ancestor, { whitespace: true, blocks: true });
@@ -2480,7 +2482,7 @@ export default class StructuredEditor extends EditorBase {
     }
   }
 
-  _executeDeleteByKey(forward) {
+  _executeDeleteByKey(forward: boolean): boolean {
     const undolock = this.getUndoLock();
     let range = this.getSelectionRange();
 
@@ -2489,7 +2491,7 @@ export default class StructuredEditor extends EditorBase {
       let block = this.getBlockAtNode(range.start.getNearestNode());
       if (this._isEmptyBlock(block.contentnode)) {
         // See if there is a legal position to place the cursor after deleting this
-        let newpos;
+        let newpos: domlevel.Locator | null = null;
         if (!forward) // with backspace, try to go back first
           newpos = this._scanBackwardSkipEmbedded(block.blockroot, range.start);
         if (!newpos)
@@ -2518,8 +2520,8 @@ export default class StructuredEditor extends EditorBase {
       }
 
       // Disallow deleting tables, embedded blocks and captions
-      const checkblock = (node) => {
-        if (node.matches("div,table,caption"))
+      const checkblock = (node: Node) => {
+        if ((node as Element).matches("div,table,caption"))
           return false;
         return true;
       };
@@ -2539,9 +2541,9 @@ export default class StructuredEditor extends EditorBase {
           // See if the previous block is empty. If so, remove it.
           block = this.getBlockAtNode(newpos.getNearestNode());
           if (this._isEmptyBlock(block.contentnode)) {
-            block.contentnode.remove();
+            (block.contentnode as Element).remove();
             if (block.node !== block.contentnode && this._isEmptyBlock(block.node)) // removed last li in list node?
-              block.node.remove();
+              (block.node as Element).remove();
             undolock.close();
             return true;
           }
@@ -2566,12 +2568,12 @@ export default class StructuredEditor extends EditorBase {
     return true;
   }
 
-  areBothListRoots(left, right) {
+  areBothListRoots(left: Node, right: Node) {
     return ['ol', 'ul'].includes(left.nodeName.toLowerCase())
       && ['ol', 'ul'].includes(right.nodeName.toLowerCase());
   }
 
-  combineAdjacentLists(ancestor, locator, preservelocators) {
+  combineAdjacentLists(ancestor: Node, locator: domlevel.Locator, preservelocators: PreservedLocators) {
     domlevel.combineWithPreviousNodesAtLocator(
       locator,
       ancestor,
@@ -2609,7 +2611,7 @@ export default class StructuredEditor extends EditorBase {
 
       // Clone the li and move its contents (we currently don't have a DOM move function to move range contents into a node)
       const newli = node.cloneNode(false);
-      new domlevel.Locator(newlist, "end").insertNode(newli, null);
+      new domlevel.Locator(newlist, "end").insertNode(newli);
 
       // Move the contents of our node into the parent list, remove node, keep range ok
       let insertpos = new domlevel.Locator(newli);
@@ -2649,7 +2651,7 @@ export default class StructuredEditor extends EditorBase {
 
       const block = this.getBlockAtNode(node);
       const parentblock = this.getBlockAtNode(block.blockparent);
-      const parent = node.parentNode;
+      const parent = node.parentNode as Node;
 
       /*    Current:
             <ol>parentblock
@@ -2693,7 +2695,7 @@ export default class StructuredEditor extends EditorBase {
               <li>rest3
       */
       // Move the contents of node into the new li
-      const newli = parts[1].start.getPointedNode(); /* Must succced, because our li node can't be empty */
+      const newli = parts[1].start.getPointedNode() as Node; /* Must succced, because our li node can't be empty */
       const insertlocator = new domlevel.Locator(newli, 0);
 
       const cres = domlevel.combineNodes(insertlocator, node, [orgrange]);
@@ -2759,7 +2761,7 @@ export default class StructuredEditor extends EditorBase {
 
     // See if there is content at start of document not wrapped in block
     locator = new domlevel.Locator(this.getBody());
-    let res = locator.scanForward(this.getBody(), { whitespace: true });
+    const res = locator.scanForward(this.getBody(), { whitespace: true });
 
     // Yes, there is visible content.
     if (!['innerblock'].includes(res.type) && !(res.type === 'node' && domlevel.isEmbeddedObject(res.data))) {
@@ -2771,9 +2773,9 @@ export default class StructuredEditor extends EditorBase {
 
       // Wrap range in block
       // FIXME the locators to preserve should probably be passed (as insertli: false, preservelocators), but that changes what this does
-      res = this.insertBlockNode(parts[1].start, this.structure.defaultblockstyle, true, []);
-      domlevel.moveSimpleRangeTo(parts[0], res.contentlocator, preservelocators);
-      this.requireVisibleContentInBlockAfterLocator(res.contentlocator, preservelocators);
+      const newblock = this.insertBlockNode(parts[1].start, this.structure.defaultblockstyle, true, []);
+      domlevel.moveSimpleRangeTo(parts[0], newblock.contentlocator, preservelocators);
+      this.requireVisibleContentInBlockAfterLocator(newblock.contentlocator, preservelocators);
     }
 
     // Do some combining for DOM niceness
@@ -2817,7 +2819,7 @@ export default class StructuredEditor extends EditorBase {
     this._reprocessEmbeddedAutoElements();
   }
 
-  updateEmbeddedObject(target, data: RTEWidget) {
+  updateEmbeddedObject(target: HTMLElement, data: RTEWidget) {
     // No undo, embedded object state is kept at server
     const range = this.getSelectionRange();
     const undolock = this.getUndoLock();
@@ -2846,7 +2848,7 @@ export default class StructuredEditor extends EditorBase {
     this.stateHasChanged();
   }
 
-  removeEmbeddedObject(node) {
+  removeEmbeddedObject(node: HTMLElement) {
     this.removeNodeWithUndo(node);
   }
 
@@ -2869,7 +2871,7 @@ export default class StructuredEditor extends EditorBase {
       node.appendChild(colgroup);
     }
 
-    const rowspans = [];
+    const rowspans: number[] = [];
     data.nodes.forEach((rowitem, row) => {
       if (rowitem.type !== 'rowitem')
         throw new Error("Unexpected table rowitem node");
@@ -2915,29 +2917,29 @@ export default class StructuredEditor extends EditorBase {
     return node;
   }
 
-  removeTable(node) {
+  removeTable(node: HTMLTableElement) {
     this.removeNodeWithUndo(node);
   }
 
   requireBottomParagraph() {
     const body = this.getBody();
     const locator = new domlevel.Locator(body, "end");
-    let res = locator.scanBackward(body, { whitespace: true });
+    const res = locator.scanBackward(body, { whitespace: true });
     switch (res.type) {
       case "char":
       case "br": return; // got bottom text, all is ok
       case "node":
       case "innerblock": {
         const lname = res.data.nodeName.toLowerCase();
-        if (lname !== "table" && !res.data.classList.contains("wh-rtd-embeddedobject"))
+        if (lname !== "table" && !(res.data as Element).classList.contains("wh-rtd-embeddedobject"))
           return;
 
         const undolock = this.getUndoLock();
 
         const loc = new domlevel.Locator(body, "end");
-        res = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, null);
-        this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(res.node), null);
-        this.selectRange(Range.fromLocator(res.contentlocator));
+        const newblock = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, []);
+        this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(newblock.node));
+        this.selectRange(Range.fromLocator(newblock.contentlocator));
 
         undolock.close();
       } break;
@@ -2952,7 +2954,7 @@ export default class StructuredEditor extends EditorBase {
   //
   // Lists
   //
-  getAvailableListActions(range) {
+  getAvailableListActions(range: Range) {
     const listdata = lists.getLevelActionableListNodes(range, this.getBody());
     return {
       canincrease: listdata.addable.length !== 0,

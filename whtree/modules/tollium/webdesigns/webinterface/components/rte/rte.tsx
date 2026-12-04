@@ -27,12 +27,7 @@ interface RTEAttributes extends ComponentStandardAttributes, ValueMessage {
   readonly: boolean | undefined;
   allowtags: string[];
   margins: string | undefined;
-  preloadedcss: {
-    addcss: Array<{
-      type: string;
-      src: string;
-    }>;
-  } | null | undefined;
+  preloadedcss: PreloadedCSS | null | undefined;
   cssinstance: string | null | undefined;
   htmlclass: string | undefined;
   bodyclass: string | undefined;
