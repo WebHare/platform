@@ -391,7 +391,7 @@ export interface RTEAction {
   rte?: EditorBase;
 }
 
-export default class EditorBase extends RTECompBase implements RTEComponent {
+export default abstract class EditorBase extends RTECompBase implements RTEComponent {
   /** The parsed structure, only set by the structured editor */
   structure: ParsedStructure | null = null;
   blockroots: string[];
@@ -3322,6 +3322,36 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
   requireBottomParagraph() {
     // overridden by structured editor
+  }
+
+  // ---------------------------------------------------------------------------
+  //
+  // To be implemented by the free and structured editor
+  //
+
+  abstract _toggleBulletedList(): void;
+  abstract _toggleNumberedList(): void;
+  abstract addListLevel(): void;
+  abstract removeListLevel(): void;
+  abstract getAvailableListActions(range: Range): { canincrease: boolean; candecrease: boolean };
+
+  _setAlignment(align: string): void {
+    throw new Error("Setting the alignment is not supported by this editor");
+  }
+  updateEmbeddedObject(target: HTMLElement, data: RTEWidget): void {
+    throw new Error("Embedded objects are not supported by this editor");
+  }
+  removeEmbeddedObject(node: HTMLElement): void {
+    throw new Error("Embedded objects are not supported by this editor");
+  }
+  removeTable(node: HTMLTableElement): void {
+    throw new Error("Removing tables is not supported by this editor");
+  }
+  setCellStyle(cell: HTMLTableCellElement, newstyle: string): void {
+    throw new Error("Cell styles are not supported by this editor");
+  }
+  insertEmptyParagraph(sibling: Node, below: boolean): void {
+    throw new Error("Inserting paragraphs is not supported by this editor");
   }
 
   getAvailableStyles(selstate: TextFormattingState) {
