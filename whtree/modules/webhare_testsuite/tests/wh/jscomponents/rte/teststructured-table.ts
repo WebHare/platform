@@ -448,6 +448,27 @@ test.runTests(
       }
     },
 
+    "Table actions work with the cursor in a list inside a table cell",
+    async function () {
+      const rte = test.getWin().rte.getEditor();
+      rte.setContentsHTML(
+        '<table class="table"><tbody>'
+        + '<tr><td><p class="normal">1</p></td><td><ul class="unordered"><li>2</li></ul></td></tr>'
+        + '<tr><td><p class="normal">3</p></td><td><p class="normal">4</p></td></tr>'
+        + '</tbody></table>');
+
+      const li = rte.getBody().querySelector('li');
+      rte.setCursor(li, 0);
+      test.eq(true, rte.getSelectionState().actionstate["table-addrow-after"].available);
+
+      await rtetest.runWithUndo(rte, () => rte.executeAction('table-addrow-after'));
+      test.eq(["1", "2", "", "", "3", "4"], Array.from(rte.getBody().querySelectorAll("td")).map(td => td.textContent));
+
+      rte.setCursor(li, 0);
+      await rtetest.runWithUndo(rte, () => rte.executeAction('table-addcolumn-after'));
+      test.eq(3, rte.getBody().querySelector("tr").cells.length);
+    },
+
     "Remove the table",
     async function () {
       //select a cell

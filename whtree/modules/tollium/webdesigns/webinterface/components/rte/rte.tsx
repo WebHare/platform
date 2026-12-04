@@ -8,7 +8,7 @@ import * as $todd from "@mod-tollium/web/ui/js/support";
 import * as rteapi from '@mod-tollium/web/ui/components/richeditor';
 
 import { getTid } from "@webhare/gettid";
-import type { EditorBaseOptions } from '@mod-tollium/web/ui/components/richeditor/internal/editorbase';
+import type { EditorBaseOptions, UpdateTargetSettings } from '@mod-tollium/web/ui/components/richeditor/internal/editorbase';
 import type { ComponentStandardAttributes, ToddCompBase } from '@mod-tollium/web/ui/js/componentbase';
 import type { Borders } from '../base/tools';
 import type { ExternalStructureDef } from '@mod-tollium/web/ui/components/richeditor/internal/parsedstructure';
@@ -27,12 +27,7 @@ interface RTEAttributes extends ComponentStandardAttributes, ValueMessage {
   readonly: boolean | undefined;
   allowtags: string[];
   margins: string | undefined;
-  preloadedcss: {
-    addcss: Array<{
-      type: string;
-      src: string;
-    }>;
-  } | null | undefined;
+  preloadedcss: PreloadedCSS | null | undefined;
   cssinstance: string | null | undefined;
   htmlclass: string | undefined;
   bodyclass: string | undefined;
@@ -308,7 +303,7 @@ export default class ObjRTE extends ComponentBase {
       event.detail.menuitems.push({ action: "webhare-inspect", title: getTid("tollium:components.rte.inspect") });
   }
 
-  onMsgUpdateProps2(data: { actionid: number; settings: object }) {
+  onMsgUpdateProps2(data: { actionid: number; settings: UpdateTargetSettings | null }) {
     const actiontargetidx = this._pendingactiontargets.findIndex(pendingtarget => pendingtarget.id === data.actionid);
     if (actiontargetidx === -1) {
       console.log("Received update for unknown actiontarget #" + data.actionid, data);

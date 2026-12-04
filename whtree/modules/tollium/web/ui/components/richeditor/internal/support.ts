@@ -15,6 +15,8 @@ export function getTargetInfo(actiontarget: { __node: HTMLElement }): TargetInfo
   } else if (node.matches('td,th,caption')) {
     const tablenode = node.closest('table')!; //these element *have* to be inside a table in the RTD
     const editor = tablesupport.getEditorForNode(tablenode);
+    if (!editor)
+      return null; //the table isn't editable, so it has no properties to edit
     let targetinfo: TargetInfo = {
       tablecaption: editor.getCaption(),
       tablestyletag: tablenode.classList[0],
@@ -156,7 +158,7 @@ export function replaceEmbeddedObjectsWithPlaceholders(container: HTMLElement) {
   }
 }
 
-export function parseEmbeddedObjectNode(node: HTMLElement): RTEWidget & { type: string } {
+export function parseEmbeddedObjectNode(node: HTMLElement): RTEWidget & { type: 'embeddedobject' } {
   if (node.classList.contains("wh-rtd-embeddedobject--placeholder")) { //created by replaceEmbeddedObjectsWithPlaceholders, or a reparse of a placeholder still waiting for its preview
     const preview = node.querySelector<HTMLElement>(".wh-rtd-embeddedobject__preview");
     return {
