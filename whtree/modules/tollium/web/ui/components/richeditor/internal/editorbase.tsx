@@ -22,8 +22,8 @@ import * as domlevel from "./domlevel";
 import * as support from "./support";
 import * as icons from '@mod-tollium/js/icons';
 import Range from './dom/range';
-import type { BlockStyle, ExternalStructureDef } from "./parsedstructure";
-import { encodeString, generateRandomId } from "@webhare/std";
+import type { BlockStyle, CellStyle, ExternalStructureDef, ParsedStructure } from "./parsedstructure";
+import { encodeString, generateRandomId, throwError } from "@webhare/std";
 import { getFileAsDataURL, requestFile } from '@webhare/upload';
 import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RenderEmbeddedObjectsCallback, RTEComponent, TargetInfo } from './types';
 import { RTECompBase } from './rtecompbase';
@@ -369,11 +369,12 @@ export interface RTEAction {
 }
 
 export default class EditorBase extends RTECompBase implements RTEComponent {
-  structure: ExternalStructureDef | undefined;
+  /** The parsed structure, only set by the structured editor */
+  structure: ParsedStructure | null = null;
   blockroots: string[];
   lastselectionstate = new TextFormattingState;
-  toolbar = null;
-  addcss = [];
+  toolbar: RTEToolbar | null = null;
+  addcss: styleloader.CSSRef[] = [];
   /** Whether document is dirty. Initial set to true to avoid firing events during init */
   dirty = true;
   original_value = "<neverset>";
@@ -387,8 +388,43 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   private readonly dragtype = `application/x-webhare-rte-${generateRandomId("hex")}`;
   language: string;
   bodydiv;
-  undopos: number;
-  undostack: { finished: boolean }[];
+  undopos = 0;
+  undostack: EditorUndoItem[] = [];
+  /** Hidden contenteditable node whose content we change to get an entry on the browser's undo stack */
+  undonode: HTMLDivElement | null = null;
+  private undoselectitf: SelectionInterface | null = null;
+  private undoNodeMutationObserver?: MutationObserver;
+
+  private selectionitf: SelectionInterface;
+  /** Our copy of the current selection */
+  currentrange: Range | null = null;
+  /** Currently busy selecting range. Needed for synchronous event selectionchange */
+  selectingrange = false;
+  /** Needed to ignore range setting when refocusing body */
+  private ignorenextfocus = false;
+  delayedsurrounds: SurroundElementInfo[] = [];
+  breakupnodes: string[] = [];
+  /** Selector for the elements that respond to action-properties */
+  properties_selector = "img, a[href]";
+
+  // input event stuff
+  private oninputhandlers: Array<{ name: string; callback: () => void }> = [];
+  private activeinputhandler = '';
+  private attachedinputevents = false;
+  private inputeventfunction: ((event: Event) => void) | null = null;
+  private frameeventsregistered = false;
+  private _mouseupcallback: (event: MouseEvent) => void;
+
+  tableeditors: tablesupport.TableEditor[] = [];
+  private tableeditorstatechangedelay: ReturnType<typeof setTimeout> | null = null;
+  private updatetableeditorssetupdone = false;
+  private fontslistener: (() => void) | null = null;
+  private repeatupdatetableuntil: number | null = null;
+  private scheduledupdatetableeditors = false;
+  private repeatupdatetabletimeout?: ReturnType<typeof setTimeout>;
+  private repeatupdatetableanimframe?: number;
+  private scrollmonitor: scrollmonitor.Monitor;
+  private _langtexts?: Record<string, Record<string, string>>;
 
   private allChangeObserver: MutationObserver;
   private allChangeObserverActive = false;
@@ -450,36 +486,13 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       NOTE: contenteditable makes the node focusable, however the wh-rtd__undoholder is a hidden node we don't want to be focused.
       We prevent it from appearing in (and messing up) tabnavigation we also add tabindex="-1" in addition to the contenteditable="true".
       */
-      this.undonode = <div contenteditable="true" class="wh-rtd__undoholder" tabindex="-1" />;
-      this.container.appendChild(this.undonode);
+      const undonode = <div contenteditable="true" class="wh-rtd__undoholder" tabindex="-1" /> as HTMLDivElement;
+      this.undonode = undonode;
+      this.container.appendChild(undonode);
     }
 
     this.selectionitf = new SelectionInterface(this.bodydiv);
-
-    this.selectingrange = false; // Currently busy selecting range. Needed for synchronous event selectionchange
-    this.ignorenextfocus = false; // Needed to ignore range setting when refocusing body
-
-    this.delayedsurrounds = [];
-
-    // Undo stuff
-    this.undostack = [];
-    this.undopos = 0;
-    this.undoselectitf = null;
-
-    // input event stuff
-    this.oninputhandlers = [];
-    this.activeinputhandler = '';
-
-    this.tableeditors = [];
-    this.repeatupdatetableuntil = null;
-    this.attachedinputevents = false;
-    this.inputeventfunction = null;
     this.blockroots = ['body', 'td', 'th'];
-
-    this.tableeditorstatechangedelay = null;
-
-    //elements that respond to action-properties
-    this.properties_selector = "img, a[href]";
 
     this._mouseupcallback = e => this._gotMouseUp(e);
 
@@ -1880,8 +1893,8 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   //
 
   _registerFrameEventListeners() {
-    if (!this.bodydiv.__wh_rte_doneevents) {
-      this.bodydiv.__wh_rte_doneevents = true;
+    if (!this.frameeventsregistered) {
+      this.frameeventsregistered = true;
       this.bodydiv.addEventListener('focus', this.onFocus.bind(this));
       this.bodydiv.addEventListener('focusin', this.onFocusIn.bind(this));
       new KeyboardHandler.default(this.bodydiv,
@@ -2670,8 +2683,8 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     // upon the first call we want to setup some measures to
     // be able to react to custom fonts having been loaded
-    if (!this.__updateTableEditorsSetupDone) {
-      this.__updateTableEditorsSetupDone = true;
+    if (!this.updatetableeditorssetupdone) {
+      this.updatetableeditorssetupdone = true;
 
       if (document.fonts && "onloadingdone" in document.fonts) { //FF41+ and Chrome 35+ implement this
         //whenever a font is loaded, resize table editors
@@ -3303,11 +3316,11 @@ export class TextFormattingState {
   isblockwidget = false;
   isinlinewidget = false;
 
-  textstyles = [];
-  propstarget = null;
+  textstyles: TextStyleRecord[] = [];
+  propstarget: HTMLElement | null = null;
 
   actionstate: ActionState = {};
-  actionparent = null; // nearest ol/ul/td/th
+  actionparent: HTMLElement | null = null; // nearest ol/ul/td/th
 
   tables: HTMLTableElement[] = [];
   tablestyle: BlockStyle | null = null;
@@ -3315,11 +3328,14 @@ export class TextFormattingState {
 
   cellparent: HTMLTableCellElement | null = null;
 
-  hasTextStyle(nodeName) {
+  /// Set by the structured editor: the text styles that all blocks in the selection allow
+  limited?: { textstyles: string[] };
+
+  hasTextStyle(nodeName: string) {
     return this.getTextStyleByNodeName(nodeName) !== null;
   }
 
-  getTextStyleByNodeName(nodeName) {
+  getTextStyleByNodeName(nodeName: string) {
     for (let i = 0; i < this.textstyles.length; ++i)
       if (this.textstyles[i].nodeName === nodeName)
         return this.textstyles[i];

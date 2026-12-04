@@ -1,6 +1,7 @@
 /// @ts-nocheck -- Bulk rename to enable TypeScript validation
 
 import { debugFlags } from "@webhare/env";
+import { throwError } from "@webhare/std";
 import * as rtesupport from "./support";
 import * as richdebug from "./richdebug";
 import * as dompack from "@webhare/dompack";
@@ -71,7 +72,11 @@ function fixIntralineSpaves(items) {
 }
 
 export default class StructuredEditor extends EditorBase {
-  structure: ParsedStructure;
+  declare structure: ParsedStructure;
+  /// Text styles, in the order they are nested
+  textstyletags: string[];
+  /// Attributes to preserve, per text style
+  textstylewhitelistedattributes: Record<string, string[]>;
 
   constructor(element, options) {
     options =
