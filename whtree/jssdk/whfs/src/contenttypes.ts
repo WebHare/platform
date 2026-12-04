@@ -215,6 +215,8 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
     query = query.where("parent", "is", null);
     if (keysToSet) {
       const memberIds = descr.members.filter(_ => keysToSet.includes(_.name)).map(_ => _.id);
+      if (!memberIds.length)
+        return [];
       query = query.where("fs_member", "in", memberIds);
     }
 
