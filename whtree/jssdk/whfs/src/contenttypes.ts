@@ -204,15 +204,24 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
     return (await db<PlatformDB>()
       .selectFrom("system.fs_instances").select("id").where("fs_type", "=", this.descr.id).where("fs_object", "=", fsobj).executeTakeFirst())?.id || null;
   }
-  private async getCurrentSettings(instanceIds: readonly number[], descr: WHFSTypeBase, keysToSet?: readonly string[]) {
+  /** Get the settings of instances
+   * @param instanceIds - Instances to get the settings for
+   * @param descr - Type of the instances (or of the embedded instances, if underSettings is set)
+   * @param options - Options:
+   *   keysToSet - Only get the settings for these (toplevel) members
+   *   underSettings - Get the settings of the instances embedded in these settings instead of the toplevel settings
+   */
+  private async getCurrentSettings(instanceIds: readonly number[], descr: WHFSTypeBase, { keysToSet, underSettings }: { keysToSet?: readonly string[]; underSettings?: readonly number[] } = {}) {
     const dbsettings: FSSettingsRow[] = [];
     let query = db<PlatformDB>()
       .selectFrom("system.fs_settings")
       .selectAll()
       .where("fs_instance", "in", instanceIds);
 
-    //Only toplevel settings: members of nested instances of the same type have the same member ids
-    query = query.where("parent", "is", null);
+    if (underSettings)
+      query = query.where("parent", "in", underSettings);
+    else //Only toplevel settings: members of nested instances of the same type have the same member ids
+      query = query.where("parent", "is", null);
     if (keysToSet) {
       const memberIds = descr.members.filter(_ => keysToSet.includes(_.name)).map(_ => _.id);
       if (!memberIds.length)
@@ -253,7 +262,7 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
       .execute();
     const instanceIds = instanceIdMapping.map(_ => _.id);
     const instanceInfo = new Map(instanceIdMapping.map(_ => [_.fs_object, _]));
-    const cursettings = instanceIds.length ? await this.getCurrentSettings(instanceIds, this.descr, properties || undefined) : [];
+    const cursettings = instanceIds.length ? await this.getCurrentSettings(instanceIds, this.descr, { keysToSet: properties || undefined }) : [];
     const groupedSettings = Map.groupBy(cursettings, _ => _.fs_instance);
     const getMembers = properties ? this.descr.members.filter(_ => properties.includes(_.name as string)) : this.descr.members;
 
@@ -303,7 +312,8 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
       throw new Error(`Setting id ${id} is not an instance of type '${this.ns}'`);
 
     const getMembers = this.descr.members;
-    const settings = await this.getCurrentSettings([settingInfo.id], this.descr);
+    //Only load the settings of the embedded instance, not of the instance embedding it
+    const settings = await this.getCurrentSettings([settingInfo.id], this.descr, { underSettings: [id] });
     const decoderContext = {
       allsettings: settings,
       cc: settingInfo.creationdate ? getUnifiedCC(settingInfo.creationdate) : 0,
@@ -344,7 +354,7 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
 
     //TODO bulk insert once we've prepared all settings
     const keysToSet = Object.keys(data);
-    const cursettings = instanceId && keysToSet.length ? await this.getCurrentSettings([instanceId], this.descr, keysToSet) : [];
+    const cursettings = instanceId && keysToSet.length ? await this.getCurrentSettings([instanceId], this.descr, { keysToSet }) : [];
 
     const setter = new RecursiveSetter(cursettings);
     appendToArray(setter.toinsert, await setData(this.descr.members, data, options));
