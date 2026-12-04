@@ -25,7 +25,7 @@ import Range from './dom/range';
 import type { BlockStyle, CellStyle, ExternalStructureDef, ParsedStructure } from "./parsedstructure";
 import { encodeString, generateRandomId, throwError } from "@webhare/std";
 import { getFileAsDataURL, requestFile } from '@webhare/upload';
-import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RenderEmbeddedObjectsCallback, RTEComponent, TargetInfo } from './types';
+import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RenderEmbeddedObjectsCallback, RTEComponent, RTEWidget, TargetInfo } from './types';
 import { RTECompBase } from './rtecompbase';
 import { copyPastedImageStyleDimensions, downloadPastedImage, validatePastedImage } from "./utils";
 
@@ -357,6 +357,29 @@ export interface SurroundElementInfo {
   splitblockelements?: boolean;
   avoidwhitespace?: boolean;
   subtags?: string[];
+}
+
+/// Settings passed to updateTarget. Which of them are used depends on the type of the target
+export interface UpdateTargetSettings {
+  //for hyperlinks
+  destroy?: boolean;
+  target?: string;
+  //for hyperlinks (the URL) and images (the link around the image)
+  link?: string | { link: string; target?: string } | null;
+  //for tables and cells
+  removetable?: boolean;
+  datacell?: { row: number; col: number };
+  tablestyletag?: string;
+  tablecaption?: string;
+  cellstyletag?: string;
+  //for embedded objects
+  type?: "replace" | "remove";
+  data?: RTEWidget;
+  //for images
+  width?: number | string;
+  height?: number | string;
+  alttext?: string;
+  align?: string;
 }
 
 export interface RTEAction {
@@ -720,13 +743,12 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     return null;
   }
 
-  updateTarget(actiontarget: TargetInfo, settings) {
+  updateTarget(actiontarget: TargetInfo, settings: UpdateTargetSettings) {
     const node = this.resolveTargetNode(actiontarget);
     if (!node) {
       console.warn(`Action target is no longer present in the document, ignoring update`, actiontarget, settings);
       return;
     }
-
     const undolock = this.getUndoLock();
     try {
       this.updateTargetNode(node, settings);
@@ -738,18 +760,18 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     undolock.close();
   }
 
-  private updateTargetNode(node: HTMLElement, settings) {
+  private updateTargetNode(node: HTMLElement, settings: UpdateTargetSettings) {
     if (node.matches('a'))
-      this._updateHyperlink(node, settings);
+      this._updateHyperlink(node as HTMLAnchorElement, settings);
     else if (node.matches('td,th'))
-      this._updateCell(node, settings);
+      this._updateCell(node as HTMLTableCellElement, settings);
     else if (node.matches('table'))
-      this._updateTable(node, settings);
+      this._updateTable(node as HTMLTableElement, settings);
     else if (node.matches('.wh-rtd-embeddedobject')) {
       if (node.classList.contains("wh-rtd-embeddedobject")) {
         //we'll simply reinsert
         if (settings) {
-          if (settings.type === 'replace') {
+          if (settings.type === 'replace' && settings.data) {
             this.updateEmbeddedObject(node, settings.data);
           } else if (settings.type === 'remove') {
             this.removeEmbeddedObject(node);
@@ -757,24 +779,25 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
         }
       }
     } else if (node.matches('img')) {
+      const img = node as HTMLImageElement;
       if (settings.width)
-        node.setAttribute("width", settings.width);
+        img.setAttribute("width", String(settings.width));
       else
-        node.removeAttribute("width");
+        img.removeAttribute("width");
       if (settings.height)
-        node.setAttribute("height", settings.height);
+        img.setAttribute("height", String(settings.height));
       else
-        node.removeAttribute("height");
+        img.removeAttribute("height");
 
-      node.align = '';
-      node.alt = settings.alttext;
-      node.className = "wh-rtd__img" + (settings.align === 'left' ? " wh-rtd__img--floatleft" : settings.align === "right" ? " wh-rtd__img--floatright" : "");
+      img.align = '';
+      img.alt = settings.alttext ?? "";
+      img.className = "wh-rtd__img" + (settings.align === 'left' ? " wh-rtd__img--floatleft" : settings.align === "right" ? " wh-rtd__img--floatright" : "");
 
-      let link = node.closest('A');
+      let link = node.closest<HTMLAnchorElement>('A');
       if (link && !settings.link) { //remove the hyperlink
         link.replaceWith(node);
         this.selectNodeOuter(node);
-      } else if (settings.link) { //add or update a hyperlink
+      } else if (settings.link && typeof settings.link === "object") { //add or update a hyperlink
         if (!link) {
           //replace the image with the link
           link = document.createElement('a');
@@ -792,7 +815,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     }
   }
 
-  _updateHyperlink(node, settings) {
+  _updateHyperlink(node: HTMLAnchorElement, settings: UpdateTargetSettings) {
     const undolock = this.getUndoLock();
 
     if (settings.destroy) { //get rid of the hyperlink
@@ -800,7 +823,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.removeHyperlink();
     } else {
       if ('link' in settings)
-        node.setAttribute("href", settings.link);
+        node.setAttribute("href", settings.link as string);
       if ('target' in settings)
         if (settings.target)
           node.target = settings.target;
@@ -812,23 +835,24 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     undolock.close();
   }
 
-  _updateTable(table, settings) {
+  _updateTable(table: HTMLTableElement | null, settings: UpdateTargetSettings) {
     if (settings.removetable) {
-      this.removeTable(table);
+      this.removeTable(table ?? throwError("No table to remove"));
       return;
     }
 
     const editor = tablesupport.getEditorForNode(table);
     if (editor) {
-      editor.setFirstDataCell(settings.datacell.row, settings.datacell.col);
-      editor.setStyleTag(settings.tablestyletag);
-      editor.setCaption(settings.tablecaption);
+      const datacell = settings.datacell ?? throwError("Missing 'datacell' in table settings");
+      editor.setFirstDataCell(datacell.row, datacell.col);
+      editor.setStyleTag(settings.tablestyletag ?? "");
+      editor.setCaption(settings.tablecaption ?? "");
     }
   }
 
-  _updateCell(node, settings) {
+  _updateCell(node: HTMLTableCellElement, settings: UpdateTargetSettings) {
     //apply cell update before table updates... the table might destroy our node! (eg if it gets replaced by a TH)
-    this.setCellStyle(node, settings.cellstyletag);
+    this.setCellStyle(node, settings.cellstyletag ?? "");
     this._updateTable(node.closest('table'), settings);
   }
 
