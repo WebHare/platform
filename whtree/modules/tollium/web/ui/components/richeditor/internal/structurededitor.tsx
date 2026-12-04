@@ -320,7 +320,11 @@ export default class StructuredEditor extends EditorBase {
             const repl = this._createImageDownloadNode();
             pastecontent.appendChild(repl);
 
-            void this.uploadImageToServer(item.getAsFile(), repl).then(() => this._pasteContent(pastecontent));
+            const file = item.getAsFile();
+            if (!file)
+              continue;
+
+            void this.uploadImageToServer(file, repl).then(() => this._pasteContent(pastecontent));
             return true;
           }
         }
@@ -1001,7 +1005,7 @@ export default class StructuredEditor extends EditorBase {
     const tablenode = cellnode.closest("table");
 
     // Get default cell style
-    const style = this.structure.getBlockStyleByTag(tablenode.className.split(' ')[0]);
+    const style = tablenode ? this.structure.getBlockStyleByTag(tablenode.className.split(' ')[0]) : null;
     const cellstyle = style && style.istable && style.tabledefaultblockstyle || this.structure.defaultblockstyle;
 
     // Insert new nodes
@@ -1095,7 +1099,7 @@ export default class StructuredEditor extends EditorBase {
 
   isNodeTextStyleMatch(node: HTMLElement, textstyle: TextStyleRecord | null) {
     const nodestyle = this.getTextStyleRecordFromNode(node);
-    if (!nodestyle || nodestyle.nodeName !== textstyle.nodeName)
+    if (!nodestyle || !textstyle || nodestyle.nodeName !== textstyle.nodeName)
       return false;
 
     const list = this.textstylewhitelistedattributes[nodestyle.nodeName];
@@ -2022,7 +2026,7 @@ export default class StructuredEditor extends EditorBase {
     if (breakblock) {
       const upres = locator.clone().scanForward(this.getBody(), { whitespace: true });
       let blockisempty = false;
-      if (upres.bogussegmentbreak) {
+      if (upres.type === "br" && upres.bogussegmentbreak) {
         const downres = locator.clone().scanBackward(this.getBody(), { whitespace: true });
         if (downres.type === "outerblock")
           blockisempty = true;
@@ -2219,7 +2223,7 @@ export default class StructuredEditor extends EditorBase {
     if (!forced && blockstyle.islist) {
       let allmatch = true;
       for (let i = 0; i < blockranges.length; ++i)
-        if (blockranges[i].type !== 'block' || blockranges[i].block.blockstyle.tag !== blockstyle.tag) {
+        if (blockranges[i].type !== 'block' || blockranges[i].block?.blockstyle?.tag !== blockstyle.tag) {
           //console.log(blockranges[i].type, blockranges[i].block.blockstyle.tag, blockstyle.tag);
           allmatch = false;
           break;
@@ -2593,21 +2597,21 @@ export default class StructuredEditor extends EditorBase {
     for (let i = 0; i < filtered.length; ++i) {
       const node = filtered[i];
 
-      let prev = node.previousSibling;
-      // If prev is null, the li should be moved into the last li of the previous list
-      const move_into_prevlist = !prev;
-      if (move_into_prevlist)
-        prev = node.parentNode.previousSibling.lastChild;
+      // Lists nodes returned as addable are inside a list, and have an li before them or a list before their list
+      const oldlist = node.parentNode as HTMLElement;
+
+      // If there's no previous li, the li should be moved into the last li of the previous list
+      const move_into_prevlist = !node.previousSibling;
+      const prev = (move_into_prevlist ? oldlist.previousSibling?.lastChild : node.previousSibling) ?? throwError("No list item to move the list item into");
 
       // Inv: prev is an LI node
 
       // Move the current li into the previous li, wrapped in a copy of the current parent list node
 
       // Clone the parent list node & the first list node, append it into prev
-      const oldlist = node.parentNode;
       const newlist = oldlist.cloneNode(false);
-      new domlevel.Locator(prev, "end").insertNode(newlist, null);
-      const ancestor = oldlist.parentNode;
+      new domlevel.Locator(prev, "end").insertNode(newlist);
+      const ancestor = oldlist.parentNode as Node;
 
       // Clone the li and move its contents (we currently don't have a DOM move function to move range contents into a node)
       const newli = node.cloneNode(false);
@@ -2738,20 +2742,18 @@ export default class StructuredEditor extends EditorBase {
   }
 
   // Correct dom structure after del & backspace (that may remove the first block node & just leave the body
-  checkDomStructure(range, preservelocators) {
+  checkDomStructure(inrange?: Range | null, inpreservelocators?: PreservedLocators | null) {
     //console.log('start checkDomStructure', richdebug.getStructuredOuterHTML(this.getBody(), range), range, preservelocators);
 
-    const restoreselection = !range;
-    if (restoreselection)
-      range = this.getSelectionRange();
-
-    preservelocators = [range, ...(preservelocators || [])];
+    const restoreselection = !inrange;
+    const range = inrange || this.getSelectionRange();
+    const preservelocators: PreservedLocators = [range, ...(inpreservelocators || [])];
 
     // First, correct a missing br in the current block, if needed
     const block = this.getBlockAtNode(range.start.getNearestNode());
     let locator = new domlevel.Locator(block.contentnode);
     this.requireVisibleContentInBlockAfterLocator(locator, preservelocators);
-    domlevel.cleanupBogusBreaks(range.getAncestorElement(), preservelocators);
+    domlevel.cleanupBogusBreaks(range.getAncestorElement() as HTMLElement, preservelocators);
 
     // If the current block has lost its style, reset to default block style
     if (block.blockparent !== block.contentnode && !block.blockstyle && !domlevel.isEmbeddedObject(block.contentnode) && !block.isintable) {
