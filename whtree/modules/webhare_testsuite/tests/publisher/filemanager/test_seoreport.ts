@@ -5,18 +5,19 @@ import { beginWork, commitWork, runInWork } from "@webhare/whdb";
 import { createTranslationsTestTree } from "@mod-webhare_testsuite/js/translations";
 import { throwError } from "@webhare/std";
 import { generateReport } from "@mod-platform/js/reports/reports";
+import { openWorkflowManager } from "@webhare/whfs/src/workflow";
 import { loadlib, type HSVMObject } from "@webhare/harescript";
 
-const emptyRow = { title: "", seotitle: "", pageheading: "", noindex: "", nofollow: "", noarchive: "", canonical: "", customrobots: "", comments: "", words: "" };
+const emptyRow = { published: "", title: "", seotitle: "", pageheading: "", noindex: "", nofollow: "", noarchive: "", canonical: "", customrobots: "", comments: "", words: "" };
 
 async function testSiteReport() {
   const site = await test.getTestSiteJS();
   const report = await getSEOReport({ folder: site.id }, {}, { langCode: "en" });
 
   test.eq("SEO report for webhare_testsuite.testsitejs", report.title);
-  test.eq(["id", "fullpath", "link", "filefoldertype", "title", "seotitle", "pageheading", "noindex", "nofollow", "noarchive", "canonical", "customrobots", "comments", "words"],
+  test.eq(["id", "fullpath", "link", "filefoldertype", "published", "title", "seotitle", "pageheading", "noindex", "nofollow", "noarchive", "canonical", "customrobots", "comments", "words"],
     report.columns?.map(col => col.name));
-  test.eq(["Object ID", "Site path", "URL", "File/Folder", "Navigation title", "Meta title", "Page heading", "noindex", "nofollow", "noarchive", "Canonical URL", "Additional robot tags", "Comments", "Additional keywords"],
+  test.eq(["Object ID", "Site path", "URL", "File/Folder", "Published", "Navigation title", "Meta title", "Page heading", "noindex", "nofollow", "noarchive", "Canonical URL", "Additional robot tags", "Comments", "Additional keywords"],
     report.columns?.map(col => col.title));
 
   //First row is the root, rows are sorted by site path
@@ -25,7 +26,7 @@ async function testSiteReport() {
   test.eq(fullpaths.toSorted((lhs, rhs) => lhs < rhs ? -1 : lhs > rhs ? 1 : 0), fullpaths);
 
   const staticpage = await openFile("site::webhare_testsuite.testsitejs/testpages/staticpage");
-  test.eq({ ...emptyRow, id: staticpage.id, fullpath: "/TestPages/StaticPage", link: staticpage.link, filefoldertype: "File" },
+  test.eq({ ...emptyRow, id: staticpage.id, fullpath: "/TestPages/StaticPage", link: staticpage.link, filefoldertype: "File", published: "Yes" },
     report.rows.find(row => row.id === staticpage.id));
 
   //Generating it as platform:seosettings report should give the same result
@@ -40,7 +41,7 @@ async function testSEOSettings() {
   const subfile = await subfolder.createFile("subfile", { type: "platform:filetypes.richdocument", publish: true });
   const target = await tmpfolder.createFile("target", { type: "platform:filetypes.richdocument", publish: true });
   const seofile = await tmpfolder.createFile("seofile", { type: "platform:filetypes.richdocument", publish: true, title: "SEO file" });
-  await tmpfolder.createFile("unpublished", { type: "platform:filetypes.richdocument", publish: false });
+  const unpublished = await tmpfolder.createFile("unpublished", { type: "platform:filetypes.richdocument", publish: false, title: "Unpublished file" });
 
   await whfsType("platform:web.config").set(seofolder.id, { noIndex: true, noArchive: true });
   await whfsType("platform:web.config").set(target.id, { canonical: target.id }); //pointing to yourself is not reported
@@ -56,14 +57,15 @@ async function testSEOSettings() {
   test.eq([
     { ...emptyRow, id: tmpfolder.id, fullpath: "/tmp/", link: tmpUrl, filefoldertype: "Folder" },
     {
-      ...emptyRow, id: seofile.id, fullpath: "/tmp/seofile", link: seofile.link, filefoldertype: "File",
+      ...emptyRow, id: seofile.id, fullpath: "/tmp/seofile", link: seofile.link, filefoldertype: "File", published: "Yes",
       title: "SEO file", seotitle: "The SEO title", pageheading: "The page heading", nofollow: "Is set",
       canonical: target.link, customrobots: "noimageindex", comments: "Some comments", words: "alpha; beta"
     },
     { ...emptyRow, id: seofolder.id, fullpath: "/tmp/seofolder/", link: tmpUrl + "seofolder/", filefoldertype: "Folder", title: "SEO folder", noindex: "Is set", noarchive: "Is set" },
     { ...emptyRow, id: subfolder.id, fullpath: "/tmp/seofolder/subfolder/", link: tmpUrl + "seofolder/subfolder/", filefoldertype: "Folder", noindex: "Is set from /tmp/seofolder/", noarchive: "Is set from /tmp/seofolder/" },
-    { ...emptyRow, id: subfile.id, fullpath: "/tmp/seofolder/subfolder/subfile", link: subfile.link, filefoldertype: "File", noindex: "Is set from /tmp/seofolder/", noarchive: "Is set from /tmp/seofolder/" },
-    { ...emptyRow, id: target.id, fullpath: "/tmp/target", link: target.link, filefoldertype: "File" }
+    { ...emptyRow, id: subfile.id, fullpath: "/tmp/seofolder/subfolder/subfile", link: subfile.link, filefoldertype: "File", published: "Yes", noindex: "Is set from /tmp/seofolder/", noarchive: "Is set from /tmp/seofolder/" },
+    { ...emptyRow, id: target.id, fullpath: "/tmp/target", link: target.link, filefoldertype: "File", published: "Yes" },
+    { ...emptyRow, id: unpublished.id, fullpath: "/tmp/unpublished", link: "", filefoldertype: "File", published: "No", title: "Unpublished file" }
   ], report.rows);
 }
 
@@ -128,6 +130,43 @@ async function testTranslations() {
   test.eq({ de: "", en: "", nl: nlIndex.link }, cells(deIndex.id));
 }
 
+async function testDrafts() {
+  const tmpfolder = await test.getTestSiteJSTemp();
+  const workflowTypes = ["platform:filetypes.richdocument", "platform:web.metadata"];
+
+  await beginWork();
+  //A file that was published when its draft was saved (so the draft doesn't change its live title) but has been unpublished since
+  const unpublished = await tmpfolder.createFile("unpublished-draft", { type: "platform:filetypes.richdocument", publish: true, title: "Live title" });
+  await whfsType("platform:web.metadata").set(unpublished.id, { seoTitle: "Live SEO title", pageHeading: "Live heading" });
+
+  //A published file with a pending draft
+  const published = await tmpfolder.createFile("published-draft", { type: "platform:filetypes.richdocument", publish: true, title: "Live title" });
+  await whfsType("platform:web.metadata").set(published.id, { seoTitle: "Live SEO title", pageHeading: "Live heading" });
+
+  //An unpublished file whose draft doesn't manage platform:web.metadata
+  const otherTypes = await tmpfolder.createFile("unpublished-othertypes", { type: "platform:filetypes.richdocument", publish: false, title: "Live title" });
+  await whfsType("platform:web.metadata").set(otherTypes.id, { seoTitle: "Live SEO title", pageHeading: "Live heading" });
+
+  for (const file of [unpublished, published, otherTypes]) {
+    const workflowMgr = await openWorkflowManager(file.id, { useWorkflow: true, workflowTypes: file === otherTypes ? ["platform:filetypes.richdocument"] : workflowTypes, assumeWriteAccess: true });
+    await workflowMgr.updateMetadata({ title: "Draft title" });
+    if (file !== otherTypes)
+      await workflowMgr.set("platform:web.metadata", { seoTitle: "Draft SEO title", pageHeading: "Draft heading" });
+    await workflowMgr.save(); //saves a public draft
+  }
+  await unpublished.update({ publish: false });
+  await commitWork();
+
+  const report = await getSEOReport({ folder: tmpfolder.id }, {}, { langCode: "en" });
+  test.eqPartial({ published: "No", title: "Draft title", seotitle: "Draft SEO title", pageheading: "Draft heading" }, report.rows.find(row => row.id === unpublished.id),
+    "An unpublished file shows its draft");
+  test.eq("Live title", (await openFile(unpublished.id)).title, "The live object should still have the old title");
+  test.eqPartial({ published: "Yes", title: "Live title", seotitle: "Live SEO title", pageheading: "Live heading" }, report.rows.find(row => row.id === published.id),
+    "A published file shows what we publish, not its draft");
+  test.eqPartial({ published: "No", title: "Draft title", seotitle: "Live SEO title", pageheading: "Live heading" }, report.rows.find(row => row.id === otherTypes.id),
+    "Instances that the draft doesn't manage come from the live object");
+}
+
 test.runTests([
   () => test.resetWTS({
     users: {
@@ -137,5 +176,6 @@ test.runTests([
   }),
   testSiteReport,
   testSEOSettings,
+  testDrafts,
   testTranslations
 ]);
