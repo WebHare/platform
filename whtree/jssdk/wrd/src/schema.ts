@@ -7,7 +7,7 @@ import { ensureScopedResource, setScopedResource } from "@webhare/services/src/c
 import { tagToHS, tagToJS, checkValidWRDTag, type WRDAttributeConfiguration, isValidWRDSchemaTag } from "./wrdsupport";
 import { getSchemaData, schemaExists, type SchemaData } from "./db";
 import { getDefaultJoinRecord, runSimpleWRDQuery } from "./queries";
-import { generateRandomId, isTemporalInstant, isTruthy, omit, pick, stringify, throwError } from "@webhare/std";
+import { attempt, generateRandomId, isTemporalInstant, isTruthy, omit, pick, stringify, throwError } from "@webhare/std";
 import { type EnrichmentResult, executeEnrichment, type RequiredKeys } from "@mod-system/js/internal/util/algorithms";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { __internalUpdEntity } from "./updates";
@@ -325,8 +325,12 @@ export class WRDSchemaType<S extends SchemaTypeDefinition = AnySchemaType> {
   async getId(opts?: { allowMissing?: boolean }): Promise<number>;
 
   async getId({ allowMissing = false } = {}): Promise<number | null> {
-    if (this.schemaData)
-      return (await this.schemaData).schema.id;
+    if (this.schemaData) {
+      //if the load failed (eg. the schema doesn't exist), we'll check the database ourselves
+      const loaded = await attempt(this.schemaData, null);
+      if (loaded)
+        return loaded.schema.id;
+    }
     const dbschema = await db<PlatformDB>().selectFrom("wrd.schemas").select(["id"]).where("name", "=", this.tag).executeTakeFirst();
     if (dbschema)
       return dbschema.id;
@@ -349,7 +353,16 @@ export class WRDSchemaType<S extends SchemaTypeDefinition = AnySchemaType> {
     using invalidationCollector = new SchemaDataInvalidationCollector(schemaUpdateListener);
     const data = getSchemaData(this.tag);
     this.schemaData = data;
-    schemaUpdateListener.addSchema(this, await data, invalidationCollector.invalidations, () => this.__clearCache());
+    let loaded: SchemaData;
+    try {
+      loaded = await data;
+    } catch (e) {
+      //don't cache the failure (eg. the schema doesn't exist yet), or we'd keep failing after the schema has been created
+      if (this.schemaData === data)
+        this.schemaData = undefined;
+      throw e;
+    }
+    schemaUpdateListener.addSchema(this, loaded, invalidationCollector.invalidations, () => this.__clearCache());
     return data;
   }
 

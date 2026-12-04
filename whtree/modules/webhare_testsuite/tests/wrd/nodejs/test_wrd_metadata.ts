@@ -145,6 +145,23 @@ async function testCreateSchemaAfterRollback() {
   test.eq(null, await sharedSchema.getId({ allowMissing: true }));
 }
 
+async function testCreateSchemaAfterFailedOpen() {
+  //using wrd(tag) before the schema exists must not make it fail once the schema has been created
+  const tag = "webhare_testsuite:failedopentest";
+  const sharedSchema = wrd<"*">(tag);
+  const failingLoad = test.throws(/No such schema/, sharedSchema.hasType("wrdPerson"));
+  //getId must not fail on the load that's still pending (and will fail), but check the database itself
+  test.eq(null, await sharedSchema.getId({ allowMissing: true }));
+  await failingLoad;
+  test.eq(null, await sharedSchema.getId({ allowMissing: true }));
+
+  await beginWork();
+  const schemaId = await createSchema(tag, { initialize: false });
+  test.eq(schemaId, await sharedSchema.getId());
+  test.assert(await sharedSchema.hasType("wrdSettings"), "the shared instance should now be able to read the schema it failed to open before");
+  await rollbackWork();
+}
+
 async function testMetadataChangeRollback() {
   //a rolled back createType or extendSchema must not stay visible through wrd(tag) objects that read the schema inside that work
   const sharedSchema = wrd<"*">("webhare_testsuite:testschema");
@@ -183,5 +200,6 @@ test.runTests([
   testSchemaApply,
   testCreateSchemaAfterRollback,
   testMetadataChangeRollback,
+  testCreateSchemaAfterFailedOpen,
   testFileGeneration,
 ]);
