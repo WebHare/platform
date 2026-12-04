@@ -3222,7 +3222,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       case "table-addpara-before":
       case "table-addpara-after":
         {
-          const tablenode = this.getSelectionState().actionparent?.closest("table") ?? throwError("Not inside a table");
+          const tablenode = this.getSelectionState().cellparent?.closest("table") ?? throwError("Not inside a table");
           this.insertEmptyParagraph(tablenode, action.action === "table-addpara-after");
         } break;
       case "table-addrow-before":
@@ -3236,8 +3236,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       case "table-splitcols":
       case "table-splitrows":
         {
-          //FIXME actionparent is the list (not the cell) if the cursor is inside a list in a table cell - should this use cellparent?
-          const node = this.getSelectionState().actionparent as HTMLTableCellElement | null ?? throwError("Not inside a table");
+          const node = this.getSelectionState().cellparent ?? throwError("Not inside a table");
           const tablenode = node.closest("table");
           const editor = tablesupport.getEditorForNode(tablenode) ?? throwError("Table is not being edited");
           switch (action.action) {
