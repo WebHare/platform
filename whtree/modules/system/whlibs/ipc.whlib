@@ -112,6 +112,11 @@ STATIC OBJECTTYPE LinkWaiter EXTEND __HS_INTERNAL_AsyncCallbackWaitHelperBase
     __HS_INTERNAL_AsyncCallbackWaitHelperBase::HandleCancel(cancelexception);
     this->port->asynclinkwaiter := DEFAULT OBJECT;
   }
+
+  UPDATE MACRO HandleException(OBJECT e) {
+    __HS_INTERNAL_AsyncCallbackWaitHelperBase::HandleException(e);
+    this->port->asynclinkwaiter := DEFAULT OBJECT;
+  }
 >;
 
 
