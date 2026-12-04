@@ -32,6 +32,8 @@ export async function validateModuleDefinition(resourceName: string, content: Tr
         });
     }
   };
+  for (const [name, contribution] of Object.entries(content.doc?.mcpInstructions || {}))
+    checkServers(`/mcpInstructions/${name}`, contribution?.addToServers);
 
   for (const [name, tool] of Object.entries(content.doc?.mcpTools || {})) {
     checkServers(`/mcpTools/${name}`, tool?.addToServers);

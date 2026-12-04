@@ -84,6 +84,9 @@ properties:
   mcpTools:
     description: MCP tools offered by MCP servers
     $ref: "#/$defs/McpTools"
+  mcpInstructions:
+    description: Instructions for the clients of MCP servers
+    $ref: "#/$defs/McpInstructions"
 
 
 $defs:
@@ -796,3 +799,24 @@ $defs:
           onCall:
             type: string
             description: "Function implementing the tool. Must satisfy MCPToolHandler"
+
+  McpInstructions:
+    type: object
+    description: "Contribute instructions to MCP servers. A server returns its contributions to its clients when they connect, joined in order of module name and key"
+    additionalProperties: false
+    patternProperties:
+      "^[a-z_][-a-z0-9_]*$": # Identifies the contribution in messages and orders it. Not seen by MCP clients
+        type: object
+        additionalProperties: false
+        required: [addToServers, instructions]
+        properties:
+          addToServers:
+            type: array
+            description: "MCP servers returning these instructions. Unqualified names refer to servers of this module"
+            items:
+              type: string
+          instructions:
+            type: string
+            description: "Guidance for the client (and its model) on using the server and its tools. Every user of the server gets it"
+            pattern: "\\S" # May not be empty or only whitespace
+            maxLength: 2000 # Instructions cost context in every session, and clients may truncate long ones

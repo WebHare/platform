@@ -165,6 +165,20 @@ mcpTools:
     description: "Always fails with an internal error. Used to test error handling"
     onCall: js/mcp-tools.ts#failTool
 
+mcpInstructions:
+  # Declared out of order: the server returns contributions ordered by key
+  tools:
+    addToServers: [testserver]
+    instructions: |
+      Call whoami first to find out who you're signed in as.
+      The fail tool always fails, don't retry it.
+  intro:
+    addToServers: [testserver]
+    instructions: "This is the MCP server of the WebHare testsuite. Nothing here is real data."
+  elsewhere:
+    addToServers: [nosuchmodule:nosuchserver]
+    instructions: "These instructions are for a server that doesn't exist, so no server returns them."
+
 pxlEvents:
   aa:
     fields:

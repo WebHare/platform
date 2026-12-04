@@ -78,6 +78,28 @@ An exception thrown by a tool is logged, and the client gets a tool result with 
 The exception's message isn't passed on, because it may reveal internal details. To report a failure the client's model
 should see and act on, return a result with `isError: true` and a message written for the client.
 
+## Adding instructions
+
+A tool's description can only describe that tool. For guidance that spans tools or explains what the server is for,
+contribute instructions. The server returns them as `instructions` when a client connects (`initialize`), and clients
+generally keep them in their model's context for the whole session.
+
+```yaml
+mcpInstructions:
+  orders:
+    addToServers: [portal]
+    instructions: |
+      This server gives access to the customer portal. Use find_orders to look up an order before asking the user
+      for its details.
+```
+
+- The key identifies the contribution and orders it. Clients don't see it.
+- `addToServers` works as it does for tools.
+- `instructions` is static text of at most 2000 characters. Every user of the server gets it, also users who can't
+  use the tools it describes, so keep internal details out of it.
+- A server joins its contributions with a blank line between them, ordered by module name and then by key. Without
+  contributions it returns no `instructions`.
+
 ## Calling an MCP server
 
 `createMCPClient` creates a client for any MCP server that uses the Streamable HTTP transport, including WebHare's

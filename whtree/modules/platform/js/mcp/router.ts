@@ -3,14 +3,15 @@
    access tokens issued by that schema's identity provider for the server's URL (MCP authorization spec, RFC 9728,
    RFC 8707)
 
-   Tools are added to MCP servers by mcpTools in any module's moduledefinition.yml */
+   Tools are added to MCP servers by mcpTools in any module's moduledefinition.yml, instructions for its clients by
+   mcpInstructions */
 
 import { createJSONResponse, createWebResponse, HTTPErrorCode, HTTPSuccessCode, type WebHareRouter, type WebRequest, type WebResponse } from "@webhare/router";
 import { backendConfig, importJSFunction, logError } from "@webhare/services";
 import { IdentityProvider } from "@webhare/auth/src/identity";
 import { getSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
-import type { MCPToolDescriptor } from "@mod-system/js/internal/generation/gen_extract_mcp";
+import type { MCPInstructionsDescriptor, MCPToolDescriptor } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import type { MCPToolContext, MCPToolHandler, MCPToolResult } from "@webhare/mcp";
 import { getOpenIDIssuer } from "../auth/openid";
 import { getMCPServerForPath, getMCPServerURL } from "./servers";
@@ -136,6 +137,15 @@ function getTools(server: string): OfferedTool[] {
     .map(tool => ({ name: getMCPToolName(tool.module, tool.toolName, server), tool }));
 }
 
+/** Build the instructions an MCP server returns on initialize: the contributions for the server, separated by a blank
+    line. Every user of the server gets every contribution
+    @param contributions - All contributions, in the order to return them (see collectMCPInstructions)
+    @param server - Fully qualified name of the MCP server
+    @returns The instructions, undefined if no module contributed any for this server */
+export function getMCPServerInstructions(contributions: MCPInstructionsDescriptor[], server: string): string | undefined {
+  return contributions.filter(c => c.addToServers?.includes(server)).map(c => c.instructions).join("\n\n") || undefined;
+}
+
 /** Describe a tool for tools/list */
 function describeTool({ name, tool }: OfferedTool) {
   return {
@@ -173,6 +183,7 @@ async function handleMCPRequest(context: MCPContext, message: JSONRPCMessage): P
   switch (message.method) {
     case "initialize": {
       const requestedVersion = message.params?.protocolVersion;
+      const instructions = getMCPServerInstructions(getExtractedConfig("mcp").instructions ?? [], context.server.server);
       return jsonRPCResult(message.id, {
         protocolVersion: typeof requestedVersion === "string" && supportedProtocolVersions.includes(requestedVersion) ? requestedVersion : supportedProtocolVersions[0],
         capabilities: {
@@ -182,7 +193,8 @@ async function handleMCPRequest(context: MCPContext, message: JSONRPCMessage): P
           name: context.server.server,
           ...context.server.title ? { title: context.server.title } : {},
           version: backendConfig.whVersion
-        }
+        },
+        ...instructions ? { instructions } : {}
       });
     }
     case "ping":

@@ -12,6 +12,8 @@ import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from
 import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthorizeFlow } from "@mod-platform/js/auth/openid";
 import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 import { getMCPServerForPath } from "@mod-platform/js/mcp/servers";
+import { getMCPServerInstructions } from "@mod-platform/js/mcp/router";
+import { collectMCPInstructions } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 
 const mcpClientCallback = "http://127.0.0.1:33418/callback";
@@ -163,6 +165,13 @@ async function testMCPEndpoint() {
     serverInfo: { name: "webhare_testsuite:testserver", title: "WebHare testsuite" }
   }, initializeResult);
 
+  /* The instructions added to the server are returned, ordered by key and separated by a blank line. Other installed modules
+     may add instructions to testserver too, so only verify that ours are in there */
+  test.assert(initializeResult.instructions?.includes(
+    "This is the MCP server of the WebHare testsuite. Nothing here is real data.\n\n" +
+    "Call whoami first to find out who you're signed in as.\nThe fail tool always fails, don't retry it."),
+    `Expected our instructions in ${JSON.stringify(initializeResult.instructions)}`);
+  test.assert(!initializeResult.instructions?.includes("a server that doesn't exist"));
   await client.ping();
   test.eq(-32601, (await test.throws(/Method not found/, client.request("no/such/method")) as MCPProtocolError).code);
 
@@ -334,6 +343,38 @@ mcpTools:
   await test.deleteTestModule(otherModule);
 }
 
+function testInstructions() {
+  //Contributions are ordered by module name and then by key, whatever the order of declaration. Unqualified servers refer to the declaring module
+  const contributions = collectMCPInstructions([
+    { module: "mod_b", mcpInstructions: { intro: { addToServers: ["mod_a:customers", "customers"], instructions: "B intro\n" } } },
+    { module: "mod_a1", mcpInstructions: { intro: { addToServers: ["mod_a:customers"], instructions: "A1 intro" } } },
+    {
+      module: "mod_a",
+      mcpInstructions: {
+        tools: { addToServers: ["customers"], instructions: "  A tools\n  second line\n" },
+        intro: { addToServers: ["customers", "other"], instructions: "A intro" },
+        blank: { addToServers: ["customers"], instructions: " \n" } //invalid, reported by validation
+      }
+    },
+    { module: "mod_c" }
+  ]);
+
+  test.eq([
+    { name: "mod_a:intro", addToServers: ["mod_a:customers", "mod_a:other"], instructions: "A intro" },
+    { name: "mod_a:tools", addToServers: ["mod_a:customers"], instructions: "A tools\n  second line" },
+    { name: "mod_a1:intro", addToServers: ["mod_a:customers"], instructions: "A1 intro" },
+    { name: "mod_b:intro", addToServers: ["mod_a:customers", "mod_b:customers"], instructions: "B intro" }
+  ], contributions);
+
+  //A server returns its contributions, separated by a blank line
+  test.eq("A intro\n\nA tools\n  second line\n\nA1 intro\n\nB intro", getMCPServerInstructions(contributions, "mod_a:customers"));
+  test.eq("A intro", getMCPServerInstructions(contributions, "mod_a:other"));
+  test.eq("B intro", getMCPServerInstructions(contributions, "mod_b:customers"));
+  //A server without contributions gets no instructions at all
+  test.eq(undefined, getMCPServerInstructions(contributions, "mod_c:customers"));
+  test.eq(undefined, getMCPServerInstructions([], "mod_a:customers"));
+}
+
 /** Run an authorization code flow like an MCP client does: requesting a token for the MCP server with the resource
     parameter (RFC 8707). Runs the authorize and token endpoints directly, without a browser login */
 async function testAuthorizeWithResource() {
@@ -476,5 +517,6 @@ test.runTests([
   testProtectedResourceMetadata,
   testMCPEndpoint,
   testToolsFromOtherModules,
+  testInstructions,
   testAuthorizeWithResource
 ]);

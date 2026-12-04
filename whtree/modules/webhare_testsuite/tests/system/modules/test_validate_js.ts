@@ -316,6 +316,39 @@ mcpServers:
     ], res.messages);
   }
 
+  { //instructions need servers to add them to and a text, of at most 2000 characters
+    const res = await runJSBasedValidator(WebHareBlob.from(`
+mcpInstructions:
+  noservers:
+    instructions: "Use the tools"
+  notext:
+    addToServers: [webhare_testsuite:testserver]
+  empty:
+    addToServers: [webhare_testsuite:testserver]
+    instructions: ""
+  blank:
+    addToServers: [webhare_testsuite:testserver]
+    instructions: "  "
+  toolong:
+    addToServers: [webhare_testsuite:testserver]
+    instructions: "${"x".repeat(2001)}"
+  fine:
+    addToServers: [webhare_testsuite:testserver]
+    instructions: "${"x".repeat(2000)}"
+mcpServers:
+  testserver:
+    wrdSchema: testschema
+`), "mod::webhare_testsuite/moduledefinition.yml");
+
+    test.eqPartial([
+      { line: 4, message: /must have required property 'addToServers'/, type: "error" },
+      { line: 6, message: /must have required property 'instructions'/, type: "error" },
+      { line: 9, message: /must match pattern/, type: "error" },
+      { line: 12, message: /must match pattern/, type: "error" },
+      { line: 15, message: /must NOT have more than 2000 characters/, type: "error" }
+    ], res.messages);
+  }
+
   { //unqualified server names, and those qualified with this module's name, refer to this module's servers, so they must be declared in the same file
     const res = await runJSBasedValidator(WebHareBlob.from(`
 mcpServers:
@@ -325,9 +358,14 @@ mcpTools:
   sometool:
     addToServers: [declared, undeclared, othermodule:server, webhare_testsuite:declared, webhare_testsuite:typo]
     onCall: js/mcp-tools.ts#greet
+mcpInstructions:
+  intro:
+    addToServers: [undeclared]
+    instructions: "Use the tools"
 `), "mod::webhare_testsuite/moduledefinition.yml");
 
     test.eqPartial([
+      { line: 11, col: 20, message: "MCP server 'undeclared' is not declared in mcpServers", type: "error" },
       { line: 7, col: 30, message: "MCP server 'undeclared' is not declared in mcpServers", type: "error" },
       { line: 7, col: 90, message: "MCP server 'webhare_testsuite:typo' is not declared in mcpServers", type: "error" }
     ], res.messages);
