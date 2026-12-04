@@ -19,9 +19,9 @@ class CodeLibraryWriter
         CodeBlockLinker *cblinker;
         CodeRegisterAllocator *callocator;
 
-        std::map<Symbol *, unsigned> addedvars;
-        std::map<Symbol *, unsigned> addedfuncs;
-        std::map<SymbolDefs::Library *, unsigned> addedlibs;
+        SeqMap<Symbol, unsigned> addedvars;
+        SeqMap<Symbol, unsigned> addedfuncs;
+        SeqMap<SymbolDefs::Library, unsigned> addedlibs;
 
         signed AddLibrary(HareScript::WrappedLibrary &wrapper, SymbolDefs::Library *library);
         void AddGlobal(HareScript::WrappedLibrary &wrapper, HareScript::Marshaller &marshaller, Symbol *symbol);

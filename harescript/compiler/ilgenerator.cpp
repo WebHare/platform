@@ -65,7 +65,7 @@ void ILGenerator::LinkBlocks(BasicBlock *from, BasicBlock *to, bool is_throw)
                            X and from. */
 
                         // Get all dominators of 'from'
-                        std::set<BasicBlock *> from_dominatorlist;
+                        SeqSet<BasicBlock> from_dominatorlist;
                         for (BasicBlock *it = from; it; it = it->dominator)
                             from_dominatorlist.insert(it);
 
@@ -106,7 +106,7 @@ unsigned ILGenerator::GetAssignId(IL::Variable *)
 
 SSAVariable * ILGenerator::GetVariable(Symbol *symbol)
 {
-        std::map<Symbol *, SSAVariable *>::iterator it = variablemappings.find(symbol);
+        SeqMap<Symbol, SSAVariable *>::iterator it = variablemappings.find(symbol);
         if (it == variablemappings.end())
         {
                 //FIXME: symble->variabledef == NULL hits us when we're doing a GetVariable on ":outsidestate"
@@ -148,7 +148,7 @@ AssignSSAVariable * ILGenerator::GetAssignCopy(SSAVariable *var)
 void ILGenerator::MergeFlowStates(BasicBlock *block, IL::FlowState &state, std::vector<std::pair<IL::BasicBlock *, IL::FlowState *> > const &mergeparams)
 {
         state.visibleassignments.clear();
-        std::set<Variable *> phivars;
+        SeqSet<Variable> phivars;
 
         FSONLY(
         FSPRINT("MergeFlowStates: " << block);
@@ -162,7 +162,7 @@ void ILGenerator::MergeFlowStates(BasicBlock *block, IL::FlowState &state, std::
         for (std::vector<std::pair<BasicBlock *, IL::FlowState *> >::const_iterator it = mergeparams.begin();
                 it != mergeparams.end(); ++it)
         {
-                for (std::map<IL::Variable *, IL::AssignSSAVariable *>::const_iterator it2 = it->second->visibleassignments.begin();
+                for (SeqMap<IL::Variable, IL::AssignSSAVariable *>::const_iterator it2 = it->second->visibleassignments.begin();
                         it2 != it->second->visibleassignments.end(); ++it2)
                 {
                         if (state.visibleassignments[it2->first] == 0)
@@ -174,7 +174,7 @@ void ILGenerator::MergeFlowStates(BasicBlock *block, IL::FlowState &state, std::
         }
         /** In code generation, a variable has (per flowstate) only one SSAVariable; so we can iterate over all variables
             that have to be phi'd. */
-        for (std::set<Variable *>::iterator it = phivars.begin(); it != phivars.end(); ++it)
+        for (SeqSet<Variable>::iterator it = phivars.begin(); it != phivars.end(); ++it)
         {
                 /* Invariant: there are two ore more flowstates in mergeparam. (otherwise, no phi!) */
                 // Get an assigned ssavariable from the ssavariable in the first flowstate
@@ -191,7 +191,7 @@ void ILGenerator::MergeFlowStates(BasicBlock *block, IL::FlowState &state, std::
                 for (std::vector<std::pair<IL::BasicBlock *, IL::FlowState *> >::const_iterator it2 = mergeparams.begin();
                         it2 != mergeparams.end(); ++it2)
                 {
-                        std::map<IL::Variable *, IL::AssignSSAVariable *>::const_iterator it3 = it2->second->visibleassignments.find(*it);
+                        SeqMap<IL::Variable, IL::AssignSSAVariable *>::const_iterator it3 = it2->second->visibleassignments.find(*it);
                         if (it3 != it2->second->visibleassignments.end())
                             phi->params.push_back(std::make_pair(it3->second, it2->first));
                         else
@@ -280,23 +280,23 @@ IL::ILReturn * ILGenerator::CreateReturn(LineColumn _position, IL::SSAVariable *
         // We add all modified globals this returns sees into the uses list
 
         // Get the list of all visible ssavars
-        std::set<AssignSSAVariable *> visible_ssavars;
+        SeqSet<AssignSSAVariable> visible_ssavars;
         std::transform(flowstate.visibleassignments.begin(),
                        flowstate.visibleassignments.end(),
                        std::inserter(visible_ssavars, visible_ssavars.begin()),
                        Utilities::pair_second<IL::Variable *, IL::AssignSSAVariable *>());
 
-        std::set<AssignSSAVariable *> function_globals(currentfunc->globalvars.begin(), currentfunc->globalvars.end());
+        SeqSet<AssignSSAVariable> function_globals(currentfunc->globalvars.begin(), currentfunc->globalvars.end());
 
         // Build the list of all modified variables (all unmodified globals are removed)
-        std::set<AssignSSAVariable *> modifiedvars;
+        SeqSet<AssignSSAVariable> modifiedvars;
         std::set_difference(visible_ssavars.begin(), visible_ssavars.end(),
                             function_globals.begin(), function_globals.end(),
                             std::inserter(modifiedvars, modifiedvars.begin()) , SeqLess<AssignSSAVariable>());
 
         // Add all variables that are globals
-        std::set<AssignSSAVariable *> modifiedglobals;
-        for (std::set<IL::AssignSSAVariable *>::iterator it = modifiedvars.begin(); it != modifiedvars.end(); ++it)
+        SeqSet<AssignSSAVariable> modifiedglobals;
+        for (SeqSet<IL::AssignSSAVariable>::iterator it = modifiedvars.begin(); it != modifiedvars.end(); ++it)
         {
             if (mdl->globalvars.count((*it)->variable))
                 obj->usedefs.AddUse(*it);
@@ -366,7 +366,7 @@ void ILGenerator::AddInstruction(ILInstruction *ili, bool can_cause_undef, bool 
                 // Update the flowstate with all the defs of this instruction
                 ili->usedefs.AddUsesForDefinedGlobals(flowstate);
                 ili->usedefs.UpdateFlowState(flowstate);
-//                for (std::set<AssignSSAVariable *>::iterator it = ili->defs.begin(); it != ili->defs.end(); ++it)
+//                for (SeqSet<AssignSSAVariable>::iterator it = ili->defs.begin(); it != ili->defs.end(); ++it)
 //                {
 //                        if ((*it)->variable->storagetype == Variable::Global)
 //                            ili->uses.insert(flowstate.visibleassignments[(*it)->variable]);
@@ -374,10 +374,10 @@ void ILGenerator::AddInstruction(ILInstruction *ili, bool can_cause_undef, bool 
 //                }
 #ifdef WHBUILD_DEBUG
                 // Check for illegal instructions
-                std::set<SSAVariable*> varlist;
+                SeqSet<SSAVariable> varlist;
                 ili->InsertDefined(&varlist);
                 ili->InsertUsed(&varlist);
-                for (std::set<SSAVariable*>::const_iterator it = varlist.begin(); it != varlist.end(); ++it)
+                for (SeqSet<SSAVariable>::const_iterator it = varlist.begin(); it != varlist.end(); ++it)
                     if (*it == 0)
                         throw Message(true,Error::InternalError, "Invalid variable reference used in bytecode-instruction");
 #endif
@@ -528,7 +528,7 @@ SSAVariable * ILGenerator::V_BinaryOperator (AST::BinaryOperator *obj, Empty)
 SSAVariable * ILGenerator::V_Block (AST::Block *obj, Empty)
 {
         // Store the list of visible variables
-        std::set<Variable *> var;
+        SeqSet<Variable> var;
         flowstate.ExportVariables(&var);
 
         for (std::vector<AST::Statement *>::iterator it = obj->statements.begin(); it != obj->statements.end(); ++it)
@@ -546,7 +546,7 @@ SSAVariable * ILGenerator::V_Block (AST::Block *obj, Empty)
         /* disabled because it does not work. why? don't know...
         // Kill ALL variables not in original flowstate
         IL::FlowState::VisibleAssignmentsMap::iterator it = flowstate.visibleassignments.begin();
-        for (std::set<Variable *>::iterator it2 = var.begin(); it2 != var.end(); ++it, ++it2)
+        for (SeqSet<Variable>::iterator it2 = var.begin(); it2 != var.end(); ++it, ++it2)
             while (it != flowstate.visibleassignments.end() && it->first != *it2)
                 flowstate.visibleassignments.erase(it++);
         while (it != flowstate.visibleassignments.end())
@@ -926,7 +926,7 @@ SSAVariable * ILGenerator::V_Function (AST::Function *obj, Empty)
         {
                 // Init all non-imported global variables
 
-                for (std::set< Variable * >::iterator it = mdl->globalvars.begin(); it != mdl->globalvars.end(); ++it)
+                for (SeqSet<Variable>::iterator it = mdl->globalvars.begin(); it != mdl->globalvars.end(); ++it)
                 {
                         if ((*it)->symbol && ((*it)->symbol->flags & SymbolFlags::Imported))
                             continue;
@@ -1179,7 +1179,7 @@ SSAVariable * ILGenerator::V_LoopStatement (AST::LoopStatement *obj, Empty)
         MergeFlowStates(loopblock, flowstate, loop_inflows);
 
         // Calculate all the variables that need to be replaced
-        std::map<AssignSSAVariable *, AssignSSAVariable *> replacelist;
+        SeqMap<AssignSSAVariable, AssignSSAVariable *> replacelist;
         IL::FlowState &loop_original = *loop_inflows[0].second;
         for (std::vector<PhiFunction *>::iterator it = loopblock->phifunctions.begin();
                 it != loopblock->phifunctions.end(); ++it)
@@ -1446,7 +1446,7 @@ SSAVariable * ILGenerator::V_TryCatchStatement(AST::TryCatchStatement *obj, Empt
 
         std::vector< std::pair< IL::BasicBlock *, IL::FlowState *> > mergeparams;
 
-        std::set<Variable *> visible_vars;
+        SeqSet<Variable> visible_vars;
         flowstate.ExportVariables(&visible_vars);
 
         Visit(obj->tryblock, Empty());
@@ -1523,7 +1523,7 @@ SSAVariable * ILGenerator::V_TryFinallyStatement(AST::TryFinallyStatement *obj, 
         AST::TryFinallyStatement *last_finally_statement = finally_statement;
         finally_statement = obj;
 
-        std::set<Variable *> visible_vars;
+        SeqSet<Variable> visible_vars;
         flowstate.ExportVariables(&visible_vars);
 
         Visit(obj->tryblock, Empty());
@@ -1716,7 +1716,7 @@ void SSAFixupper::CalculateReachesIterate(IL::BasicBlock *block, IL::FlowState c
         IL::FlowState &exit_state(afterblock[block]);
         exit_state = aft_phi_state;
 
-        std::set< IL::BasicBlock * > ignore_blocks;
+        SeqSet<IL::BasicBlock> ignore_blocks;
 
         for (std::vector<ILInstruction *>::iterator it = block->instructions.begin(); it != block->instructions.end(); ++it)
         {
@@ -1780,7 +1780,7 @@ void SSAFixupper::ReplaceIterate(IL::BasicBlock *block)
 
         FSPRINT("ReplaceIterate for block " << block << ", state after phi: " << state);
 
-        std::set< BasicBlock * > except_blocks;
+        SeqSet<BasicBlock> except_blocks;
 
         for (std::vector<ILInstruction *>::iterator it = block->instructions.begin(); it != block->instructions.end(); ++it)
         {

@@ -44,9 +44,9 @@ std::vector<IL::SSAVariable *> GetUses(IL::BasicBlock *block)
         return uses;
 }
 
-std::set<IL::SSAVariable *> GetPhiUses(IL::BasicBlock *block, IL::BasicBlock *from)
+SeqSet<IL::SSAVariable> GetPhiUses(IL::BasicBlock *block, IL::BasicBlock *from)
 {
-        std::set<IL::SSAVariable *> uses;
+        SeqSet<IL::SSAVariable> uses;
 
         for (std::vector<PhiFunction *>::reverse_iterator it = block->phifunctions.rbegin(); it != block->phifunctions.rend(); ++it)
             for (std::vector<std::pair<AssignSSAVariable *, BasicBlock *> >::iterator it2 = (*it)->params.begin(); it2 != (*it)->params.end(); ++it2)
@@ -70,9 +70,9 @@ std::vector<IL::SSAVariable *> GetDefinitions(IL::BasicBlock *block)
         return defs;
 }
 
-std::set<IL::SSAVariable *> GetPhiDefinitions(IL::BasicBlock *block)
+SeqSet<IL::SSAVariable> GetPhiDefinitions(IL::BasicBlock *block)
 {
-        std::set<IL::SSAVariable *> defs;
+        SeqSet<IL::SSAVariable> defs;
 
         for (std::vector<PhiFunction *>::reverse_iterator it = block->phifunctions.rbegin(); it != block->phifunctions.rend(); ++it)
             defs.insert((*it)->variable);
@@ -93,7 +93,7 @@ void ILLiveAnalyzer::Execute(IL::Module *module)
 //        CalculateReaches(module);
 }
 
-void ILLiveAnalyzer::IterateForExits(BasicBlock *obj, std::set<BasicBlock *> &exits)
+void ILLiveAnalyzer::IterateForExits(BasicBlock *obj, SeqSet<BasicBlock> &exits)
 {
         if (obj->successors.empty())
             exits.insert(obj);
@@ -102,9 +102,9 @@ void ILLiveAnalyzer::IterateForExits(BasicBlock *obj, std::set<BasicBlock *> &ex
                 IterateForExits(*it, exits);
 }
 
-void ILLiveAnalyzer::IterateForAll(BasicBlock *obj, std::set<BasicBlock *> &blocks, std::map<BasicBlock *, bool> const &visited)
+void ILLiveAnalyzer::IterateForAll(BasicBlock *obj, SeqSet<BasicBlock> &blocks, SeqMap<BasicBlock, bool> const &visited)
 {
-        std::map<BasicBlock *, bool>::const_iterator it = visited.find(obj);
+        SeqMap<BasicBlock, bool>::const_iterator it = visited.find(obj);
         if (it == visited.end() || !it->second)
             blocks.insert(obj);
 
@@ -115,8 +115,8 @@ void ILLiveAnalyzer::IterateForAll(BasicBlock *obj, std::set<BasicBlock *> &bloc
 void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
 {
         // first, we want to know all the exits of the function (blocks with no successors)
-        std::map<BasicBlock *, bool> visited;   // We need this to at least visit each block once
-        std::set<BasicBlock *> worklist;
+        SeqMap<BasicBlock, bool> visited;   // We need this to at least visit each block once
+        SeqSet<BasicBlock> worklist;
 
         LAPRINT("Live analyzing for function " << obj->symbol->name);
 
@@ -124,7 +124,7 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
         IterateForExits(obj->block, worklist);
 
         LAPRINT("Inital list:");
-        for (std::set<BasicBlock *>::iterator it = worklist.begin(); it != worklist.end(); ++it)
+        for (SeqSet<BasicBlock>::iterator it = worklist.begin(); it != worklist.end(); ++it)
              LAPRINT(" " << *it);
 
         bool firstpass = true;
@@ -140,7 +140,7 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
                         firstpass = false;
 
                         LAPRINT("Second pass list:");
-                        for (std::set<BasicBlock *>::iterator it = worklist.begin(); it != worklist.end(); ++it)
+                        for (SeqSet<BasicBlock>::iterator it = worklist.begin(); it != worklist.end(); ++it)
                              LAPRINT(" " << *it);
 
                 }
@@ -159,14 +159,14 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
                 LAPRINT("defs "<<defs);
 
                 /** Calculate set of variables that are live on exit. */
-                std::set<IL::SSAVariable *> live_in;
+                SeqSet<IL::SSAVariable> live_in;
                 for (std::vector<BasicBlock *>::iterator it = current->successors.begin(); it != current->successors.end(); ++it)
                 {
                         /** The set of variables live from a successor is the entrylivedata (that is, the live data
                             AFTER the phi-functions) plus the phi parameters that come from this block, minus
                             the phi-variables defined in the successor */
-                        std::set<IL::SSAVariable *> block_live_in = GetPhiUses(*it, current);
-                        std::set<IL::SSAVariable *> block_phi_defs = GetPhiDefinitions(*it);
+                        SeqSet<IL::SSAVariable> block_live_in = GetPhiUses(*it, current);
+                        SeqSet<IL::SSAVariable> block_phi_defs = GetPhiDefinitions(*it);
 
                         LAPRINT("block_phi_uses       " << *it << ": " << block_live_in);
                         LAPRINT("block_phi_defs       " << *it << ": " << block_phi_defs);
@@ -187,7 +187,7 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
                         if ((*it)->on_exception)
                         {
                                 // Exception blocks don't have phi functions
-                                std::set<IL::SSAVariable *> &exception_live = entrylivedata[(*it)->on_exception];
+                                SeqSet<IL::SSAVariable> &exception_live = entrylivedata[(*it)->on_exception];
 
                                 std::set_difference(exception_live.begin(), exception_live.end(),
                                                     defs.begin(), defs.end(),
@@ -202,8 +202,8 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
                         // The set of variables live from a successor is the entrylivedata (that is, the live data
                         //    AFTER the phi-functions) plus the phi parameters that come from this block, minus
                         //    the phi-variables defined in the successor * /
-                        std::set<IL::SSAVariable *> block_live_in = GetPhiUses(*it, current);
-                        std::set<IL::SSAVariable *> block_phi_defs = GetPhiDefinitions(*it);
+                        SeqSet<IL::SSAVariable> block_live_in = GetPhiUses(*it, current);
+                        SeqSet<IL::SSAVariable> block_phi_defs = GetPhiDefinitions(*it);
                         block_live_in.insert( entrylivedata[*it].begin(), entrylivedata[*it].end() );
                         std::set_difference(block_live_in.begin(), block_live_in.end(),
                                             block_phi_defs.begin(), block_phi_defs.end(),
@@ -215,7 +215,7 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
 
                 /** Add all variables used in this block, then kill all variables defined in this block
                    (all except the phi-functions! */
-                std::set<IL::SSAVariable *> live_entry;
+                SeqSet<IL::SSAVariable> live_entry;
                 live_in.insert( uses.begin(), uses.end() );
                 std::set_difference(live_in.begin(), live_in.end(),
                         defs.begin(), defs.end(),
@@ -234,13 +234,13 @@ void ILLiveAnalyzer::DoFunction(IL::CodedFunction *obj)
         }
 }
 
-void ILLiveAnalyzer::CalculateReachesIterate(IL::BasicBlock *obj, std::set<IL::SSAVariable *> const &reach)
+void ILLiveAnalyzer::CalculateReachesIterate(IL::BasicBlock *obj, SeqSet<IL::SSAVariable> const &reach)
 {
         LAPRINT("CRI " << obj << " input: " << reach);
 
         /** Add the parameters of all the phi-functions to the set of variables that reach us -> they
             are obviously reachable here too! */
-        std::set<IL::SSAVariable *> newreach = reach;
+        SeqSet<IL::SSAVariable> newreach = reach;
         for (std::vector<PhiFunction *>::iterator it = obj->phifunctions.begin(); it != obj->phifunctions.end(); ++it)
         {
                 if ((*it)->variable->variable->storagetype != Variable::Global)
@@ -256,7 +256,7 @@ void ILLiveAnalyzer::CalculateReachesIterate(IL::BasicBlock *obj, std::set<IL::S
         /** Store */
         reaches[obj] = newreach;
 
-        std::set<IL::SSAVariable *> newvars;
+        SeqSet<IL::SSAVariable> newvars;
 
         /** Add all the defined variables (phi and normal) */
         for (std::vector<PhiFunction *>::iterator it = obj->phifunctions.begin(); it != obj->phifunctions.end(); ++it)
@@ -269,10 +269,10 @@ void ILLiveAnalyzer::CalculateReachesIterate(IL::BasicBlock *obj, std::set<IL::S
         LAPRINT("CRI " << obj << " +phi&def: " << newreach);
 
         /** Remove all redefined global variables */
-        for (std::set<IL::SSAVariable *>::iterator it = newvars.begin(); it != newvars.end(); ++it)
+        for (SeqSet<IL::SSAVariable>::iterator it = newvars.begin(); it != newvars.end(); ++it)
         {
                 if ((*it)->variable->storagetype == Variable::Global)
-                    for (std::set<IL::SSAVariable *>::iterator it2 = newreach.begin(); it2 != newreach.end();)
+                    for (SeqSet<IL::SSAVariable>::iterator it2 = newreach.begin(); it2 != newreach.end();)
                     {
                         if ((*it2)->variable == (*it)->variable && *it != *it2)
                             newreach.erase(it2++);

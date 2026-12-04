@@ -34,7 +34,7 @@ class ILDotPrinter : public IL::ILVisitor<void, Empty>
         PrintSort printsort;
 
         std::unique_ptr<Blex::BufferedStream> stream;
-        std::map<IL::BasicBlock *, bool> visited;
+        SeqMap<IL::BasicBlock, bool> visited;
 
         IL::CodedFunction *currfunc;
 

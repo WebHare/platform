@@ -29,7 +29,7 @@ struct SQLTranslator: protected AST::AllNodeVisitor
         template <class A> A* Adopt(A* a) { context.owner.Adopt(a); return a; }
         Opt_ConstantsArithmatic::Opt_ConstantsArithmatic carim;
 
-        typedef std::map<Symbol *, AST::SQLSource *> SubstMap;
+        typedef SeqMap<Symbol, AST::SQLSource *> SubstMap;
 
         struct SourceColumn
         {
@@ -111,7 +111,7 @@ struct SQLTranslator: protected AST::AllNodeVisitor
                 // Condition of this element (does not use subst variables!)
                 AST::Rvalue* expr;
                 // List of used substitution variables used in this element
-                std::set<Symbol *> used;
+                SeqSet<Symbol> used;
         };
 
         /** Splits a where-expression into elements */

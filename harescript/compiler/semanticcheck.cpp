@@ -1583,7 +1583,7 @@ void SemanticChecker::V_FunctionCall (AST::FunctionCall *obj, bool)
 
         bool is_aggregate = obj->symbol->functiondef->flags & FunctionFlags::Aggregate;
         bool set_aggr_forbidden = false;
-        std::set<Symbol *> org_aggr_forbidden_inner;
+        SeqSet<Symbol> org_aggr_forbidden_inner;
 
         if (is_aggregate && !obj->as_aggregate && !obj->inhibit_aggregate)
         {

@@ -201,20 +201,20 @@ template <class Visitor, class Parameter> template <class Node>
 //
 //      Attribute storage
 //
-template <class BaseType, class StoredDataType>
+template <class BaseType, class StoredDataType, class Compare = std::less<BaseType *> >
  class AttributeStorage
 {
     protected:
-        std::map<BaseType *, StoredDataType> data;
+        std::map<BaseType *, StoredDataType, Compare> data;
 
     public:
         const StoredDataType & operator [](BaseType const *key) const
         {
-                typename std::map<BaseType *, StoredDataType>::iterator it = data.find(key);
+                typename std::map<BaseType *, StoredDataType, Compare>::const_iterator it = data.find(const_cast<BaseType *>(key));
                 if (it == data.end())
                     throw std::runtime_error("non existing attribute accessed");
-                return *it;
-        };
+                return it->second;
+        }
         StoredDataType & operator [](BaseType *key)
         {
                 return data[key];
@@ -223,7 +223,7 @@ template <class BaseType, class StoredDataType>
 
         bool Exists(BaseType *key)
         {
-                typename std::map<BaseType *, StoredDataType>::iterator it = data.find(key);
+                typename std::map<BaseType *, StoredDataType, Compare>::iterator it = data.find(key);
                 return (it != data.end());
         }
 };

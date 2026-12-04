@@ -240,7 +240,7 @@ void CodeBlockLinker::BuildBlockOrderings(IL::Module *mdl)
                 std::vector<IL::BasicBlock *> &ordering = orderings[*it];
 
                 /** This is just an algorithm... it uses the assumption that if's are often true */
-                std::set<IL::BasicBlock *> doneblocks;
+                SeqSet<IL::BasicBlock> doneblocks;
                 std::deque<IL::BasicBlock *> worklist;
                 worklist.push_back((*it)->block);
 

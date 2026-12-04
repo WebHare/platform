@@ -4,6 +4,9 @@
 #include <iterator>
 #include <algorithm>
 #include <functional>
+#include <map>
+#include <set>
+#include "ptrorder.h"
 
 namespace Utilities
 {
@@ -67,26 +70,18 @@ template <class A>
 }
 
 template <class A>
- std::set<A> make_set(const A &a1)
+ HareScript::Compiler::SeqSet<A> make_set(A *a1)
 {
-        std::set<A> a;
+        HareScript::Compiler::SeqSet<A> a;
         a.insert(a1);
         return a;
 }
 template <class A>
- std::set<A> make_set(const A &a1, const A &a2)
+ HareScript::Compiler::SeqSet<A> make_set(A *a1, A *a2)
 {
-        std::set<A> a;
+        HareScript::Compiler::SeqSet<A> a;
         a.insert(a1);
         a.insert(a2);
-        return a;
-}
-
-template <class A>
- std::set<A> merge_sets(const std::set<A> &a1, const std::set<A> &a2)
-{
-        std::set<A> a(a1);
-        a.insert(a2.begin(), a2.end());
         return a;
 }
 
@@ -95,34 +90,17 @@ template <class A>
 //
 
 /** Returns wether two sorted ranges intersect.
-    Both forms return true if two elements in different ranges are
-    equal (according to the used predicate).
+    Returns true if two elements in different ranges are equal (according
+    to the predicate).
 
     The caller has to ensure that both ranges are sorted to the same sorting
     criterion on entry.
 
     Complexity: linear (at most 2*(numberOfElements1 + numberOfElements2) - 1 comparisons */
 
-template <class InputIterator1, class InputIterator2>
- bool intersects(InputIterator1 begin1, InputIterator1 end1,
-                InputIterator2 begin2, InputIterator2 end2)
-{
-        std::less<typename std::iterator_traits<InputIterator1>::value_type> cmp; // like the std::set's order (see ptrorder.h)
-        while (begin1 != end1 && begin2 != end2)
-        {
-                if (cmp(*begin1, *begin2))
-                    ++begin1;
-                else if (cmp(*begin2, *begin1))
-                    ++begin2;
-                else
-                    return true;
-        }
-        return false;
-}
-
 template <class InputIterator1, class InputIterator2, class Compare>
  bool intersects(InputIterator1 begin1, InputIterator1 end1,
-                InputIterator1 begin2, InputIterator1 end2, Compare cmp)
+                InputIterator2 begin2, InputIterator2 end2, Compare cmp)
 {
         while (begin1 != end1 && begin2 != end2)
         {
@@ -142,8 +120,8 @@ template <class Container1, class Container2>
         std::copy(data.begin(), data.end(), associative_inserter(add_to));
 }
 
-template < class A, class B >
- auto switch_map(std::map< A, B > const &map)
+template < class A, class B, class C >
+ auto switch_map(std::map< A, B, C > const &map)
 {
         std::multimap< B, A > result;
         for (auto &itr: map)

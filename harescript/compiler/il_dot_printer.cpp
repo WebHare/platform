@@ -57,9 +57,9 @@ void ILDotPrinter::PrintBasicBlock(BasicBlock *block, bool entry)
 
         if (liveanalyzer)
         {
-                std::set<IL::SSAVariable *> &data = liveanalyzer->entrylivedata[block];
+                SeqSet<IL::SSAVariable> &data = liveanalyzer->entrylivedata[block];
                 stream->WriteString("| live: ");
-                for (std::set<IL::SSAVariable *>::iterator it = data.begin(); it != data.end(); ++it)
+                for (SeqSet<IL::SSAVariable>::iterator it = data.begin(); it != data.end(); ++it)
                 {
                         if (it != data.begin()) stream->WriteString(", ");
                         stream->WriteString(VariableName(*it));
@@ -76,14 +76,14 @@ void ILDotPrinter::PrintBasicBlock(BasicBlock *block, bool entry)
                                 stream->WriteString(" | ");
                                 Visit(*it, Empty());
 
-                                std::set<SSAVariable*> varlist;
+                                SeqSet<SSAVariable> varlist;
                                 stream->WriteString(" (uses: ");
                                 (*it)->InsertUsed(&varlist);
 
                                 if (varlist.empty())
                                     stream->WriteString("none");
                                 else
-                                    for (std::set<SSAVariable *>::iterator it2 = varlist.begin(); it2 != varlist.end(); ++it2)
+                                    for (SeqSet<SSAVariable>::iterator it2 = varlist.begin(); it2 != varlist.end(); ++it2)
                                     {
                                             if (it2 != varlist.begin()) stream->WriteString(", ");
                                             stream->WriteString(VariableName(*it2));
@@ -95,7 +95,7 @@ void ILDotPrinter::PrintBasicBlock(BasicBlock *block, bool entry)
                                 if (varlist.empty())
                                     stream->WriteString("none");
                                 else
-                                    for (std::set<SSAVariable *>::iterator it2 = varlist.begin(); it2 != varlist.end(); ++it2)
+                                    for (SeqSet<SSAVariable>::iterator it2 = varlist.begin(); it2 != varlist.end(); ++it2)
                                     {
                                             if (it2 != varlist.begin()) stream->WriteString(", ");
                                             stream->WriteString(VariableName(*it2));
@@ -167,9 +167,9 @@ void ILDotPrinter::PrintBasicBlock(BasicBlock *block, bool entry)
 
         if (liveanalyzer)
         {
-                std::set<IL::SSAVariable *> &data = liveanalyzer->exitlivedata[block];
+                SeqSet<IL::SSAVariable> &data = liveanalyzer->exitlivedata[block];
                 stream->WriteString("| live: ");
-                for (std::set<IL::SSAVariable *>::iterator it = data.begin(); it != data.end(); ++it)
+                for (SeqSet<IL::SSAVariable>::iterator it = data.begin(); it != data.end(); ++it)
                 {
                         if (it != data.begin()) stream->WriteString(", ");
                         stream->WriteString(VariableName(*it));

@@ -70,18 +70,18 @@ std::ostream & operator <<(std::ostream &out, Constant const &rhs)
         return out;
 } */
 
-void FlowState::ExportVariables(std::set<Variable *> *vars)
+void FlowState::ExportVariables(SeqSet<Variable> *vars)
 {
         std::transform(visibleassignments.begin(), visibleassignments.end(),
                 std::inserter(*vars, vars->begin()),
                 Utilities::pair_first<Variable *, SSAVariable *>());
 }
 
-void FlowState::FilterByVariables(std::set<Variable *> const &vars)
+void FlowState::FilterByVariables(SeqSet<Variable> const &vars)
 {
         VisibleAssignmentsMap new_visibleassignments;
 
-        for (std::set<Variable *>::const_iterator it = vars.begin(); it != vars.end(); ++it)
+        for (SeqSet<Variable>::const_iterator it = vars.begin(); it != vars.end(); ++it)
         {
                 IL::FlowState::VisibleAssignmentsMap::iterator it2 = visibleassignments.find(*it);
                 if (it2 != visibleassignments.end())
@@ -176,7 +176,7 @@ bool UseDefTracker::UsesGlobals() const
         return false;
 }
 
-void UseDefTracker::InsertDefined(std::set<SSAVariable*> *varlist) const
+void UseDefTracker::InsertDefined(SeqSet<SSAVariable> *varlist) const
 {
         std::copy(defs.begin(), defs.end(), std::inserter(*varlist, varlist->begin()));
 }
@@ -187,7 +187,7 @@ void UseDefTracker::AppendDefined(std::vector<SSAVariable*> *varlist) const
 }
 
 
-void UseDefTracker::InsertUsed(std::set<SSAVariable*> *varlist) const
+void UseDefTracker::InsertUsed(SeqSet<SSAVariable> *varlist) const
 {
         std::copy(uses.begin(), uses.end(), std::inserter(*varlist, varlist->begin()));
 }
@@ -205,15 +205,15 @@ void UseDefTracker::DumpObject(CCostream &out) const
         Debug::StreamContainer(out,defs);
 }
 
-ILInstruction::ILInstruction(LineColumn const &_position, const std::set<AssignSSAVariable *> &_defs, const std::set<SSAVariable *> &_uses)
+ILInstruction::ILInstruction(LineColumn const &_position, const SeqSet<AssignSSAVariable> &_defs, const SeqSet<SSAVariable> &_uses)
 //        : defs(_defs.begin(), _defs.end())
 //        , uses(_uses),
 : position(_position)
 , on_exception(0)
 {
-        for (std::set<AssignSSAVariable *>::const_iterator it = _defs.begin(); it != _defs.end(); ++it)
+        for (SeqSet<AssignSSAVariable>::const_iterator it = _defs.begin(); it != _defs.end(); ++it)
           usedefs.AddDef(*it);
-        for (std::set<SSAVariable *>::const_iterator it = _uses.begin(); it != _uses.end(); ++it)
+        for (SeqSet<SSAVariable>::const_iterator it = _uses.begin(); it != _uses.end(); ++it)
           usedefs.AddUse(*it);
 }
 
@@ -273,7 +273,7 @@ void ILInstruction::AddTarget(AssignSSAVariable *_target)
 }
 
 ILFunctionCall::ILFunctionCall(LineColumn const &_position, AssignSSAVariable *_target, Function *_function, std::vector<SSAVariable *> const &_values)
-: ILInstruction(_position, std::set<AssignSSAVariable *>(), std::set<SSAVariable *>(_values.begin(), _values.end()))
+: ILInstruction(_position, SeqSet<AssignSSAVariable>(), SeqSet<SSAVariable>(_values.begin(), _values.end()))
 , target(_target)
 , function(_function)
 , values(_values)
@@ -283,7 +283,7 @@ ILFunctionCall::ILFunctionCall(LineColumn const &_position, AssignSSAVariable *_
 }
 
 ILMethodCall::ILMethodCall(LineColumn const &_position, AssignSSAVariable *_target, SSAVariable *_object, std::string _membername, bool _via_this, std::vector<SSAVariable *> const &_values, bool _allow_macro)
-: ILInstruction(_position, std::set<AssignSSAVariable *>(), std::set<SSAVariable *>(_values.begin(), _values.end()))
+: ILInstruction(_position, SeqSet<AssignSSAVariable>(), SeqSet<SSAVariable>(_values.begin(), _values.end()))
 , target(_target)
 , object(_object)
 , membername(_membername)
@@ -296,7 +296,7 @@ ILMethodCall::ILMethodCall(LineColumn const &_position, AssignSSAVariable *_targ
 }
 
 ILFunctionPtrCall::ILFunctionPtrCall(LineColumn const &_position, AssignSSAVariable *_target, SSAVariable *_functionptr, std::vector<SSAVariable *> const &_values, bool _allow_macro)
-: ILInstruction(_position, std::set<AssignSSAVariable *>(), std::set<SSAVariable *>(_values.begin(), _values.end()))
+: ILInstruction(_position, SeqSet<AssignSSAVariable>(), SeqSet<SSAVariable>(_values.begin(), _values.end()))
 , target(_target)
 , functionptr(_functionptr)
 , values(_values)
@@ -362,7 +362,7 @@ std::ostream & operator <<(std::ostream &out, PhiFunction const &rhs)
 std::ostream & operator <<(std::ostream &out, FlowState const &state)
 {
         out << "VIS: ";
-        for (std::map<IL::Variable *, IL::AssignSSAVariable *>::const_iterator it = state.visibleassignments.begin();
+        for (SeqMap<IL::Variable, IL::AssignSSAVariable *>::const_iterator it = state.visibleassignments.begin();
                 it != state.visibleassignments.end(); ++it)
         {
                 if (it != state.visibleassignments.begin()) out << ", ";

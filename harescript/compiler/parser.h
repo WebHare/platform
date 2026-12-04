@@ -56,7 +56,7 @@ class Parser
 
                 unsigned argument_count;
 
-                std::set< Symbol * > used_vars;
+                SeqSet<Symbol> used_vars;
         };
 
         struct SQLWorkBlock;

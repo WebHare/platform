@@ -436,7 +436,7 @@ void AstCodePrinter::V_Function(Function *function, Empty)
 
         if (vuanalyzer)
         {
-                std::map< Symbol *, ASTVariabeleUseAnalyzer::FunctionData >::const_iterator it = vuanalyzer->data.find(function->symbol);
+                SeqMap<Symbol, ASTVariabeleUseAnalyzer::FunctionData >::const_iterator it = vuanalyzer->data.find(function->symbol);
                 if (it != vuanalyzer->data.end())
                 {
                         ASTVariabeleUseAnalyzer::FunctionData const &data = it->second;

@@ -64,8 +64,8 @@ void OptILLoopInvariantCodeMotion::CalculateVariableDependencies(BasicBlock *bas
         deps.clear();
 
         std::vector<BasicBlock *> worklist(1, baseblock);
-        std::set<SSAVariable*> defs;
-        std::set<SSAVariable*> uses;
+        SeqSet<SSAVariable> defs;
+        SeqSet<SSAVariable> uses;
 
         while (!worklist.empty())
         {
@@ -80,7 +80,7 @@ void OptILLoopInvariantCodeMotion::CalculateVariableDependencies(BasicBlock *bas
                         (*it)->InsertDefined(&defs);
                         (*it)->InsertUsed(&uses);
 
-                        for (std::set<SSAVariable*>::iterator it2 = defs.begin(); it2 != defs.end(); ++it2)
+                        for (SeqSet<SSAVariable>::iterator it2 = defs.begin(); it2 != defs.end(); ++it2)
                         {
                                 PRINT("Variable " << *it2 << " depends on " << uses);
                                 deps[*it2] = uses;
@@ -91,7 +91,7 @@ void OptILLoopInvariantCodeMotion::CalculateVariableDependencies(BasicBlock *bas
         }
 }
 
-bool OptILLoopInvariantCodeMotion::GetBlocksAtPathFromDominator(BasicBlock *baseblock, std::set<BasicBlock *> &blocks)
+bool OptILLoopInvariantCodeMotion::GetBlocksAtPathFromDominator(BasicBlock *baseblock, SeqSet<BasicBlock> &blocks)
 {
         /* This function returns in deps all the blocks that lie on all possible paths from
            the dominator of baseblock to baseblock, not counting the paths that pass through baseblock
@@ -100,7 +100,7 @@ bool OptILLoopInvariantCodeMotion::GetBlocksAtPathFromDominator(BasicBlock *base
            closure of the successors of baseblock->dominator */
 
         std::vector<BasicBlock *> worklist;
-        std::set<BasicBlock *> predecessors;
+        SeqSet<BasicBlock> predecessors;
 
         worklist.push_back(baseblock);
         predecessors.insert(baseblock->dominator);
@@ -145,12 +145,12 @@ bool OptILLoopInvariantCodeMotion::GetBlocksAtPathFromDominator(BasicBlock *base
         return postdom;
 }
 
-void OptILLoopInvariantCodeMotion::CalculateHazards(BasicBlock *dominator, std::set<BasicBlock *> const &blocks, VarDeps &deps, std::set<SSAVariable *> &hazards, bool ignorecontrol)
+void OptILLoopInvariantCodeMotion::CalculateHazards(BasicBlock *dominator, SeqSet<BasicBlock> const &blocks, VarDeps &deps, SeqSet<SSAVariable> &hazards, bool ignorecontrol)
 {
         hazards.clear();
-        std::set<SSAVariable *> tempworklist;
-        std::set<SSAVariable *> uses;
-        for (std::set<BasicBlock *>::const_iterator it = blocks.begin(); it != blocks.end(); ++it)
+        SeqSet<SSAVariable> tempworklist;
+        SeqSet<SSAVariable> uses;
+        for (SeqSet<BasicBlock>::const_iterator it = blocks.begin(); it != blocks.end(); ++it)
             if (*it != dominator)
                 for (std::vector<ILInstruction *>::iterator it2 = (*it)->instructions.begin(); it2 != (*it)->instructions.end(); ++it2)
                 {
@@ -163,7 +163,7 @@ void OptILLoopInvariantCodeMotion::CalculateHazards(BasicBlock *dominator, std::
                         {
                                 uses.clear();
                                 (*it2)->InsertUsed(&uses);
-                                for (std::set<SSAVariable *>::iterator it3 = uses.begin(); it3 != uses.end(); ++it3)
+                                for (SeqSet<SSAVariable>::iterator it3 = uses.begin(); it3 != uses.end(); ++it3)
                                     if ((*it3)->variable->storagetype == Variable::Global)
                                         hazards.insert(*it3);
                         }
@@ -176,7 +176,7 @@ void OptILLoopInvariantCodeMotion::CalculateHazards(BasicBlock *dominator, std::
                         {
                                 uses.clear();
                                 jmp->InsertUsed(&uses);
-                                for (std::set<SSAVariable *>::iterator it3 = uses.begin(); it3 != uses.end(); ++it3)
+                                for (SeqSet<SSAVariable>::iterator it3 = uses.begin(); it3 != uses.end(); ++it3)
                                     if ((*it3)->variable->storagetype == Variable::Global)
                                         hazards.insert(*it3);
                                 if (!ignorecontrol)
@@ -195,7 +195,7 @@ void OptILLoopInvariantCodeMotion::CalculateHazards(BasicBlock *dominator, std::
 
                 PRINT ("Hazard " << var << " depends on " << deps[var]);
 
-                for (std::set<IL::SSAVariable *>::const_iterator it = deps[var].begin(); it != deps[var].end(); ++it)
+                for (SeqSet<IL::SSAVariable>::const_iterator it = deps[var].begin(); it != deps[var].end(); ++it)
                     if (hazards.insert(*it).second)
                         worklist.push_back(*it);
         }
@@ -223,10 +223,10 @@ void OptILLoopInvariantCodeMotion::Optimize(BasicBlock *baseblock, VarDeps &deps
                     continue;
 
                 // Figure out which variables are candidates for moving
-                std::set<IL::SSAVariable *> tempexitlivedata = livedata.exitlivedata[block->dominator];
+                SeqSet<IL::SSAVariable> tempexitlivedata = livedata.exitlivedata[block->dominator];
 
                 std::vector<ILInstruction *> candidates;
-                std::set<SSAVariable*> uses;
+                SeqSet<SSAVariable> uses;
                 for (std::vector<ILInstruction *>::iterator it = block->instructions.begin(); it != block->instructions.end(); ++it)
                 {
                         // No motion of conditional jumps or returns!
@@ -252,8 +252,8 @@ void OptILLoopInvariantCodeMotion::Optimize(BasicBlock *baseblock, VarDeps &deps
                     continue;
 
                 // Get better data over what can and what can't be moved
-                std::set<BasicBlock *> pathblocks;
-                std::set<SSAVariable *> hazards;
+                SeqSet<BasicBlock> pathblocks;
+                SeqSet<SSAVariable> hazards;
 
                 bool pdom = GetBlocksAtPathFromDominator(block, pathblocks);
                 if (pdom) { PRINT("Postdominates dominator"); } else { PRINT("Does NOT postdominate dominator"); }
@@ -262,16 +262,16 @@ void OptILLoopInvariantCodeMotion::Optimize(BasicBlock *baseblock, VarDeps &deps
 
                 CalculateHazards(block->dominator, pathblocks, deps, hazards, pdom);
 
-                std::set<Variable *> globalhazards;
-                for (std::set<SSAVariable *>::iterator it = hazards.begin(); it != hazards.end(); ++it)
+                SeqSet<Variable> globalhazards;
+                for (SeqSet<SSAVariable>::iterator it = hazards.begin(); it != hazards.end(); ++it)
                     if ((*it)->variable->storagetype == Variable::Global)
                         globalhazards.insert((*it)->variable);
 
                 PRINT("Hazards: " << hazards);
 
-                std::set<Variable *> gdefs;
+                SeqSet<Variable> gdefs;
 
-                std::set<IL::SSAVariable *> &exitlivedata = livedata.exitlivedata[block->dominator];
+                SeqSet<IL::SSAVariable> &exitlivedata = livedata.exitlivedata[block->dominator];
                 for (std::vector<ILInstruction *>::iterator it = candidates.begin(); it != candidates.end(); ++it)
                 {
                         uses.clear();
@@ -287,8 +287,8 @@ void OptILLoopInvariantCodeMotion::Optimize(BasicBlock *baseblock, VarDeps &deps
                         PRINT("gdefs: " << gdefs);
 
                         if (std::includes(exitlivedata.begin(), exitlivedata.end(), uses.begin(), uses.end(), SeqLess<SSAVariable>()) &&
-                                !Utilities::intersects(hazards.begin(), hazards.end(), uses.begin(), uses.end())&&
-                                !Utilities::intersects(globalhazards.begin(), globalhazards.end(), gdefs.begin(), gdefs.end()))
+                                !Utilities::intersects(hazards.begin(), hazards.end(), uses.begin(), uses.end(), SeqLess<IL::SSAVariable>())&&
+                                !Utilities::intersects(globalhazards.begin(), globalhazards.end(), gdefs.begin(), gdefs.end(), SeqLess<IL::Variable>()))
                         {
                                 PRINT("moved");
                                 ILConditionalJump *jmp(0);

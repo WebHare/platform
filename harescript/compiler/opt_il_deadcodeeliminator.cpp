@@ -41,10 +41,10 @@ void OptILDeadCodeEliminator::Execute(Module *module)
 void OptILDeadCodeEliminator::Optimize(BasicBlock *baseblock)
 {
         // All variables really used by instructions
-        std::set< IL::SSAVariable * > real_uses;
+        SeqSet<IL::SSAVariable> real_uses;
 
         // All phi functions, and all used phi functions
-        std::map< IL::SSAVariable *, IL::PhiFunction * > all_phis;
+        SeqMap<IL::SSAVariable, IL::PhiFunction * > all_phis;
         std::set< IL::PhiFunction * > used_phis;
 
         std::vector<BasicBlock *> worklist;
@@ -54,16 +54,16 @@ void OptILDeadCodeEliminator::Optimize(BasicBlock *baseblock)
                 BasicBlock *block = worklist.back();
                 worklist.pop_back();
 
-                std::set<IL::SSAVariable *> blockuses = livedata.exitlivedata[block]; // The variables used in this block
+                SeqSet<IL::SSAVariable> blockuses = livedata.exitlivedata[block]; // The variables used in this block
 
                 DCEPRINT("DCE for basic block " << *block);
 
                 for (std::vector<ILInstruction *>::reverse_iterator it = block->instructions.rbegin(); it != block->instructions.rend();)
                 {
-                        std::set<IL::SSAVariable *> instrdefs;
+                        SeqSet<IL::SSAVariable> instrdefs;
                         (*it)->InsertDefined(&instrdefs);
 
-                        if (!(Utilities::intersects(instrdefs.begin(),instrdefs.end(),blockuses.begin(),blockuses.end())) &&
+                        if (!(Utilities::intersects(instrdefs.begin(),instrdefs.end(),blockuses.begin(),blockuses.end(), SeqLess<IL::SSAVariable>())) &&
                             !(dynamic_cast<ILConditionalJump *>(*it)) && !(dynamic_cast<ILReturn *>(*it)) && !(*it)->on_exception)
                         // If none of the defines of the instruction are used further in this block, then erase this instruction; it is not necessary
                         // Don's skip possibly throwing instructions though
@@ -78,7 +78,7 @@ void OptILDeadCodeEliminator::Optimize(BasicBlock *baseblock)
                                 if ((*it)->on_exception)
                                 {
                                         // Get the variables used in the exception block
-                                        std::set<IL::SSAVariable *> &except_vars = livedata.entrylivedata[(*it)->on_exception];
+                                        SeqSet<IL::SSAVariable> &except_vars = livedata.entrylivedata[(*it)->on_exception];
                                         blockuses.insert(except_vars.begin(), except_vars.end());
                                 }
 
@@ -101,7 +101,7 @@ void OptILDeadCodeEliminator::Optimize(BasicBlock *baseblock)
                 IL::SSAVariable *var = vworklist.back();
                 vworklist.pop_back();
 
-                std::map< IL::SSAVariable *, IL::PhiFunction * >::iterator it = all_phis.find(var);
+                SeqMap<IL::SSAVariable, IL::PhiFunction * >::iterator it = all_phis.find(var);
                 if (it != all_phis.end())
                 {
                         for (std::vector< std::pair< IL::AssignSSAVariable *, BasicBlock * > >::iterator it2 = it->second->params.begin(),

@@ -44,9 +44,9 @@ class CodeBlockLinker
         std::vector<Code::Instruction> codes;
         std::map<IL::CodedFunction *, unsigned> functionstarts;
         std::map<unsigned, IL::CodedFunction *> functionstarts_rev;
-        std::map<Symbol *, unsigned> symbolstarts;
-        std::map<Symbol *, IL::CodedFunction *> symbolfunctionmap;
-        std::map<IL::BasicBlock *, unsigned> locations;
+        SeqMap<Symbol, unsigned> symbolstarts;
+        SeqMap<Symbol, IL::CodedFunction *> symbolfunctionmap;
+        SeqMap<IL::BasicBlock, unsigned> locations;
         std::set< unsigned > basicblockstarts;
         std::map< unsigned, Code::VarPositions * > varpositions;
 
