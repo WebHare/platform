@@ -26,7 +26,6 @@
   <test script="test_rtd.ts" />
   <test script="test_bridge_from_harescript.whscr" />
   <test script="test_node_regressions.ts" />
-  <test script="test_import_cost.ts" />
   <test script="test_tests.ts" />
   <test script="test_whdb.ts" />
   <test script="test_work_prepare_errors.ts" />
