@@ -12,8 +12,32 @@ import type { ValidationState } from "./validation";
 
 /** Content validator for moduledefinition.yml (see moduleFileTypes in the platform's moduledefinition.yml) */
 export async function validateModuleDefinition(resourceName: string, content: TrackedYAML<ModuleDefinition>, result: ValidationState): Promise<void> {
-  //The router validates tool arguments against inputSchema, so the schema must be a usable JSON Schema for an object
+  const ownServers = Object.keys(content.doc?.mcpServers || {});
+
+  /* Unqualified server names, and names qualified with this module's name, refer to servers of this module, so they must be
+     declared in this file. We don't check names of other modules' servers: that module may not be installed */
+  const checkServers = (pointer: string, addToServers: unknown) => {
+    for (const [idx, server] of (Array.isArray(addToServers) ? addToServers : []).entries()) {
+      if (typeof server !== "string" || !module)
+        continue;
+      const qualified = addModule(module, server);
+      if (qualified.startsWith(module + ":") && !ownServers.includes(qualified.substring(module.length + 1)))
+        result.messages.push({
+          type: "error",
+          resourcename: resourceName,
+          line: 0,
+          col: 0,
+          ...content.getPositionForPointer(`${pointer}/addToServers/${idx}`),
+          message: `MCP server '${server}' is not declared in mcpServers`,
+          source: "validation"
+        });
+    }
+  };
+
   for (const [name, tool] of Object.entries(content.doc?.mcpTools || {})) {
+    checkServers(`/mcpTools/${name}`, tool?.addToServers);
+
+    //The router validates tool arguments against inputSchema, so the schema must be a usable JSON Schema for an object
     if (!tool?.inputSchema || typeof tool.inputSchema !== "object")
       continue; //missing, or not an object, which the JSON schema validation already reported
 
@@ -36,20 +60,20 @@ export type MCPToolCollision = {
   module: string;
   /** Tool name (the key in mcpTools) */
   toolName: string;
-  /** Fully qualified WRD schema the tool is added to */
-  wrdSchema: string;
-  /** Other modules adding a tool with the same name to the same schema */
+  /** Fully qualified name of the MCP server the tool is added to */
+  server: string;
+  /** Other modules adding a tool with the same name to the same server */
   otherModules: string[];
 };
 
-/** Find MCP tools with the same name added to the same WRD schema by different modules. The MCP server only offers one of
+/** Find MCP tools with the same name added to the same MCP server by different modules. The server only offers one of
     them, so each declaration involved is reported */
 export function findMCPToolCollisions(moduleDefs: Array<Pick<ModDefYML, "module" | "mcpTools">>): MCPToolCollision[] {
-  const declaredBy = new Map<string, string[]>(); //"<schema> <toolname>" => modules
+  const declaredBy = new Map<string, string[]>(); //"<server> <toolname>" => modules
   for (const mod of moduleDefs)
     for (const [toolName, tool] of Object.entries(mod.mcpTools || {}))
-      for (const schema of Array.isArray(tool?.addToSchemas) ? tool.addToSchemas : []) {
-        const key = `${addModule(mod.module, schema)} ${toolName}`;
+      for (const server of Array.isArray(tool?.addToServers) ? tool.addToServers : []) {
+        const key = `${addModule(mod.module, server)} ${toolName}`;
         const modules = declaredBy.get(key) ?? [];
         if (!modules.includes(mod.module))
           modules.push(mod.module);
@@ -60,9 +84,9 @@ export function findMCPToolCollisions(moduleDefs: Array<Pick<ModDefYML, "module"
   for (const [key, modules] of declaredBy) {
     if (modules.length < 2)
       continue;
-    const [wrdSchema, toolName] = key.split(" ");
+    const [server, toolName] = key.split(" ");
     for (const module of modules)
-      collisions.push({ module, toolName, wrdSchema, otherModules: modules.filter(m => m !== module) });
+      collisions.push({ module, toolName, server, otherModules: modules.filter(m => m !== module) });
   }
   return collisions;
 }
@@ -84,7 +108,7 @@ export async function validateMCPToolNames(result: ValidationState, modules: str
       line: 0,
       col: 0,
       ...trackedDefs.get(collision.module)?.getPositionForPointer(`/mcpTools/${collision.toolName}`),
-      message: `MCP tool '${collision.toolName}' is also added to WRD schema '${collision.wrdSchema}' by ${collision.otherModules.map(m => `module '${m}'`).join(", ")}. The MCP server only offers one of them`,
+      message: `MCP tool '${collision.toolName}' is also added to MCP server '${collision.server}' by ${collision.otherModules.map(m => `module '${m}'`).join(", ")}. The server only offers one of them`,
       source: "validation"
     });
   }

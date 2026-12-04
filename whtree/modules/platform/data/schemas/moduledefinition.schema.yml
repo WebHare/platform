@@ -78,8 +78,11 @@ properties:
   reports:
     description: Reports
     $ref: "#/$defs/Reports"
+  mcpServers:
+    description: MCP servers, offered at /.wh/mcp/<module>/<name>
+    $ref: "#/$defs/McpServers"
   mcpTools:
-    description: MCP tools offered by the MCP servers of WRD schemas
+    description: MCP tools offered by MCP servers
     $ref: "#/$defs/McpTools"
 
 
@@ -728,9 +731,26 @@ $defs:
             enum:
               - application/x-webhare-spreadsheet
 
+  McpServers:
+    type: object
+    description: "Declare MCP servers. A server is offered at /.wh/mcp/<module>/<name> on the host of the identity provider of its WRD schema, once dynamic client registration is enabled for that schema"
+    additionalProperties: false
+    patternProperties:
+      "^[a-z_][a-z0-9_]*$": # Server name, referred to as <module>:<name>
+        type: object
+        additionalProperties: false
+        required: [wrdSchema]
+        properties:
+          wrdSchema:
+            type: string
+            description: "WRD schema whose users sign in to the server, through its identity provider. Unqualified names refer to schemas of this module"
+          title:
+            type: string
+            description: "Human readable title of the server, returned to clients when they connect"
+
   McpTools:
     type: object
-    description: "Declare MCP tools and the WRD schemas whose MCP server offers them. A WRD schema offers an MCP server once dynamic client registration is enabled for it"
+    description: "Declare MCP tools and the MCP servers that offer them"
     additionalProperties: false
     propertyNames:
       maxLength: 64 # Clients turning tools into model tool definitions (eg the Anthropic and OpenAI APIs) accept at most 64 characters
@@ -738,11 +758,11 @@ $defs:
       "^[a-z_][-a-z0-9_]*$": # Tool name as seen by MCP clients
         type: object
         additionalProperties: false
-        required: [addToSchemas, onCall]
+        required: [addToServers, onCall]
         properties:
-          addToSchemas:
+          addToServers:
             type: array
-            description: "WRD schemas whose MCP server offers this tool. Unqualified names refer to schemas of this module"
+            description: "MCP servers offering this tool. Unqualified names refer to servers of this module"
             items:
               type: string
           title:

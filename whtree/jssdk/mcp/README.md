@@ -2,16 +2,30 @@
 
 Types for implementing MCP (Model Context Protocol) tools in WebHare modules, and a client for MCP servers.
 
-A WRD schema offers an MCP server at `/.wh/mcp/<module>/<schema>` once dynamic client registration is enabled for it
-(`wh auth setup --dynamic-registrations=true`). Its users authenticate with OAuth2 against the schema's identity
-provider. Any module can add tools to a schema's MCP server.
+## Declaring a server
+
+Modules declare MCP servers in their moduledefinition.yml, and any module can add tools to them:
+
+```yaml
+mcpServers:
+  portal:
+    wrdSchema: customers
+    title: Customer portal
+```
+
+- `wrdSchema` is the WRD schema whose users sign in to the server. Unqualified names refer to schemas of the declaring
+  module. Users sign in with OAuth2 against the schema's identity provider, and their tokens are only valid for this
+  server.
+- The server is offered at `/.wh/mcp/<module>/<server>` (eg. `/.wh/mcp/mymodule/portal`) on the host of the schema's
+  identity provider, once dynamic client registration is enabled for the schema
+  (`wh auth setup --dynamic-registrations=true`).
 
 ## Declaring a tool
 
 ```yaml
 mcpTools:
   whoami:
-    addToSchemas: [customers]
+    addToServers: [portal]
     title: Who am I
     description: "Returns the user you're signed in as"
     annotations:
@@ -19,8 +33,10 @@ mcpTools:
     onCall: js/mcp.ts#whoami
 ```
 
-- `addToSchemas` lists the WRD schemas whose MCP server offers the tool. Unqualified names refer to schemas of the
-  declaring module; use `module:schema` for schemas of other modules.
+- `addToServers` lists the MCP servers offering the tool. Unqualified names refer to servers of the declaring module;
+  use `module:server` for servers of other modules.
+- The key is the tool's name as seen by MCP clients, at most 64 characters. Keep it unique within each server: if two
+  modules add a tool with the same name to a server, only one of them is offered.
 - `inputSchema` (optional) is a JSON Schema (2020-12) with `type: object` describing the tool's arguments. Without it,
   the tool accepts no arguments. Arguments are validated against it before the tool is called: invalid arguments are
   returned to the client as a tool error describing what's wrong, so the handler can rely on its input matching the
@@ -49,8 +65,9 @@ result, so clients can get the type of its `structuredContent` using `MCPToolOut
 
 The context contains:
 
-- `wrdSchema`: the WRD schema whose MCP server received the call, which provides its users. Use this rather than a
-  hardcoded schema tag.
+- `server`: the MCP server that received the call, eg `mymodule:portal`.
+- `wrdSchema`: the WRD schema providing the users of the server that received the call (its `wrdSchema`). Use this
+  rather than a hardcoded schema tag: a tool can be added to several servers, each with its own schema.
 - `user`: the WRD entity id of the user calling the tool.
 - `scopes`: the scopes of the user's access token.
 
@@ -60,14 +77,14 @@ should see and act on, return a result with `isError: true` and a message writte
 
 ## Calling an MCP server
 
-`createMCPClient` creates a client for any MCP server that uses the Streamable HTTP transport, including the MCP
-servers of WRD schemas:
+`createMCPClient` creates a client for any MCP server that uses the Streamable HTTP transport, including WebHare's
+MCP servers:
 
 ```ts
 import { createMCPClient, type MCPToolOutput } from "@webhare/mcp";
 import type { whoami } from "./mcp.ts";
 
-const client = createMCPClient("https://www.example.net/.wh/mcp/mymodule/customers", { bearerToken: accessToken });
+const client = createMCPClient("https://www.example.net/.wh/mcp/mymodule/portal", { bearerToken: accessToken });
 await client.initialize();
 
 const tools = await client.listTools();

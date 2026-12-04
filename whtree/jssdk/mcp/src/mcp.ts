@@ -1,5 +1,5 @@
-/* Types for implementing the MCP tools that modules offer through the MCP servers of WRD schemas (mcpTools in
-   moduledefinition.yml), and a client to call MCP servers using the Streamable HTTP transport */
+/* Types for implementing the MCP tools that modules offer through MCP servers (mcpTools in moduledefinition.yml), and a
+   client to call MCP servers using the Streamable HTTP transport */
 
 // This gets TypeScript to refer to us by our @webhare/... name in auto imports:
 declare module "@webhare/mcp" {
@@ -7,8 +7,10 @@ declare module "@webhare/mcp" {
 
 /** Context a tool is called in */
 export type MCPToolContext = {
-  /** WRD schema whose MCP server received the call, which provides its users. Use this instead of hardcoding a schema:
-      a tool can be offered by the MCP servers of several schemas */
+  /** MCP server that received the call, eg mymodule:portal */
+  server: string;
+  /** WRD schema providing the users of the server (wrdSchema in its declaration). Use this instead of hardcoding a schema:
+      a tool can be added to the servers of several schemas */
   wrdSchema: string;
   /** Entity in wrdSchema that owns the access token, ie the user calling the tool */
   user: number;

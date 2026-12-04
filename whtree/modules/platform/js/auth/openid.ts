@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import { type WebHareRouter, type WebRequest, type WebResponse, createContentPageRequest, createJSONResponse, createRedirectResponse, createWebResponse, HTTPErrorCode } from "@webhare/router";
 import { getApplyTesterForObject } from "@webhare/whfs/src/applytester";
+import { getMCPServerForPath, getMCPServerURL } from "@mod-platform/js/mcp/servers";
 //TOOD make this a public export somewhere? but should it include wrdOrg and wrdPerson though
 import { getSchemaSettings, wrd, type WRDSchema, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
 import { listSites, openFileOrFolder, openFolder, openSite } from "@webhare/whfs";
@@ -79,22 +80,29 @@ type TokenResponse = {
   expires_in?: number;
 };
 
-/** Get the URL of a WRD schema's MCP server, which is also its OAuth2 resource identifier (RFC 8707). The MCP server is
-    served at /.wh/mcp/<module>/<schema> on the origin of the schema's identity provider
-    @param schemaTag - WRD schema
-    @param issuer - The schema's issuer, see getOpenIDIssuer */
-export function getMCPServerURL(schemaTag: string, issuer: string): string {
-  return new URL(issuer).origin + "/.wh/mcp/" + schemaTag.replace(":", "/");
-}
-
-/** Get the resources (RFC 8707) a schema's identity provider issues tokens for. For now that's only its MCP server,
-    which exists while dynamic client registration is enabled */
-async function getProtectedResources(schemaTag: string): Promise<string[]> {
+/** Check whether a schema's identity provider issues tokens for a resource (RFC 8707). For now the only resources are the
+    MCP servers of the schema, which are only usable while dynamic client registration is enabled
+    @param schemaTag - WRD schema of the identity provider
+    @param resource - Normalized resource URL
+    @returns True if the identity provider issues tokens for this resource */
+async function isProtectedResource(schemaTag: string, resource: string): Promise<boolean> {
+  const server = getMCPServerForPath(new URL(resource).pathname);
+  if (server?.wrdSchema !== schemaTag)
+    return false;
   const { dynamicRegistration } = await getSchemaSettings(wrd<WRDSchemaLike["platform:basewrdschema"]>(schemaTag), ["dynamicRegistration"]);
   if (dynamicRegistration?.enabled !== true)
-    return [];
+    return false;
   const issuer = await getOpenIDIssuer(schemaTag);
-  return issuer ? [getMCPServerURL(schemaTag, issuer)] : [];
+  return issuer !== null && getMCPServerURL(server.name, issuer) === resource;
+}
+
+/** Describe the MCP server a resource refers to, for the permission page
+    @param resource - Resource accepted by isProtectedResource
+    @returns The server's title (or name, if it has no title) and host */
+function getMCPServerDisplay(resource: string): { title: string; host: string } {
+  const url = new URL(resource);
+  const server = getMCPServerForPath(url.pathname);
+  return { title: server?.title || server?.name || url.pathname, host: url.host };
 }
 
 /** Normalize a resource parameter (RFC 8707 section 2: an absolute URI without a fragment), lowercasing its scheme and host
@@ -338,7 +346,7 @@ export async function startAuthorizeFlow<T extends SchemaTypeDefinition>(provide
     return createOIDCErrorResponse(callerInfo, "invalid_target", `Only one resource can be requested`);
   if (requestedResources.length === 1) {
     resource = normalizeResource(requestedResources[0]);
-    if (!resource || !(await getProtectedResources(provider.wrdschema.tag)).includes(resource))
+    if (!resource || !await isProtectedResource(provider.wrdschema.tag, resource))
       return createOIDCErrorResponse(callerInfo, "invalid_target", `Unknown resource '${requestedResources[0]}'`);
   }
 
@@ -442,7 +450,7 @@ export async function returnAuthorizeFlow<T extends SchemaTypeDefinition>(provid
         url: req.url,
         checkScopes,
         supportedAccessScopes,
-        mcpServerHost: resource ? new URL(resource).host : null, //for now, an MCP server is the only resource we issue tokens for (see getProtectedResources)
+        mcpServer: resource ? getMCPServerDisplay(resource) : null, //for now, an MCP server is the only resource we issue tokens for (see isProtectedResource)
         //We show where the user will be sent back to: unlike the client's self-reported name, that's verified (it must be one of the client's callback URLs)
         returnHost: new URL(returnInfo.cbURL).host,
         unverifiedClient: Boolean(dynamicStatus)

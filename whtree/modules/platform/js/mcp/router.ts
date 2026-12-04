@@ -1,9 +1,9 @@
-/* MCP (Model Context Protocol) servers over the Streamable HTTP transport, served at /.wh/mcp/<module>/<schema>
-   Every WRD schema with dynamic client registration enabled gets an MCP server: MCP clients can't connect without
-   registering themselves, so that setting is what makes the server usable. Authentication uses OAuth2 access tokens
-   issued by the identity provider of the WRD schema (MCP authorization spec, RFC 9728)
+/* MCP (Model Context Protocol) servers over the Streamable HTTP transport, served at /.wh/mcp/<module>/<server>. Modules
+   declare servers in mcpServers, with the WRD schema providing their users (see servers.ts). Authentication uses OAuth2
+   access tokens issued by that schema's identity provider for the server's URL (MCP authorization spec, RFC 9728,
+   RFC 8707)
 
-   Tools are added to a schema's MCP server by mcpTools in any module's moduledefinition.yml */
+   Tools are added to MCP servers by mcpTools in any module's moduledefinition.yml */
 
 import { createJSONResponse, createWebResponse, HTTPErrorCode, HTTPSuccessCode, type WebHareRouter, type WebRequest, type WebResponse } from "@webhare/router";
 import { backendConfig, importJSFunction, logError } from "@webhare/services";
@@ -12,13 +12,13 @@ import { getSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import type { MCPToolDescriptor } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import type { MCPToolContext, MCPToolHandler, MCPToolResult } from "@webhare/mcp";
-import { getMCPServerURL, getOpenIDIssuer } from "../auth/openid";
+import { getOpenIDIssuer } from "../auth/openid";
+import { getMCPServerForPath, getMCPServerURL } from "./servers";
 import { validateToolInput } from "./inputvalidation";
 
 /** Protocol versions we support, latest first */
 const supportedProtocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 
-const mcpPathPrefix = "/.wh/mcp/";
 const protectedResourcePrefix = "/.well-known/oauth-protected-resource";
 
 type JSONRPCId = string | number;
@@ -39,6 +39,10 @@ const JSONRPCErrors = {
 
 /** An MCP server as offered at a specific URL */
 type MCPServerInstance = {
+  /** Fully qualified name of the MCP server, eg mymodule:portal */
+  server: string;
+  /** Human readable title of the server. Empty if not set */
+  title: string;
   /** WRD schema providing the users */
   wrdSchemaTag: string;
   /** OAuth2 issuer (authorization server) for the WRD schema */
@@ -64,26 +68,25 @@ function jsonRPCResult(id: JSONRPCId, result: unknown): WebResponse {
   return createJSONResponse(HTTPSuccessCode.Ok, { jsonrpc: "2.0", id, result });
 }
 
-/** Find the MCP server for a path of the form /.wh/mcp/<module>/<schema>, which is the WRD schema tag with its ':'
-    replaced by a '/' (like the /.wh/openid/<module>/<schema> endpoints)
+/** Find the MCP server for a path of the form /.wh/mcp/<module>/<server>
     @param origin - Origin the server was requested on
     @param mcpPath - Path of the MCP endpoint
     @returns The MCP server, or an error response */
 async function lookupMCPServer(origin: string, mcpPath: string): Promise<MCPServerInstance | WebResponse> {
-  const match = mcpPath.match(/^\/\.wh\/mcp\/([a-z0-9_]+)\/([a-z0-9_][-a-z0-9_.]*)$/);
-  if (!match)
-    return createJSONResponse(HTTPErrorCode.NotFound, { error: `Invalid MCP server path, expected ${mcpPathPrefix}<module>/<schema>` });
+  const declaration = getMCPServerForPath(mcpPath);
+  if (!declaration)
+    return createJSONResponse(HTTPErrorCode.NotFound, { error: `No MCP server is offered at ${mcpPath}` });
 
-  const wrdSchemaTag = `${match[1]}:${match[2]}`;
+  const wrdSchemaTag = declaration.wrdSchema;
   const authSchema = wrd<WRDSchemaLike["platform:basewrdschema"]>(wrdSchemaTag);
   if (!await authSchema.exists())
-    return createJSONResponse(HTTPErrorCode.NotFound, { error: `WRD schema '${wrdSchemaTag}' does not exist` });
+    return createJSONResponse(HTTPErrorCode.NotFound, { error: `WRD schema '${wrdSchemaTag}' of MCP server '${declaration.name}' does not exist` });
 
-  /* MCP clients register themselves (dynamic client registration), so a schema only offers an MCP server once the admin
-     has enabled that */
+  /* MCP clients register themselves (dynamic client registration), so a server is only usable once the admin has enabled
+     that for its schema */
   const { dynamicRegistration } = await getSchemaSettings(authSchema, ["dynamicRegistration"]);
   if (dynamicRegistration?.enabled !== true)
-    return createJSONResponse(HTTPErrorCode.NotFound, { error: `WRD schema '${wrdSchemaTag}' doesn't offer an MCP server, as dynamic client registration isn't enabled` });
+    return createJSONResponse(HTTPErrorCode.NotFound, { error: `MCP server '${declaration.name}' is unavailable, as dynamic client registration isn't enabled for WRD schema '${wrdSchemaTag}'` });
 
   const issuer = await getOpenIDIssuer(wrdSchemaTag);
   if (!issuer)
@@ -93,12 +96,15 @@ async function lookupMCPServer(origin: string, mcpPath: string): Promise<MCPServ
      resource under many different identifiers */
   const issuerOrigin = new URL(issuer).origin;
   if (origin !== issuerOrigin)
-    return createJSONResponse(HTTPErrorCode.NotFound, { error: `The MCP server for WRD schema '${wrdSchemaTag}' is only available at ${issuerOrigin}${mcpPath}` });
+    return createJSONResponse(HTTPErrorCode.NotFound, { error: `MCP server '${declaration.name}' is only available at ${issuerOrigin}${mcpPath}` });
 
   return {
+    server: declaration.name,
+    title: declaration.title,
     wrdSchemaTag,
     issuer,
-    resource: getMCPServerURL(wrdSchemaTag, issuer), //equals origin + mcpPath, as we checked the origin above
+    resource: getMCPServerURL(declaration.name, issuer), //equals origin + mcpPath, as we checked the origin above
+    //RFC 9728 section 3.1: the well-known URI is inserted between the host and the path of the resource
     resourceMetadata: origin + protectedResourcePrefix + mcpPath
   };
 }
@@ -114,12 +120,11 @@ function requireAuthentication(server: MCPServerInstance, error?: string): WebRe
   });
 }
 
-/** Get the tools offered by the MCP server of a WRD schema. If several modules add a tool with the same name, the first
-    one wins. TODO also offer tools added to schemas that this schema imports, and report name collisions at apply time */
-function getTools(wrdSchemaTag: string): MCPToolDescriptor[] {
+/** Get the tools offered by an MCP server. If several modules add a tool with the same name, the first one wins */
+function getTools(server: string): MCPToolDescriptor[] {
   const tools: MCPToolDescriptor[] = [];
   for (const tool of getExtractedConfig("mcp").tools)
-    if (tool.addToSchemas.includes(wrdSchemaTag) && !tools.some(t => t.toolName === tool.toolName))
+    if (tool.addToServers?.includes(server) && !tools.some(t => t.toolName === tool.toolName))
       tools.push(tool);
   return tools;
 }
@@ -149,7 +154,7 @@ async function callTool(tool: MCPToolDescriptor, args: Record<string, unknown>, 
     const handler = await importJSFunction<MCPToolHandler<Record<string, unknown>>>(tool.onCall);
     return await handler(args, context);
   } catch (e) {
-    logError(e as Error, { info: { mcpTool: tool.name, wrdSchema: context.wrdSchema } });
+    logError(e as Error, { info: { mcpTool: tool.name, mcpServer: context.server, wrdSchema: context.wrdSchema } });
     return { content: [{ type: "text", text: `Tool '${tool.toolName}' failed with an internal error` }], isError: true };
   }
 }
@@ -167,7 +172,8 @@ async function handleMCPRequest(context: MCPContext, message: JSONRPCMessage): P
           tools: {}
         },
         serverInfo: {
-          name: context.server.wrdSchemaTag,
+          name: context.server.server,
+          ...context.server.title ? { title: context.server.title } : {},
           version: backendConfig.whVersion
         }
       });
@@ -175,9 +181,9 @@ async function handleMCPRequest(context: MCPContext, message: JSONRPCMessage): P
     case "ping":
       return jsonRPCResult(message.id, {});
     case "tools/list":
-      return jsonRPCResult(message.id, { tools: getTools(context.server.wrdSchemaTag).map(describeTool) });
+      return jsonRPCResult(message.id, { tools: getTools(context.server.server).map(describeTool) });
     case "tools/call": {
-      const tool = getTools(context.server.wrdSchemaTag).find(t => t.toolName === message.params?.name);
+      const tool = getTools(context.server.server).find(t => t.toolName === message.params?.name);
       if (!tool)
         return jsonRPCError(message.id, JSONRPCErrors.InvalidParams, `Unknown tool: ${message.params?.name}`);
       //Arguments may be omitted, but an explicit null (or any other non-object) is invalid
@@ -186,6 +192,7 @@ async function handleMCPRequest(context: MCPContext, message: JSONRPCMessage): P
         return jsonRPCError(message.id, JSONRPCErrors.InvalidParams, `Tool arguments must be an object`);
 
       return jsonRPCResult(message.id, await callTool(tool, args as Record<string, unknown>, {
+        server: context.server.server,
         wrdSchema: context.server.wrdSchemaTag,
         user: context.user,
         scopes: context.scopes
@@ -196,7 +203,7 @@ async function handleMCPRequest(context: MCPContext, message: JSONRPCMessage): P
   }
 }
 
-/** Implements the MCP servers at /.wh/mcp/<module>/<schema> */
+/** Implements the MCP servers at /.wh/mcp/<module>/<server> */
 export async function mcpRouter(req: WebRequest): Promise<WebResponse> {
   const url = new URL(req.url);
   const server = await lookupMCPServer(url.origin, url.pathname);
@@ -232,7 +239,7 @@ export async function mcpRouter(req: WebRequest): Promise<WebResponse> {
 }
 
 /** Implements the RFC 9728 protected resource metadata for the MCP servers, at
-    /.well-known/oauth-protected-resource/.wh/mcp/<module>/<schema> (the path of the resource inserted after the well-known URI) */
+    /.well-known/oauth-protected-resource/.wh/mcp/<module>/<server> (the path of the resource inserted after the well-known URI) */
 export async function mcpProtectedResourceRouter(req: WebRequest): Promise<WebResponse> {
   const url = new URL(req.url);
   const server = await lookupMCPServer(url.origin, url.pathname.substring(protectedResourcePrefix.length));

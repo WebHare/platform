@@ -286,24 +286,27 @@ async function testMCPToolValidation() {
     const res = await runJSBasedValidator(WebHareBlob.from(`
 mcpTools:
   wrongtype:
-    addToSchemas: [testschema]
+    addToServers: [webhare_testsuite:testserver]
     inputSchema:
       type: string
     onCall: js/mcp-tools.ts#greet
   badkeyword:
-    addToSchemas: [testschema]
+    addToServers: [webhare_testsuite:testserver]
     inputSchema:
       type: object
       properties:
         name: { type: string, minLength: "x" }
     onCall: js/mcp-tools.ts#greet
   fine:
-    addToSchemas: [testschema]
+    addToServers: [webhare_testsuite:testserver]
     inputSchema: { type: object, properties: { name: { type: string } } }
     onCall: js/mcp-tools.ts#greet
   ${"x".repeat(65)}:
-    addToSchemas: [testschema]
+    addToServers: [webhare_testsuite:testserver]
     onCall: js/mcp-tools.ts#greet
+mcpServers:
+  testserver:
+    wrdSchema: testschema
 `), "mod::webhare_testsuite/moduledefinition.yml");
 
     test.eqPartial([
@@ -314,15 +317,32 @@ mcpTools:
     ], res.messages);
   }
 
-  { //tools with the same name added to the same schema by different modules collide, unqualified schemas refer to the declaring module
+  { //unqualified server names, and those qualified with this module's name, refer to this module's servers, so they must be declared in the same file
+    const res = await runJSBasedValidator(WebHareBlob.from(`
+mcpServers:
+  declared:
+    wrdSchema: testschema
+mcpTools:
+  sometool:
+    addToServers: [declared, undeclared, othermodule:server, webhare_testsuite:declared, webhare_testsuite:typo]
+    onCall: js/mcp-tools.ts#greet
+`), "mod::webhare_testsuite/moduledefinition.yml");
+
+    test.eqPartial([
+      { line: 7, col: 30, message: "MCP server 'undeclared' is not declared in mcpServers", type: "error" },
+      { line: 7, col: 90, message: "MCP server 'webhare_testsuite:typo' is not declared in mcpServers", type: "error" }
+    ], res.messages);
+  }
+
+  { //tools with the same name added to the same server by different modules collide, unqualified servers refer to the declaring module
     const tool = { onCall: "js/tools.ts#tool" };
     test.eq([
-      { module: "mod_a", toolName: "search", wrdSchema: "mod_a:customers", otherModules: ["mod_b"] },
-      { module: "mod_b", toolName: "search", wrdSchema: "mod_a:customers", otherModules: ["mod_a"] }
+      { module: "mod_a", toolName: "search", server: "mod_a:portal", otherModules: ["mod_b"] },
+      { module: "mod_b", toolName: "search", server: "mod_a:portal", otherModules: ["mod_a"] }
     ], findMCPToolCollisions([
-      { module: "mod_a", mcpTools: { search: { ...tool, addToSchemas: ["customers", "other"] }, list: { ...tool, addToSchemas: ["customers"] } } },
-      { module: "mod_b", mcpTools: { search: { ...tool, addToSchemas: ["mod_a:customers", "customers"] } } }, //mod_b:customers doesn't collide
-      { module: "mod_c", mcpTools: { list: { ...tool, addToSchemas: ["mod_b:customers"] } } } //mod_a's list is on another schema
+      { module: "mod_a", mcpTools: { search: { ...tool, addToServers: ["portal", "other"] }, list: { ...tool, addToServers: ["portal"] } } },
+      { module: "mod_b", mcpTools: { search: { ...tool, addToServers: ["mod_a:portal", "portal"] } } }, //mod_b:portal doesn't collide
+      { module: "mod_c", mcpTools: { list: { ...tool, addToServers: ["mod_b:portal"] } } } //mod_a's list is on another server
     ]));
   }
 
