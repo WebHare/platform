@@ -32,8 +32,9 @@ export type GetPlainTextMethod = "converthtmltoplaintext" | "textcontent";
 export type GetPlainTextOptions = Array<"suppress_urls" | "unix_newlines">;
 
 export type RTEContextMenuEvent = CustomEvent<{
-  actiontarget: { type: string };
-  menuitems: Array<{ action: string; title: string }>;
+  actiontarget: TargetInfo | null;
+  /// Menu items to show, with null for a divider
+  menuitems: Array<{ action: string; title: string } | null>;
 }>;
 
 declare global {

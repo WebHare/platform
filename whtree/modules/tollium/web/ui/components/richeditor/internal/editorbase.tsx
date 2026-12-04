@@ -449,7 +449,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     //Create two divs inside the container, which will play the role of HTML and BODY
     this.bodydiv = dompack.create("div", {
       className: "wh-rtd wh-rtd-editor wh-rtd__body wh-rtd-editor-bodynode wh-rtd-theme-default " + this.options.bodyclass,
-      on: { "dompack:takefocus": evt => this._takeSafeFocus(evt) },
+      on: { "dompack:takefocus": (evt: Event) => this._takeSafeFocus(evt) },
       childNodes: originalcontent
     });
     this.htmldiv.append(this.bodydiv);
@@ -548,21 +548,23 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   // Helper functions
   //
 
-  _takeSafeFocus(evt) {
+  _takeSafeFocus(evt: Event) {
     //TODO? An alternative approach might be to have the ScrollMonitor watch focus events ?
     //take focus but save scroll position  (ADDME for non-body nodes too!)
     evt.preventDefault();
 
-    const scrollleft = evt.target.parentNode.scrollLeft;
-    const scrolltop = evt.target.parentNode.scrollTop;
+    const target = evt.target as HTMLElement;
+    const parent = target.parentNode as HTMLElement;
+    const scrollleft = parent.scrollLeft;
+    const scrolltop = parent.scrollTop;
 
-    evt.target.focus(); //on chrome, focus resets scroll position. https://bugs.chromium.org/p/chromium/issues/detail?id=75072
+    target.focus(); //on chrome, focus resets scroll position. https://bugs.chromium.org/p/chromium/issues/detail?id=75072
 
-    evt.target.parentNode.scrollLeft = scrollleft;
-    evt.target.parentNode.scrollTop = scrolltop;
+    parent.scrollLeft = scrollleft;
+    parent.scrollTop = scrolltop;
   }
 
-  _gotContextMenu(event) {
+  _gotContextMenu(event: MouseEvent) {
     // with ctrl-shift, don't react on the event, fallback to browser menu
     if (event.ctrlKey && event.shiftKey)
       return;
@@ -579,7 +581,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
     const actiontarget = selectionstate.propstarget ? support.getTargetInfo({ __node: selectionstate.propstarget }) : null;
 
-    const menuitems = [];
+    const menuitems: Array<{ action: string; title: string } | null> = [];
     for (const menuitem of
       [
         { action: "table-addrow-before", title: getTid("tollium:components.rte.table_addrow_before") },
@@ -615,17 +617,18 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     if (!menuitems.some(_ => _))
       return; //no non-null items, don't open it
 
-    const contextmenu = <ul onClick={evt => this._activateRTDMenuItem(evt, actiontarget)}>
+    const contextmenu = <ul onClick={(evt: MouseEvent) => this._activateRTDMenuItem(evt, actiontarget)}>
       {menuitems.map(item => item ? <li data-action={item.action}>{item.title}</li> : <li class="divider" />)}
     </ul>;
 
     menu.openAt(contextmenu, event);
   }
 
-  _activateRTDMenuItem(evt, actiontarget) {
+  _activateRTDMenuItem(evt: MouseEvent, actiontarget: TargetInfo | null) {
     dompack.stop(evt);
-    const item = evt.target.closest('li');
-    this.executeAction(item.dataset.action, actiontarget);
+    const item = (evt.target as HTMLElement).closest('li');
+    if (item?.dataset.action)
+      this.executeAction(item.dataset.action, actiontarget);
   }
 
   //get the current dirty flag
@@ -656,10 +659,10 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   //
   // Callbacks
   //
-  _gotClick(event) {
+  _gotClick(event: MouseEvent) {
     dompack.stop(event); //no click should ever escape an RTE area
 
-    const linkel = event.target.closest('a[href]');
+    const linkel = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');
     if (linkel
       && linkel.href.match(/^https?:/)
       && (!this.isEditable() || dompack.isMultiSelectKey(event))) {
@@ -667,7 +670,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     }
   }
 
-  _gotPageClick(event) {
+  _gotPageClick(event: MouseEvent) {
     if (!this.isEditable())
       return;
 
@@ -690,7 +693,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     rtdstatenode.classList.toggle('wh-rtd--readonly', this.options.readonly);
   }
 
-  _gotStateChange(event?) {
+  _gotStateChange() {
     this._fireStateChange();
     this._checkDirty();
   }
@@ -1312,7 +1315,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     else
       this.breakupnodes = [];
   }
-  onFocus(event) {
+  onFocus(event: FocusEvent) {
     // Restore the focus on onfocus event. But don't if focusing because of a click on editable stuff
     if (this.currentrange && !this.ignorenextfocus) {
       this.selectionitf.selectRange(this.currentrange);
@@ -1329,7 +1332,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     this.updateTableEditors();
   }
 
-  onFocusIn(event) {
+  onFocusIn(event: FocusEvent) {
     // Restore the selection (FIXME: this might cause problems when focus lies within an embedded object)
     if (this.currentrange && !this.ignorenextfocus)
       this.selectionitf.selectRange(this.currentrange);
@@ -1899,16 +1902,16 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       this.bodydiv.addEventListener('focusin', this.onFocusIn.bind(this));
       new KeyboardHandler.default(this.bodydiv,
         {
-          "Accel+Alt+1": event => this._onStyleSwitch(event, 1),
-          "Accel+Alt+2": event => this._onStyleSwitch(event, 2),
-          "Accel+Alt+3": event => this._onStyleSwitch(event, 3),
-          "Accel+Alt+4": event => this._onStyleSwitch(event, 4),
-          "Accel+Alt+5": event => this._onStyleSwitch(event, 5),
-          "Accel+Alt+6": event => this._onStyleSwitch(event, 6),
-          "Accel+Alt+7": event => this._onStyleSwitch(event, 7),
-          "Accel+Alt+8": event => this._onStyleSwitch(event, 8),
-          "Accel+Alt+9": event => this._onStyleSwitch(event, 9),
-          "Accel+Alt+0": event => this._onStyleSwitch(event, 0)
+          "Accel+Alt+1": (event: KeyboardEvent) => this._onStyleSwitch(event, 1),
+          "Accel+Alt+2": (event: KeyboardEvent) => this._onStyleSwitch(event, 2),
+          "Accel+Alt+3": (event: KeyboardEvent) => this._onStyleSwitch(event, 3),
+          "Accel+Alt+4": (event: KeyboardEvent) => this._onStyleSwitch(event, 4),
+          "Accel+Alt+5": (event: KeyboardEvent) => this._onStyleSwitch(event, 5),
+          "Accel+Alt+6": (event: KeyboardEvent) => this._onStyleSwitch(event, 6),
+          "Accel+Alt+7": (event: KeyboardEvent) => this._onStyleSwitch(event, 7),
+          "Accel+Alt+8": (event: KeyboardEvent) => this._onStyleSwitch(event, 8),
+          "Accel+Alt+9": (event: KeyboardEvent) => this._onStyleSwitch(event, 9),
+          "Accel+Alt+0": (event: KeyboardEvent) => this._onStyleSwitch(event, 0)
         });
       this.bodydiv.addEventListener('keydown', this._gotKeyDown.bind(this));
       this.bodydiv.addEventListener('keypress', this._gotKeyPress.bind(this));
@@ -1973,14 +1976,14 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     return img.matches('.wh-rtd__img--uploading');
   }
 
-  _gotPaste(event) {
+  _gotPaste(event: ClipboardEvent) {
     if (debugFlags.rte)
       console.log('[rte] paste', this, event);
 
     this.gotPaste(event);
   }
 
-  gotPaste(event): void {
+  gotPaste(event: ClipboardEvent): void {
     const preexistingstylenodes = this.qSA("style");
 
     // Wait for the paste to happen, then
@@ -2494,10 +2497,10 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     }
   }
 
-  async _gotCopy(event) {
+  async _gotCopy(event: ClipboardEvent) {
   }
 
-  async _gotCut(event) {
+  async _gotCut(event: ClipboardEvent) {
     // Check the dom after a cut
     this.scheduleCallbackOnInputOrDelay(() => this.checkDomStructure(), 'checkdom');
   }
@@ -2592,7 +2595,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     this._checkDirty();
   }
 
-  _gotSelectionChange(event) {
+  _gotSelectionChange(event: Event | null) {
     if (this.selectingrange) // Currently within our own selection calls, ignore
       return;
 
@@ -2610,7 +2613,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   }
 
   // Used on FF only!
-  _gotDOMNodeRemoved(event) {
+  _gotDOMNodeRemoved(event: Event & { relatedNode?: Node | null }) {
     // Node removed that's a child of the content node? Check the dom!
     // Needed because of select all+delete in context menu in ff & no selection change events
     if (event.relatedNode === this.getBody())
@@ -2720,7 +2723,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   //  Event handling
   //
 
-  _handleKeyCommand(event, names) {
+  _handleKeyCommand(event: KeyboardEvent, names: string[]) {
     for (const keyname of names) {
       switch (keyname) {
         case "Accel+A": {
@@ -2797,11 +2800,11 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     console.log({ b, e, br, el });
   }
 
-  _onStyleSwitch(event, style) {
+  _onStyleSwitch(event: KeyboardEvent, style: number) {
     //TODO switch to h1 to h6 / p if allowed by allowedtag?  but for now just let it go through if we're not going to act on the keys...
   }
 
-  _gotKeyDown(event) {
+  _gotKeyDown(event: KeyboardEvent) {
     if (!this.hasFocus()) {
       event.preventDefault();
       console.log("Received keydown without having focus");
@@ -2826,7 +2829,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     return true;
   }
 
-  _gotKeyPress(event) { //ADDME generalize/configurable key mappings. should this really be part of the whrte core anyway?
+  _gotKeyPress(event: KeyboardEvent) { //ADDME generalize/configurable key mappings. should this really be part of the whrte core anyway?
     if (event.ctrlKey)
       return;
 
@@ -2873,7 +2876,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     return true;
   }
 
-  _gotKeyUp(event) {
+  _gotKeyUp(event: KeyboardEvent) {
 
     // Don't clear delayed surrounds on enter, so they'll be transferred to the next line
     if (event.key !== "Enter")
@@ -2884,12 +2887,13 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     return true;
   }
 
-  _gotMouseDown(event) {
+  _gotMouseDown(event: MouseEvent) {
     this.ClearDelayedSurrounds();
 
     // When clicking on an image, or embedded object, select it
-    if (event.target.matches('img, .wh-rtd-embeddedobject'))
-      this.selectNodeOuter(event.target);
+    const target = event.target as HTMLElement;
+    if (target.matches('img, .wh-rtd-embeddedobject'))
+      this.selectNodeOuter(target);
 
     this._gotSelectionChange(event);
     this.stateHasChanged();
@@ -2905,7 +2909,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     return true;
   }
 
-  _gotMouseUp(event) {
+  _gotMouseUp(event: MouseEvent) {
     window.removeEventListener('mouseup', this._mouseupcallback);
 
     this.ClearDelayedSurrounds();
@@ -2915,16 +2919,17 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     }, 1);
   }
 
-  _gotMouseClick(event) {
+  _gotMouseClick(event: MouseEvent) {
     // extension point for subclasses
   }
 
-  _gotDoubleClick(event) {
-    if (!event.target || !this.isEditable())
+  _gotDoubleClick(event: MouseEvent) {
+    const target = event.target as HTMLElement | null;
+    if (!target || !this.isEditable())
       return;
     //ADDME should there be more doubleclickable?
-    if (event.target && event.target.nodeName.toUpperCase() === "IMG") { //double click on an image should open the action props
-      this.selectNodeOuter(event.target);
+    if (target.nodeName.toUpperCase() === "IMG") { //double click on an image should open the action props
+      this.selectNodeOuter(target);
       this.executeAction('action-properties');
     }
     event.stopPropagation();
@@ -2964,14 +2969,14 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     this.oninputhandlers.push({ name: name, callback: callback });
   }
 
-  _delayedDetectedInputEvent(event) {
+  _delayedDetectedInputEvent(event: Event | null) {
     if (event)
       void Promise.resolve(true).then(() => this._detectedInputEvent(event));
     else
       setTimeout(() => this._detectedInputEvent(null), 1);
   }
 
-  _detectedInputEvent(event) {
+  _detectedInputEvent(event: Event | null) {
     // Currently inside range code, just ignore
     if (this.selectingrange)
       return;

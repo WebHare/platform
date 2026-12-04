@@ -103,7 +103,7 @@ export default class StructuredEditor extends EditorBase {
     this._constructorTail();
   }
 
-  _onStyleSwitch(event, style) {
+  _onStyleSwitch(event: KeyboardEvent, style: number) {
     const findcontainertag = ["P", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "CODE"][style]; //0 = normal, 1to6 = headings, 7/8 = lists, 9 = code
     const selstate = this.getSelectionState();
     const currentstyle = selstate.blockstyle;
@@ -135,12 +135,12 @@ export default class StructuredEditor extends EditorBase {
   // Callback handlers
   //
 
-  async _gotCopy(event) {
+  async _gotCopy(event: ClipboardEvent) {
     dompack.stop(event);
     await copySelectionToClipboard(this, event);
   }
 
-  async _gotCut(event) {
+  async _gotCut(event: ClipboardEvent) {
     dompack.stop(event);
     const undolock = this.getUndoLock();
     await copySelectionToClipboard(this, event);
@@ -345,7 +345,7 @@ export default class StructuredEditor extends EditorBase {
     }
   }
 
-  _gotSelectionChange(event) {
+  _gotSelectionChange(event: Event | null) {
     if (this.selectingrange) // Currently within our own selection calls, ignore
       return;
 
@@ -395,15 +395,12 @@ export default class StructuredEditor extends EditorBase {
     undolock.close();
   }
 
-  _gotMouseClick(event) {
-    if (!event.target)
+  _gotMouseClick(event: MouseEvent) {
+    const target = event.target as HTMLElement | null;
+    if (!target)
       return;
 
-    let button;
-    if (event.target.getAttribute("data-rte-subaction"))
-      button = event.target;
-    else
-      button = event.target.closest("*[data-rte-subaction]");
+    const button = target.closest<HTMLElement>("*[data-rte-subaction]");
 
     // If the editor is disabled, the button is still enabled if clicked within an explicitly writable embedded component
     if (!this.isEditable() && !this._getTopmostEmbeddedObject(button)?.classList.contains("wh-rtd-embeddedobject--writable"))
@@ -414,7 +411,7 @@ export default class StructuredEditor extends EditorBase {
       event.stopPropagation();
 
       //find the focus of the button
-      const buttonfocus = button.closest('.wh-rtd-embeddedobject');
+      const buttonfocus = button.closest<HTMLElement>('.wh-rtd-embeddedobject');
       if (buttonfocus) {
         const subaction = button.getAttribute("data-rte-subaction");
         switch (subaction) {
@@ -428,7 +425,7 @@ export default class StructuredEditor extends EditorBase {
             } break;
           default:
             {
-              this.launchActionPropertiesForNode(buttonfocus, button.getAttribute("data-rte-subaction"));
+              this.launchActionPropertiesForNode(buttonfocus, subaction as string);
             } break;
         }
       }
@@ -437,7 +434,7 @@ export default class StructuredEditor extends EditorBase {
     super._gotMouseClick(event);
   }
 
-  _gotDoubleClick(event) {
+  _gotDoubleClick(event: MouseEvent) {
     const embobj = this._getTopmostEmbeddedObject(event.target);
 
     // Do we have an embedded object to edit? If the editor is disabled, the embedded object can still be edited if made explicitly writable
