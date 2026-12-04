@@ -156,7 +156,7 @@ export function replaceEmbeddedObjectsWithPlaceholders(container: HTMLElement) {
   }
 }
 
-export function parseEmbeddedObjectNode(node: HTMLElement): RTEWidget & { type: string } {
+export function parseEmbeddedObjectNode(node: HTMLElement): RTEWidget & { type: 'embeddedobject' } {
   if (node.classList.contains("wh-rtd-embeddedobject--placeholder")) { //created by replaceEmbeddedObjectsWithPlaceholders, or a reparse of a placeholder still waiting for its preview
     const preview = node.querySelector<HTMLElement>(".wh-rtd-embeddedobject__preview");
     return {

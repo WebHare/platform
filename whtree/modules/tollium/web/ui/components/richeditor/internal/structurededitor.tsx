@@ -25,9 +25,110 @@ const debugicc = debugFlags["rte-icc"]; //debug insert container contents. neede
 //  The structured editor
 //
 
-function explainIntoLines(parsed) {
-  const lines = [];
-  let curinlineitems = [];
+type PreservedLocators = domlevel.PreservedLocatorList;
+type BlockInfo = ReturnType<EditorBase["getBlockAtNode"]>;
+
+/* The tree of parsed content, as built by parseContainerContents and inserted by _insertParsed */
+type ParsedText = { type: 'text'; value: string; textstyles: TextStyleRecord[]; deferred?: boolean };
+type ParsedImg = { type: 'img'; value: Record<string, string>; textstyles: TextStyleRecord[]; deferred?: boolean };
+type ParsedBr = { type: 'br'; value?: TextStyleRecord | null; deferred?: boolean };
+type ParsedEmbeddedObject = RTEWidget & { type: 'embeddedobject' };
+
+interface ParsedContainerBase {
+  nodes: ParsedItem[];
+  /// Insert only the contents of this block when inserting inside another block
+  temporary?: boolean;
+  /// Block wasn't in the source, but created to hold inline content
+  surrogate?: boolean;
+  forcevisible?: boolean;
+  /// A list was added to this (list) item, no content is allowed after it
+  gotlist?: boolean;
+  /// A br (with any whitespace following it) that is only added to the block if more content follows
+  deferredbr?: ParsedItem[] | null;
+}
+interface ParsedBlock extends ParsedContainerBase {
+  type: 'block';
+  style: BlockStyle;
+}
+interface ParsedListItem extends ParsedContainerBase {
+  type: 'listitem';
+  style: BlockStyle;
+  /// The items of the list this item is in
+  listitems: ParsedListItem[];
+}
+interface ParsedList {
+  type: 'list';
+  style: BlockStyle;
+  nodes: ParsedListItem[];
+  temporary?: boolean;
+  surrogate?: boolean;
+}
+interface ParsedCell extends ParsedContainerBase {
+  type: 'cellitem';
+  defaultstyle: BlockStyle | null;
+  colspan: number;
+  rowspan: number;
+  styletag?: string;
+}
+interface ParsedRow {
+  type: 'rowitem';
+  nodes: ParsedCell[];
+  height: number | null;
+}
+interface ParsedTable {
+  type: 'table';
+  style: BlockStyle;
+  nodes: ParsedRow[];
+  colwidths: number[];
+  firstdatacell: { row: number; col: number };
+  caption?: string;
+}
+type ParsedItem = ParsedText | ParsedImg | ParsedBr | ParsedEmbeddedObject | ParsedBlock | ParsedList | ParsedListItem | ParsedTable | ParsedRow | ParsedCell;
+/// Items that directly contain text
+type ParsedTextContainer = ParsedBlock | ParsedListItem | ParsedCell;
+
+/// What parseNode recognized a DOM node as
+type ParseNodeResult = { type: 'ignore' | 'cellitem' | 'img' }
+  | { type: 'text'; data: string }
+  | { type: 'blockstyle' | 'tablestyle'; style: BlockStyle }
+  | { type: 'textstyle'; style: TextStyleRecord; displayblock: boolean }
+  | { type: 'unknown'; displayblock: boolean }
+  | { type: 'br'; isinterchange: boolean }
+  | ParsedEmbeddedObject;
+
+/// The text styles a block style allows (table styles don't have any)
+function getAllowedTextStyles(style: BlockStyle): string[] {
+  return style.def.type === "table" ? [] : style.def.textstyles;
+}
+
+type BlockOrRange = { type: 'block'; block: BlockInfo; range?: undefined } | { type: 'range'; range: Range; block?: undefined };
+
+interface InsertedBlock {
+  node: Node;
+  afternodelocator: domlevel.Locator;
+  contentlocator: domlevel.Locator;
+  contentnode: Node;
+}
+
+interface InsertContainerOptions {
+  /// External content (remove trailing br, empty paragraphs)
+  externalcontent?: boolean;
+  inblock?: boolean;
+  isintable?: boolean;
+  /// Add a new (default) paragraph after the inserted content (ADDME list?)
+  breakafter?: boolean | null;
+}
+
+declare global {
+  interface HTMLTableCellElement {
+    ///The parsed cell this cell was created from, used to insert its contents
+    propWhRtdCellitem?: ParsedCell;
+  }
+}
+
+function explainIntoLines(parsed: ParsedItem[]) {
+  const lines: Array<{ inline: ParsedItem[]; block?: undefined } | { block: ParsedItem; inline?: undefined }> = [];
+  let curinlineitems: ParsedItem[] = [];
   for (const node of parsed) {
     if (['block', 'table', 'list', 'br'].includes(node.type) || (node.type === "embeddedobject" && node.embedtype !== 'inline')) { //a block starts
       if (curinlineitems.length) {
@@ -45,25 +146,26 @@ function explainIntoLines(parsed) {
 
   return lines;
 }
-function fixIntralineSpaves(items) {
+function fixIntralineSpaves(items: ParsedItem[]) {
   //Remove any initial space
-  while (items.length && items[0].type === 'text' && items[0].value[0] === ' ') {
-    items[0].value = items[0].value.substr(1);
-    if (!items[0].value) //that was all the data we had?
+  for (let first = items[0]; first?.type === 'text' && first.value[0] === ' '; first = items[0]) {
+    first.value = first.value.substr(1);
+    if (!first.value) //that was all the data we had?
       items.shift(); //remove first element
   }
 
   //Remove any final space
-  while (items.length && items[items.length - 1].type === 'text' && items[items.length - 1].value.endsWith(' ')) {
-    items[items.length - 1].value = items[items.length - 1].value.substr(0, items[items.length - 1].value.length - 1);
-    if (!items[items.length - 1].value) //that was all the data we had?
+  for (let last = items.at(-1); last?.type === 'text' && last.value.endsWith(' '); last = items.at(-1)) {
+    last.value = last.value.substr(0, last.value.length - 1);
+    if (!last.value) //that was all the data we had?
       items.pop(); //remove last element
   }
 
   //If two consecutive text nodes both have a space on their shared edge, remove it from the second node
   for (let i = 1; i < items.length; ++i) {
-    if (items[i].type === 'text' && items[i].value[0] === ' ' && items[i - 1].type === 'text' && items[i - 1].value.endsWith(' '))
-      items[i].value = items[i].value.substr(1); //strip the starting space
+    const item = items[i], previtem = items[i - 1];
+    if (item.type === 'text' && item.value[0] === ' ' && previtem.type === 'text' && previtem.value.endsWith(' '))
+      item.value = item.value.substr(1); //strip the starting space
   }
 
   //Remove any fully empty textnodes
@@ -810,24 +912,23 @@ export default class StructuredEditor extends EditorBase {
     const cellstyle = tablestyle.tabledefaultblockstyle || this.structure.defaultblockstyle;
 
     // Create a table block
-    const block = { type: 'table', style: tablestyle, nodes: [], colwidths: [], firstdatacell: { row: 0, col: 0 } };
+    const block: ParsedTable = { type: 'table', style: tablestyle, nodes: [], colwidths: [], firstdatacell: { row: 0, col: 0 } };
 
     // Create a rowitem for each row
     for (let i = 0; i < rows; ++i) {
-      const rowitem = { type: 'rowitem', nodes: [], height: null };
+      const rowitem: ParsedRow = { type: 'rowitem', nodes: [], height: null };
       block.nodes.push(rowitem);
 
       // Create a cellitem for each cell in the row
       for (let j = 0; j < cols; ++j) {
         // The cellitem contains a content block containing a br
-        const cellitem = {
+        rowitem.nodes.push({
           type: 'cellitem',
           defaultstyle: cellstyle,
           nodes: [{ type: 'block', style: cellstyle, nodes: [{ type: 'br' }], temporary: true, surrogate: true }],
           colspan: 1,
           rowspan: 1
-        };
-        rowitem.nodes.push(cellitem);
+        });
       }
     }
 
@@ -905,7 +1006,7 @@ export default class StructuredEditor extends EditorBase {
     const cellstyle = style && style.istable && style.tabledefaultblockstyle || this.structure.defaultblockstyle;
 
     // Insert new nodes
-    const nodes = [{ type: 'block', style: cellstyle, nodes: [{ type: 'br' }], temporary: true, surrogate: true }];
+    const nodes: ParsedItem[] = [{ type: 'block', style: cellstyle, nodes: [{ type: 'br' }], temporary: true, surrogate: true }];
     const locator = new domlevel.Locator(cellnode, 0);
     this._insertParsed(locator, nodes);
   }
@@ -1288,21 +1389,22 @@ export default class StructuredEditor extends EditorBase {
       \@cell return.type
       \@cell return.style
   */
-  parseNode(node) {
+  parseNode(innode: Node): ParseNodeResult | null {
     // text nodes?
-    if ([3, 4].includes(node.nodeType))
-      return node.nodeValue === '' ? { type: 'ignore' } : { type: 'text', data: node.nodeValue };
+    if ([3, 4].includes(innode.nodeType))
+      return !innode.nodeValue ? { type: 'ignore' } : { type: 'text', data: innode.nodeValue };
 
     // Not an element or fragment?
-    if (![1, 11].includes(node.nodeType))
+    if (![1, 11].includes(innode.nodeType))
       return null;
 
+    const node = innode as HTMLElement;
     if (domlevel.isEmbeddedObject(node))
       return parseEmbeddedObjectNode(node);
 
-    let tagmatch = null;
-    let classmatch = null;
-    let importfrommatch = null;
+    let tagmatch: BlockStyle | null = null;
+    let classmatch: BlockStyle | null = null;
+    let importfrommatch: BlockStyle | null = null;
 
     const nodename = node.nodeName.toLowerCase();
     const islist = ['ul', 'ol'].includes(nodename);
@@ -1359,10 +1461,11 @@ export default class StructuredEditor extends EditorBase {
       return { type: 'ignore' };
 
     //do fallbacks
-    if (node.nodeName.toLowerCase() === 'ol' && (this.structure.defaultorderedliststyle || this.structure.defaultunorderedliststyle))
-      return { type: 'blockstyle', style: this.structure.defaultorderedliststyle || this.structure.defaultunorderedliststyle };
-    if (node.nodeName.toLowerCase() === 'ul' && (this.structure.defaultunorderedliststyle || this.structure.defaultorderedliststyle))
-      return { type: 'blockstyle', style: this.structure.defaultunorderedliststyle || this.structure.defaultorderedliststyle };
+    const fallbackliststyle = node.nodeName.toLowerCase() === 'ol' ? this.structure.defaultorderedliststyle || this.structure.defaultunorderedliststyle
+      : node.nodeName.toLowerCase() === 'ul' ? this.structure.defaultunorderedliststyle || this.structure.defaultorderedliststyle
+        : null;
+    if (fallbackliststyle)
+      return { type: 'blockstyle', style: fallbackliststyle };
     if (node.nodeName.toLowerCase() === 'table' && this.structure.defaulttablestyle)
       return { type: 'tablestyle', style: this.structure.defaulttablestyle };
 
@@ -1380,20 +1483,20 @@ export default class StructuredEditor extends EditorBase {
     return { type: 'blockstyle', style: this.structure.defaultblockstyle };
   }
 
-  parseContainerContents(node, { inblock, externalcontent, initialblockstyle }) {
+  parseContainerContents(node: Node, { inblock, externalcontent, initialblockstyle }: InsertContainerOptions & { initialblockstyle?: BlockStyle | null }): ParsedItem[] {
     //console.log('parsing\n', richdebug.getStructuredOuterHTML(node, {}, true));
 
-    const topblocklist = [];
+    const topblocklist: ParsedItem[] = [];
     //no_br_to_p: we don't want to convert leftover BRs to blocks (eg from insertContainerContents)
     this.parseContainerContentsRecursive(node, null, topblocklist, [], initialblockstyle, { externalcontent: externalcontent });
 
     if (topblocklist.length !== 0 && inblock)
-      topblocklist[0].temporary = true;
+      (topblocklist[0] as ParsedBlock).temporary = true;
 
     return topblocklist;
   }
 
-  _addItemToBlockNodes(block, item) {
+  _addItemToBlockNodes(block: ParsedTextContainer, item: ParsedItem) {
     if (block.deferredbr) {
       // ignore whitespace just after a br if it is the last in a block
       if (item.type === "text" && item.value.match(/^[ \t\r\n]*$/)) {
@@ -1411,9 +1514,9 @@ export default class StructuredEditor extends EditorBase {
     }
   }
 
-  parseContainerContentsRecursive(node, block, topblocklist, textstyles, initialblockstyle, options) {
-    // Copy the children array
-    const children = Array.from(node.childNodes);
+  parseContainerContentsRecursive(node: Node, block: ParsedTextContainer | null, topblocklist: ParsedItem[], textstyles: TextStyleRecord[], initialblockstyle: BlockStyle | null | undefined, options: InsertContainerOptions): ParsedTextContainer | null {
+    // Copy the children array. parseNode sorts out which of them are elements
+    const children = Array.from(node.childNodes) as HTMLElement[];
 
     for (let ci = 0; ci < children.length; ++ci) {
       const child = children[ci];
@@ -1436,15 +1539,20 @@ export default class StructuredEditor extends EditorBase {
         // If this is an inline node within a cellitem block, create a block with the default (table) style
         const style = block && block.type === "cellitem" && block.defaultstyle ? block.defaultstyle : initialblockstyle || this.structure.defaultblockstyle;
         initialblockstyle = null;
-        block = { type: 'block', style: style, nodes: [], surrogate: true };
+        block = { type: 'block', style: style, nodes: [], surrogate: true } satisfies ParsedBlock;
         topblocklist.push(block);
       }
 
-      if (block && block.gotlist) {
+      if (block?.type === 'listitem' && block.gotlist) {
         // No content allowed after nested list - insert a new list item for it
-        block = { type: 'listitem', nodes: [], listitems: block.listitems, style: block.style };
-        block.listitems.push(block);
+        const newitem: ParsedListItem = { type: 'listitem', nodes: [], listitems: block.listitems, style: block.style };
+        newitem.listitems.push(newitem);
+        block = newitem;
       }
+
+      /* The block that text, images and line breaks are added to. The code above has created one for them if we weren't
+         in a block or list item yet */
+      const textblock = block as ParsedBlock | ParsedListItem;
 
       switch (type.type) {
         case 'unknown':
@@ -1457,24 +1565,24 @@ export default class StructuredEditor extends EditorBase {
 
             block = this.parseContainerContentsRecursive(child, block, topblocklist, textstyles, null, options);
 
-            if (displayblockblock && displayblockblock === block && block.nodes[block.nodes.length - 1].type !== 'br' && !block.deferredbr)
+            if (block && displayblockblock === block && block.nodes[block.nodes.length - 1].type !== 'br' && !block.deferredbr)
               this._addItemToBlockNodes(block, { type: 'br' });
           } break;
         case 'textstyle':
           {
             let displayblockblock;
-            if (type.displayblock && block.nodes.length && block.nodes[block.nodes.length - 1].type !== 'br' && !block.deferredbr) {
-              displayblockblock = block;
-              this._addItemToBlockNodes(block, { type: 'br' });
+            if (type.displayblock && textblock.nodes.length && textblock.nodes[textblock.nodes.length - 1].type !== 'br' && !textblock.deferredbr) {
+              displayblockblock = textblock;
+              this._addItemToBlockNodes(textblock, { type: 'br' });
             }
 
             const subtextstyles = textstyles.slice();
-            if (block.style.def.textstyles.includes(type.style.nodeName))
+            if (getAllowedTextStyles(textblock.style).includes(type.style.nodeName))
               subtextstyles.push(type.style);
 
-            block = this.parseContainerContentsRecursive(child, block, topblocklist, subtextstyles, null, options);
+            block = this.parseContainerContentsRecursive(child, textblock, topblocklist, subtextstyles, null, options);
 
-            if (displayblockblock && displayblockblock === block && block.nodes[block.nodes.length - 1].type !== 'br' && !block.deferredbr)
+            if (block && displayblockblock === block && block.nodes[block.nodes.length - 1].type !== 'br' && !block.deferredbr)
               this._addItemToBlockNodes(block, { type: 'br' });
           } break;
         case 'text':
@@ -1490,29 +1598,31 @@ export default class StructuredEditor extends EditorBase {
               text = text.replaceAll("  ", " ");
 
             if (text !== type.data)
-              block.forcevisible = true;
+              textblock.forcevisible = true;
             if (text !== '')
-              this._addItemToBlockNodes(block, { type: 'text', value: text, textstyles: textstyles });
+              this._addItemToBlockNodes(textblock, { type: 'text', value: text, textstyles: textstyles });
           } break;
         case "img":
           {
             // Image allowed in the current style?
-            if (!block.style.def.textstyles.includes("img")) {
+            let imgblock = textblock;
+            if (!getAllowedTextStyles(imgblock.style).includes("img")) {
               // nope, see if the defaultblockstyle supports images, use that block style if it does
               // also, can't handle images in lists (should the list be broken up?)
-              if (!this.structure.defaultblockstyle.def.textstyles.includes("img") || block.style.islist)
+              if (!getAllowedTextStyles(this.structure.defaultblockstyle).includes("img") || imgblock.style.islist)
                 break;
 
-              block = { type: 'block', style: this.structure.defaultblockstyle, nodes: [], surrogate: true };
-              topblocklist.push(block);
+              imgblock = { type: 'block', style: this.structure.defaultblockstyle, nodes: [], surrogate: true };
+              block = imgblock;
+              topblocklist.push(imgblock);
             }
-            this._addItemToBlockNodes(block, { type: "img", value: this.getImageStyleRecordFromNode(child), textstyles: textstyles });
+            this._addItemToBlockNodes(imgblock, { type: "img", value: this.getImageStyleRecordFromNode(child as HTMLImageElement), textstyles: textstyles });
           } break;
         case 'br':
           {
             // Ignore chrome interchange br's if followed by one of our bogus br's
             if (!type.isinterchange || !child.nextSibling || child.nextSibling.nodeName.toLowerCase() !== "br") {
-              this._addItemToBlockNodes(block, { type: type.type, value: this.getTextStyleRecordFromNode(child) });
+              this._addItemToBlockNodes(textblock, { type: type.type, value: this.getTextStyleRecordFromNode(child) });
 
               // Don't converts BR's at root level to paragraphs, disabled for utwente/utwente_base#2029 (and complaints from Herman)
             }
@@ -1523,7 +1633,7 @@ export default class StructuredEditor extends EditorBase {
               block = null;
               topblocklist.push(type);
             } else {
-              this._addItemToBlockNodes(block, type);
+              this._addItemToBlockNodes(block as ParsedTextContainer, type);
             }
             break;
           }
@@ -1543,16 +1653,16 @@ export default class StructuredEditor extends EditorBase {
               // Non-list in list block. Just parse the contents
               this.parseContainerContentsRecursive(child, block, topblocklist, textstyles, null, options);
             } else if (type.style.islist && !isreallist) { // initial blockstyle is a list
-              const subblock = { type: 'list', style: type.style, nodes: [], surrogate: true };
+              const subblock: ParsedList = { type: 'list', style: type.style, nodes: [], surrogate: true };
               topblocklist.push(subblock);
 
-              const listitem = { type: 'listitem', nodes: [], listitems: subblock.nodes, style: type.style };
+              const listitem: ParsedListItem = { type: 'listitem', nodes: [], listitems: subblock.nodes, style: type.style };
               subblock.nodes.push(listitem);
 
               this.parseContainerContentsRecursive(child, listitem, topblocklist, textstyles, null, options);
             } else if (type.style.islist) {
               // Got an ol/ul node
-              const subblock = { type: 'list', style: type.style, nodes: [] };
+              const subblock: ParsedList = { type: 'list', style: type.style, nodes: [] };
               if (block && block.type === 'listitem') {
                 this._addItemToBlockNodes(block, subblock);
                 block.gotlist = true;
@@ -1563,14 +1673,14 @@ export default class StructuredEditor extends EditorBase {
 
               for (let i = 0; i < child.childNodes.length; ++i)
                 if (['li', 'ol', 'ul'].includes(child.childNodes[i].nodeName.toLowerCase())) {
-                  const listitem = { type: 'listitem', nodes: [], listitems: subblock.nodes, style: type.style };
+                  const listitem: ParsedListItem = { type: 'listitem', nodes: [], listitems: subblock.nodes, style: type.style };
                   subblock.nodes.push(listitem);
 
                   const subchild = child.childNodes[i];
                   this.parseContainerContentsRecursive(subchild, listitem, topblocklist, textstyles, null, options);
                 }
             } else {
-              block = { type: 'block', style: type.style, nodes: [] };
+              block = { type: 'block', style: type.style, nodes: [] } satisfies ParsedBlock;
               topblocklist.push(block);
 
               this.parseContainerContentsRecursive(child, block, topblocklist, textstyles, null, options);
@@ -1579,8 +1689,9 @@ export default class StructuredEditor extends EditorBase {
           } break;
         case 'tablestyle':
           {
-            const dims = tableeditor.getTableDimensions(child);
-            const firstdatacell = tableeditor.locateFirstDataCell(child);
+            const tablenode = child as HTMLTableElement;
+            const dims = tableeditor.getTableDimensions(tablenode);
+            const firstdatacell = tableeditor.locateFirstDataCell(tablenode);
 
             // Skip empty tables
             if (dims.rows === 0 || dims.cols === 0)
@@ -1588,29 +1699,29 @@ export default class StructuredEditor extends EditorBase {
 
             // If the table has any content, it should *always* close whatever block we're currently in
 
-            block = {
+            const table: ParsedTable = {
               type: 'table',
               style: type.style,
               nodes: [],
               colwidths: [],
               firstdatacell: firstdatacell,
-              caption: child.querySelector('caption')?.textContent ?? ""
+              caption: tablenode.querySelector('caption')?.textContent ?? ""
             };
-            topblocklist.push(block);
+            topblocklist.push(table);
 
             // Make head rows as non-data
-            const head_rows = child.tHead ? Array.from(child.tHead.rows) : [];
+            const head_rows = tablenode.tHead ? Array.from(tablenode.tHead.rows) : [];
             firstdatacell.row += head_rows.length;
 
             // Make sure to first handle thead, then tbody and finally tfoot
-            const rows = Array.from(child.rows);
-            const rowspans = Array(dims.cols).fill(0);
+            const rows = Array.from(tablenode.rows);
+            const rowspans: number[] = Array(dims.cols).fill(0);
 
             for (let i = 0; i < rows.length; ++i) {
               const cells = Array.from(rows[i].cells);
-              const rowitem = { type: 'rowitem', nodes: [], height: parseInt(rows[i].style.height) };
+              const rowitem: ParsedRow = { type: 'rowitem', nodes: [], height: parseInt(rows[i].style.height) };
 
-              block.nodes.push(rowitem);
+              table.nodes.push(rowitem);
 
               let col = 0; // track start column of cell
               let currentcellidx = 0;
@@ -1621,8 +1732,8 @@ export default class StructuredEditor extends EditorBase {
                   continue;
                 }
 
-                const currentcell = cells[currentcellidx++]; //currentcellidx out of range? add missing cells
-                const cellitem = {
+                const currentcell = cells[currentcellidx++] as HTMLTableCellElement | undefined; //currentcellidx out of range? add missing cells
+                const cellitem: ParsedCell = {
                   type: 'cellitem',
                   defaultstyle: type.style.tabledefaultblockstyle,
                   nodes: [],
@@ -1642,20 +1753,20 @@ export default class StructuredEditor extends EditorBase {
 
             // Retrieve the sizing cell sizes
             const sizetr = document.createElement("tr"); // Row to hold the sizing cells
-            child.appendChild(sizetr);
-            const cols = tableeditor.getCols(child);
+            tablenode.appendChild(sizetr);
+            const cols = tableeditor.getCols(tablenode);
 
             for (let i = 0; i < dims.cols; ++i)
               sizetr.appendChild(document.createElement("td"));
 
             for (let i = 0; i < dims.cols; ++i) {
-              let size = null;
+              let size: number | null = null;
               if (i < cols.length)
                 size = parseInt(cols[i].style.width);
               if (!size)
-                size = sizetr.childNodes[i].offsetWidth;
+                size = sizetr.cells[i].offsetWidth;
 
-              block.colwidths.push(size);
+              table.colwidths.push(size);
             }
             sizetr.remove();
             block = null;
@@ -1663,7 +1774,7 @@ export default class StructuredEditor extends EditorBase {
         case 'cellitem':
           {
             // This is the block for the contents of a cell when there is no table style defined in the structure
-            block = { type: 'block', style: this.structure.defaultblockstyle, nodes: [] };
+            block = { type: 'block', style: this.structure.defaultblockstyle, nodes: [] } satisfies ParsedBlock;
             topblocklist.push(block);
 
             this.parseContainerContentsRecursive(child, block, topblocklist, textstyles, null, options);
@@ -1674,26 +1785,27 @@ export default class StructuredEditor extends EditorBase {
     return block;
   }
 
-  showParsed(parsed, indent) {
+  showParsed(parsed: ParsedItem[], indent: number) {
     let istr = ' ';
     while (istr.length < indent)
       istr += istr;
     istr = istr.substr(0, indent);
 
     for (let i = 0; i < parsed.length; ++i) {
-      console.log(istr + 'b ' + i + ': ' + parsed[i].type
-        + (parsed[i].type === 'text' ? ' "' + parsed[i].value + '"' : '')
-        + (parsed[i].type === "img" ? ' ' + JSON.stringify(parsed[i].value) : '')
-        + (['list', 'block'].includes(parsed[i].type) ? ' ' + parsed[i].style.def.containertag + '.' + parsed[i].style.tag : '')
-        + (parsed[i].forcevisible ? ' forcevisible' : '')
-        + (parsed[i].temporary ? ' temporary' : '')
-        + (parsed[i].surrogate ? ' surrogate' : '')
-        + (parsed[i].deferred ? " (deferred)" : "")
-        + (parsed[i].textstyles ? " [" + parsed[i].textstyles.map(s => s.nodeName).join(", ") + "]" : "")
+      const item = parsed[i];
+      console.log(istr + 'b ' + i + ': ' + item.type
+        + (item.type === 'text' ? ' "' + item.value + '"' : '')
+        + (item.type === "img" ? ' ' + JSON.stringify(item.value) : '')
+        + (item.type === 'list' || item.type === 'block' ? ' ' + item.style.def.containertag + '.' + item.style.tag : '')
+        + ('forcevisible' in item && item.forcevisible ? ' forcevisible' : '')
+        + ('temporary' in item && item.temporary ? ' temporary' : '')
+        + ('surrogate' in item && item.surrogate ? ' surrogate' : '')
+        + ('deferred' in item && item.deferred ? " (deferred)" : "")
+        + ('textstyles' in item && item.textstyles ? " [" + item.textstyles.map(s => s.nodeName).join(", ") + "]" : "")
       );
-      if (['list', 'listitem', 'block', 'table', 'rowitem', 'cellitem'].includes(parsed[i].type)) {
-        const nodes = [...parsed[i].nodes, ...(parsed[i].deferredbr || []).map(e => ({ ...e, deferred: true }))];
-        this.showParsed(nodes, indent + 2);
+      if ('nodes' in item) { //lists, list items, blocks, tables, rows and cells
+        const deferredbr: ParsedItem[] = ('deferredbr' in item && item.deferredbr) || [];
+        this.showParsed([...item.nodes, ...deferredbr.map(e => ({ ...e, deferred: true }))], indent + 2);
       }
     }
   }
@@ -1707,7 +1819,7 @@ export default class StructuredEditor extends EditorBase {
     return locator;
   }
 
-  _insertParsed(locator: domlevel.Locator, nodes, inblock: boolean, inlist: boolean, intable: boolean, preservelocators) {
+  _insertParsed(locator: domlevel.Locator, nodes: ParsedItem[], inblock?: boolean, inlist?: boolean, intable?: boolean, preservelocators: PreservedLocators = []): domlevel.Locator {
     preservelocators = preservelocators || [];
     for (const line of explainIntoLines(nodes)) {
       if (line.block) {
@@ -1839,7 +1951,7 @@ export default class StructuredEditor extends EditorBase {
     return locator;
   }
 
-  cleanupParsedExternalContent(nodes) {
+  cleanupParsedExternalContent(nodes: ParsedItem[]) {
     let firstnode = true;
     for (let i = 0; i < nodes.length; ++i) {
       const node = nodes[i];
@@ -2738,7 +2850,7 @@ export default class StructuredEditor extends EditorBase {
     this.removeNodeWithUndo(node);
   }
 
-  _createTableNode(data) {
+  _createTableNode(data: ParsedTable) {
     const node = document.createElement('table');
     node.className = data.style.classname + " wh-rtd__table";
     const tbody = document.createElement('tbody');
