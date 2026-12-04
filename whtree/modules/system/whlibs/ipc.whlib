@@ -217,6 +217,9 @@ STATIC OBJECTTYPE IPCPort EXTEND __HS_INTERNAL_OutputObject
     IF (this->pvt_handle = 0)
       THROW NEW Exception("Cannot close IPC port '" || this->pvt_name || "', it has been closed already");
 
+    IF (ObjectExists(this->asynclinkwaiter))
+      this->asynclinkwaiter->promise->cancel();
+
     __HS_CLOSENAMEDIPCPORT(this->pvt_handle);
     this->pvt_handle := 0;
 

@@ -518,6 +518,11 @@ MACRO AsyncFunctionsTest()
     portlink := WaitForPromise(promise);
     link->SendMessage([ test := 1 ]);
     TestEQ([ test := 1], portlink->ReceiveMessage(MAX_DATETIME).msg);
+
+    // Closing the port must cancel a pending accept
+    promise := port->AsyncAccept(MAX_DATETIME);
+    port->Close();
+    TestThrowsLike("*cancelled*", PTR WaitForPromise(promise));
   }
 }
 
