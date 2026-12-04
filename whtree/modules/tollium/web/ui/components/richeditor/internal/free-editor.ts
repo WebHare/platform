@@ -57,8 +57,8 @@ export default class FreeEditor extends EditorBase {
     const havelist = range.querySelectorAll("ul,ol,li").length;
 
     return {
-      canincrease: insidelist || havelist,
-      candecrease: insidelist || havelist
+      canincrease: Boolean(insidelist || havelist),
+      candecrease: Boolean(insidelist || havelist)
     };
   }
 

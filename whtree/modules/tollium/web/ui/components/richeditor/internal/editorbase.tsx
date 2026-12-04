@@ -2381,9 +2381,9 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     const tdparent = domlevel.findParent(anchornode, ['td', 'th'], this.getBody());
     formatting.cellparent = tdparent;
 
-    const allow_td_actions = startblock === limitblock && tdparent;
-    const tableeditor = allow_td_actions && tablesupport.getEditorForNode(tdparent.closest("table"));
-    const tableactionstate = tableeditor && tableeditor.getActionState(tdparent);
+    const allow_td_actions = Boolean(startblock === limitblock && tdparent);
+    const tableeditor = allow_td_actions && tdparent ? tablesupport.getEditorForNode(tdparent.closest("table")) : null;
+    const tableactionstate = tableeditor && tdparent ? tableeditor.getActionState(tdparent) : null;
     const allowwidgets = !formatting.tablestyle || formatting.tablestyle?.allowwidgets;
 
     formatting.actionstate =
@@ -2406,7 +2406,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       },
       "action-properties":
       {
-        available: formatting.propstarget
+        available: Boolean(formatting.propstarget)
       },
       "object-insert": {
         available: allowwidgets
@@ -2447,12 +2447,12 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       "ol":
       {
         available: true,
-        active: actionparent && actionparent.nodeName.toLowerCase() === 'ol'
+        active: actionparent?.nodeName.toLowerCase() === 'ol'
       },
       "ul":
       {
         available: true,
-        active: actionparent && actionparent.nodeName.toLowerCase() === 'ul'
+        active: actionparent?.nodeName.toLowerCase() === 'ul'
       },
       "table-addrow-before": { available: allow_td_actions },
       "table-addrow-after": { available: allow_td_actions },
@@ -2460,8 +2460,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       "table-addpara-after": { available: allow_td_actions },
       "table-addcolumn-before": { available: allow_td_actions },
       "table-addcolumn-after": { available: allow_td_actions },
-      "table-deleterow": { available: allow_td_actions && tableeditor && tableeditor.numrows !== 1 },
-      "table-deletecolumn": { available: allow_td_actions && tableeditor && tableeditor.numcolumns !== 1 },
+      "table-deleterow": { available: Boolean(tableeditor && tableeditor.numrows !== 1) },
+      "table-deletecolumn": { available: Boolean(tableeditor && tableeditor.numcolumns !== 1) },
       "table-mergeright": tableactionstate && tableactionstate["table-mergeright"] || { available: false },
       "table-mergedown": tableactionstate && tableactionstate["table-mergedown"] || { available: false },
       "table-splitcols": tableactionstate && tableactionstate["table-splitcols"] || { available: false },
