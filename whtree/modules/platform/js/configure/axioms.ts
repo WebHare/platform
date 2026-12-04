@@ -1,4 +1,4 @@
-import { decodeYAML } from "@mod-platform/js/devsupport/validation";
+import { decodeYAML } from "@mod-platform/js/devsupport/yaml";
 import { backendConfig } from "@webhare/services";
 import { readFile } from "fs/promises";
 
