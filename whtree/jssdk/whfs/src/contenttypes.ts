@@ -297,32 +297,53 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
   async getBySettingId(id: number, options?: ExportOptions): Promise<GetFormat>;
 
   async getBySettingId(id: number, options?: ExportOptions): Promise<GetFormat | ExportFormat> {
-    this.descr ??= await describeWHFSType(this.ns);
+    const bulkdata = await this.getBulkBySettingId([id], null, options);
+    return bulkdata.get(id) as GetFormat | ExportFormat;
+  }
 
-    const settingInfo = await db<PlatformDB>()
+  /** Get the data of embedded instances. Only loads the settings of these instances, not of the instances embedding them
+   * @param settingIds - Setting ids of the embedded instances. null gives the default instance
+   * @param properties - Members to get, null for all members
+   * @param options - Export options
+   * @returns Map of setting id to the instance data
+   */
+  private async getBulkBySettingId(settingIds: Array<number | null>, properties: string[] | null, options?: ExportOptions): Promise<Map<number | null, unknown>> {
+    this.descr ??= await describeWHFSType(this.ns);
+    const ids = [...new Set(settingIds.filter(id => id !== null))];
+    const settingInfo = ids.length ? await db<PlatformDB>()
       .selectFrom("system.fs_settings")
       .innerJoin("system.fs_instances", "system.fs_instances.id", "system.fs_settings.fs_instance")
       .innerJoin("system.fs_objects", "system.fs_objects.id", "system.fs_instances.fs_object")
-      .select(["system.fs_objects.creationdate", "system.fs_instances.id", "system.fs_settings.instancetype"])
-      .where("system.fs_settings.id", "=", id)
-      .executeTakeFirst();
-    if (!settingInfo)
-      throw new Error(`No instance found for setting id ${id}`);
-    if (settingInfo.instancetype !== this.descr.id)
-      throw new Error(`Setting id ${id} is not an instance of type '${this.ns}'`);
+      .select(["system.fs_settings.id", "system.fs_settings.instancetype", "system.fs_instances.id as instanceId", "system.fs_objects.creationdate"])
+      .where("system.fs_settings.id", "in", ids)
+      .execute() : [];
+    const infoById = new Map(settingInfo.map(_ => [_.id, _]));
+    const missing = ids.find(id => !infoById.has(id));
+    if (missing !== undefined)
+      throw new Error(`No instance found for setting id ${missing}`);
+    const typeId = this.descr.id;
+    const wrongType = settingInfo.find(_ => _.instancetype !== typeId);
+    if (wrongType)
+      throw new Error(`Setting id ${wrongType.id} is not an instance of type '${this.ns}'`);
 
-    const getMembers = this.descr.members;
-    //Only load the settings of the embedded instance, not of the instance embedding it
-    const settings = await this.getCurrentSettings([settingInfo.id], this.descr, { underSettings: [id] });
-    const decoderContext = {
-      allsettings: settings,
-      cc: settingInfo.creationdate ? getUnifiedCC(settingInfo.creationdate) : 0,
-      export: false,
-      ...options
-    };
+    const cursettings = ids.length ? await this.getCurrentSettings([...new Set(settingInfo.map(_ => _.instanceId))], this.descr, { keysToSet: properties || undefined, underSettings: ids }) : [];
+    const groupedSettings = Map.groupBy(cursettings, _ => _.fs_instance);
+    const getMembers = properties ? this.descr.members.filter(_ => properties.includes(_.name as string)) : this.descr.members;
 
-    const result = await getData(getMembers, id, decoderContext) as GetFormat | ExportFormat;
-    return result;
+    const retval = new Map<number | null, unknown>();
+    for (const id of settingIds) {
+      if (retval.has(id))
+        continue;
+      const info = id !== null ? infoById.get(id) : undefined;
+      const decoderContext = {
+        allsettings: groupedSettings.get(info?.instanceId || 0) || [],
+        cc: info?.creationdate ? getUnifiedCC(info.creationdate) : 0,
+        export: false,
+        ...options
+      };
+      retval.set(id, await getData(getMembers, id, decoderContext));
+    }
+    return retval;
   }
 
   /** Add instance data to rows referring to files or folders
@@ -345,6 +366,28 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
   async enrich(data: Array<Record<string, unknown>>, field: string, properties: string[], options?: ExportOptions): Promise<Array<Record<string, unknown>>> {
     const bulkdata = await this.getBulk(data.map(_ => _[field] as number), properties, options);
     return data.map(row => ({ ...row, ...bulkdata.get(row[field] as number) as object }));
+  }
+
+  /** Add instance data to rows referring to embedded instances, eg. widgets in rich text documents
+   * @param data - Rows to enrich
+   * @param field - Field containing the setting id of the embedded instance (as returned in dbLoc or by getBySettingId)
+   * @param properties - Members to add
+   * @param options - Export options. If 'export' is set, the members are added in their export format. Members with
+   *   their default value are then left out, as get() does with export set, and rows keep their own field of that name if they have one
+   * @returns The rows with the requested members added
+   */
+  async enrichBySettingId<
+    DataRow extends { [K in EnrichKey]: number | null },
+    EnrichKey extends keyof DataRow & NumberOrNullKeys<DataRow>,
+    AddKey extends keyof ExportFormat = never>(data: DataRow[], field: EnrichKey, properties: AddKey[], options: ExportOptions & { export: true }): Promise<Array<DataRow & Pick<ExportFormat, AddKey>>>;
+  async enrichBySettingId<
+    DataRow extends { [K in EnrichKey]: number | null },
+    EnrichKey extends keyof DataRow & NumberOrNullKeys<DataRow>,
+    AddKey extends keyof GetFormat = never>(data: DataRow[], field: EnrichKey, properties: AddKey[], options?: ExportOptions): Promise<Array<DataRow & Pick<GetFormat, AddKey>>>;
+
+  async enrichBySettingId(data: Array<Record<string, unknown>>, field: string, properties: string[], options?: ExportOptions): Promise<Array<Record<string, unknown>>> {
+    const bulkdata = await this.getBulkBySettingId(data.map(_ => _[field] as number | null), properties, options);
+    return data.map(row => ({ ...row, ...bulkdata.get(row[field] as number | null) as object }));
   }
 
   async set(id: number, data: SetFormat, options?: InstanceSetOptions): Promise<void> {
