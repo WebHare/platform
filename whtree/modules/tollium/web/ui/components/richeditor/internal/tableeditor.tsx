@@ -486,7 +486,7 @@ export class TableEditor {
     this.resizeholder.style.top = tablecoords.top + "px";
     this.resizeholder.style.left = tablecoords.left + "px";
 
-    this.resizers.forEach(function updateSingleResizer(resizer) {
+    this.resizers.forEach(resizer => {
       // Get the position and size of the td for this resizer
       const td = resizer.myTdNode;
 
@@ -532,7 +532,7 @@ export class TableEditor {
 
         this._applyNewStyle(resizer, newstyle);
       }
-    }, this);
+    });
 
     // Inject colgroups after delay, directly inserting causes some side-effects in RTE context
     if (this.options.resize_columns) {
@@ -581,7 +581,7 @@ export class TableEditor {
   */
   setFirstDataCell(datacellrow, datacellcol) {
     let havechange = false;
-    iterateTableCells(this.node, function (td, row, col) {
+    iterateTableCells(this.node, (td, row, col) => {
       const want_topheader = row < datacellrow;
       const want_leftheader = col < datacellcol;
 
@@ -809,16 +809,16 @@ export class TableEditor {
   _applyColumnWidths(widths) {
     // Calculate total width
     let totalwidth = 1; // border
-    widths.forEach(function (width) { totalwidth += width; });
+    widths.forEach(width => { totalwidth += width; });
 
     // Apply the new total width
     this.node.style.width = totalwidth + "px";
 
     // Apply width to colgroups
     const cols = getCols(this.node);
-    cols.forEach(function (node, idx) {
+    cols.forEach((node, idx) => {
       node.style.width = widths[idx] + "px";
-    }, this);
+    });
   }
 
   _getCurrentWidths() {
@@ -987,7 +987,7 @@ export class TableEditor {
       rowspans.push(0);
 
     // Add the columns to the other table rows
-    getBodyTRs(this.node).forEach(function (tr, row) {
+    getBodyTRs(this.node).forEach((tr, row) => {
       const cells = Array.from(tr.cells);
       let col = 0, // logical column
         cell = 0; // actual cell within row
@@ -1025,7 +1025,7 @@ export class TableEditor {
           ++cell;
         }
       }
-    }, this);
+    });
 
     this.numcolumns += num;
     this.node.style.width = "auto";
@@ -1106,11 +1106,11 @@ export class TableEditor {
     fixTableMissingCells(this.node);
 
     const changes = [];
-    iterateTableCells(this.node, function (node, row, col) {
+    iterateTableCells(this.node, (node, row, col) => {
       changes.push(this._removeRange(node, col, col + node.colSpan, remove_start, remove_limit));
-    }.bind(this));
+    });
 
-    changes.forEach(function (rec) {
+    changes.forEach(rec => {
       if (rec.span)
         rec.node.colSpan = rec.span;
       else
@@ -1133,16 +1133,16 @@ export class TableEditor {
     fixTableMissingCells(this.node);
 
     const changes = [];
-    iterateTableCells(this.node, function (node, row) {
+    iterateTableCells(this.node, (node, row) => {
       changes.push(this._removeRange(node, row, row + node.rowSpan, remove_start, remove_limit));
-    }.bind(this));
+    });
 
     // Get all rows and remove the deleted rows
     const all_trs = getBodyTRs(this.node);
     const delete_trs = all_trs.splice(remove_start, num);
 
     // Apply the changed rowspans, and re-add to the right tr
-    changes.forEach(function (rec) {
+    changes.forEach(rec => {
       if (rec.span) {
         rec.node.rowSpan = rec.span;
         all_trs[rec.start].appendChild(rec.node);

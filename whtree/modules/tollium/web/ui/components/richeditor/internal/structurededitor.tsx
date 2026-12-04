@@ -2467,7 +2467,7 @@ export default class StructuredEditor extends EditorBase {
       locator,
       ancestor,
       false,
-      this.areBothListRoots.bind(this),
+      (left, right) => this.areBothListRoots(left, right),
       preservelocators);
   }
 

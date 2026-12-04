@@ -2499,7 +2499,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
   async _gotCut(event) {
     // Check the dom after a cut
-    this.scheduleCallbackOnInputOrDelay(this.checkDomStructure.bind(this), 'checkdom');
+    this.scheduleCallbackOnInputOrDelay(() => this.checkDomStructure(), 'checkdom');
   }
 
   _gotDragStart(evt: DragEvent) {
@@ -2614,7 +2614,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     // Node removed that's a child of the content node? Check the dom!
     // Needed because of select all+delete in context menu in ff & no selection change events
     if (event.relatedNode === this.getBody())
-      this.scheduleCallbackOnInputOrDelay(this.checkDomStructure.bind(this), 'checkdom');
+      this.scheduleCallbackOnInputOrDelay(() => this.checkDomStructure(), 'checkdom');
   }
 
   /** Check DOM structure
@@ -2642,12 +2642,13 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
       return;
     }
 
-    const options = { onStatechange: this.tableEditorStateHasChanged.bind(this), getUndoLock: () => this.getUndoLock() };
-    options.resize_columns = true;
-    options.resize_rows = true;
-    options.resize_table = true;
-
-    editor = new tablesupport.TableEditor(tablenode, this.getBody(), options);
+    editor = new tablesupport.TableEditor(tablenode, this.getBody(), {
+      onStatechange: () => this.tableEditorStateHasChanged(),
+      getUndoLock: () => this.getUndoLock(),
+      resize_columns: true,
+      resize_rows: true,
+      resize_table: true
+    });
     this.tableeditors.push(editor);
   }
 
@@ -2688,7 +2689,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
 
       if (document.fonts && "onloadingdone" in document.fonts) { //FF41+ and Chrome 35+ implement this
         //whenever a font is loaded, resize table editors
-        this.fontslistener = this.updateTableEditors.bind(this);
+        this.fontslistener = () => this.updateTableEditors();
         document.fonts.addEventListener("loadingdone", this.fontslistener);
       } else { // IE, Edge and Safari
         // Keep updating the tableeditors for 5 seconds to give the rte time to load external css and fonts
@@ -2699,7 +2700,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     if (this.repeatupdatetableuntil && Date.now() < this.repeatupdatetableuntil && !this.scheduledupdatetableeditors) {
       //reschedule us on the next available frame after 200ms has passed
       this.scheduledupdatetableeditors = true;
-      this.repeatupdatetabletimeout = setTimeout((function () { this.repeatupdatetableanimframe = requestAnimationFrame(this.rescheduledUpdateTableEditors.bind(this)); }).bind(this), 200);
+      this.repeatupdatetabletimeout = setTimeout(() => { this.repeatupdatetableanimframe = requestAnimationFrame(() => this.rescheduledUpdateTableEditors()); }, 200);
     }
   }
 
@@ -2934,8 +2935,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     if (this.attachedinputevents === attach)
       return;
 
-    if (!this.inputeventfunction)
-      this.inputeventfunction = this._detectedInputEvent.bind(this);
+    this.inputeventfunction ||= (event: Event) => this._detectedInputEvent(event);
 
     if (attach) {
       document.addEventListener('selectionchange', this.inputeventfunction);
@@ -3200,9 +3200,9 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
           const editor = tablesupport.getEditorForNode(tablenode);
           switch (action.action) {
             case "table-addrow-before":
-            case "table-addrow-after": editor.insertRows(node, action.action === "table-addrow-before", 1, node.offsetHeight, { newcell_callback: this._initNewTableCell.bind(this) }); break;
+            case "table-addrow-after": editor.insertRows(node, action.action === "table-addrow-before", 1, node.offsetHeight, { newcell_callback: cell => this._initNewTableCell(cell) }); break;
             case "table-addcolumn-before":
-            case "table-addcolumn-after": editor.insertColumns(node, action.action === "table-addcolumn-before", 1, 32, { newcell_callback: this._initNewTableCell.bind(this) }); break;
+            case "table-addcolumn-after": editor.insertColumns(node, action.action === "table-addcolumn-before", 1, 32, { newcell_callback: cell => this._initNewTableCell(cell) }); break;
             case "table-deleterow": editor.deleteRows(node, 1); break;
             case "table-deletecolumn": editor.deleteColumns(node, 1); break;
             case "table-mergeright": editor.mergeRight(node); break;
