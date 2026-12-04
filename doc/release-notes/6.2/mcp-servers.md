@@ -12,4 +12,7 @@ Modules can offer MCP (Model Context Protocol) servers, so AI assistants can cal
 - The server is offered at `/.wh/mcp/<module>/<server>` on the host of that identity provider, once dynamic client
   registration is enabled for the schema (`wh auth setup --dynamic-registrations=true`).
 
+WebHare declares its own server, `platform:webhare`, for the backend's users (`system:usermgmt`), at
+`/.wh/mcp/platform/webhare` on the backend. It has no tools yet.
+
 See the `@webhare/mcp` README for details.

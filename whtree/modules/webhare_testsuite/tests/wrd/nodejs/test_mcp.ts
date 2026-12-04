@@ -5,7 +5,7 @@ import { createMCPClient, type MCPHTTPError, type MCPProtocolError, type MCPTool
 import type { whoami } from "@mod-webhare_testsuite/js/mcp-tools";
 import { HTTPSuccessCode } from "@webhare/router";
 import { IncomingWebRequest } from "@webhare/router/src/request";
-import { broadcast, decryptForThisServer, toResourcePath } from "@webhare/services";
+import { backendConfig, broadcast, decryptForThisServer, toResourcePath } from "@webhare/services";
 import { throwError, updateURL } from "@webhare/std";
 import { runInWork } from "@webhare/whdb";
 import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
@@ -48,6 +48,18 @@ function testServerPaths() {
   test.eq(null, getMCPServerForPath("/.wh/mcp/webhare_testsuite/nosuchserver"));
   test.eq(null, getMCPServerForPath("/.wh/mcp/webhare_testsuite/testserver/"));
   test.eq(null, getMCPServerForPath("/.wh/mcp/webhare_testsuite"));
+}
+
+async function testPlatformServer() {
+  //The platform's own server is offered on the backend, for the users of system:usermgmt
+  test.eqPartial({ name: "platform:webhare", wrdSchema: "system:usermgmt" }, getMCPServerForPath("/.wh/mcp/platform/webhare"));
+  const backendOrigin = new URL(backendConfig.backendURL).origin;
+  const metadata = await fetch(backendOrigin + "/.well-known/oauth-protected-resource/.wh/mcp/platform/webhare");
+  //Whether system:usermgmt has dynamic registration enabled depends on the installation
+  if (metadata.ok)
+    test.eqPartial({ resource: backendOrigin + "/.wh/mcp/platform/webhare" }, await metadata.json());
+  else
+    test.eqPartial({ error: /isn't enabled for WRD schema 'system:usermgmt'/ }, await metadata.json());
 }
 
 async function printConnectionInfo() {
@@ -512,6 +524,7 @@ test.runTests([
   testToolNames,
   setupMCP,
   testServerPaths,
+  testPlatformServer,
   testDynamicRegistration, //enables dynamic registration, which the MCP server requires
   printConnectionInfo,
   testProtectedResourceMetadata,

@@ -20,6 +20,9 @@ mcpServers:
   identity provider, once dynamic client registration is enabled for the schema
   (`wh auth setup --dynamic-registrations=true`).
 
+WebHare declares its own server, `platform:webhare`, for the users of the backend (`system:usermgmt`). It's offered at
+`/.wh/mcp/platform/webhare` on the backend.
+
 ## Declaring a tool
 
 ```yaml
@@ -37,7 +40,7 @@ mcpTools:
   use `module:server` for servers of other modules.
 - The key is the tool's name: lowercase letters, digits and `_`, at most 64 characters. On the declaring module's own
   servers, clients see that name. On other modules' servers, the name gets the declaring module as a prefix, separated
-  by a `-`: `whoami` from `mymodule` added to `othermodule:portal` is offered as `mymodule-whoami`.
+  by a `-`: `whoami` from `mymodule` added to `platform:webhare` is offered as `mymodule-whoami`.
   Module and tool names can't contain a `-`, so tools from different modules never get the same name. The prefixed
   name must fit in 64 characters too.
 - `inputSchema` (optional) is a JSON Schema (2020-12) with `type: object` describing the tool's arguments. Without it,

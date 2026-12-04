@@ -70,6 +70,11 @@ openApiServices:
   api:
     spec: openapi/api/api.yml
 
+mcpServers:
+  webhare: # offered at /.wh/mcp/platform/webhare on the backend
+    wrdSchema: system:usermgmt
+    title: WebHare
+
 selfChecks:
   - checker: js/checks/servicechecks.ts#checkMissingServices
   - checker: js/checks/platformchecks.ts#checkPlatform
