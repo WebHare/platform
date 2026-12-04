@@ -20,10 +20,10 @@ and thank the developers who have contributed to WebHare before 2020 even though
 # Documentation
 End-user documentation aka the WebHare manuals can be found on https://docs.webhare.nl/ and https://docs.webhare.com/
 
-See https://www.webhare.dev/ for developer documentation such as building modules, websites and appliactions.
+See https://www.webhare.dev/ for developer documentation such as building modules, websites and applications.
 
 Documentation about WebHare internals and processes needed to develop on the WebHare platform itself (as opposed to third party modules)
-can be found in the `docs` directory of this repository.
+can be found in the [`doc`](doc/) directory of this repository.
 
 ## How to submit an issue
 To submit an issue, please use the [issue tracker](https://github.com/WebHare/platform/issues) on GitHub. Provide a clear and detailed description of the problem, including steps to reproduce it, expected behavior, and any relevant logs or screenshots.
@@ -31,13 +31,11 @@ To submit an issue, please use the [issue tracker](https://github.com/WebHare/pl
 If an issue contains sensitive information (eg security issues) you can email security@webhare.nl instead.
 
 ## How to submit a change/fix
-Fork our repository and send in a merge request. See the [contribution guidelines](CONTRIBUTING.md)
+Fork our repository and open a pull request. See the [contribution guidelines](CONTRIBUTING.md).
 
 ## Support and services
 WebHare is an open source product developed and maintained by [WebHare](https://www.webhare.com/). We offer commercial support and services
 for WebHare through various support and service contracts. See https://www.webhare.com/contact/.
 
 For self-support by the community please see [WebHare discussions on GitHub](https://github.com/WebHare/platform/discussions).
-
-Issues can be reported through the [issue tracker](https://github.com/WebHare/platform/issues) on GitHub. Please use the group above for
-general questions and discussions.
+Please use the discussions for general questions, and the issue tracker only for reporting issues.
