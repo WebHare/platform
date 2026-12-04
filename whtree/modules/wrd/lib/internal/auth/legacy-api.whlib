@@ -83,7 +83,8 @@ PUBLIC RECORD FUNCTION GetSecondFactorState(OBJECT wrdschema, INTEGER entityid)
   // Find the current active challenge
   STRING ARRAY used_challenges;
   FOREVERY (RECORD rec FROM auditevents) {
-    // Every try invalidates the current challenge
+    // A successful attempt uses up its challenge. Failed attempts don't, so a mistyped code can be retried with the same challenge:
+    // ValidateSecondFactor logs them with only a failurecode. Logging the challenge on failures would end it after every mistyped code
     IF (rec.type IN [ "platform:secondfactor.ok", "platform:secondfactor.failed" ] AND CellExists(rec.data, "challenge")) {
       INSERT rec.data.challenge INTO used_challenges AT END;
     }
@@ -142,12 +143,18 @@ PUBLIC RECORD FUNCTION GetSecondFactorState(OBJECT wrdschema, INTEGER entityid)
       ];
 }
 
-/** @param(object %WRDEntity2017) entity Entity to verify second factor for
+/** Validate a second factor code against the challenge handed to the caller.
+    The caller must hold the `wrd:auth.2fa.<entityid>` mutex while calling this, so concurrent attempts can't both
+    pass the challenge and code reuse checks.
+    @param wrdschema WRD schema of the entity
+    @param entityid Id of the entity to verify second factor for
     @param type Type of 2fa verification (allowed: 'totp')
     @param data Verification data
     @cell(string) data.code TOTP code
-    @param logindata Login data for logging
-    @cell(string) logindata.challenge Base64 encoded login challenge
+    @param logindata Login data for the challenge and for logging
+    @cell(string) logindata.challenge Base64 encoded login challenge. Required: must match the challenge of the most recent
+        unused `platform:secondfactor.challenge` audit event of this entity, or SESSIONEXPIRED is returned
+    @cell(datetime) logindata.validuntil If set, SESSIONEXPIRED is returned once this time has passed
     @cell(boolean) logindata.isimpersonation
     @cell(string) logindata.ip
     @cell(string) logindata.login
@@ -179,7 +186,10 @@ PUBLIC RECORD FUNCTION ValidateSecondFactor(OBJECT wrdschema, INTEGER entityid, 
 
   RECORD state := GetSecondFactorState(wrdschema, entityid);
 
-  IF (NOT RecordExists(state.curinit))
+  // Only accept codes for the most recent challenge, which must be the one handed to this caller
+  IF (NOT RecordExists(state.curinit) OR NOT CellExists(logindata, "challenge") OR state.curinit.data.challenge != logindata.challenge)
+    RETURN [ success := FALSE, code := "SESSIONEXPIRED" ];
+  IF (CellExists(logindata, "validuntil") AND logindata.validuntil != DEFAULT DATETIME AND logindata.validuntil <= now)
     RETURN [ success := FALSE, code := "SESSIONEXPIRED" ];
 
   BOOLEAN updatesettings; // should settings be written back?

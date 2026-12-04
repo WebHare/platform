@@ -862,6 +862,24 @@ async function testSecondFactorAttempts() {
   state = await getFreshLoginState();
   test.eqPartial({ success: true, code: "OK" }, await validate(await pickUnusedCode()), "The failures before the new setup should no longer count");
 
+  //Codes are only accepted for the most recent challenge. Checked with a wrong code so nothing logs in: without the challenge check these would return TOTPINVALIDCODE
+  const failedBefore = (await getAuditEvents(oidcAuthSchema, { user: testuser, type: "platform:secondfactor.failed" })).length;
+  const staleState = await getFreshLoginState();
+  const currentState = await getFreshLoginState();
+  state = staleState;
+  test.eqPartial({ success: false, code: "SESSIONEXPIRED" }, await validate(wrongCode), "A superseded challenge may not be used");
+  const noChallenge: Partial<typeof currentState> = { ...currentState };
+  delete noChallenge.challenge;
+  state = noChallenge as typeof currentState;
+  test.eqPartial({ success: false, code: "SESSIONEXPIRED" }, await validate(wrongCode), "A missing challenge may not be used");
+  state = { ...currentState, challenge: "" };
+  test.eqPartial({ success: false, code: "SESSIONEXPIRED" }, await validate(wrongCode), "An empty challenge may not be used");
+  state = { ...currentState, validUntil: new Date(Date.now() - 1000) };
+  test.eqPartial({ success: false, code: "SESSIONEXPIRED" }, await validate(wrongCode), "An expired challenge may not be used");
+  test.eq(failedBefore, (await getAuditEvents(oidcAuthSchema, { user: testuser, type: "platform:secondfactor.failed" })).length, "Refused challenges shouldn't count as attempts");
+  state = currentState;
+  test.eqPartial({ success: false, code: "TOTPINVALIDCODE" }, await validate(wrongCode), "The current challenge gets past the challenge check");
+
   await whdb.runInWork(async () => {
     await oidcAuthSchema.delete("wrdPerson", testuser);
     await oidcAuthSchema.delete("whuserUnit", testUnit);
