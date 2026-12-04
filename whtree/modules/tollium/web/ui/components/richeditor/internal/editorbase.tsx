@@ -2598,7 +2598,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
     }
   }
 
-  initializeTableEditor(tablenode, resizing) {
+  initializeTableEditor(tablenode: HTMLTableElement) {
     let editor = tablesupport.getEditorForNode(tablenode);
     if (editor) {
       editor.updateResizers();
@@ -2633,7 +2633,7 @@ export default class EditorBase extends RTECompBase implements RTEComponent {
   updateTableEditors() {
     // Get list of all editable tables
     const list = this._getEditableTables();
-    list.forEach(listitem => this.initializeTableEditor(listitem.node, listitem.tableresizing));
+    list.forEach(listitem => this.initializeTableEditor(listitem.node));
 
     // Destroy editors that are no longer active (i.e. the associated table is no longer present in the DOM), update active
     // editors

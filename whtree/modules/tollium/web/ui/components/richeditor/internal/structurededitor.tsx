@@ -1755,7 +1755,7 @@ export default class StructuredEditor extends EditorBase {
               } else {
                 const tablenode = this._createTableNode(node);
                 locator = this._insertTableNode(locator, tablenode, preservelocators).afternodelocator;
-                this.initializeTableEditor(tablenode, node.style.tableresizing);
+                this.initializeTableEditor(tablenode);
               }
               break;
             }
