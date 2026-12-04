@@ -325,19 +325,26 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
     return result;
   }
 
+  /** Add instance data to rows referring to files or folders
+   * @param data - Rows to enrich
+   * @param field - Field containing the id of the file or folder
+   * @param properties - Members to add
+   * @param options - Export options. If 'export' is set, the members are added in their export format. Members with
+   *   their default value are then left out, as get() does with export set, and rows keep their own field of that name if they have one
+   * @returns The rows with the requested members added
+   */
   async enrich<
     DataRow extends { [K in EnrichKey]: number | null },
     EnrichKey extends keyof DataRow & NumberOrNullKeys<DataRow>,
-    AddKey extends keyof GetFormat = never>(data: DataRow[], field: EnrichKey, properties: AddKey[]): Promise<Array<DataRow & Pick<GetFormat, AddKey>>> {
+    AddKey extends keyof ExportFormat = never>(data: DataRow[], field: EnrichKey, properties: AddKey[], options: ExportOptions & { export: true }): Promise<Array<DataRow & Pick<ExportFormat, AddKey>>>;
+  async enrich<
+    DataRow extends { [K in EnrichKey]: number | null },
+    EnrichKey extends keyof DataRow & NumberOrNullKeys<DataRow>,
+    AddKey extends keyof GetFormat = never>(data: DataRow[], field: EnrichKey, properties: AddKey[], options?: ExportOptions): Promise<Array<DataRow & Pick<GetFormat, AddKey>>>;
 
-    const fsObjIds: number[] = data.map(_ => _[field] as number);
-    const bulkdata = await this.getBulk(fsObjIds, properties as string[]);
-
-    const results: Array<DataRow & Pick<GetFormat, AddKey>> = [];
-    for (const row of data) //@ts-expect-error should be able to assume it works. besides we'll rewrite this API anyway to actually be efficient
-      results.push({ ...row, ...bulkdata.get(row[field]) });
-
-    return results;
+  async enrich(data: Array<Record<string, unknown>>, field: string, properties: string[], options?: ExportOptions): Promise<Array<Record<string, unknown>>> {
+    const bulkdata = await this.getBulk(data.map(_ => _[field] as number), properties, options);
+    return data.map(row => ({ ...row, ...bulkdata.get(row[field] as number) as object }));
   }
 
   async set(id: number, data: SetFormat, options?: InstanceSetOptions): Promise<void> {
