@@ -344,6 +344,30 @@ export interface EditorBaseOptions {
   onRenderEmbeddedObjects?: RenderEmbeddedObjectsCallback;
 }
 
+/// A text style (eg bold or a hyperlink), named by its (normalized) node name. Can also hold preserved attributes
+export type TextStyleRecord = { nodeName: string } & Record<string, string>;
+
+/// Describes an inline element to wrap the selection in, or to remove from it
+export interface SurroundElementInfo {
+  element: string;
+  ///True to wrap the selection in the element, false to remove the element from the selection
+  wrapin: boolean;
+  attrs?: Record<string, string | null>;
+  splitprohibits?: string[];
+  splitblockelements?: boolean;
+  avoidwhitespace?: boolean;
+  subtags?: string[];
+}
+
+export interface RTEAction {
+  action: string;
+  size?: { x: number; y: number };
+  actiontargetinfo?: TargetInfo;
+  actiontarget?: { __node: HTMLElement };
+  subaction?: string;
+  rte?: EditorBase;
+}
+
 export default class EditorBase extends RTECompBase implements RTEComponent {
   structure: ExternalStructureDef | undefined;
   blockroots: string[];
