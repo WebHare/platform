@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- too much any's needed for generic types */
-import { db, nextVal } from "@webhare/whdb";
+import { db, isWorkOpen, nextVal, onFinishWork } from "@webhare/whdb";
 import { type AnySchemaType, type AllowedFilterConditions, type RecordOutputMap, type SchemaTypeDefinition, recordizeOutputMap, type WRDInsertable, type WRDUpdatable, type CombineSchemas, type OutputMap, type RecordizeOutputMap, type RecordizeEnrichOutputMap, type MapRecordOutputMap, type AttrRef, type EnrichOutputMap, type CombineRecordOutputMaps, combineRecordOutputMaps, WRDAttributeTypes, type MapEnrichRecordOutputMap, type MapEnrichRecordOutputMapWithDefaults, recordizeEnrichOutputMap, type MatchObjectQueryable, type EnsureExactForm, type UpsertMatchQueryable, type WhereFields, type WhereConditions, type WhereValueOptions, type WRDMetaType, WRDMetaTypes, WRDBaseAttributeTypes } from "./types";
 export type { SchemaTypeDefinition } from "./types";
 import { loadlib, type HSVMObject } from "@webhare/harescript";
@@ -282,6 +282,23 @@ class SchemaDataInvalidationCollector {
 
 let schemaUpdateListener: SchemaUpdateListener | null = null;
 
+/** Drop the cached data of all schema objects in this process referring to a schema if the current work is rolled back.
+ * Use this when the current work creates or modifies the schema: other schema objects may cache the uncommitted data,
+ * and the wrd:schema.<id>.change event that would invalidate it is only broadcast on commit */
+export function invalidateSchemaCachesOnRollback(schemaId: number) {
+  if (!isWorkOpen()) //nothing to roll back
+    return;
+  onFinishWork({ onRollback: () => schemaUpdateListener?.invalidate({ type: "schema", id: schemaId }) }, { uniqueTag: `wrd:invalidateschemaonrollback.${schemaId}` });
+}
+
+/** Immediately drop the cached data of all schema objects in this process referring to a schema whose metadata was
+ * changed by the current work (they would otherwise only be invalidated after commit), and again if that work is rolled back
+ * @param except - Schema object to skip, eg. because it reloads the data itself */
+export function invalidateSchemaCachesAfterMetadataChange(schemaId: number, except?: WRDSchemaType<any>) {
+  invalidateSchemaCachesOnRollback(schemaId);
+  schemaUpdateListener?.invalidate({ type: "schema", id: schemaId }, except);
+}
+
 type CallbackValue<T> = T | (() => T) | (() => Promise<T>);
 type UpsertOptions<T extends object, Other extends object> = object extends T ? [{ ifNew?: CallbackValue<T> } & Other] | [] : [{ ifNew: CallbackValue<T> } & Other];
 
@@ -340,9 +357,7 @@ export class WRDSchemaType<S extends SchemaTypeDefinition = AnySchemaType> {
    * in this process referring to the same schema (they would otherwise only be invalidated after commit)
    */
   /*private*/ async __reloadAfterMetadataChange(): Promise<void> {
-    const schemaId = await this.getId();
-    schemaUpdateListener ??= new SchemaUpdateListener();
-    schemaUpdateListener.invalidate({ type: "schema", id: schemaId }, this);
+    invalidateSchemaCachesAfterMetadataChange(await this.getId(), this);
     await this.__ensureSchemaData({ refresh: true });
   }
 

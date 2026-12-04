@@ -126,6 +126,48 @@ async function testSchemaApply() {
   }
 }
 
+async function testCreateSchemaAfterRollback() {
+  //https://github.com/WebHare/platform/issues/361 - a rolled back createSchema left its schema data cached in the shared wrd(tag) instance
+  const tag = "webhare_testsuite:rollbacktest";
+  const sharedSchema = wrd<"*">(tag); //keep a reference so the cached instance can't be garbage collected
+
+  await beginWork();
+  const firstId = await createSchema(tag, { initialize: false });
+  test.eq(firstId, await sharedSchema.getId());
+  await rollbackWork();
+
+  await beginWork();
+  const secondId = await createSchema(tag, { initialize: false });
+  test.assert(secondId !== firstId);
+  test.eq(secondId, await sharedSchema.getId());
+  await rollbackWork();
+
+  test.eq(null, await sharedSchema.getId({ allowMissing: true }));
+}
+
+async function testMetadataChangeRollback() {
+  //a rolled back createType or extendSchema must not stay visible through wrd(tag) objects that read the schema inside that work
+  const sharedSchema = wrd<"*">("webhare_testsuite:testschema");
+
+  await beginWork();
+  await wrd<"*">("webhare_testsuite:testschema", { writeMetadata: true }).createType("rollbackTestType", { metaType: "object" });
+  test.assert(await sharedSchema.hasType("rollbackTestType"));
+  await rollbackWork();
+
+  test.assert(!await sharedSchema.hasType("rollbackTestType"));
+
+  await beginWork();
+  await extendSchema("webhare_testsuite:testschema", {
+    schemaDefinitionXML: `<schemadefinition xmlns="http://www.webhare.net/xmlns/wrd/schemadefinition">
+      <domain tag="ROLLBACK_EXTEND_TYPE" />
+    </schemadefinition>`
+  });
+  test.assert(await sharedSchema.hasType("rollbackExtendType"));
+  await rollbackWork();
+
+  test.assert(!await sharedSchema.hasType("rollbackExtendType"));
+}
+
 async function testFileGeneration() {
   const context = await buildGeneratorContext(["system"], true);
   let result = await generateWRDDefs(context, new WRDSchemaCache, "platform");
@@ -139,5 +181,7 @@ test.runTests([
   test.reset,
   testSchemaParser,
   testSchemaApply,
+  testCreateSchemaAfterRollback,
+  testMetadataChangeRollback,
   testFileGeneration,
 ]);

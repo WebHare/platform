@@ -2,7 +2,7 @@
 declare module "@webhare/wrd" {
 }
 
-import { WRDLegacySchema, WRDSchemaType, type WRDSchemaTypeOf, type AnyWRDSchema } from "./schema";
+import { WRDLegacySchema, WRDSchemaType, invalidateSchemaCachesAfterMetadataChange, invalidateSchemaCachesOnRollback, type WRDSchemaTypeOf, type AnyWRDSchema } from "./schema";
 import { WRDWritableSchema, type WRDWritableType } from "./writableschema";
 export { AuthenticationSettings, type ExportedAuthenticationSettings } from "./authsettings";
 export { isValidWRDTag } from "./wrdsupport";
@@ -167,6 +167,8 @@ export async function createSchema(tag: string, options?: CreateSchemaOptions): 
     protected: false,
     usermgmt: options?.userManagement ?? false,
   }).returning("id").executeTakeFirstOrThrow();
+  //wrd(tag) objects will cache this schema's data below. Make sure they don't keep it if this work is rolled back
+  invalidateSchemaCachesOnRollback(newschema.id);
 
   //apply schemadefinition
   const schemadef = await parseSchema(schemaDefinitionResource, true, null);
@@ -185,7 +187,12 @@ export async function extendSchema(tag: string, options: { schemaDefinitionXML: 
   //only supporting inline XML schemadefs, switch to inline YML schemadefs soon!
   const schemadef = await parseSchema("mod::wrd/dummy.wrdschema.xml", true, options?.schemaDefinitionXML);
   const wrdschema = await loadlib("mod::wrd/lib/api.whlib").OpenWRDSchema(tag);
-  await loadlib("mod::wrd/lib/internal/metadata/updateschema.whlib").UpdateSchema(wrdschema, schemadef, { isCreate: false });
+  const schemaId = await wrd<AnySchemaType>(tag).getId();
+  try {
+    await loadlib("mod::wrd/lib/internal/metadata/updateschema.whlib").UpdateSchema(wrdschema, schemadef, { isCreate: false });
+  } finally {
+    invalidateSchemaCachesAfterMetadataChange(schemaId);
+  }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

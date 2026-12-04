@@ -701,11 +701,11 @@ export async function uploadBlob(data: StoreDiskFileSource): Promise<WebHareBlob
   return getConnection().uploadBlob(data);
 }
 
-/** Register a finish hander for the current work with the specified tag
+/** Register a finish handler for the current work with the specified tag
  * @typeParam T - Type of the handler to register.
- * @param handler - Handler to register. If a function is passed, it is called to get the handler. Ignored if a handler is already present
- * @param options - uniqueTag: Unique tag to register the handler with. If a handler is already registered with this tag, it is replaced.
- * @returns The newly registerd handler. If uniqueTag is set, the originally registered handler is returned
+ * @param handler - Handler to register. If a function is passed, it is only called when no handler is registered with the same uniqueTag yet
+ * @param options - uniqueTag: Unique tag to register the handler with. If a handler is already registered with this tag, that handler is kept and `handler` is ignored.
+ * @returns The registered handler. If a handler with the same uniqueTag was registered earlier, that original handler is returned
 */
 export function onFinishWork<T extends FinishHandler>(handler: T | (() => T), options?: { uniqueTag?: string | symbol }): T {
   return getConnection().onFinishWork(handler, options);
