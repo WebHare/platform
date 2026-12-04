@@ -507,11 +507,14 @@ export class WHFSApplyTester {
       requiretitle: false,
       seotitle: false,
       pageheading: false,
+      alternatelanguages: [],
     };
     for (const apply of await this.getMatchingRules('baseproperties'))
-      for (const fld of apply.baseproperties.haslist)
-        if (fld.toLowerCase() in baseProperties)
-          baseProperties[fld.toLowerCase() as keyof CSPBaseProperties] = apply.baseproperties[fld.toLowerCase() as keyof CSPBaseProperties];
+      for (const fld of apply.baseproperties.haslist) {
+        const key = fld.toLowerCase() as keyof CSPBaseProperties;
+        if (key in baseProperties && key in apply.baseproperties)
+          (baseProperties as Record<string, unknown>)[key] = apply.baseproperties[key];
+      }
     return baseProperties;
   }
 
@@ -558,13 +561,18 @@ export class WHFSApplyTester {
     return getWRDPlugindata(data);
   }
 
-  async getSiteLanguage() {
-    let lang = 'en';
+  /** Get the site language
+   * @param options - allowMissing: return null instead of the default 'en' if no siteprofile sets the language
+   */
+  async getSiteLanguage(options: { allowMissing: true }): Promise<string | null>;
+  async getSiteLanguage(options?: { allowMissing?: false }): Promise<string>;
+  async getSiteLanguage(options?: { allowMissing?: boolean }): Promise<string | null> {
+    let lang: string | null = null;
     for (const apply of await this.getMatchingRules('sitelanguage')) {
       if (apply.sitelanguage.has_lang)
         lang = apply.sitelanguage.lang;
     }
-    return lang;
+    return lang ?? (options?.allowMissing ? null : 'en');
   }
 
   async getWebDesignInfo() {

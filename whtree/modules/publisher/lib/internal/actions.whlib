@@ -1,6 +1,7 @@
 ﻿<?wh
 
 LOADLIB "wh::filetypes/archiving.whlib";
+LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::tollium/lib/gettid.whlib";
 
@@ -471,7 +472,12 @@ PUBLIC RECORD FUNCTION RestoreWHFSObjects(INTEGER ARRAY objids)
     FOREVERY(RECORD obj FROM objgroup.torestore)
     {
       STRING newname := dest->GenerateUniqueName(obj.currentname, [ safename := FALSE ]);
+      //If its translations got another page in its language meanwhile, the restored object leaves them: it must not take
+      //the translation away from that page
+      BOOLEAN leavetranslations := CallJS("@webhare/whfs/src/translations.ts#isTranslationLanguageTaken", obj.id, dest->id, newname);
       OpenWHFSObject(obj.id)->MoveTo(dest, newname);
+      IF(leavetranslations)
+        OpenWHFSObject(obj.id)->SetInstanceData("platform:web.config", [ translation_group := "" ], [ isvisibleedit := FALSE ]);
       INSERT CELL[ id := obj.id, restoredto := dest->whfspath, renamedto := newname != obj.currentname ? newname :"" ] INTO retval.restored AT END;
     }
   }

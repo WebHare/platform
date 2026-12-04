@@ -40,7 +40,7 @@ export function parseResponse(responsetext: string) {
   const contentElements = contentDiv?.children.filter(child => typeof child === "object" || child.trim()) || [];
   const bodyElements = body ? xmlToJS(body).children.filter(child => typeof child === "object" || child.trim()) : [];
   const metaTags = new Map(elements(doc.getElementsByTagName("meta")).filter(m => m.getAttribute("name")).map(m => [m.getAttribute("name") || "", m.getAttribute("content") || ""]));
-  const linkTags = elements(doc.getElementsByTagName("link")).map(m => ({ rel: m.getAttribute("rel") || '', href: m.getAttribute("href") || '' }));
+  const linkTags = elements(doc.getElementsByTagName("link")).map(m => ({ rel: m.getAttribute("rel") || '', href: m.getAttribute("href") || '', ...(m.hasAttribute("hreflang") ? { hreflang: m.getAttribute("hreflang")! } : {}) }));
   const linkMap = Map.groupBy(linkTags, tag => tag.rel);
   const openGraph = test.extractOpenGraphData(doc);
   const schemaOrg = test.extractSchemaOrgData(doc);

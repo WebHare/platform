@@ -193,6 +193,7 @@
           <text tid="no_archive">Niet archiveren/cachen (noarchive</text>
           <text tid="no_follow">Volg geen links (nofollow)</text>
           <text tid="no_index">Niet opslaan in index (noindex)</text>
+          <text tid="translation_group">Vertaalgroep</text>
         </textgroup>
         <textgroup gid="metadata">   <!-- siteprofiles.types.web.metadata -->
           <text tid="metadata">Web/SEO metadata</text>
