@@ -13,7 +13,10 @@ export type MCPToolAnnotations = {
 export type MCPToolDescriptor = {
   /** Fully qualified name of the declaration, eg webhare_testsuite:whoami */
   name: ModuleQualifiedName;
-  /** Name of the tool as seen by MCP clients, eg whoami */
+  /** Module declaring the tool */
+  module: string;
+  /** Name of the tool in the module's mcpTools, eg whoami. MCP clients see it with the module's name as a prefix on other
+      modules' MCP servers, see getMCPToolName */
   toolName: string;
   /** Fully qualified names of the MCP servers offering this tool */
   addToServers: string[];
@@ -62,6 +65,7 @@ export async function generateMCP(context: GenerateContext): Promise<string> {
 
       retval.tools.push({
         name: `${mod.name}:${name}`,
+        module: mod.name,
         toolName: name,
         addToServers: tool.addToServers.map(server => addModule(mod.name, server)),
         title: tool.title || "",

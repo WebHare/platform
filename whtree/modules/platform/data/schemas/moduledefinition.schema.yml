@@ -750,12 +750,14 @@ $defs:
 
   McpTools:
     type: object
-    description: "Declare MCP tools and the MCP servers that offer them"
+    description: "Declare MCP tools and the MCP servers that offer them. On another module's MCP server, a tool is offered as '<module>-<tool>'"
     additionalProperties: false
     propertyNames:
       maxLength: 64 # Clients turning tools into model tool definitions (eg the Anthropic and OpenAI APIs) accept at most 64 characters
     patternProperties:
-      "^[a-z_][-a-z0-9_]*$": # Tool name as seen by MCP clients
+      # Tool name as seen by MCP clients. On other modules' servers, clients see it as '<module>-<tool>'. No '-' allowed, so
+      # that prefixed names can't collide with unprefixed ones
+      "^[a-z_][a-z0-9_]*$":
         type: object
         additionalProperties: false
         required: [addToServers, onCall]

@@ -35,8 +35,11 @@ mcpTools:
 
 - `addToServers` lists the MCP servers offering the tool. Unqualified names refer to servers of the declaring module;
   use `module:server` for servers of other modules.
-- The key is the tool's name as seen by MCP clients, at most 64 characters. Keep it unique within each server: if two
-  modules add a tool with the same name to a server, only one of them is offered.
+- The key is the tool's name: lowercase letters, digits and `_`, at most 64 characters. On the declaring module's own
+  servers, clients see that name. On other modules' servers, the name gets the declaring module as a prefix, separated
+  by a `-`: `whoami` from `mymodule` added to `othermodule:portal` is offered as `mymodule-whoami`.
+  Module and tool names can't contain a `-`, so tools from different modules never get the same name. The prefixed
+  name must fit in 64 characters too.
 - `inputSchema` (optional) is a JSON Schema (2020-12) with `type: object` describing the tool's arguments. Without it,
   the tool accepts no arguments. Arguments are validated against it before the tool is called: invalid arguments are
   returned to the client as a tool error describing what's wrong, so the handler can rely on its input matching the

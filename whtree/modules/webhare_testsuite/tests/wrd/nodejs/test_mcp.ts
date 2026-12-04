@@ -10,7 +10,9 @@ import { throwError, updateURL } from "@webhare/std";
 import { runInWork } from "@webhare/whdb";
 import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthorizeFlow } from "@mod-platform/js/auth/openid";
+import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 import { getMCPServerForPath } from "@mod-platform/js/mcp/servers";
+import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 
 const mcpClientCallback = "http://127.0.0.1:33418/callback";
 /** The client registered by testDynamicRegistration */
@@ -261,6 +263,77 @@ async function testMCPEndpoint() {
   test.eq(405, (await fetch(mcpUrl, { headers: { authorization: "Bearer " + accessToken } })).status);
 }
 
+async function testToolsFromOtherModules() {
+  /* Install a module that adds tools to webhare_testsuite:testserver, and declares a server of its own for the same schema.
+     Its tools reuse the testsuite's implementations */
+  const otherModule = `${test.tempModuleNamePrefix}mcptools`;
+  await installTestModule(otherModule, {
+    "moduledefinition.xml": `<?xml version="1.0"?>
+<module xmlns="http://www.webhare.net/xmlns/system/moduledefinition">
+  <meta>
+    <version>0.0.1</version>
+  </meta>
+</module>`,
+    "moduledefinition.yml": `
+mcpServers:
+  otherserver:
+    wrdSchema: webhare_testsuite:testschema
+mcpTools:
+  hello:
+    addToServers: [otherserver, webhare_testsuite:testserver]
+    inputSchema:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+      required: [name]
+      additionalProperties: false
+    onCall: mod::webhare_testsuite/js/mcp-tools.ts#greet
+  crash:
+    addToServers: [webhare_testsuite:testserver]
+    onCall: mod::webhare_testsuite/js/mcp-tools.ts#failTool
+`
+  });
+
+  const { mcpUrl } = await getMCPURLs();
+  const otherServerUrl = new URL(mcpUrl).origin + `/.wh/mcp/${otherModule}/otherserver`;
+  const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
+  const sysopId = test.getUser("sysop").wrdId;
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Tools added to another module's server are offered and called with their module's name as prefix
+  const { accessToken } = await createFirstPartyToken(testSchema, "api", sysopId, { resource: mcpUrl });
+  const client = createMCPClient(mcpUrl, { bearerToken: accessToken });
+  await client.initialize();
+
+  const helloName = `${otherModule}-hello`, crashName = `${otherModule}-crash`;
+  await test.wait(async () => (await client.listTools()).some(tool => tool.name === helloName), `Expected ${helloName} on testserver after installing ${otherModule}`);
+  const toolNames = (await client.listTools()).map(tool => tool.name);
+  test.assert(toolNames.includes(crashName), `Expected ${crashName} in ${JSON.stringify(toolNames)}`);
+  test.assert(!toolNames.includes("hello") && !toolNames.includes("crash"), `Tools of ${otherModule} must not be offered under their bare name`);
+
+  test.eq({ content: [{ type: "text", text: "Hello, Arnold!" }], structuredContent: { greeting: "Hello, Arnold!" } }, await client.callTool(helloName, { name: "Arnold" }));
+  test.eq(-32602, (await test.throws(/error -32602/, client.callTool("hello", { name: "Arnold" })) as MCPProtocolError).code);
+
+  //Errors name the tool as the client knows it
+  const invalidHello = await client.callTool(helloName, {});
+  test.eq(true, invalidHello.isError);
+  test.eq(new RegExp(`^Invalid arguments for tool '${helloName}': .*must have required property 'name'`), invalidHello.content[0].text);
+  test.eq({ content: [{ type: "text", text: `Tool '${crashName}' failed with an internal error` }], isError: true }, await client.callTool(crashName, {}));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The module's own server offers its tools without prefix. Servers of the same schema don't accept each other's tokens
+  await test.throws(/HTTP status 401/, createMCPClient(otherServerUrl, { bearerToken: accessToken }).ping());
+  const otherToken = await createFirstPartyToken(testSchema, "api", sysopId, { resource: otherServerUrl });
+  await test.throws(/HTTP status 401/, createMCPClient(mcpUrl, { bearerToken: otherToken.accessToken }).ping());
+
+  const otherClient = createMCPClient(otherServerUrl, { bearerToken: otherToken.accessToken });
+  test.eqPartial({ serverInfo: { name: `${otherModule}:otherserver` } }, await otherClient.initialize());
+  test.eq(["hello"], (await otherClient.listTools()).map(tool => tool.name));
+  test.eqPartial({ structuredContent: { greeting: "Hello, Arnold!" } }, await otherClient.callTool("hello", { name: "Arnold" }));
+
+  await test.deleteTestModule(otherModule);
+}
+
 /** Run an authorization code flow like an MCP client does: requesting a token for the MCP server with the resource
     parameter (RFC 8707). Runs the authorize and token endpoints directly, without a browser login */
 async function testAuthorizeWithResource() {
@@ -386,12 +459,22 @@ async function testAuthorizeWithResource() {
   test.eq(HTTPSuccessCode.Ok, (await returnAfterLogin(await startFlow([], { scope: "testfw" }))).status);
 }
 
+function testToolNames() {
+  //tools keep their name on their own module's servers, and get their module's name as prefix on other modules' servers
+  test.eq("whoami", getMCPToolName("webhare_testsuite", "whoami", "webhare_testsuite:testserver"));
+  test.eq("webhare_testsuite-whoami", getMCPToolName("webhare_testsuite", "whoami", "platform:webhare"));
+  //a module whose name is a prefix of the server's module is still another module
+  test.eq("webhare-whoami", getMCPToolName("webhare", "whoami", "webhare_testsuite:testserver"));
+}
+
 test.runTests([
+  testToolNames,
   setupMCP,
   testServerPaths,
   testDynamicRegistration, //enables dynamic registration, which the MCP server requires
   printConnectionInfo,
   testProtectedResourceMetadata,
   testMCPEndpoint,
+  testToolsFromOtherModules,
   testAuthorizeWithResource
 ]);

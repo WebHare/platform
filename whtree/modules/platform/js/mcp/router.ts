@@ -15,6 +15,7 @@ import type { MCPToolContext, MCPToolHandler, MCPToolResult } from "@webhare/mcp
 import { getOpenIDIssuer } from "../auth/openid";
 import { getMCPServerForPath, getMCPServerURL } from "./servers";
 import { validateToolInput } from "./inputvalidation";
+import { getMCPToolName } from "./toolnames";
 
 /** Protocol versions we support, latest first */
 const supportedProtocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -120,19 +121,25 @@ function requireAuthentication(server: MCPServerInstance, error?: string): WebRe
   });
 }
 
-/** Get the tools offered by an MCP server. If several modules add a tool with the same name, the first one wins */
-function getTools(server: string): MCPToolDescriptor[] {
-  const tools: MCPToolDescriptor[] = [];
-  for (const tool of getExtractedConfig("mcp").tools)
-    if (tool.addToServers?.includes(server) && !tools.some(t => t.toolName === tool.toolName))
-      tools.push(tool);
-  return tools;
+/** A tool offered by an MCP server */
+type OfferedTool = {
+  /** Name of the tool as seen by the MCP server's clients */
+  name: string;
+  tool: MCPToolDescriptor;
+};
+
+/** Get the tools offered by an MCP server. Tools from other modules than the server's are prefixed with their module's
+    name, so names are unique */
+function getTools(server: string): OfferedTool[] {
+  return getExtractedConfig("mcp").tools
+    .filter(tool => tool.addToServers?.includes(server))
+    .map(tool => ({ name: getMCPToolName(tool.module, tool.toolName, server), tool }));
 }
 
 /** Describe a tool for tools/list */
-function describeTool(tool: MCPToolDescriptor) {
+function describeTool({ name, tool }: OfferedTool) {
   return {
-    name: tool.toolName,
+    name,
     ...tool.title ? { title: tool.title } : {},
     ...tool.description ? { description: tool.description } : {},
     inputSchema: tool.inputSchema,
@@ -145,17 +152,17 @@ function describeTool(tool: MCPToolDescriptor) {
     An exception (including an invalid inputSchema) is logged and reported to the client as a tool error (rather than a
     protocol error) without its message: exception messages may reveal internal details (paths, queries, data) the caller
     shouldn't see */
-async function callTool(tool: MCPToolDescriptor, args: Record<string, unknown>, context: MCPToolContext): Promise<MCPToolResult> {
+async function callTool({ name, tool }: OfferedTool, args: Record<string, unknown>, context: MCPToolContext): Promise<MCPToolResult> {
   try {
     const inputError = validateToolInput(tool.inputSchema, args);
     if (inputError)
-      return { content: [{ type: "text", text: `Invalid arguments for tool '${tool.toolName}': ${inputError}` }], isError: true };
+      return { content: [{ type: "text", text: `Invalid arguments for tool '${name}': ${inputError}` }], isError: true };
 
     const handler = await importJSFunction<MCPToolHandler<Record<string, unknown>>>(tool.onCall);
     return await handler(args, context);
   } catch (e) {
     logError(e as Error, { info: { mcpTool: tool.name, mcpServer: context.server, wrdSchema: context.wrdSchema } });
-    return { content: [{ type: "text", text: `Tool '${tool.toolName}' failed with an internal error` }], isError: true };
+    return { content: [{ type: "text", text: `Tool '${name}' failed with an internal error` }], isError: true };
   }
 }
 
@@ -183,7 +190,7 @@ async function handleMCPRequest(context: MCPContext, message: JSONRPCMessage): P
     case "tools/list":
       return jsonRPCResult(message.id, { tools: getTools(context.server.server).map(describeTool) });
     case "tools/call": {
-      const tool = getTools(context.server.server).find(t => t.toolName === message.params?.name);
+      const tool = getTools(context.server.server).find(t => t.name === message.params?.name);
       if (!tool)
         return jsonRPCError(message.id, JSONRPCErrors.InvalidParams, `Unknown tool: ${message.params?.name}`);
       //Arguments may be omitted, but an explicit null (or any other non-object) is invalid

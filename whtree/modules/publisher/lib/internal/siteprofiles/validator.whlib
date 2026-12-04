@@ -199,7 +199,7 @@ PUBLIC RECORD FUNCTION ValidateSiteProfiles(RECORD options DEFAULTSTO DEFAULT RE
   validator->reportmissing := options.reportmissing;
 
   RECORD baseresult := validator->Validate();
-  RECORD jsresult := CallJS("mod::platform/js/devsupport/validation.ts#runJSBasedGlobalValidators", "siteprofiles", "*");
+  RECORD jsresult := CallJS("mod::platform/js/devsupport/validation.ts#runJSBasedGlobalValidators", "*");
   baseresult.errors := baseresult.errors CONCAT SELECT *, filename := resourcename, error := message FROM jsresult.messages WHERE type="error";
   RETURN baseresult;
 }

@@ -1,7 +1,6 @@
 import { getResourceEventMasks, WebHareBlob } from "@webhare/services";
 import * as test from "@webhare/test-backend";
-import { runJSBasedGlobalValidators, runJSBasedValidator, TrackedYAML } from "@mod-platform/js/devsupport/validation";
-import { findMCPToolCollisions } from "@mod-platform/js/devsupport/moduledefinition";
+import { runJSBasedValidator, TrackedYAML } from "@mod-platform/js/devsupport/validation";
 
 async function testTrackedYaml() {
   const res = new TrackedYAML<{
@@ -334,21 +333,28 @@ mcpTools:
     ], res.messages);
   }
 
-  { //tools with the same name added to the same server by different modules collide, unqualified servers refer to the declaring module
-    const tool = { onCall: "js/tools.ts#tool" };
-    test.eq([
-      { module: "mod_a", toolName: "search", server: "mod_a:portal", otherModules: ["mod_b"] },
-      { module: "mod_b", toolName: "search", server: "mod_a:portal", otherModules: ["mod_a"] }
-    ], findMCPToolCollisions([
-      { module: "mod_a", mcpTools: { search: { ...tool, addToServers: ["portal", "other"] }, list: { ...tool, addToServers: ["portal"] } } },
-      { module: "mod_b", mcpTools: { search: { ...tool, addToServers: ["mod_a:portal", "portal"] } } }, //mod_b:portal doesn't collide
-      { module: "mod_c", mcpTools: { list: { ...tool, addToServers: ["mod_b:portal"] } } } //mod_a's list is on another server
-    ]));
-  }
+  { //tools on other modules' servers get their module's name as prefix, and that name must still fit in 64 characters
+    const res = await runJSBasedValidator(WebHareBlob.from(`
+mcpTools:
+  ${"x".repeat(50)}:
+    addToServers: [webhare_testsuite:testserver]
+    onCall: js/mcp-tools.ts#greet
+  ${"y".repeat(50)}:
+    addToServers: [webhare_testsuite:testserver, platform:webhare]
+    onCall: js/mcp-tools.ts#greet
+  dash-name:
+    addToServers: [webhare_testsuite:testserver]
+    onCall: js/mcp-tools.ts#greet
+mcpServers:
+  testserver:
+    wrdSchema: testschema
+`), "mod::webhare_testsuite/moduledefinition.yml");
 
-  { //the installed modules don't have collisions
-    const res = await runJSBasedGlobalValidators("all", ["webhare_testsuite", "platform"]);
-    test.eq([], res.messages.filter(msg => msg.message.startsWith("MCP tool")));
+    test.eqPartial([
+      { message: /must NOT have additional properties/, type: "error" }, //from the JSON schema, for dash-name
+      { line: 7, col: 5, message: `MCP tool '${"y".repeat(50)}' is offered as 'webhare_testsuite-${"y".repeat(50)}', which is longer than 64 characters`, type: "error" },
+      { line: 10, col: 5, message: /^MCP tool 'dash-name': tool names can't contain a '-'/, type: "error" }
+    ], res.messages);
   }
 }
 
