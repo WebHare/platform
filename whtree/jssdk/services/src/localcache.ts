@@ -65,7 +65,7 @@ export class LocalCache<T> {
     }
     this.nextInvalidation = nextExpires ? [
       nextExpires + expiryDelay,
-      setTimeout(() => this.runExpiry(), Math.min(nextExpires + expiryDelay - now, maxTimeout))
+      setTimeout(() => this.runExpiry(), Math.min(nextExpires + expiryDelay - now, maxTimeout)).unref()
     ] : undefined;
   }
 
@@ -129,7 +129,7 @@ export class LocalCache<T> {
             if (!this.nextInvalidation || this.nextInvalidation[0] > rec.expires + expiryDelay) {
               if (this.nextInvalidation)
                 clearTimeout(this.nextInvalidation[1]);
-              this.nextInvalidation = [rec.expires + expiryDelay, setTimeout(() => this.runExpiry(), Math.min(rec.expires + expiryDelay - now, maxTimeout))];
+              this.nextInvalidation = [rec.expires + expiryDelay, setTimeout(() => this.runExpiry(), Math.min(rec.expires + expiryDelay - now, maxTimeout)).unref()];
             }
           }
 
