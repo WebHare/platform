@@ -78,4 +78,20 @@ async function localCacheTest() {
   await test.wait(() => cache.get({ a: 1 }) === null);
 }
 
-test.runTests([localCacheTest]);
+async function localCacheTimersTest() {
+  // STORY: the expiry timer must not keep the process alive. getActiveResourcesInfo() only lists ref'ed timers
+  const countRefedTimers = () => process.getActiveResourcesInfo().filter(_ => _ === "Timeout").length;
+  using cache = new LocalCache<string>();
+  const timersBefore = countRefedTimers();
+  test.eq("value", await cache.get("key", () => ({ value: "value", ttl: 3600_000, masks: [] })));
+  test.eq(timersBefore, countRefedTimers(), "The expiry timer set by create() should be unref'ed");
+
+  // STORY: the timer that is rescheduled for the remaining entries after an expiry is unref'ed too
+  test.eq("short", await cache.get("short", () => ({ value: "short", ttl: 1, masks: [] })));
+  await test.wait(() => cache.get("short") === null);
+  await test.sleep(50); // give runExpiry time to run and reschedule for the long-lived entry
+  test.eq("value", cache.get("key"));
+  test.eq(timersBefore, countRefedTimers(), "The expiry timer set by runExpiry() should be unref'ed");
+}
+
+test.runTests([localCacheTest, localCacheTimersTest]);
