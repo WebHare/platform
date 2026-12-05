@@ -90,23 +90,30 @@ OBJECTTYPE MessageWaiter EXTEND __HS_INTERNAL_AsyncCallbackWaitHelperBase
 
   UPDATE BOOLEAN FUNCTION HandleCallback(INTEGER handle, RECORD context)
   {
-    RECORD rec := this->link->ReceiveMessage(DEFAULT DATETIME);
-    IF (rec.status != "timeout" OR handle = -1)
-    {
-      IF (this->replyto != 0 AND rec.status = "ok" AND rec.replyto != this->replyto)
-        this->defer.reject(NEW Exception("Received a reply to message " || rec.replyto || " but did AsyncDoRequest for " || this->replyto || ": " || AnyToString(rec, "tree")));
-      ELSE
-        this->defer.resolve(rec);
+    // Receive without autothrow, so a reply to another request is detected before its exception is thrown
+    RECORD rec := this->link->ReceiveRawMessage(DEFAULT DATETIME);
+    IF (rec.status = "timeout" AND handle != -1)
+      RETURN FALSE;
 
-      this->link->asyncmessagewaiter := DEFAULT OBJECT;
-      RETURN TRUE;
-    }
-    RETURN FALSE;
+    this->link->asyncmessagewaiter := DEFAULT OBJECT;
+    RECORD exception := this->link->GetAutoThrowException(rec);
+    IF (this->replyto != 0 AND rec.status = "ok" AND rec.replyto != this->replyto)
+      this->defer.reject(NEW Exception("Received a reply to message " || rec.replyto || " but did AsyncDoRequest for " || this->replyto || ": " || AnyToString(rec, "tree")));
+    ELSE IF (RecordExists(exception))
+      this->defer.reject(DecodeReceivedException(exception));
+    ELSE
+      this->defer.resolve(rec);
+    RETURN TRUE;
   }
 
   UPDATE MACRO HandleCancel(OBJECT cancelexception)
   {
     __HS_INTERNAL_AsyncCallbackWaitHelperBase::HandleCancel(cancelexception);
+    this->link->asyncmessagewaiter := DEFAULT OBJECT;
+  }
+
+  UPDATE MACRO HandleException(OBJECT e) {
+    __HS_INTERNAL_AsyncCallbackWaitHelperBase::HandleException(e);
     this->link->asyncmessagewaiter := DEFAULT OBJECT;
   }
 >;
@@ -234,18 +241,32 @@ PUBLIC STATIC OBJECTTYPE IPCLinkEndpoint EXTEND __HS_INTERNAL_OutputObject
   */
   PUBLIC RECORD FUNCTION ReceiveMessage(DATETIME wait_until)
   {
+    RECORD result := this->ReceiveRawMessage(wait_until);
+    RECORD exception := this->GetAutoThrowException(result);
+    IF (RecordExists(exception))
+      ThrowReceivedException(exception);
+    RETURN result;
+  }
+
+  /// Returns the exception that autothrow should throw for a message received by ReceiveRawMessage, or a non-existing record
+  RECORD FUNCTION GetAutoThrowException(RECORD rec)
+  {
+    IF (rec.status = "ok" AND this->pvt_autothrow AND CellExists(rec.msg, "__EXCEPTION"))
+      RETURN rec.msg.__exception;
+    RETURN DEFAULT RECORD;
+  }
+
+  /// Receives a message like ReceiveMessage, but never throws received exceptions
+  RECORD FUNCTION ReceiveRawMessage(DATETIME wait_until)
+  {
     IF (this->pvt_handle = 0)
       THROW NEW Exception("Cannot receive messages on an already closed IPC link");
 
-    RECORD result;
-
     WHILE (TRUE)
     {
-      result := __HS_RECEIVEIPCMESSAGE(this->pvt_handle);
+      RECORD result := __HS_RECEIVEIPCMESSAGE(this->pvt_handle);
       IF (result.status = "error")
         THROW NEW Exception("Cannot receive message from an already closed IPC link");
-      IF (result.status = "ok" AND this->pvt_autothrow AND CellExists(result.msg, "__EXCEPTION"))
-        ThrowReceivedException(result.msg.__exception);
       IF (result.status != "none")
         RETURN result;
 
@@ -292,9 +313,13 @@ PUBLIC STATIC OBJECTTYPE IPCLinkEndpoint EXTEND __HS_INTERNAL_OutputObject
 
     INTEGER64 msgid := rec.msgid;
 
-    rec := this->ReceiveMessage(MAX_DATETIME);
+    // Receive without autothrow, so a reply to another request is detected before its exception is thrown
+    rec := this->ReceiveRawMessage(MAX_DATETIME);
     IF (rec.status = "ok" AND rec.replyto != msgid)
       THROW NEW Exception("Received a reply to message " || rec.replyto || " but did DoRequest for " || msgid || ": " || AnyToString(rec, "tree"));
+    RECORD exception := this->GetAutoThrowException(rec);
+    IF (RecordExists(exception))
+      ThrowReceivedException(exception);
 
     RETURN rec;
   }
