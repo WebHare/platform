@@ -120,6 +120,7 @@ void RequestParser::ClearState()
         chunkheader.clear();
         body_bytes_received=0;
         body_chunked=false;
+        trailer_line_empty=true;
         xforwardedfor = Blex::SocketAddress();
         xforwardedproto.clear();
 
@@ -259,6 +260,8 @@ char const* RequestParser::ParseHTTP(char const *start, char const *limit, Heade
                                         return start;
                                 }
                                 ++start;
+                                if (nextstate == ParsingDone) //only ParsingChunkTrailer ends a CRLF with ParsingDone: the empty line ending the trailer
+                                    BodyFinished();
                                 state = nextstate;
                                 continue;
                         }
@@ -286,7 +289,7 @@ char const* RequestParser::ParseHTTP(char const *start, char const *limit, Heade
                                                 state = ExpectCRLF;
                                                 nextstate = chunksize==0 ? ParsingChunkTrailer : ParsingChunkPart;
                                                 if (chunksize == 0)
-                                                    request_headers_parser.Reset();
+                                                    trailer_line_empty = true;
                                                 break;
                                         }
                                         chunkheader += *start++;
@@ -318,13 +321,26 @@ char const* RequestParser::ParseHTTP(char const *start, char const *limit, Heade
 
                         case ParsingChunkTrailer:
                         {
-                                start = static_cast<const char*>(request_headers_parser.ParseHeader(start,limit));
-                                if (request_headers_parser.IsDone())
+                                // Trailer fields are skipped without parsing them, so they can't change routing, proxy
+                                // or framing metadata. Like the chunk delimiters, every line must end in CRLF: a bare CR
+                                // or LF would end the body at a different position than a front proxy may see.
+                                char const *eol = std::find_if(start, limit, [](char c) { return c == '\r' || c == '\n'; });
+                                if (eol != start)
+                                    trailer_line_empty = false;
+                                start = eol;
+                                if (start == limit)
+                                    break;
+                                if (*start != '\r')
                                 {
-                                        BodyFinished();
-                                        state = ParsingDone;
+                                        errorcode = ErrorBadRequest;
+                                        state = ParsingFailed;
+                                        return start;
                                 }
-                                break;
+                                ++start;
+                                state = ExpectLF;
+                                nextstate = trailer_line_empty ? ParsingDone : ParsingChunkTrailer; //an empty line ends the trailer
+                                trailer_line_empty = true;
+                                continue;
                         }
 
                         case ParsingBody:
@@ -491,9 +507,8 @@ bool RequestParser::TryParseRequestLine(std::string const &requestline)
 
 void RequestParser::ParseHeaderFields(std::string const &headerline)
 {
-        // Trailers do not replace routing, identity, framing or content metadata.
-        // They are consumed to find the next request boundary, but not exposed.
-        if (state == ParsingChunkTrailer || state == ParsingFailed)
+        // Trailers never get here: ParsingChunkTrailer skips them without parsing their fields
+        if (state == ParsingFailed)
             return;
         static const char accept[] = "Accept";
         static const char contenttype[] = "Content-Type";

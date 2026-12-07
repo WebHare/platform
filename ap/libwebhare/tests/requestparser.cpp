@@ -192,6 +192,11 @@ int main(int argc, char **argv)
                 {"chunk-empty-size", "Transfer-Encoding: chunked\r\n", "\r\n\r\n", Expected::RejectBody},
                 {"chunk-overflow", "Transfer-Encoding: chunked\r\n", "10000000000000000\r\n", Expected::RejectBody},
                 {"chunk-bare-lf", "Transfer-Encoding: chunked\r\n", "1\na\n0\n\n", Expected::RejectBody},
+                {"chunk-trailer-bare-cr", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\n\rGET /smuggled HTTP/1.1\r\n\r\n", Expected::RejectBody},
+                {"chunk-trailer-bare-lf", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\n\nGET /smuggled HTTP/1.1\r\n\r\n", Expected::RejectBody},
+                {"chunk-trailer-line-bare-cr", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\nX-Probe: synthetic\r\r\n", Expected::RejectBody},
+                {"chunk-trailer-line-bare-lf", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\nX-Probe: synthetic\n\r\n", Expected::RejectBody},
+                {"chunk-trailer-second-line-bare-lf", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\nA: 1\r\nB: 2\n\r\n", Expected::RejectBody},
                 {"chunk-no-delimiter", "Transfer-Encoding: chunked\r\n", "1\r\na0\r\n\r\n", Expected::RejectBody},
         };
         unsigned failed = 0, passed = 0;
@@ -205,6 +210,8 @@ int main(int argc, char **argv)
                         const auto consumed = Feed(parser, wire + (test.expected == Expected::Incomplete ? "" : next), split, &headers_complete);
                         if (test.expected == Expected::RejectHeaders || test.expected == Expected::RejectBody) {
                                 Check(!parser.IsProtocolSane() && parser.GetErrorCode() != RequestParser::ErrorNone, "invalid framing accepted or failure state lost");
+                                if (test.expected == Expected::RejectBody)
+                                    Check(parser.GetErrorCode() == RequestParser::ErrorBadRequest, "invalid body framing not rejected as a bad request");
                                 Check(headers_complete == (test.expected == Expected::RejectHeaders ? 0u : 1u), "malformed headers reached dispatch");
                                 const auto error = parser.GetErrorCode();
                                 Check(parser.ParseHTTP(next.data(), next.data() + next.size(), [&] { ++headers_complete; return true; }) == next.data()

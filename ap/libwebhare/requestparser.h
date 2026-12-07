@@ -297,7 +297,7 @@ class BLEXLIB_PUBLIC RequestParser : private Blex::Mime::DecodeReceiver
                 ParsingChunkHeader,
                 ///Parsing a body chunk
                 ParsingChunkPart,
-                ///Parsing the chunk trailer
+                ///Skipping the chunk trailer lines, waiting for a CR
                 ParsingChunkTrailer,
                 ///Parsing the request body
                 ParsingBody,
@@ -320,6 +320,8 @@ class BLEXLIB_PUBLIC RequestParser : private Blex::Mime::DecodeReceiver
         unsigned major;
         ///Client low version number
         unsigned minor;
+        ///No data seen yet on the current chunk trailer line
+        bool trailer_line_empty;
         ///Content length promised by sender
         uint64_t content_length;
         ///Amount of content already received
