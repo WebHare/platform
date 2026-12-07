@@ -40,7 +40,6 @@ export class RTECompBase {
       csslinks: null,
       csscode: '',
       preloadedcss: null,
-      breakupnodes: [],
       htmlclass: '',
       bodyclass: '',
 

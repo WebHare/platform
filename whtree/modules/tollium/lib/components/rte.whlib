@@ -390,7 +390,6 @@ PUBLIC OBJECTTYPE RTEBase EXTEND TolliumComponentBase <
         [ text     := FALSE
         , enabled  := FALSE
         , required := FALSE
-        , type     := FALSE
         , clearformatting := FALSE
         , classes  := FALSE
         ];
@@ -420,8 +419,7 @@ PUBLIC OBJECTTYPE RTEBase EXTEND TolliumComponentBase <
       BOOLEAN allownewembeddedobjects := RecordExists(SELECT FROM allowedtypes WHERE type NOT IN videowidgettypes );
       BOOLEAN allowvideo := RecordExists(SELECT FROM allowedtypes WHERE type IN videowidgettypes );
 
-      RECORD compinfo := [ areatype := this->type IN [ "html-block", "html-inline" ] ? "html" : this->type
-                         , value := this->GetRenderValue()
+      RECORD compinfo := [ value := this->GetRenderValue()
                          , hint := this->hint
                          , allowtags := this->editable->CalculateAllowedTags()
                          , required := this->required
@@ -456,9 +454,6 @@ PUBLIC OBJECTTYPE RTEBase EXTEND TolliumComponentBase <
 
       IF (this->dirtyflags.required)
         this->ToddUpdate([type:="required", value := this->required]);
-
-      IF (this->dirtyflags.type)
-        this->ToddUpdate([type:="areatype", value := this->type IN [ "html-block", "html-inline" ] ? "html" : this->type]);
 
       IF (this->dirtyflags.clearformatting)
         this->ToddUpdate([type:="clearformatting"]);
@@ -533,8 +528,6 @@ PUBLIC OBJECTTYPE RTEBase EXTEND TolliumComponentBase <
   MACRO SetType(STRING type)
   {
     this->editable->basetype := type;
-
-    this->ExtUpdatedType();
   }
 
   MACRO SetTagFilter(STRING ARRAY newtagfilter)
@@ -871,12 +864,6 @@ PUBLIC OBJECTTYPE RTEBase EXTEND TolliumComponentBase <
   {
     this->EnsureFilledDirtyFlags();
     this->dirtyflags.classes := TRUE;
-  }
-
-  MACRO ExtUpdatedType()
-  {
-    this->EnsureFilledDirtyFlags();
-    this->dirtyflags.type := TRUE;
   }
 
   UPDATE MACRO ExtUpdatedEnabled()

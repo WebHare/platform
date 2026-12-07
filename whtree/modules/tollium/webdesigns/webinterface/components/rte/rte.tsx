@@ -33,7 +33,6 @@ interface RTEAttributes extends ComponentStandardAttributes, ValueMessage {
   bodyclass: string | undefined;
   csscode: string | undefined;
   required: boolean;
-  areatype: string;
   allowinspect: boolean;
   borders: Borders;
   showcounter: boolean;
@@ -49,7 +48,6 @@ interface RTEAttributes extends ComponentStandardAttributes, ValueMessage {
 export default class ObjRTE extends ComponentBase {
   callbacks = new Map<string, (result: unknown) => void>;
   rteoptions: Partial<EditorBaseOptions>;
-  isemaileditor: boolean;
 
   rte: ReturnType<typeof rteapi.createRTE>;
   declare node: HTMLElement; //declare that it will always be set
@@ -88,7 +86,6 @@ export default class ObjRTE extends ComponentBase {
 
     this.hint = data.hint || '';
     this.required = data.required;
-    this.isemaileditor = data.areatype === 'email'; //FIXME gaat dit nbu wel via 'type' of 'areatype' ?
     this.borders = data.borders;
     this._showcounter = data.showcounter;
     this._countmethod = data.countmethod;
@@ -116,7 +113,6 @@ export default class ObjRTE extends ComponentBase {
       margins: data.margins,
       preloadedcss: data.preloadedcss,
       cssinstance: data.cssinstance,
-      breakupnodes: this.isemaileditor ? ['blockquote'] : [],
       hidebuttons: hidebuttons,
       htmlclass: data.htmlclass,
       bodyclass: data.bodyclass,

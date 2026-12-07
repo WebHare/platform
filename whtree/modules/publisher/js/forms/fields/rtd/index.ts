@@ -73,7 +73,6 @@ export class RTDEditElement extends JSFormElement<string> {
     //FIXME , structure: data.structure
     //, csslinks: [data.cssurl]
     //, cssinstance: data.cssinstance
-    //, breakupnodes: this.isemaileditor ? [ 'blockquote' ] : []
     //, hidebuttons: hidebuttons
     //, htmlclass: data.htmlclass
     //, bodyclass: data.bodyclass

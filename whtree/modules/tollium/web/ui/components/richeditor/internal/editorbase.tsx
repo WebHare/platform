@@ -310,7 +310,6 @@ export interface EditorBaseOptions {
   csslinks: string[] | null;
   csscode: string;
   preloadedcss: styleloader.CSSRefRequester | null;
-  breakupnodes: string[];
   htmlclass: string;
   bodyclass: string;
   contentarea: boolean;
@@ -410,7 +409,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   /** Needed to ignore range setting when refocusing body */
   private ignorenextfocus = false;
   delayedsurrounds: SurroundElementInfo[] = [];
-  breakupnodes: string[] = [];
   /** Selector for the elements that respond to action-properties */
   properties_selector = "img, a[href]";
 
@@ -502,7 +500,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     this._registerFrameEventListeners();
 
     this.language = this.options.language;
-    this.SetBreakupNodes(options && options.breakupnodes);
     this.setupUndoNode();
     //Watch to implement change events. This observer is disabled during manual value sets
     this.allChangeObserver = new MutationObserver(() =>
@@ -1292,12 +1289,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     icons.loadMissingImages({ node: this.getBody() });
   }
 
-  SetBreakupNodes(nodenames?: string[] | null) {
-    if (nodenames && nodenames.length)
-      this.breakupnodes = nodenames;
-    else
-      this.breakupnodes = [];
-  }
   onFocus(event: FocusEvent) {
     // Restore the focus on onfocus event. But don't if focusing because of a click on editable stuff
     if (this.currentrange && !this.ignorenextfocus) {
