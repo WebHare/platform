@@ -113,7 +113,7 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
     return '<undefined>';
 
   let retval = '';
-  if (node.nodeType === 11 || node.nodeType === 9) {
+  if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE || node.nodeType === Node.DOCUMENT_NODE) {
     for (let i = 0; i < node.childNodes.length; ++i) {
       if (i !== 0 && !indent)
         retval += ' ';
@@ -126,7 +126,7 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
     retval += getNamedLocatorsText(namedlocators, node, node.childNodes.length, indent);
     return retval;
   }
-  if (node.nodeType === 1) {
+  if (node.nodeType === Node.ELEMENT_NODE) {
     const attributes = (node as Element).attributes;
     retval += '<' + encodeString(node.nodeName, 'attribute');
     for (let i = 0; i < attributes.length; ++i) {
@@ -156,12 +156,12 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
       retval += getIndentedLineBreak(indent);
     return retval + '</' + encodeString(node.nodeName, 'attribute') + '>';
   }
-  if (node.nodeType === 3 || node.nodeType === 4 || node.nodeType === 8) {
-    if (node.nodeType === 3)
+  if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE || node.nodeType === Node.COMMENT_NODE) {
+    if (node.nodeType === Node.TEXT_NODE)
       retval += '#text:';
-    if (node.nodeType === 4)
+    if (node.nodeType === Node.CDATA_SECTION_NODE)
       retval += '#cdata:';
-    if (node.nodeType === 8)
+    if (node.nodeType === Node.COMMENT_NODE)
       retval += '#comment:';
 
     let text = '';
@@ -183,7 +183,7 @@ function unstructureDom(node: Node, locators: Array<domlevel.Locator | null> = [
   for (let i = 0; i < node.childNodes.length;) {
     const child = node.childNodes[i];
 
-    if (child.nodeType !== 3) {
+    if (child.nodeType !== Node.TEXT_NODE) {
       unstructureDom(child, locators);
       ++i;
       continue;
@@ -319,7 +319,7 @@ class SourceDebugger {
 
 function getAllLocatorsInNode(node: Node): domlevel.Locator[] {
   let list: domlevel.Locator[] = [];
-  if (node.nodeType === 3) {
+  if (node.nodeType === Node.TEXT_NODE) {
     for (let i = 0; i <= (node.nodeValue ?? '').length; ++i)
       list.push(new domlevel.Locator(node, i));
   } else {
@@ -336,7 +336,7 @@ function getAllLocatorsInNode(node: Node): domlevel.Locator[] {
 }
 
 function cloneNodeWithTextQuotesAndMarkedLocators<T extends Node>(node: T, locators: domlevel.Locator[]): T {
-  if (node.nodeType === 3) {
+  if (node.nodeType === Node.TEXT_NODE) {
     const nodeValue = node.nodeValue ?? '';
     let text = '"';
     for (let i = 0; i <= nodeValue.length; ++i) {

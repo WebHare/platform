@@ -32,7 +32,7 @@ export function getOuterPlain(node: Node): string {
 
     return nodes.join('');
   }
-  if (node.nodeType === 3 || node.nodeType === 4) {
+  if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
     if (!node.nodeValue)
       return '';
     let value = encodeString(node.nodeValue, 'attribute');
@@ -59,14 +59,14 @@ function getNodeXML(node: Node, inner?: boolean): string {
 
   const s = [];
   switch (node.nodeType) {
-    case 9: // document
+    case Node.DOCUMENT_NODE:
       if (!inner)
         s.push('<html><body>');
       s.push(getNodeXML((node as Document).body, true));
       if (!inner)
         s.push('</body></html>');
       break;
-    case 1: { // element
+    case Node.ELEMENT_NODE: {
       const elt = node as Element;
       if (!elt.childNodes.length) {
         if (!inner)
@@ -81,7 +81,7 @@ function getNodeXML(node: Node, inner?: boolean): string {
       }
       break;
     }
-    case 3: // text
+    case Node.TEXT_NODE:
       if (node.nodeValue)
         s.push(encodeString(node.nodeValue, 'attribute'));
       break;

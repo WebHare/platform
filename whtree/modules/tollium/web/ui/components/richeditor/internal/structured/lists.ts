@@ -69,7 +69,7 @@ export function getLevelActionableListNodes(range: domlevel.Range, scope: HTMLEl
       const prevlist = prevlistlocator.getPointedNode();
       if (!prevlist || prevlist === list || (prevlist.nodeName.toUpperCase() !== "UL" && prevlist.nodeName.toUpperCase() !== "OL"))
         continue;
-    } else if (linodes[i].previousSibling?.nodeType !== 1 || linodes[i].previousSibling?.nodeName.toLowerCase() !== 'li')
+    } else if (linodes[i].previousSibling?.nodeType !== Node.ELEMENT_NODE || linodes[i].previousSibling?.nodeName.toLowerCase() !== 'li')
       continue;
 
     // Don't select partial nodes when our selection starts in a list within that node

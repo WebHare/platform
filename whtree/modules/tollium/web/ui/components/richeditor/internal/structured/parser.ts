@@ -166,11 +166,11 @@ export class ContentParser {
   */
   parseNode(innode: Node): ParseNodeResult | null {
     // text nodes?
-    if ([3, 4].includes(innode.nodeType))
+    if (domlevel.textNodeTypes.includes(innode.nodeType))
       return !innode.nodeValue ? { type: 'ignore' } : { type: 'text', data: innode.nodeValue };
 
     // Not an element or fragment?
-    if (![1, 11].includes(innode.nodeType))
+    if (innode.nodeType !== Node.ELEMENT_NODE && innode.nodeType !== Node.DOCUMENT_FRAGMENT_NODE)
       return null;
 
     const node = innode as HTMLElement;

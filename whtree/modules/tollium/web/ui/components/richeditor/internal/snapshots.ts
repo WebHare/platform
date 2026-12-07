@@ -37,7 +37,7 @@ function parseNode(node: Node) {
   };
 
   switch (node.nodeType) {
-    case 1: // element
+    case Node.ELEMENT_NODE:
       {
         if (domlevel.isEmbeddedObject(node)) {
           // No need to recurse into embedded objects (only done when result.childNodes is an array)
@@ -49,8 +49,8 @@ function parseNode(node: Node) {
           result.attrs = domlevel.getAllAttributes(node as HTMLElement);
         }
       } break;
-    case 3: // text
-    case 4: // cdata
+    case Node.TEXT_NODE:
+    case Node.CDATA_SECTION_NODE:
       {
         result.type = "text";
         result.nodeValue = node.nodeValue;

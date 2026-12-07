@@ -24,6 +24,9 @@ export const NodeType = {
 
 export type NodeType = typeof NodeType[keyof typeof NodeType];
 
+/// The types of the nodes that hold text
+export const textNodeTypes: readonly number[] = [NodeType.text, NodeType.cDATASection];
+
 type GetNodeType<NT extends NodeType> =
   NT extends 1 ? HTMLElement :
   NT extends 2 ? Attr :
@@ -542,7 +545,7 @@ export function queryEmbeddedObjects(node: HTMLElement) {
 }
 
 export function isNodeSplittable(node: Node) {
-  if (node.nodeType !== 1)
+  if (node.nodeType !== Node.ELEMENT_NODE)
     return true;
   if (isEmbeddedObject(node))
     return false;
@@ -832,7 +835,7 @@ export function splitDom(ancestor: Node, splitpoints: Array<{ locator: Locator; 
   if (!ancestor)
     throw new Error("No ancestor in splitdom!");
 
-  if ([3, 4].includes(ancestor.nodeType))
+  if (textNodeTypes.includes(ancestor.nodeType))
     throw new Error("splitDom ancestor must be an element");
 
   // Copy the preservelocators array, we have some extra locators to preserve
@@ -876,7 +879,7 @@ export function splitDom(ancestor: Node, splitpoints: Array<{ locator: Locator; 
     locator.ascend(ancestor, splitpoints[i].toward === 'end');
 
     // Within a text node? Split the text node, and retarget the locator to the new element
-    if (locator.element.nodeType === 3)
+    if (locator.element.nodeType === Node.TEXT_NODE)
       locator = splitDataNode(locator, preservelocators, splitpoints[i].preservetoward);
 
     while (locator.element !== ancestor)
@@ -943,7 +946,7 @@ export function combineNodes(insertlocator: Locator, right: Node, preservelocato
   insertlocator = insertlocator.clone();
   const left = insertlocator.element;
 
-  if (left.nodeType !== right.nodeType || ![1, 3, 4].includes(left.nodeType))
+  if (left.nodeType !== right.nodeType || !(left.nodeType === Node.ELEMENT_NODE || textNodeTypes.includes(left.nodeType)))
     throw new Error("Left and right node not the same type (or no element or data node)");
 
   /* TODO: express in terms of moveRangeTo, so we can remove the insanely complicated correct code below.
@@ -974,7 +977,7 @@ export function combineNodes(insertlocator: Locator, right: Node, preservelocato
   applyPreserveFunc(preservelocators, (tocorrect) => _correctForNodeCombine(insertlocator, right, rightptr, afterrightptr, moveforward, tocorrect));
 
   const afterlocator = insertlocator.clone();
-  if (left.nodeType === 1) {
+  if (left.nodeType === Node.ELEMENT_NODE) {
     const nodes = removeNodeContents(right);
     insertNodesAtLocator(nodes, insertlocator);
     afterlocator.offset += nodes.length;
@@ -1296,7 +1299,7 @@ function removeNodesFromRangeRecursiveInternal(ancestor: Node, range: Range, fil
       throw new Error(`Could not find pointed to node`);
 
     // Skip data nodes
-    if ([3, 4].includes(node.nodeType)) {
+    if (textNodeTypes.includes(node.nodeType)) {
       ++xstart.offset;
       continue;
     }
@@ -1384,7 +1387,7 @@ function canWrapNode(node: HTMLElement, canwrapnodefunc: ((node: HTMLElement) =>
 
 function getWrappingSplitRoot(locator: Locator, ancestor: Node, canwrapnodefunc: ((node: HTMLElement) => boolean) | undefined) {
   let node = locator.element;
-  if ([3, 4].includes(node.nodeType)) //3=Text node, 4=CDATA
+  if (textNodeTypes.includes(node.nodeType))
     node = node.parentNode as Node;
   while (node !== ancestor && canWrapNode(node as HTMLElement, canwrapnodefunc))
     node = node.parentNode as Node;
@@ -1410,7 +1413,7 @@ function wrapRangeRecursiveInternal(range: Range, ancestor: Node, createnodefunc
     const node = localrange.start.getPointedNode();
     if (!node)
       throw new Error(`Could not find pointed to node`);
-    if ([3, 4].includes(node.nodeType) || canWrapNode(node as HTMLElement, options?.onCanWrapNode)) {
+    if (textNodeTypes.includes(node.nodeType) || canWrapNode(node as HTMLElement, options?.onCanWrapNode)) {
       ++localrange.start.offset;
       continue;
     }
@@ -1497,8 +1500,8 @@ export function combineWithPreviousNodesAtLocator(locator: Locator, ancestor: No
       break;
 
     // Always combine text/cdata nodes
-    if (![3, 4].includes(right.nodeType)) {
-      if (right.nodeType !== 1)
+    if (!textNodeTypes.includes(right.nodeType)) {
+      if (right.nodeType !== Node.ELEMENT_NODE)
         break;
 
       if (typeof combinetest === "function") {
@@ -1657,24 +1660,24 @@ export function combineAdjacentTextNodes(locator: Locator, preservelocators: Pre
   preservelocators = (preservelocators || []).concat([orglocator]);
   orglocator.descendToLeafNode(locator.element, false);
 
-  if ([3, 4].includes(locator.element.nodeType))
+  if (textNodeTypes.includes(locator.element.nodeType))
     locator.assign(Locator.newPointingTo(locator.element));
   let pointednode = locator.getPointedNode();
-  if (!pointednode || ![3, 4].includes(pointednode.nodeType)) {
+  if (!pointednode || !textNodeTypes.includes(pointednode.nodeType)) {
     console.log(xlocator, orglocator, locator);
     throw new Error("Locator does not point to a text node");
   }
 
   for (; ;) {
     const prev: Node | null = pointednode.previousSibling;
-    if (!prev || ![3, 4].includes(prev.nodeType))
+    if (!prev || !textNodeTypes.includes(prev.nodeType))
       break;
     pointednode = prev;
   }
 
   for (; ;) {
     const next = pointednode.nextSibling;
-    if (!next || ![3, 4].includes(next.nodeType))
+    if (!next || !textNodeTypes.includes(next.nodeType))
       break;
 
     const insertlocator = new Locator(pointednode, "end");
@@ -1694,7 +1697,7 @@ export function rewriteWhitespace(maxancestor: Node, locator: Locator, preservel
   const elt = locator.element;
   const oldvalue = elt.nodeValue;
 
-  if (![3, 4].includes(elt.nodeType))
+  if (!textNodeTypes.includes(elt.nodeType))
     throw new Error("Locator does not point inside a text node");
 
   let newvalue = elt.nodeValue || "";
@@ -1865,7 +1868,7 @@ export class Locator {
   }
 
   parentIsElementOrFragmentNode() {
-    return this.element.nodeType === 1 || this.element.nodeType === 11;
+    return this.element.nodeType === Node.ELEMENT_NODE || this.element.nodeType === Node.DOCUMENT_FRAGMENT_NODE;
   }
 
   // TODO: It's unclear why 'towardend' is ignored for offset === 0. we really need it for node comparison so for now i'll just add an extra value for it
@@ -1920,10 +1923,10 @@ export class Locator {
 
     // descend only in nodes of type element
     let towardend = false;
-    if (this.element.nodeType === 1 || this.element.nodeType === 11) {
+    if (this.element.nodeType === Node.ELEMENT_NODE || this.element.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
       if (this.offset >= this.element.childNodes.length) {
         // One past children: descend into lastchild (if present)
-        while ((this.element.nodeType === 1 || this.element.nodeType === 11) && this.element.lastChild)
+        while ((this.element.nodeType === Node.ELEMENT_NODE || this.element.nodeType === Node.DOCUMENT_FRAGMENT_NODE) && this.element.lastChild)
           this.element = this.element.lastChild;
 
         this.positionPastLastChild();
@@ -1936,7 +1939,7 @@ export class Locator {
         }
 
         // Descend with firstChild into leaf
-        while ((this.element.nodeType === 1 || this.element.nodeType === 11) && this.element.firstChild)
+        while ((this.element.nodeType === Node.ELEMENT_NODE || this.element.nodeType === Node.DOCUMENT_FRAGMENT_NODE) && this.element.firstChild)
           this.element = this.element.firstChild;
       }
     }
@@ -2082,7 +2085,7 @@ export class Locator {
 
         this.moveToParent(false);
       } else {
-        if ([3, 4].includes(this.element.nodeType)) {
+        if (textNodeTypes.includes(this.element.nodeType)) {
           const data = (this.element.nodeValue || "").slice(this.offset - 1, this.offset);
           const whitespace = ' \t\r\n'.includes(data);
           if (!whitespace || !ignore.whitespace) {
@@ -2120,7 +2123,7 @@ export class Locator {
 
                 for (let i = this.offset, e = this.element.childNodes.length; i < e; ++i) {
                   const itrnode = this.element.childNodes[i];
-                  if (!([3, 4].includes(itrnode.nodeType)) || (itrnode.nodeValue || "").trim()) {
+                  if (!(textNodeTypes.includes(itrnode.nodeType)) || (itrnode.nodeValue || "").trim()) {
                     bogussegmentbreak = false;
                     break;
                   }
@@ -2176,7 +2179,7 @@ export class Locator {
 
         this.moveToParent(true);
       } else {
-        if ([3, 4].includes(this.element.nodeType)) {
+        if (textNodeTypes.includes(this.element.nodeType)) {
           const data = (this.element.nodeValue || "").substring(this.offset, this.offset + 1);
           const whitespace = ' \t\r\n'.includes(data);
 
@@ -2195,7 +2198,7 @@ export class Locator {
         const node = this.getPointedNode();
         if (!node)
           throw new Error(`Could not get pointed to node`);
-        if (![1, 3, 4].includes(node.nodeType)) {
+        if (!(node.nodeType === Node.ELEMENT_NODE || textNodeTypes.includes(node.nodeType))) {
           ++this.offset;
           continue;
         }
@@ -2393,7 +2396,7 @@ export class Locator {
         if (!node)
           throw new Error(`Could not find pointed to node`);
 
-        if (node.nodeType !== 1 || !isNodeSplittable(node) || ignoreinnerblock)
+        if (node.nodeType !== Node.ELEMENT_NODE || !isNodeSplittable(node) || ignoreinnerblock)
           continue;
 
         if (isNodeBlockElement(node)) {
@@ -2429,7 +2432,7 @@ export class Locator {
         if (!node)
           throw new Error(`No pointed node found`);
 
-        if (node.nodeType !== 1 || !isNodeSplittable(node) || ignoreinnerblock) {
+        if (node.nodeType !== Node.ELEMENT_NODE || !isNodeSplittable(node) || ignoreinnerblock) {
           ++this.offset;
           continue;
         }
@@ -2484,7 +2487,7 @@ export class Locator {
 
   static findCommonAncestorElement(locator_a: Locator, locator_b: Locator): Element {
     let ancestor = getCommonAncestor(locator_a.element, locator_b.element);
-    if ([3, 4].includes(ancestor.nodeType))
+    if (textNodeTypes.includes(ancestor.nodeType))
       ancestor = ancestor.parentNode!; //a textnode should alwasys be in an element
 
     return ancestor as Element;

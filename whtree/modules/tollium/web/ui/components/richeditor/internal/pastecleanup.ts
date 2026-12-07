@@ -47,7 +47,7 @@ export default class PasteCleanup {
       if (!['ol', 'ul'].includes(parent?.nodeName.toLowerCase() || "")) {
         let node: Node | null = linodes[i];
         const nodes = [];
-        for (; node && node.nodeType === 1 && node.nodeName.toLowerCase() === 'li'; node = node.nextSibling)
+        for (; node && node.nodeType === Node.ELEMENT_NODE && node.nodeName.toLowerCase() === 'li'; node = node.nextSibling)
           nodes.push(node);
 
         const listnode = document.createElement('ul');
@@ -58,7 +58,7 @@ export default class PasteCleanup {
     }
 
     // If we have a top-level <br>, that is an interchange BR signalling a selected block barrier
-    if (data.lastChild && data.lastChild.nodeType === 1 && data.lastChild.nodeName.toLowerCase() === 'br') {
+    if (data.lastChild && data.lastChild.nodeType === Node.ELEMENT_NODE && data.lastChild.nodeName.toLowerCase() === 'br') {
       data.removeChild(data.lastChild);
       result.breakafter = true;
     }

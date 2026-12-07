@@ -784,7 +784,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     const startpath = range.start.getPathFromAncestor(base).reverse();
     for (let i = 0; i < startpath.length; ++i) {
       const node = startpath[i];
-      if (node.nodeType === 1 && (["td", "th"].includes(node.nodeName.toLowerCase()))) {
+      if (node.nodeType === Node.ELEMENT_NODE && (["td", "th"].includes(node.nodeName.toLowerCase()))) {
         range.intersect(Range.fromNodeInner(node));
         changed = true;
         break;
@@ -798,7 +798,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     const endpath = range.end.getPathFromAncestor(base).reverse();
     for (let i = 0; i < endpath.length; ++i) {
       const node = endpath[i];
-      if (node.nodeType === 1 && node.nodeName.toLowerCase() === "table") {
+      if (node.nodeType === Node.ELEMENT_NODE && node.nodeName.toLowerCase() === "table") {
         const locator = domlevel.Locator.newPointingTo(node);
         locator.scanBackward(this.getBody(), { whitespace: true, blocks: true }); // if we set past the last block elt, we'll delete that linebreak too, too dangerous
         if (range.start.compare(locator) <= 0)
@@ -857,7 +857,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       let modified = false;
       for (; ;) {
         const node = loc.getPointedNode();
-        if ((!node) || (node.nodeType !== 1) || (node as HTMLElement).isContentEditable)
+        if ((!node) || (node.nodeType !== Node.ELEMENT_NODE) || (node as HTMLElement).isContentEditable)
           break;
         ++loc.offset;
         modified = true;
@@ -1093,7 +1093,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     // locators.start should now point to a text node, insert the text
     let textnode: Node = range.start.element;
     let textoffset = range.start.offset;
-    if (textnode.nodeType !== 3) { // If it's not a text node (e.g. in an empty document), create one
+    if (textnode.nodeType !== Node.TEXT_NODE) { // If it's not a text node (e.g. in an empty document), create one
       if (textnode.childNodes.length)
         textnode = textnode.insertBefore(document.createTextNode(''), textnode.childNodes.item(textoffset));
       else
@@ -1382,7 +1382,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   /// Corrects whitespace around a locator, assuming the whitespace after the locator should be visible
   _correctWhitespaceAroundLocator(locator: domlevel.Locator) {
     // pointing to a text node?
-    if ([3, 4].includes(locator.getNearestNode().nodeType))
+    if (domlevel.textNodeTypes.includes(locator.getNearestNode().nodeType))
       locator = domlevel.combineAdjacentTextNodes(locator, []);
 
     const prevlocator = locator.clone();
@@ -1821,9 +1821,9 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     const range = this.getSelectionRange();
     if (elementinfo.avoidwhitespace) {
       //Try to remove spaces at begin and end iterator
-      while (range.start.element.nodeType === 3 && range.start.element.textContent?.[range.start.offset] === ' ' && range.start.compare(range.end) < 0)
+      while (range.start.element.nodeType === Node.TEXT_NODE && range.start.element.textContent?.[range.start.offset] === ' ' && range.start.compare(range.end) < 0)
         ++range.start.offset;
-      while (range.end.element.nodeType === 3 && range.end.element.textContent?.[range.end.offset - 1] === ' ' && range.start.compare(range.end) < 0)
+      while (range.end.element.nodeType === Node.TEXT_NODE && range.end.element.textContent?.[range.end.offset - 1] === ' ' && range.start.compare(range.end) < 0)
         --range.end.offset;
     }
     this.surroundRange(range, elementinfo);
