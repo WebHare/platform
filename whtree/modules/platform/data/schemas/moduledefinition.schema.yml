@@ -742,11 +742,15 @@ $defs:
       "^[a-z_][a-z0-9_]*$": # Server name, referred to as <module>:<name>
         type: object
         additionalProperties: false
-        required: [wrdSchema]
+        # Set either wrdSchema or primaryUserSchema. The moduledefinition validator checks that (validateModuleDefinition)
         properties:
           wrdSchema:
             type: string
-            description: "WRD schema whose users sign in to the server, through its identity provider. Unqualified names refer to schemas of this module"
+            minLength: 1
+            description: "WRD schema whose users sign in to the server, through its identity provider. Unqualified names refer to schemas of this module. Required unless primaryUserSchema is set"
+          primaryUserSchema:
+            const: true
+            description: "The users of the primary user management schema (the users of the WebHare backend) sign in to the server, instead of those of wrdSchema"
           title:
             type: string
             description: "Human readable title of the server, returned to clients when they connect"

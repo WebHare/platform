@@ -72,7 +72,7 @@ openApiServices:
 
 mcpServers:
   webhare: # offered at /.wh/mcp/platform/webhare on the backend
-    wrdSchema: system:usermgmt
+    primaryUserSchema: true
     title: WebHare
 
 selfChecks:

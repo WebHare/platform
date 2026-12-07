@@ -11,7 +11,8 @@ import { runInWork } from "@webhare/whdb";
 import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthorizeFlow } from "@mod-platform/js/auth/openid";
 import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
-import { getMCPServerForPath } from "@mod-platform/js/mcp/servers";
+import { getMCPServerForPath, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
+import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
 import { getMCPServerInstructions } from "@mod-platform/js/mcp/router";
 import { collectMCPInstructions } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
@@ -51,15 +52,21 @@ function testServerPaths() {
 }
 
 async function testPlatformServer() {
-  //The platform's own server is offered on the backend, for the users of system:usermgmt
-  test.eqPartial({ name: "platform:webhare", wrdSchema: "system:usermgmt" }, getMCPServerForPath("/.wh/mcp/platform/webhare"));
+  //The platform's own server is offered on the backend, for the users of the primary user management schema
+  const platformServer = getMCPServerForPath("/.wh/mcp/platform/webhare") ?? throwError("platform:webhare not found");
+  test.eqPartial({ name: "platform:webhare", wrdSchema: null }, platformServer);
+  const primarySchema = await getPrimaryUserSchemaTag();
+  test.eq(primarySchema, await getMCPServerWRDSchema(platformServer));
+  //Servers with a fixed schema keep it
+  test.eq("webhare_testsuite:testschema", await getMCPServerWRDSchema(getMCPServerForPath("/.wh/mcp/webhare_testsuite/testserver") ?? throwError("testserver not found")));
+
   const backendOrigin = new URL(backendConfig.backendURL).origin;
   const metadata = await fetch(backendOrigin + "/.well-known/oauth-protected-resource/.wh/mcp/platform/webhare");
-  //Whether system:usermgmt has dynamic registration enabled depends on the installation
+  //Whether the primary user management schema has dynamic registration enabled depends on the installation
   if (metadata.ok)
     test.eqPartial({ resource: backendOrigin + "/.wh/mcp/platform/webhare" }, await metadata.json());
   else
-    test.eqPartial({ error: /isn't enabled for WRD schema 'system:usermgmt'/ }, await metadata.json());
+    test.eqPartial({ error: new RegExp(`isn't enabled for WRD schema '${primarySchema}'`) }, await metadata.json());
 }
 
 async function printConnectionInfo() {

@@ -14,7 +14,7 @@ import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import type { MCPInstructionsDescriptor, MCPToolDescriptor } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import type { MCPToolContext, MCPToolHandler, MCPToolResult } from "@webhare/mcp";
 import { getOpenIDIssuer } from "../auth/openid";
-import { getMCPServerForPath, getMCPServerURL } from "./servers";
+import { getMCPServerForPath, getMCPServerURL, getMCPServerWRDSchema } from "./servers";
 import { validateToolInput } from "./inputvalidation";
 import { getMCPToolName } from "./toolnames";
 
@@ -79,7 +79,7 @@ async function lookupMCPServer(origin: string, mcpPath: string): Promise<MCPServ
   if (!declaration)
     return createJSONResponse(HTTPErrorCode.NotFound, { error: `No MCP server is offered at ${mcpPath}` });
 
-  const wrdSchemaTag = declaration.wrdSchema;
+  const wrdSchemaTag = await getMCPServerWRDSchema(declaration);
   const authSchema = wrd<WRDSchemaLike["platform:basewrdschema"]>(wrdSchemaTag);
   if (!await authSchema.exists())
     return createJSONResponse(HTTPErrorCode.NotFound, { error: `WRD schema '${wrdSchemaTag}' of MCP server '${declaration.name}' does not exist` });
