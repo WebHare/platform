@@ -157,9 +157,6 @@ abstract class StyleButtonBase extends ToolbarButtonBase {
       const bs = styles[i];
       const title = bs.def.title ? bs.def.title : bs.tag;
       const opt: HTMLOptionElement = <option class="wh-rtd__toolbaroption" value={bs.tag}>{title}</option>;
-
-      //@ts-expect-error shouldn't expando-prop it..
-      opt.blockstyle = bs;
       this.optionlist.push(opt);
     }
 
