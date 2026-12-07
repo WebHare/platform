@@ -535,8 +535,9 @@ void RequestParser::ParseHeaderFields(std::string const &headerline)
                 while (value_end != remaining_data && (value_end[-1] == ' ' || value_end[-1] == '\t'))
                     --value_end;
                 uint64_t length;
+                bool repeated = headers.find(contentlength) != headers.end();
                 if (!ParseFramingSize(remaining_data, value_end, 10, &length)
-                    || (headers.find(contentlength) != headers.end() && length != content_length)
+                    || (repeated && length != content_length)
                     || headers.find(transferencoding) != headers.end())
                 {
                         errorcode = ErrorBadRequest;
@@ -544,6 +545,9 @@ void RequestParser::ParseHeaderFields(std::string const &headerline)
                         return;
                 }
                 content_length = length;
+                // Don't merge an equal repeated value into "3,3", which readers of the header can't parse (RFC 9110 8.6)
+                if (repeated)
+                    return;
         }
 
         //special handler of transfer-encoding

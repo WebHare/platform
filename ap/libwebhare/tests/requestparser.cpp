@@ -223,6 +223,9 @@ int main(int argc, char **argv)
                                 Check(consumed == wire.size(), "wrong boundary before next request");
                                 if (test.form) Check(parser.GetVariableValue("mode") == "plain" && parser.GetVariableValue("count") == "1", "form finalization missing");
                                 Check(parser.GetHeaderValue("X-Probe").empty() && parser.GetHeaderValue("Host") == "localhost", "trailer changed request headers");
+                                Check(parser.GetHeaderValue("Content-Length").find(',') == std::string::npos, "repeated Content-Length merged into a list");
+                                if (std::string(test.name) == "equal-lengths" || std::string(test.name) == "mixed-case-duplicate-length")
+                                    Check(parser.GetHeaderValue("Content-Length") == "3", "repeated Content-Length didn't keep the first value");
                                 Check(parser.GetHaveWHProxy() == !test.proxy_source.empty()
                                       && parser.GetWHProxySource() == test.proxy_source
                                       && parser.GetWHProxyProto() == (test.proxy_source.empty() ? "" : "https"),
