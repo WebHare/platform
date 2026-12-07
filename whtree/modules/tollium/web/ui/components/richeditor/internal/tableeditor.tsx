@@ -36,7 +36,7 @@ export interface TableEditorOptions {
   /// If columns and/or rows can be resized, whether the whole table can be resized as well
   resize_table: boolean;
   onStatechange?: (editor: TableEditor) => void;
-  getUndoLock?: () => { close(): void } | null;
+  getUndoLock?: () => Disposable;
 }
 
 export interface InsertCellsOptions {
@@ -431,8 +431,8 @@ export class TableEditor {
     this.destroyed = true;
   }
 
-  getUndoLock() {
-    return this.options.getUndoLock ? this.options.getUndoLock() : null;
+  getUndoLock(): Disposable | null {
+    return this.options.getUndoLock?.() ?? null;
   }
 
   /** Run a modification of this table as one undoable action, then update the editor for the new table structure
@@ -444,14 +444,11 @@ export class TableEditor {
     if (this.destroyed || table !== this.node)
       return;
 
-    const undolock = this.getUndoLock();
-    try {
-      modify();
-      this.reset();
-      this._gotStateChange();
-    } finally {
-      undolock?.close();
-    }
+    using undolock = this.getUndoLock();
+    void undolock;
+    modify();
+    this.reset();
+    this._gotStateChange();
   }
 
   /** Add one or more columns to the table
@@ -717,20 +714,17 @@ export class TableEditor {
     if (!cells)
       return; //there's nothing to merge with
 
-    const undolock = this.getUndoLock();
-    try {
-      for (const cell of cells)
-        cellnode.append(...Array.from(cell.childNodes));
+    using undolock = this.getUndoLock();
+    void undolock;
+    for (const cell of cells)
+      cellnode.append(...Array.from(cell.childNodes));
 
-      cellnode[spanprop] += cells[0][spanprop];
+    cellnode[spanprop] += cells[0][spanprop];
 
-      for (const cell of cells)
-        cell.remove();
-      this.reset();
-      this._gotStateChange();
-    } finally {
-      undolock?.close();
-    }
+    for (const cell of cells)
+      cell.remove();
+    this.reset();
+    this._gotStateChange();
   }
 
   mergeRight(cellnode: HTMLTableCellElement) {
@@ -745,7 +739,8 @@ export class TableEditor {
     if (this.destroyed)
       return;
 
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     // ADDME: try and split content too?
     const elts = [];
@@ -759,15 +754,14 @@ export class TableEditor {
     cellnode.after(...elts);
     this.reset();
     this._gotStateChange();
-
-    undolock?.close();
   }
 
   splitRows(cellnode: HTMLTableCellElement) {
     if (this.destroyed)
       return;
 
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     // ADDME: try and split content too?
     const mergedata = this._getSplitMergeData(cellnode);
@@ -784,8 +778,6 @@ export class TableEditor {
     }
     this.reset();
     this._gotStateChange();
-
-    undolock?.close();
   }
 
   _getSplitMergeData(cellnode: HTMLTableCellElement) {
@@ -1307,7 +1299,8 @@ export class TableEditor {
     // No longer needed
     resizing.placeholder.remove();
 
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     if (resizing.tableresize) {
       if (resizing.colresize) {
@@ -1363,8 +1356,6 @@ export class TableEditor {
       }
     }
     this.resizing = null;
-
-    undolock?.close();
   }
 }
 

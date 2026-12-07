@@ -242,11 +242,11 @@ export default class StructuredEditor extends EditorBase {
 
   async _gotCut(event: ClipboardEvent) {
     dompack.stop(event);
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
     await copySelectionToClipboard(this, event);
     this.removeSelection();
     this.checkDomStructure();
-    undolock.close();
   }
 
   gotPaste(event: ClipboardEvent): void {
@@ -388,8 +388,9 @@ export default class StructuredEditor extends EditorBase {
   }
 
   /** Paste content, returning a promise that resolves once the paste (but not any image uploads) is complete */
-  _pasteContentAsync(pastecontent: HTMLDivElement): Promise<void> {
-    const undolock = this.getUndoLock();
+  async _pasteContentAsync(pastecontent: HTMLDivElement): Promise<void> {
+    using undolock = this.getUndoLock();
+    void undolock;
 
     //Image cleanup only keeps width/height attributes, so preserve any dimensions set through style
     pastecontent.querySelectorAll("img").forEach(copyPastedImageStyleDimensions);
@@ -400,7 +401,7 @@ export default class StructuredEditor extends EditorBase {
 
     //console.log('pasteContent postremove', richdebug.getStructuredOuterHTML(this.getBody(), { locator: locator }));
 
-    return this._pasteContentAt(pastecontent, locator).finally(() => undolock.close());
+    await this._pasteContentAt(pastecontent, locator);
   }
 
   /** Have the server render the previews of pasted embedded objects (which are still showing a placeholder), removing those
@@ -489,14 +490,13 @@ export default class StructuredEditor extends EditorBase {
 
   // Create an paragraph above/below the sibling and send the cursor there
   insertEmptyParagraph(sibling: Node, below: boolean) {
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     const loc = below ? domlevel.Locator.newPointingAfter(sibling) : domlevel.Locator.newPointingTo(sibling);
     const res = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, []);
     this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(res.node));
     this.selectRange(Range.fromLocator(res.contentlocator));
-
-    undolock.close();
   }
 
   _gotMouseClick(event: MouseEvent) {
@@ -654,17 +654,12 @@ export default class StructuredEditor extends EditorBase {
     movecontent.append(content.cloneContents());
 
     const droppoint = target.clone();
-    const undolock = this.getUndoLock();
-    try {
-      this.removeRange(source.start, source.end, undefined, [droppoint]);
-      const locator = this.insertContainerContents(droppoint, movecontent, {});
-      this.setCursorAtLocator(locator);
-      this._gotInternalDrop();
-    } catch (e) {
-      undolock.closeAfterError();
-      throw e;
-    }
-    undolock.close();
+    using undolock = this.getUndoLock();
+    void undolock;
+    this.removeRange(source.start, source.end, undefined, [droppoint]);
+    const locator = this.insertContainerContents(droppoint, movecontent, {});
+    this.setCursorAtLocator(locator);
+    this._gotInternalDrop();
   }
 
   /// Removes the current selection, returns locator at insert point
@@ -903,7 +898,8 @@ export default class StructuredEditor extends EditorBase {
 
   // insert a new table with the given dimensions
   insertTable(cols: number, rows: number) {
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     // Find the first table block style and default table cell block style
     const tablestyle = this.structure.blockstyles.filter(style => style.istable)[0];
@@ -941,8 +937,6 @@ export default class StructuredEditor extends EditorBase {
     // Insert the table at the current location, replacing the current selection
     const locator = this.removeSelection();
     this._insertParsed(locator, [block]);
-
-    undolock.close();
   }
 
   _insertTableNode(locator: domlevel.Locator, tablenode: HTMLTableElement, preservelocators: PreservedLocators): InsertedBlock {
@@ -1014,7 +1008,8 @@ export default class StructuredEditor extends EditorBase {
 
   /// Pastes the content of a node at a specific locator
   async _pasteContentAt(pastecontent: HTMLDivElement, insertlocator: domlevel.Locator) {
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     if (debugFlags.rte)
       console.log('[rte] parseContentAt, raw', pastecontent.innerHTML);
@@ -1047,9 +1042,6 @@ export default class StructuredEditor extends EditorBase {
 
     void this.handlePasteDone(preexistingstylenodes);
     await this._renderPastedEmbeddedObjects();
-
-    if (undolock)
-      undolock.close();
 
     this._reprocessEmbeddedAutoElements();
   }
@@ -2202,7 +2194,8 @@ export default class StructuredEditor extends EditorBase {
          is changed to the default blockstyle.
   */
   setSelectionBlockStyle(newblockstyle: BlockStyle | string | null, forced?: boolean) {
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     let blockstyle = newblockstyle;
     if (typeof blockstyle === "string")
@@ -2256,8 +2249,6 @@ export default class StructuredEditor extends EditorBase {
 
     this.selectRange(range);
 
-    undolock.close();
-
     this.stateHasChanged();
     return true;
   }
@@ -2310,7 +2301,8 @@ export default class StructuredEditor extends EditorBase {
 
   _executeHardEnterOnRange(range: Range): boolean {
     const debughardenter = false;
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
     if (debughardenter)
       console.log('hard enter start:', richdebug.getStructuredOuterHTML(this.getBody(), { range: range }));
 
@@ -2434,8 +2426,6 @@ export default class StructuredEditor extends EditorBase {
     // If the first character after the new locator is whitespace, rewrite that
     loc = this._correctWhitespaceAroundLocator(loc);
     this.setCursorAtLocator(loc);
-
-    undolock.close();
     this.stateHasChanged();
     return false;
   }
@@ -2485,7 +2475,8 @@ export default class StructuredEditor extends EditorBase {
   }
 
   _executeDeleteByKey(forward: boolean): boolean {
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
     let range = this.getSelectionRange();
 
     if (range.isCollapsed()) {
@@ -2500,10 +2491,8 @@ export default class StructuredEditor extends EditorBase {
           newpos = this._scanForwardSkipEmbedded(block.blockroot, domlevel.Locator.newPointingAfter(block.contentnode));
         if (!newpos && forward)
           newpos = this._scanBackwardSkipEmbedded(block.blockroot, range.start);
-        if (!newpos) { // no legal position to place our cursor after deleting?
-          undolock.close();
+        if (!newpos) // no legal position to place our cursor after deleting?
           return true;
-        }
 
         let locator = domlevel.Locator.newPointingTo(block.contentnode);
         locator.removeNode([newpos]);
@@ -2516,8 +2505,6 @@ export default class StructuredEditor extends EditorBase {
         }
 
         this.checkDomStructure(Range.fromLocator(newpos), []);
-        undolock.close();
-
         return true;
       }
 
@@ -2533,10 +2520,8 @@ export default class StructuredEditor extends EditorBase {
         const moveres = newpos.moveRight(this.getBody(), { checkblock });
         if (moveres)
           range.end.assign(newpos);
-        else {
-          undolock.close();
+        else
           return true;
-        }
       } else {
         const moveres = newpos.moveLeft(this.getBody(), { checkblock });
         if (moveres) {
@@ -2546,15 +2531,12 @@ export default class StructuredEditor extends EditorBase {
             (block.contentnode as Element).remove();
             if (block.node !== block.contentnode && this._isEmptyBlock(block.node)) // removed last li in list node?
               (block.node as Element).remove();
-            undolock.close();
             return true;
           }
 
           range.start.assign(newpos);
-        } else {
-          undolock.close();
+        } else
           return true;
-        }
       }
 
       //console.log('moved right', richdebug.getStructuredOuterHTML(this.getBody(), range, { indent: true }));
@@ -2565,8 +2547,6 @@ export default class StructuredEditor extends EditorBase {
 
     const locator = this._removeRangeAndStitch(range, null);
     this.setCursorAtLocator(locator);
-
-    undolock.close();
     return true;
   }
 
@@ -2586,7 +2566,8 @@ export default class StructuredEditor extends EditorBase {
 
   addListLevel() {
     const range = this.getSelectionRange();
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     const filtered = lists.getLevelActionableListNodes(range, this.getBody()).addable;
 
@@ -2632,13 +2613,13 @@ export default class StructuredEditor extends EditorBase {
     }
 
     this.selectRange(range);
-    undolock.close();
     this.stateHasChanged();
   }
 
   removeListLevel() {
     const range = this.getSelectionRange();
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
     const orgrange = range.clone();
 
     const filtered = lists.getLevelActionableListNodes(range, this.getBody()).removeable;
@@ -2735,7 +2716,6 @@ export default class StructuredEditor extends EditorBase {
     //console.log('rll done', richdebug.getStructuredOuterHTML(this.getBody(), { orgrange: orgrange }, true));
 
     this.selectRange(orgrange);
-    undolock.close();
     this.stateHasChanged();
   }
 
@@ -2802,7 +2782,8 @@ export default class StructuredEditor extends EditorBase {
 
   insertEmbeddedObject(data: RTEWidget) {
     const range = this.getSelectionRange();
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
     const rangeiscollapsed = range.isCollapsed();
     const locator = this.removeSelection();
 
@@ -2813,8 +2794,6 @@ export default class StructuredEditor extends EditorBase {
       this.setCursorAtLocator(locator);
     else
       this.selectNodeOuter(node);
-
-    undolock.close();
     this.stateHasChanged();
     this._reprocessEmbeddedAutoElements();
   }
@@ -2822,7 +2801,8 @@ export default class StructuredEditor extends EditorBase {
   updateEmbeddedObject(target: HTMLElement, data: RTEWidget) {
     // No undo, embedded object state is kept at server
     const range = this.getSelectionRange();
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     const locator = domlevel.Locator.newPointingTo(target);
     const node = this._createEmbeddedObjectNode(data);
@@ -2830,21 +2810,18 @@ export default class StructuredEditor extends EditorBase {
     locator.replacePointedNode(node, [range]);
 
     this.selectRange(range);
-
-    undolock.close();
     this.stateHasChanged();
     this._reprocessEmbeddedAutoElements();
   }
   /// Remove a node (eg. an embedded object or a table) as an undoable action, preserving the selection
   private removeNodeWithUndo(node: Node) {
     const range = this.getSelectionRange();
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     domlevel.Locator.newPointingTo(node).removeNode([range]);
 
     this.selectRange(range);
-
-    undolock.close();
     this.stateHasChanged();
   }
 
@@ -2934,14 +2911,13 @@ export default class StructuredEditor extends EditorBase {
         if (lname !== "table" && !(res.data as Element).classList.contains("wh-rtd-embeddedobject"))
           return;
 
-        const undolock = this.getUndoLock();
+        using undolock = this.getUndoLock();
+        void undolock;
 
         const loc = new domlevel.Locator(body, "end");
         const newblock = this.insertBlockNode(loc, this.structure.defaultblockstyle, false, []);
         this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(newblock.node));
         this.selectRange(Range.fromLocator(newblock.contentlocator));
-
-        undolock.close();
       } break;
       default: {
         this.checkDomStructure();

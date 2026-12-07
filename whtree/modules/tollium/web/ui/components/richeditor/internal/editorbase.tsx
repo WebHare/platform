@@ -261,42 +261,37 @@ class EditorUndoItem {
   }
 }
 
-class UndoLock {
-  _undoitem: EditorUndoItem | null;
-  stack: Error | undefined;
-  private editor: EditorBase;
+/** A lock that keeps an undo item open. Acquire it with `using undolock = editor.getUndoLock()`; the undo item is finished
+    once its outermost lock is disposed. */
+class UndoLock implements Disposable {
+  private undoitem: EditorUndoItem | null;
+  private stack: Error | undefined;
 
-  constructor(editor: EditorBase, undoitem: EditorUndoItem | null) {
-    this.editor = editor;
-    this._undoitem = undoitem;
+  constructor(undoitem: EditorUndoItem | null) {
+    this.undoitem = undoitem;
     if (undoitem) {
       undoitem.locks.push(this);
       this.stack = new Error("undo lock acquisition");
     }
   }
 
-  close() {
-    if (this._undoitem) {
-      const closedlock = this._undoitem.locks.pop();
-      if (closedlock !== this)
-        throw new Error(`Inner lock was not closed!, this lock stack: ${this.stack} inner lock stack ${closedlock?.stack}`);
+  [Symbol.dispose]() {
+    if (!this.undoitem)
+      return;
 
-      if (!this._undoitem.locks.length)
-        this._undoitem.finish();
-    }
-  }
+    const lockpos = this.undoitem.locks.lastIndexOf(this);
+    if (lockpos === -1)
+      return; //already closed by the disposal of an outer lock
 
-  /** Close this lock after an exception, together with any inner locks the exception left open */
-  closeAfterError() {
-    if (this._undoitem) {
-      const lockpos = this._undoitem.locks.lastIndexOf(this);
-      if (lockpos === -1)
-        return; //already closed
+    /* Later locks are still open if another async action (eg. a second paste) joined this undo item and hasn't finished
+       yet. Close them too, otherwise the undo item would never be finished. (Don't throw: we may be disposed while an
+       exception is propagating) */
+    for (const laterlock of this.undoitem.locks.slice(lockpos + 1))
+      console.error(`[rte] Undo lock released while a later undo lock was still open, closing that one too`, { released: this.stack, stillopen: laterlock.stack });
 
-      this._undoitem.locks.splice(lockpos);
-      if (!this._undoitem.locks.length)
-        this._undoitem.finish();
-    }
+    this.undoitem.locks.splice(lockpos);
+    if (!this.undoitem.locks.length)
+      this.undoitem.finish();
   }
 }
 
@@ -749,15 +744,9 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       console.warn(`Action target is no longer present in the document, ignoring update`, actiontarget, settings);
       return;
     }
-    const undolock = this.getUndoLock();
-    try {
-      this.updateTargetNode(node, settings);
-    } catch (e) {
-      //the update may have thrown while holding inner locks, so a plain close() would fail and keep the undo item open forever
-      undolock.closeAfterError();
-      throw e;
-    }
-    undolock.close();
+    using undolock = this.getUndoLock();
+    void undolock;
+    this.updateTargetNode(node, settings);
   }
 
   private updateTargetNode(node: HTMLElement, settings: UpdateTargetSettings) {
@@ -816,7 +805,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   }
 
   _updateHyperlink(node: HTMLAnchorElement, settings: UpdateTargetSettings) {
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     if (settings.destroy) { //get rid of the hyperlink
       this.selectNodeOuter(node);
@@ -832,7 +822,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     }
 
     this._checkDirty();
-    undolock.close();
   }
 
   _updateTable(table: HTMLTableElement | null, settings: UpdateTargetSettings) {
@@ -1466,11 +1455,11 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   */
   getUndoLock(): UndoLock {
     if (!this.options.allowundo)
-      return new UndoLock(this, null);
+      return new UndoLock(null);
 
     const last = this.undostack.at(-1);
     if (last && !last.finished)
-      return new UndoLock(this, last);
+      return new UndoLock(last);
 
     // Allocate a new undo item, place it on the undo stack (erase redoable items)
     const item = new EditorUndoItem(this, this.getSelectionRange());
@@ -1481,7 +1470,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       console.warn('[rte] start recording undo item', item);
 
     item.onfinish = (finisheditem) => this._updateUndoNodeForNewUndoItem(finisheditem);
-    return new UndoLock(this, item);
+    return new UndoLock(item);
   }
 
   resetUndoStack() {
@@ -1746,14 +1735,13 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   }
 
   replaceSelectionWithNode(newnode: Node, select?: boolean) {
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
     const res = this.replaceRangeWithNode(this.getSelectionRange(), newnode);
     if (select)
       this.selectNodeOuter(newnode);
     else
       this.setCursorAtLocator(res);
-
-    undolock.close();
   }
 
   /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -1763,7 +1751,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
   executeSoftEnter() {
     const range = this.getSelectionRange();
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     const iscollapsed = range.isCollapsed();
 
@@ -1781,8 +1770,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     loc = this._correctWhitespaceAroundLocator(loc);
     this.setCursorAtLocator(loc);
-
-    undolock.close();
     this.stateHasChanged();
     return false;
   }
@@ -1805,14 +1792,14 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     }
 
     if (topblockquote?.parentNode) {
-      const undolock = this.getUndoLock();
+      using undolock = this.getUndoLock();
+      void undolock;
       if (!range.isCollapsed()) // Enter replaces the selection
         range = Range.fromLocator(this._removeRangeAndStitch(range, null));
 
       const parts = domlevel.splitDom(topblockquote.parentNode, [{ locator: range.start, toward: 'end' }], [range]);
       parts[1].start.insertNode(document.createElement('br'), []);
       this.setCursorAtLocator(parts[1].start);
-      undolock.close();
       this.stateHasChanged();
       return false;
     }
@@ -1885,7 +1872,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (!locators)
       return;
 
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     let endelement: Node | null = locators.end.element;
     if (endelement === body)
@@ -1909,8 +1897,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     body.insertBefore(tablenode, endelement);
     this.stateHasChanged();
-
-    undolock.close();
   }
 
   _clearFormatting() {
@@ -2168,7 +2154,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   }
 
   protected _surroundSelection(elementinfo: SurroundElementInfo) {
-    const undolock = this.getUndoLock();
+    using undolock = this.getUndoLock();
+    void undolock;
 
     const range = this.getSelectionRange();
     if (elementinfo.avoidwhitespace) {
@@ -2180,8 +2167,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     }
     this.surroundRange(range, elementinfo);
     this.selectRange(range);
-
-    undolock.close();
   }
 
   selectionHasChanged(selection: Range) {
