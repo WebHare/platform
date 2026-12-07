@@ -1,6 +1,6 @@
 import { debugFlags } from "@webhare/env";
 import { throwError } from '@webhare/std';
-import Range from './dom/range';
+import { Range } from './domlevel';
 
 export function selectRange(range: Range): boolean {
   if (!range)

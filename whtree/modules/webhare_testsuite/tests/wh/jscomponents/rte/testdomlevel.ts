@@ -4,7 +4,7 @@
 import * as test from "@mod-tollium/js/testframework";
 import * as richdebug from '@mod-tollium/web/ui/components/richeditor/internal/richdebug';
 import * as domlevel from '@mod-tollium/web/ui/components/richeditor/internal/domlevel';
-import Range from '@mod-tollium/web/ui/components/richeditor/internal/dom/range';
+import { Range } from '@mod-tollium/web/ui/components/richeditor/internal/domlevel';
 
 function cloneWithLocatorText(node: Node, locators: domlevel.Locator[], options?: { textQuote: string }) {
   options = { textQuote: '"', ...options };

@@ -5,7 +5,7 @@ import * as test from "@mod-tollium/js/testframework";
 import * as rtetest from "@mod-tollium/js/testframework-rte";
 import * as domlevel from "@mod-tollium/web/ui/components/richeditor/internal/domlevel";
 import * as richdebug from "@mod-tollium/web/ui/components/richeditor/internal/richdebug";
-import Range from '@mod-tollium/web/ui/components/richeditor/internal/dom/range';
+import { Range } from '@mod-tollium/web/ui/components/richeditor/internal/domlevel';
 
 
 // HTML used to keep empty elements open

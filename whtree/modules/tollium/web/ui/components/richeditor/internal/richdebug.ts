@@ -1,6 +1,6 @@
 import * as domlevel from "./domlevel";
 import { encodeString } from "@webhare/std";
-import Range from './dom/range';
+import { Range } from './domlevel';
 import type EditorBase from './editorbase';
 
 type NamedLocators = Record<string, domlevel.Locator>;

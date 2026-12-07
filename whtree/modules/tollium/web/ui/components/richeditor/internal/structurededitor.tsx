@@ -5,7 +5,7 @@ import * as richdebug from "./richdebug";
 import * as dompack from "@webhare/dompack";
 import * as lists from './structured/lists';
 import { ParsedStructure, type BlockStyle } from "./parsedstructure";
-import Range from './dom/range';
+import { Range } from './domlevel';
 import * as tableeditor from "./tableeditor";
 import * as domlevel from "./domlevel";
 import EditorBase, { TextFormattingState, type EditorBaseOptions, type RTEAction, type SurroundElementInfo, type TextStyleRecord } from './editorbase';

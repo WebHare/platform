@@ -19,7 +19,7 @@ import * as richdebug from "./richdebug";
 import * as domlevel from "./domlevel";
 import * as support from "./support";
 import * as icons from '@mod-tollium/js/icons';
-import Range from './dom/range';
+import { Range } from './domlevel';
 import type { BlockStyle, CellStyle, ExternalStructureDef, ParsedStructure } from "./parsedstructure";
 import { encodeString, generateRandomId, throwError } from "@webhare/std";
 import { getFileAsDataURL, requestFile } from '@webhare/upload';
