@@ -3,6 +3,7 @@
   <jstest file="testautosuggest.ts"/>
   <jstest file="testpanel_visibleon.ts"/>
   <jstest file="testsplits.ts"/>
+  <jstest file="testsplitwrap.ts"/>
   <jstest file="testbox.ts"/>
   <jstest file="testform.ts"/>
   <jstest file="testgrid.ts"/>

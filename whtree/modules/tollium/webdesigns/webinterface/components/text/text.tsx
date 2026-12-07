@@ -181,11 +181,19 @@ export class ObjText extends ComponentBase {
 
   applySetWidth() {
     this.debugLog("dimensions", "width min=" + this.width.min + ", calc=" + this.width.calc + ", set=" + this.width.set);
+    // The height of wrapped text depends on its width, so it has to be recalculated when the width changes, eg. when a
+    // split is resized. Only components with a dirty width get their height recalculated, so mark our height dirty.
+    if (this.styles.wordwrap && this.node.style.width !== this.width.set + 'px')
+      this.height.dirty = true;
     this.node.style.width = this.width.set + 'px';
   }
 
   calculateDimHeight() {
+    // Measure the height the text needs, not the height set by an earlier relayout
+    const setheight = this.node.style.height;
+    this.node.style.height = "";
     this.height.min = Math.max(this.node.getBoundingClientRect().height + linetextTopMargin, $todd.gridlineInnerHeight);
+    this.node.style.height = setheight;
   }
 
   relayout() {
