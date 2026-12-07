@@ -66,7 +66,6 @@ export function getLevelActionableListNodes(range: domlevel.Range, scope: HTMLEl
 
       const prevlistlocator = domlevel.Locator.newPointingTo(list);
       prevlistlocator.moveToPreviousBlockBoundary(list.parentNode, true);
-      //console.log('glaln prevlist:', richdebug.getStructuredOuterHTML(scope, { prevlist: prevlistlocator }, true));
       const prevlist = prevlistlocator.getPointedNode();
       if (!prevlist || prevlist === list || (prevlist.nodeName.toUpperCase() !== "UL" && prevlist.nodeName.toUpperCase() !== "OL"))
         continue;

@@ -149,9 +149,7 @@ function undoMutationEvents(ancestor: Element, records: MutationRecord[], record
       });
   }
 
-  //console.log(`start undo of `, records);
   for (const rec of records.reverse()) {
-    //console.log(`undoing record`, rec);
     switch (rec.type) {
       case "attributes":
         {
@@ -185,12 +183,9 @@ function undoMutationEvents(ancestor: Element, records: MutationRecord[], record
     }
   }
 
-  //console.log(`finished undo`);
-
   if (redoObserver) {
     redoRecords.push(...redoObserver.takeRecords());
     redoObserver.disconnect();
-    //console.log(`generated redo records`, redoRecords);
     return redoRecords;
   }
 
@@ -1016,11 +1011,9 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       return;
 
     const elt = parseInt(this.undonode.innerHTML);
-    //console.log('gotUndoChange', "new indopos: ", elt, 'current undopos: ', this.undopos);
     if (elt === this.undopos)
       return;
 
-    //console.log('un/redo ' + name + ': ' + elt);
     this.changeUndoPosition(elt);
   }
 
@@ -1252,7 +1245,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
         console.log('selectrange after normalize', richdebug.getStructuredOuterHTML(body, currentrange, true), currentrange.start, currentrange.end);
     }
 
-    //console.log('B selectingrange set', richdebug.getStructuredOuterHTML(this.getBody(), range, true));
     this.selectingrange = true;
 
     if (this.hasFocus())
@@ -1262,7 +1254,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       console.log('EA selectRange', richdebug.getStructuredOuterHTML(body, range, false));
 
     this.selectingrange = false;
-    //console.log('B selectingrange res', richdebug.getStructuredOuterHTML(this.getBody(), this.getSelectionRange(), true));
 
     this.selectionHasChanged(currentrange);
     this.stateHasChanged();
@@ -1400,14 +1391,11 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   }
 
   insertTextAtCursor(text: string) {
-    //console.log('setselt: ', richdebug.getStructuredOuterHTML(this.getBody(), Range.fromDOMRange(this.GetSelectionObject().GetRange())));
-
     const range = this.getSelectionRange();
     if (!range.isCollapsed())
       throw new Error("insertTextAtCursor does not support selections");
 
     // selection is collapsed, so range start = range end, so we can just use range start
-    //    console.log('insertTextAtCursor DescendLocatorToLeafNode locators.start');
     range.start.descendToLeafNode(this.getBody());
 
     // locators.start should now point to a text node, insert the text
@@ -1585,7 +1573,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       isintable: res_isintable,
       blockstyle: res_blockstyle
     };
-    //    console.log('getBlockAtNode res: ', res);
 
     return res;
   }
@@ -1647,10 +1634,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       blockend = new domlevel.Locator(range.end.element, "end");
     }
 
-    //console.log('removeRangeAndStitch start:', richdebug.getStructuredOuterHTML(root, { root:root, range:range, blockend: blockend }));
-
-    //console.log('enter presplit:  ', richdebug.getStructuredOuterHTML(root, { range_start: range.start, range_end: range.end, blockend: blockend }));
-    //console.log('enter postsplit: ', richdebug.getStructuredOuterHTML(root, parts));
     const parts = domlevel.splitDom(root, [{ locator: range.start, toward: 'start' }, { locator: range.end, toward: 'end' }, { locator: blockend, toward: 'end' }], preservelocators);
 
     // Ranges:
@@ -1688,7 +1671,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
       domlevel.removeSimpleRange(range, preservelocators);
     } else {
-      //console.log('no preinsert');
       this.requireVisibleContentInBlockAfterLocator(insertlocator, preservelocators);
     }
 
@@ -1697,7 +1679,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     range.start.assign(insertlocator);
     range.end.assign(insertlocator);
 
-    //console.log('removeRangeAndStitch done:', richdebug.getStructuredOuterHTML(root, { insertlocator: insertlocator }));
     return insertlocator;
   }
 
@@ -2087,8 +2068,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
      typed */
   DelayedSurroundSelection(elementinfo: SurroundElementInfo) {
     if (this.getSelectionRange().isCollapsed()) {
-      //console.log('Delaying SurroundSelection');
-
       // If already on queue, see if canceling or repeating old action
       for (let i = 0; i < this.delayedsurrounds.length; ++i) {
         const info = this.delayedsurrounds[i];
@@ -2098,14 +2077,12 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
           // Canceling queued action by deleting it from the queue
           this.delayedsurrounds.splice(i, 1);
-          //console.log('Currently '+this.delayedsurrounds.length+' surrounds delayed');
           this.stateHasChanged();
           return;
         }
       }
       // Add the action to the queue, execute it when there is a selection (i.e. when the user has typed something)
       this.delayedsurrounds.push(elementinfo);
-      //console.log('Currently '+this.delayedsurrounds.length+' surrounds delayed');
       this.stateHasChanged();
     } else {
       // We have a selection, so execute the action immediately
@@ -2114,7 +2091,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   }
 
   ClearDelayedSurrounds() {
-    //console.log('ClearDelayedSurrounds');console.trace();
     while (this.delayedsurrounds.length)
       this.delayedsurrounds.pop();
   }
@@ -2139,16 +2115,11 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   }
 
   private surroundRange(range: Range, elementinfo: SurroundElementInfo) {
-    //console.log('surroundrange start', richdebug.getStructuredOuterHTML(this.getBody(), range));
-    //var result = domlevel.surroundRange(range, elementinfo);
-
     domlevel.removeNodesFromRange(range, this.getBody(), elementinfo.element, []);
 
     if (elementinfo.wrapin) {
       domlevel.wrapRange(range, () => this._createNodeFromElementInfo(elementinfo), { onCanWrapNode: node => this._canWrapNode(elementinfo, node) });
     }
-
-    //console.log('surroundrange end', richdebug.getStructuredOuterHTML(this.getBody(), range));
   }
 
   protected _surroundSelection(elementinfo: SurroundElementInfo) {
@@ -2246,8 +2217,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     if (Range.getLogLevel() & 16)
       console.log('selected before ascend', richdebug.getStructuredOuterHTML(range.getAncestorElement(), range));
-
-    //    console.log('selected after ascend', richdebug.getStructuredOuterHTML(range.getAncestorElement(), range));
 
 
     const anchornode = locator.element && locator.getNearestNode();
@@ -2624,7 +2593,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
        Also, if the selection starts outside a table, and ends within one, the table is removed from the selection
     */
 
-    //console.log.apply(console, richdebug.getStructuredOuterHTML(null, { range: range, base: base }, { title: "OSC start", colorize: true }));
     const { changed, range } = this._constrainRangeCrossTDSelections(this.getSelectionRange());
 
     if (changed)
@@ -2863,25 +2831,17 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     const range = this.getSelectionRange();
 
-    //console.log('keypressed', richdebug.getStructuredOuterHTML(this.getBody(), range));
-    //console.log(range.isCollapsed(), this.delayedsurrounds.length);
     if (this.delayedsurrounds.length) {
       if (!range.isCollapsed() || event.key.length !== 1)
         this.ClearDelayedSurrounds();
       else {
         // Insert the pressed character at the current cursor position
-        //console.log('pre sst "' + String.fromCharCode(charCode) + '"', richdebug.getStructuredOuterHTML(this.getBody(), this.getSelectionRange()));
         this.insertTextAtCursor(event.key);
-        //console.log('post sst', richdebug.getStructuredOuterHTML(this.getBody(), this.getSelectionRange()));
-
-        //console.log('onKeyPressed, delay, pre: ', this.getContentsHTML());
 
         // Execute delayed surrounds
         for (let i = 0; i < this.delayedsurrounds.length; ++i)
           this._surroundSelection(this.delayedsurrounds[i]);
         this.ClearDelayedSurrounds();
-
-        //console.log('onKeyPressed, delay, post: ', this.getContentsHTML());
 
         // Set cursor directly after inserted text
         this.collapseSelection();
@@ -3001,7 +2961,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       return;
 
     if (this.oninputhandlers.length) {
-      //console.log('inputdelay activated by ' + (event ? 'event ' + event.type : 'timeout'));
       const copy = this.oninputhandlers.slice();
       this.oninputhandlers = [];
       this.setInputEventAttach(false);

@@ -166,9 +166,6 @@ export class Range {
 
     this.check(maxancestor);
 
-    // if (rangelog & 32)
-    //   console.log('pre normalize', richdebug.getStructuredOuterHTML(maxancestor, { range: this }, true));
-
     if (this.isCollapsed() && fromnative && dompack.getBrowser().name === "firefox") {
       /* In firefox, there is a distinction between a|<i>b and a<i>|b. When normalizing a native
          selection here, try to maintain that distinction
@@ -186,15 +183,9 @@ export class Range {
 
     // If this collapses the selection, move it past the last visible
     if (this.end.compare(this.start) <= 0) {
-      // if (rangelog & 32)
-      //   console.log('normalize collapsed ', richdebug.getStructuredOuterHTML(maxancestor, this, false));
-
       // Place 'm in text
       this.start.moveToFirstVisible(maxancestor, false, true);
       this.end.movePastLastVisible(maxancestor, false, true);
-
-      // if (rangelog & 32)
-      //   console.log('normalize collapsed ', richdebug.getStructuredOuterHTML(maxancestor, this, false));
 
       // We're now in reversed order:  end-start
       const enda = findParent(this.end.getNearestNode(), 'a', maxancestor);
@@ -316,18 +307,13 @@ export class Range {
   }
 
   querySelectorAll(selector: string): Node[] {
-    // console.log('Range gebtn', richdebug.getStructuredOuterHTML(this.getAncestorElement(), this));
-
     const copy = this.clone();
     const ancestor = copy.getAncestorElement();
-    //    console.log(copy, ancestor);
     if (!ancestor)
       return [];
 
     copy.start.ascend(ancestor, false, true);
     copy.end.ascend(ancestor, true, true);
-
-    //    console.log(' ascended', richdebug.getStructuredOuterHTML(this.getAncestorElement() || this.getAncestor(), copy));
 
     let result: Node[] = [];
     for (let itr = copy.start.clone(); itr.offset < copy.end.offset; ++itr.offset) {
@@ -341,11 +327,9 @@ export class Range {
           result = result.concat(subrange.querySelectorAll(selector));
         } else {
           const nodes = Array.from(child.querySelectorAll(selector));
-          // console.log('  child ', child, nodes);
           result = result.concat(nodes);
         }
       }
-      //      else console.log('  child ignored ', child);
     }
     return result;
   }
@@ -642,8 +626,6 @@ export function getVisualEquivalenceRangeInBlock(maxancestor: Node, locator: Loc
   let up = locator.clone();
   let upres = up.scanForward(maxancestor, { whitespace: true });
 
-  //console.log('gverib scanres', whitespacehandling, richdebug.getStructuredOuterHTML(maxancestor, { locator: locator, up: up, down: down }));
-
   // br before block isn't visible on non-IE browsers. Move to before BR.
   if (correctpastlastbr && downres.type === 'br' && upres.blockboundary) {
     --down.offset;
@@ -663,9 +645,6 @@ export function getVisualEquivalenceRangeInBlock(maxancestor: Node, locator: Loc
     whitespacehandling = 'ignore';
   else
     whitespacehandling = 'invalid';
-
-  //console.log('gverib ', whitespacehandling, richdebug.getStructuredOuterHTML(maxancestor, { locator: locator, up: up, down: down }));
-  //console.log(downres, upres);
 
   const valid = whitespacehandling !== 'invalid';
   if (whitespacehandling === 'normal') {
@@ -698,8 +677,6 @@ export function getVisualEquivalenceRangeInBlock(maxancestor: Node, locator: Loc
         break;
     }
 
-    //console.log('verb within norm', richdebug.getStructuredOuterHTML(maxancestor, { locator: locator, up: up, down: down, lastfoundwhitespace: lastfoundwhitespace, downw: downw }));
-
     if (!lastfoundwhitespaceres) {
       // No whitespace before, can't ignore the whitespace after. Rescan.
       up.assign(down);
@@ -710,14 +687,10 @@ export function getVisualEquivalenceRangeInBlock(maxancestor: Node, locator: Loc
     }
   }
 
-  //console.log('gverb result, valid:', valid, richdebug.getStructuredOuterHTML(maxancestor, { locator: locator, up: up, down: down, lastfoundwhitespace: lastfoundwhitespace, downw: downw }));
-
   return { valid: valid, down: down, downres: downres, up: up, upres: upres, range: new Range(down, up) };
 }
 
 function getVisualEquivalenceRange(maxancestor: Node, locator: Locator) {
-  //console.log('gver pre', richdebug.getStructuredOuterHTML(maxancestor, { locator: locator }));
-
   let elt: Node | null = locator.element;
   while (elt && elt !== maxancestor) {
     if (!isNodeSplittable(elt)) {
@@ -731,7 +704,6 @@ function getVisualEquivalenceRange(maxancestor: Node, locator: Locator) {
         upres: up.scanForward(maxancestor, { whitespace: true, blocks: true, li: true }),
         range: new Range(down, up)
       };
-      //console.log('gver unsplit res', richdebug.getStructuredOuterHTML(maxancestor, { locator: locator, locator: locator, down: res.down, up: res.up }));
       return res;
     }
     elt = elt.parentNode;
@@ -739,7 +711,6 @@ function getVisualEquivalenceRange(maxancestor: Node, locator: Locator) {
 
   // Don't autocorrect <br>|<p>a to |<br><p>a, chrome does <br><p>|a in concordance with following rules.
   let res = getVisualEquivalenceRangeInBlock(maxancestor, locator, false);
-  //console.log('gver imm res', richdebug.getStructuredOuterHTML(maxancestor, { locator: locator, locator: locator, down: res.down, up: res.up }));
   if (res.valid)
     return res;
 
@@ -774,7 +745,6 @@ function getVisualEquivalenceRange(maxancestor: Node, locator: Locator) {
     // Scan upstream in the round 1: current block, round 2: entire document
     const downcopy = res.down.clone();
     /*var downres = */res.down.scanBackward(block, { whitespace: true, blocks: true });
-    //console.log('gver downres', i, richdebug.getStructuredOuterHTML(maxancestor, { locator: locator, locator: locator, down: res.down, up: res.up, upcopy: upcopy, downres: downres }));
 
     if (!downcopy.equals(res.down) || i === 1) {
       res = getVisualEquivalenceRangeInBlock(maxancestor, res.down, true);
@@ -855,13 +825,10 @@ export function splitElement(locator: Locator, preservelocators: PreservedLocato
 */
 function _correctForNodeSplit(splitlocator: Locator, newnode: Node, towardstart: boolean, tocorrect: Locator) {
 
-  //    console.log(' cfns', '$'+locator.id, locator.element, locator.offset, '$'+splitlocator.id, splitlocator.element, splitlocator.offset);
   if (tocorrect.element === splitlocator.element && (towardstart ? tocorrect.offset > splitlocator.offset : tocorrect.offset >= splitlocator.offset)) {
-    // console.log(' move to new element');
     tocorrect.element = newnode;
     tocorrect.offset -= splitlocator.offset;
   } else if (tocorrect.element === splitlocator.element.parentNode && tocorrect.offset > getNodeIndex(splitlocator.element)) {
-    // console.log(' move to nextsibling');
     // Correct for extra inserted node
     ++tocorrect.offset;
   }
@@ -880,9 +847,6 @@ function _correctForNodeSplit(splitlocator: Locator, newnode: Node, towardstart:
 export function splitDom(ancestor: Node, splitpoints: Array<{ locator: Locator; toward: "start" | "end"; preservetoward?: "start" | "end" }>, preservelocators: PreservedLocatorList) {
   if (!ancestor)
     throw new Error("No ancestor in splitdom!");
-
-  //console.log('Splitdom pre ', ancestor, richdebug.getStructuredOuterHTML(ancestor, splitpoints));
-  //console.log('Splitdom pre  preserve', richdebug.getStructuredOuterHTML(ancestor, preservelocators));
 
   if ([3, 4].includes(ancestor.nodeType))
     throw new Error("splitDom ancestor must be an element");
@@ -915,9 +879,6 @@ export function splitDom(ancestor: Node, splitpoints: Array<{ locator: Locator; 
       splitpoints[i].preservetoward = 'end';
     }
   }
-
-  //console.log('Splitdom pre adj ', ancestor, richdebug.getStructuredOuterHTML(ancestor, splitpoints));
-  //console.log('Splitdom pre adj preserve', richdebug.getStructuredOuterHTML(ancestor, preservelocators));
 
   /* Go from back to front, so the cloned nodes don't interfere with earlier locators
      The locators that point to the split parts are inserted into resultlocators
@@ -952,9 +913,6 @@ export function splitDom(ancestor: Node, splitpoints: Array<{ locator: Locator; 
   const result = [];
   for (let i = 0; i < resultlocators.length - 1; ++i)
     result.push(new Range(resultlocators[i], resultlocators[i + 1]));
-
-  //console.log('Splitdom post preserve', richdebug.getStructuredOuterHTML(ancestor, preservelocators));
-  //console.log('Splitdom post', richdebug.getStructuredOuterHTML(ancestor, result));
 
   return result;
 }
@@ -1018,11 +976,6 @@ export function combineNodes(insertlocator: Locator, right: Node, preservelocato
 
     return { node: left, locator: res.insertlocator, afterlocator: res.afterlocator };
   */
-
-  //console.log('combineNodes pre: ', richdebug.getStructuredOuterHTML(left.ownerDocument, { insertlocator: insertlocator, range: Range.fromNodeInner(right) }, true));
-  //console.log('combineNodes locators: ', richdebug.getStructuredOuterHTML(left.ownerDocument, preservelocators, true));
-  //for (var i = 0; locators && i < locators.length; ++i)
-  //  console.log(' ', locators[i].element, locators[i].offset);
 
   let rightptr = Locator.newPointingTo(right);
   const afterrightptr = Locator.newPointingAfter(right);
@@ -1116,10 +1069,6 @@ export function moveSimpleRangeTo(range: Range, insertlocator: Locator, preserve
   // Keep the original, possibly need to correct for the removal of the nodes if in the same parent.
   const orginsertlocator = insertlocator.clone();
 
-  //console.log(range.start, range.end, insertlocator);
-
-  //console.log('moveRangeTo pre: ', richdebug.getStructuredOuterHTML(Locator.findCommonAncestorElement(range.start, insertlocator), { insertlocator: insertlocator, range: range }, true));
-
   let moveforward = false;
   if (endlocator.compare(insertlocator) <= 0)
     moveforward = true;
@@ -1131,16 +1080,8 @@ export function moveSimpleRangeTo(range: Range, insertlocator: Locator, preserve
   if (insertlocator.element === startlocator.element && insertlocator.offset >= endlocator.offset)
     insertlocator.offset -= endlocator.offset - startlocator.offset;
 
-  //console.log('remove pre1', richdebug.getStructuredOuterHTML(Locator.findCommonAncestorElement(startlocator, insertlocator), { nodes: nodes, startlocator_element: startlocator.element }));
-
-  //console.log('#1', startlocator.element, preservelocators.contains(startlocator));
-
   // Correct preservelocators for the node combine (before actual changes!)
   applyPreserveFunc(preservelocators, (tocorrect) => _correctForNodeMove(startlocator, endlocator, orginsertlocator, insertlocator, moveforward, tocorrect));
-
-  //console.log('#2', startlocator.element);
-  //console.log(nodes);
-  //console.log('remove pre2', richdebug.getStructuredOuterHTML(Locator.findCommonAncestorElement(startlocator, insertlocator), { nodes: nodes, startlocator_element: startlocator.element }));
 
   // Need the afterlocator and the insertlocator too, so copy
   let afterlocator = insertlocator.clone();
@@ -1171,7 +1112,6 @@ function _correctForNodeMove(startlocator: Locator, endlocator: Locator, insertl
   if (tocorrect.element === startlocator.element) {
     // Between any of the moved nodes? Move to (corrected) insertlocator
     if (tocorrect.offset > startlocator.offset && tocorrect.offset < endlocator.offset) {
-      //console.log(' between moved nodes');
       tocorrect.element = corr_insertlocator.element;
       tocorrect.offset = corr_insertlocator.offset + (tocorrect.offset - startlocator.offset);
       return;
@@ -1182,45 +1122,38 @@ function _correctForNodeMove(startlocator: Locator, endlocator: Locator, insertl
   const endcompare = tocorrect.compare(endlocator);
 
   if (startcompare > 0 && endcompare < 0) {
-    //console.log(' inside moved nodes');
     return; // Within the removed nodes? No correction needed
   }
 
   // Between the moved nodes and the insertposition? Move to start/end of newly inserted nodes
   if (moveforward) {
     if (endcompare >= 0 && tocorrect.compare(insertlocator) <= 0) {
-      //console.log(' forward, between end and insertpoint');
       tocorrect.element = corr_insertlocator.element;
       tocorrect.offset = corr_insertlocator.offset + (endlocator.offset - startlocator.offset);
       return;
     }
   } else {
     if (startcompare <= 0 && tocorrect.compare(insertlocator) >= 0) {
-      //console.log(' backward, between insertpoint and start');
       tocorrect.assign(corr_insertlocator);
       return;
     }
   }
 
   if (startlocator.element === insertlocator.element) {
-    //console.log(' start.elt=insert.elt, no correction needed');
     return;
   }
 
   if (tocorrect.element === insertlocator.element) {
     if (tocorrect.offset > insertlocator.offset) {
-      //console.log(' after inserted nodes', tocorrect.offset, insertlocator.offset, corr_insertlocator.offset);
       tocorrect.offset = corr_insertlocator.offset + (tocorrect.offset - insertlocator.offset) + (endlocator.offset - startlocator.offset);
       return;
     }
   } else if (tocorrect.element === endlocator.element) {
     if (tocorrect.offset >= endlocator.offset) {
-      //console.log(' after removed nodes');
       tocorrect.offset -= endlocator.offset - startlocator.offset;
       return;
     }
   }
-  //console.log(' no correction needed');
 }
 
 export function removeSimpleRange(range: Range, preservelocators: PreservedLocatorList) {
@@ -1261,9 +1194,6 @@ function _correctForRangeRemove(range: Range, tocorrect: Locator) {
 /** Replaces a node with its contents
 */
 export function replaceSingleNodeWithItsContents(node: Node, preservelocators: PreservedLocatorList) {
-  //var parent = node.parentNode;
-
-  //    console.log('RNWIC pre ', richdebug.getStructuredOuterHTML(parent, preservelocators));
   const locator = Locator.newPointingTo(node);
 
   const nodes = removeNodeContents(node);
@@ -1274,7 +1204,6 @@ export function replaceSingleNodeWithItsContents(node: Node, preservelocators: P
 
   // Correct preservelocators for the node combine
   applyPreserveFunc(preservelocators, (tocorrect) => _correctForReplaceWithChildren(locator, node, nodes.length, tocorrect));
-  //    console.log('RNWIC post', richdebug.getStructuredOuterHTML(parent, preservelocators));
 }
 
 /** Corrects the range for changes made when a node is replaced with its contents
@@ -1317,8 +1246,6 @@ export function wrapSimpleRangeInNewNode(range: Range, newnode: Node, preservelo
     @param preservelocators - Locators/ranges to preserver
 */
 export function wrapNodesInNewNode(locator: Locator, nodecount: number, newnode: Node, preservelocators: PreservedLocatorList) {
-  //console.log('WNINN pre', richdebug.getStructuredOuterHTML(locator.element, preservelocators, true), newnode);
-
   // Clone locator, so its presence in preservelocators won't mess up stuff during the applyPreserveFunc
   locator = locator.clone();
 
@@ -1329,8 +1256,6 @@ export function wrapNodesInNewNode(locator: Locator, nodecount: number, newnode:
 
   // Correct preservelocators for the node split
   applyPreserveFunc(preservelocators, (tocorrect) => _correctForNodeWrap(locator, nodecount, newnode, tocorrect));
-
-  //console.log('WNINN post', richdebug.getStructuredOuterHTML(locator.element, preservelocators, true));
 
   ++locator.offset;
   return locator;
@@ -1378,13 +1303,10 @@ function removeNodesFromRangeRecursiveInternal(ancestor: Node, range: Range, fil
   const xend = range.end.clone();
   xend.ascend(ancestor, true, true);
 
-  //console.log('RNFRR local', richdebug.getStructuredOuterHTML(ancestor, {xend:xend,xstart:xstart}));
-
   preservelocators = (preservelocators || []).slice();
   preservelocators.push(xend);
 
   while (!xstart.equals(xend)) {
-    // console.log(xstart.element, xstart.offset, xend.element, xend.offset);
     const node = xstart.getPointedNode();
     if (!node)
       throw new Error(`Could not find pointed to node`);
@@ -1409,8 +1331,6 @@ function removeNodesFromRangeRecursiveInternal(ancestor: Node, range: Range, fil
       ++xstart.offset;
     }
   }
-
-  //console.log('RNFRR end', richdebug.getStructuredOuterHTML(ancestor));
 }
 
 /** Removes nodes that match a filter from a tree (but keeps their contents)
@@ -1425,8 +1345,6 @@ export function removeNodesFromRange(range: Range, maxancestor: Node, filter: No
 
   let ancestor;
 
-  // console.log('RNFR start', richdebug.getStructuredOuterHTML(maxancestor, range));
-
   // Is an ancestor of the range a match? If so, split the dom around the range and remove the node.
   for (; ;) {
     ancestor = range.getAncestorElement();
@@ -1435,13 +1353,7 @@ export function removeNodesFromRange(range: Range, maxancestor: Node, filter: No
     if (!typeparent || typeparent === maxancestor || !typeparent.parentNode)
       break;
 
-    //      console.log('splitdom for ancestor! ' + xcount);
-    //      console.log('A locations ', richdebug.getStructuredOuterHTML(maxancestor, {ancestor:ancestor,typeparent: typeparent,range:range}));
-
-    //      console.log('A split pre ', richdebug.getStructuredOuterHTML(typeparent.parentNode, {ancestor:ancestor,typeparent: typeparent,range:range}));
     const parts = splitDom(typeparent.parentNode, [{ locator: range.start, toward: 'start' }, { locator: range.end, toward: 'end' }], preservelocators);
-    //      console.log('A split post', richdebug.getStructuredOuterHTML(typeparent.parentNode, {typeparent: typeparent,range:range}));
-    //      console.log('A split post2', richdebug.getStructuredOuterHTML(typeparent.parentNode, parts));
 
     const locator = parts[1].start.clone();
 
@@ -1451,17 +1363,13 @@ export function removeNodesFromRange(range: Range, maxancestor: Node, filter: No
       const node = locator.getPointedNode();
       if (!node)
         throw new Error(`Could not find pointed to node`);
-      //        console.log('A replace pre', richdebug.getStructuredOuterHTML(typeparent.parentNode, {node:node, locator:locator}));
       ++locator.offset;
       replaceSingleNodeWithItsContents(node, localpreserve);
-      //        console.log('A replace post', richdebug.getStructuredOuterHTML(typeparent.parentNode, {node:node, locator:locator}));
     }
 
     //
     range.start.assign(parts[1].start.clone());
     range.end.assign(locator);
-
-    //      console.log('ancestor splitdom done', richdebug.getStructuredOuterHTML(typeparent.parentNode, {typeparent: typeparent,range:range}));
   }
 
   //
@@ -1470,9 +1378,7 @@ export function removeNodesFromRange(range: Range, maxancestor: Node, filter: No
     if (!typeparent)
       break;
 
-    //      console.log('L split pre ', richdebug.getStructuredOuterHTML(typeparent.parentNode, orglocators));
     const parts = splitDom(typeparent.parentNode as Node, [{ locator: range.start, toward: 'start' }], preservelocators);
-    //      console.log('L split post', richdebug.getStructuredOuterHTML(typeparent.parentNode, orglocators));
     range.start.assign(parts[1].start);
   }
 
@@ -1481,15 +1387,11 @@ export function removeNodesFromRange(range: Range, maxancestor: Node, filter: No
     if (!typeparent)
       break;
 
-    //      console.log('R split pre ', richdebug.getStructuredOuterHTML(typeparent.parentNode, orglocators));
     const parts = splitDom(typeparent.parentNode as Node, [{ locator: range.end, toward: 'end' }], preservelocators);
-    //      console.log('R split post', richdebug.getStructuredOuterHTML(typeparent.parentNode, orglocators));
     range.end.assign(parts[0].end);
   }
 
   removeNodesFromRangeRecursiveInternal(ancestor, range, filter, preservelocators);
-
-  // console.log('RNFR done', richdebug.getStructuredOuterHTML(maxancestor, range));
 }
 
 function canWrapNode(node: HTMLElement, canwrapnodefunc: ((node: HTMLElement) => boolean) | undefined) {
@@ -1506,14 +1408,10 @@ function getWrappingSplitRoot(locator: Locator, ancestor: Node, canwrapnodefunc:
 }
 
 function wrapRangeRecursiveInternal(range: Range, ancestor: Node, createnodefunc: () => HTMLElement, preservelocators: PreservedLocatorList, options?: BaseWrapRangeOptions) {
-  //    console.log('WRRI start', richdebug.getStructuredOuterHTML(ancestor, range));
-
   // Get the range of nodes we need to visit in the current ancestor
   const localrange = range.clone();
   localrange.start.ascend(ancestor, false, true);
   localrange.end.ascend(ancestor, true, true);
-
-  //    console.log('WRRI local', richdebug.getStructuredOuterHTML(ancestor, localrange));
 
   // Make sure localrange.end is preserved!!!
   preservelocators = (preservelocators || []).slice();
@@ -1536,7 +1434,6 @@ function wrapRangeRecursiveInternal(range: Range, ancestor: Node, createnodefunc
     // Current node is unwrappable. Wrap previous wrappebles (if present)
     if (!wrapstart.equals(localrange.start)) {
       const newnode = createnodefunc();
-      // console.log('call wninn1', preservelocators);
       wrapNodesInNewNode(wrapstart, localrange.start.offset - wrapstart.offset, newnode, preservelocators);
       ++wrapstart.offset;
     }
@@ -1558,47 +1455,29 @@ function wrapRangeRecursiveInternal(range: Range, ancestor: Node, createnodefunc
   // Wrap previous wrappebles (if present)
   if (!wrapstart.equals(localrange.start)) {
     const newnode = createnodefunc();
-    // console.log('call wninn2', preservelocators);
     wrapNodesInNewNode(wrapstart, localrange.start.offset - wrapstart.offset, newnode, preservelocators);
   }
-
-  //    console.log('WRRI end', richdebug.getStructuredOuterHTML(ancestor));
 }
 
 export function wrapRange(range: Range, createnodefunc: () => HTMLElement, options?: WrapRangeOptions): void {
-  //    console.log('wrapRange', range, createnodefunc, canwrapnodefunc, mustwrapnodefunc, preservelocators);
-
   // Make sure range is preserved too
   const preservelocators = [...(options?.preserveLocators || []), range];
 
   range = range.clone();
-  //    range.descendToLeafNodes();
 
-  //    console.log('WR going split0', richdebug.getStructuredOuterHTML(range.getAncestor() || range.start.element.ownerDocument, { loc: range.start }));
   const ancestor = range.getAncestorElement();
 
-  //    console.log('WR before presplits', richdebug.getStructuredOuterHTML(ancestor, range));
-
-  //    console.log('WR going split1', richdebug.getStructuredOuterHTML(ancestor, { loc: range.start }));
   const startroot = getWrappingSplitRoot(range.start, ancestor, options?.onCanWrapNode);
 
-  //    console.log('WR startroot', richdebug.getStructuredOuterHTML(ancestor, {startroot:startroot}));
-
-  //    console.log('WR going split2', richdebug.getStructuredOuterHTML(startroot, { loc: range.start }));
   let parts = splitDom(startroot, [{ locator: range.start, toward: "end" }], preservelocators.concat([range.end]));
-
-  //    console.log('WR after start split', richdebug.getStructuredOuterHTML(ancestor, parts));
 
   range.start.assign(parts[1].start);
 
-  //    console.log('WR presplit', richdebug.getStructuredOuterHTML(ancestor, {endroot:endroot, range: range}));
   const endroot = getWrappingSplitRoot(range.end, ancestor, options?.onCanWrapNode);
 
   parts = splitDom(endroot, [{ locator: range.end, toward: "start" }], preservelocators.concat([range.start]));
 
   range.end.assign(parts[0].end);
-
-  //    console.log('WR after presplits', richdebug.getStructuredOuterHTML(ancestor, range));
 
   wrapRangeRecursiveInternal(range, ancestor, createnodefunc, preservelocators, options);
 }
@@ -1624,8 +1503,6 @@ export function combineWithPreviousNodesAtLocator(locator: Locator, ancestor: No
   while (locator.offset !== 0) {
     if (!locator.parentIsElementOrFragmentNode() || locator.pointsPastChildrenEnd())
       break;
-
-    //      console.log(locator.element, locator.offset);
 
     const right = locator.getPointedNode();
     if (!right)
@@ -1679,22 +1556,17 @@ function correctBlockFillerUse(locator: Locator, block: Node, preservelocators: 
   const down = locator.clone();
   let downres = down.scanBackward(block, { whitespace: true });
 
-  //console.log('correctBlockFillerUse', richdebug.getStructuredOuterHTML(block, { locator: locator, down: down }));
-
   // If downres is a br, there is visible content (block not empty), and a br is needed when
   // upstream is a block boundary (inner block or outer block)
   if (downres.type === 'br' || (downres.type === "node" && downres.data.classList.contains("wh-rtd-embeddedobject--inline"))) {
     const up = locator.clone();
     const upres = up.scanForward(block, { whitespace: true });
 
-    //console.log(' found br', richdebug.getStructuredOuterHTML(block, { locator: locator, down: down, up: up }));
-
     // Blockboundaries merge with previous segment boundaries. Add one.
     if (upres.blockboundary) {
       const node = document.createElement('br');
       node.setAttribute('data-wh-rte', 'bogus');
       up.insertNode(node, preservelocators);
-      //console.log(' inserted br', richdebug.getStructuredOuterHTML(block, { locator: locator, down: down, up: up }));
       return { locator: up, node: node };
     }
 
@@ -1705,27 +1577,20 @@ function correctBlockFillerUse(locator: Locator, block: Node, preservelocators: 
   // Now, we only need to worry about the block being empty.
   downres = down.scanBackward(block, { whitespace: true, blocks: true });
   if (downres.type === 'outerblock' && downres.data === block && doesNodeRequireFillingWhenEmpty(block)) {
-    //console.log(' found outerblock', richdebug.getStructuredOuterHTML(block, { locator: locator, down: down, up: up }));
-
     const up = locator.clone();
     const upres = up.scanForward(block, { whitespace: true, blocks: true });
 
     if (upres.type === 'outerblock' && upres.data === block) {
-      //console.log(' found outerblock both sides', richdebug.getStructuredOuterHTML(block, { locator: locator, down: down, up: up }));
-
       const node = document.createElement('br');
       node.setAttribute('data-wh-rte', 'bogus');
       up.insertNode(node, preservelocators);
 
-      //console.log(' inserted br', richdebug.getStructuredOuterHTML(block, { locator: locator, down: down, up: up }));
       return { locator: up, node: node };
     }
   } else {
     // There is stuff that makes the block visible. Filler br is not needed, see if there is one
     const up = locator.clone();
     let upres = up.scanForward(block, { whitespace: true, blocks: true });
-
-    //console.log(' got down visible', richdebug.getStructuredOuterHTML(block, { locator: locator, down: down, up: up }));
 
     if (upres.type === 'br') {
       // Save it's location, see if it's really a filler
@@ -1735,7 +1600,6 @@ function correctBlockFillerUse(locator: Locator, block: Node, preservelocators: 
       upres = up.scanForward(block, { whitespace: true, blocks: true });
       if (upres.type === 'outerblock' && upres.data === block) {
         firstbr.removeNode(preservelocators);
-        //console.log(' removed br', richdebug.getStructuredOuterHTML(block, { locator: locator, down: down, firstbr: firstbr }));
       }
     }
   }
@@ -2055,7 +1919,6 @@ export class Locator {
   ascend(ancestor: Node, towardend?: boolean | "really", forced?: boolean) {
     if (!ancestor)
       throw new Error("Invalid ancestor in Locator.ascend");
-    //    console.log('AscendLocator ancestor', ancestor,' towardend: ', towardend, ', html: ', richdebug.getStructuredOuterHTML(ancestor, { toascend: this }));
 
     while (this.element !== ancestor) {
       if (!this.moveToParent(towardend, forced))
@@ -2064,7 +1927,6 @@ export class Locator {
         throw new Error("Locator was pointed outside the tree of ancestor");
     }
 
-    //    console.log('AscendLocator result', richdebug.getStructuredOuterHTML(ancestor, { toascend: this }));
     return this;
   }
 
@@ -2073,8 +1935,6 @@ export class Locator {
   descendToLeafNode(maxancestor: Node, allowunsplittables?: boolean) {
     if (typeof maxancestor !== "object")
       throw new Error("Missing ancestor!");
-
-    //console.log('DescendLocator before ', this.element.nodeName, this.element.nodeValue, this.offset, 'len: ' + this.element.childNodes.length);
 
     // descend only in nodes of type element
     let towardend = false;
@@ -2100,11 +1960,9 @@ export class Locator {
     }
 
     if (!allowunsplittables && !isNodeSplittable(this.element)) {
-      //console.log('DescendLocator descended into unsplittable node', this.element.nodeName);
       this.moveToParent(towardend);
     }
 
-    //console.log('DescendLocator after ',this.element.nodeName,this.element.nodeValue,this.offset);
     return this;
   }
 
@@ -2389,8 +2247,7 @@ export class Locator {
           }
 
           const isblock = isNodeBlockElement(node);
-          //var isalwaysvisible = isblock && isNodeAlwaysVisibleBlockElement(node);
-          if ((isblock && !ignore.blocks)/* || isalwaysvisible*/)
+          if (isblock && !ignore.blocks)
             return { type: 'innerblock', data: node, blockboundary: true, segmentbreak: true };
         }
 
@@ -2493,7 +2350,6 @@ export class Locator {
     let res = this.moveToFirstVisible(maxancestor);
     if (res.type === 'br') {
       const range = getInvisibleSegmentBreakRange(this, maxancestor);
-      //console.log('moveright foundbr', richdebug.getStructuredOuterHTML(maxancestor, { locator: this, range: range }));
 
       if (range) {
         this.assign(range.end);
@@ -2536,8 +2392,6 @@ export class Locator {
     }
 
     const range = getVisualEquivalenceRangeInBlock(maxancestor, this);
-    //console.log("right eqrange", range, richdebug.getStructuredOuterHTML(maxancestor, range, { indent: true }));
-    //console.log('mtnbb iter', richdebug.getStructuredOuterHTML(this.element.parentNode, { locator: this }));
 
     if (range.valid) {
       this.assign(range.up);
@@ -2559,8 +2413,6 @@ export class Locator {
   */
   moveToPreviousBlockBoundary(maxancestor: Node, ignoreinnerblock: boolean) {
     for (; ;) {
-      //console.log('mtnbb iter', richdebug.getStructuredOuterHTML(this.element.parentNode, { locator: this }));
-
       // Don't do stuff within data nodes
       if (!this.parentIsElementOrFragmentNode())
         this.offset = 0;
@@ -2598,8 +2450,6 @@ export class Locator {
   */
   moveToNextBlockBoundary(maxancestor: Node, ignoreinnerblock: boolean) {
     for (; ;) {
-      //console.log('mtnbb iter', richdebug.getStructuredOuterHTML(this.element.parentNode, { locator: this }));
-
       // Don't do stuff within data nodes
       if (!this.parentIsElementOrFragmentNode())
         this.positionPastLastChild();
