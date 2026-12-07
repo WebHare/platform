@@ -89,18 +89,6 @@ export function setAttributes(node: HTMLElement, attrs: Record<string, string>) 
 // Range API
 //
 
-/* selection logging: rangelog bitmask
-   1: log selection.js
-   2: log persistentiframe.js
-   4: log iframelevel.js (without selectrange)
-   8: log structurededitor.js
-   16: log whrtebase.js
-   32: log domlevel
-   64: log iframelevel.js selectrange
-*/
-const rangelog = 0;
-//rangelog = 1+2+4+8+16+32+64;
-
 export class Range {
   start: Locator;
   end: Locator;
@@ -378,10 +366,6 @@ export class Range {
 
   static fromLocator(loc: Locator) {
     return new Range(loc, loc);
-  }
-
-  static getLogLevel() {
-    return rangelog;
   }
 }
 

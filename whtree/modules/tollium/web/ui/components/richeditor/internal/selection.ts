@@ -1,3 +1,4 @@
+import { debugFlags } from "@webhare/env";
 import { throwError } from '@webhare/std';
 import Range from './dom/range';
 
@@ -10,12 +11,12 @@ export function selectRange(range: Range): boolean {
   const doc = range.start.element.ownerDocument;
   const selection = doc?.getSelection();
   if (!doc || !selection) {
-    if (Range.getLogLevel() & 1)
+    if (debugFlags["rte-selection"])
       console.log('have NO selection object');
     return false;
   }
 
-  if (Range.getLogLevel() & 1)
+  if (debugFlags["rte-selection"])
     console.log('have selection object', range.start, range.end);
 
   // Rangy sometimes fails on IE. This standard code passes the tests...
@@ -23,13 +24,13 @@ export function selectRange(range: Range): boolean {
   domrange.setStart(range.start.element, range.start.offset);
   domrange.setEnd(range.end.element, range.end.offset);
 
-  if (Range.getLogLevel() & 1)
+  if (debugFlags["rte-selection"])
     console.log('SI selectRange dom result', domrange);
 
   selection.removeAllRanges();
   selection.addRange(domrange);
 
-  if (Range.getLogLevel() & 1)
+  if (debugFlags["rte-selection"])
     console.log('SI final selection', selection);
 
   // Don't detach the domrange. At least IE 10 needs it.
@@ -67,11 +68,11 @@ export default class SelectionInterface {
       return null;
 
     const domrange = selection.getRangeAt(0);
-    if (Range.getLogLevel() & 1)
+    if (debugFlags["rte-selection"])
       console.log('got range', domrange.startContainer, domrange.startOffset, domrange.endContainer, domrange.endOffset);
 
     const result = Range.fromDOMRange(domrange);
-    if (Range.getLogLevel() & 1)
+    if (debugFlags["rte-selection"])
       console.log('range', result.start.element, result.start.offset, result.end.element, result.end.offset);
 
     return result;

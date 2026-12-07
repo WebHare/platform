@@ -111,7 +111,6 @@ export default class ObjRTE extends ComponentBase {
       readonly: data.readonly,
 
       language: 'en',//parent.app.lang      // FIXME
-      //, log:true
       allowtags: data.allowtags.length ? data.allowtags : null,
       structure: data.structure,
       margins: data.margins,

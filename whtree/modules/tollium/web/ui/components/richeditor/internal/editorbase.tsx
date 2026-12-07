@@ -311,7 +311,6 @@ export interface EditorBaseOptions {
   content: string;
   enabled: boolean;
   readonly: boolean;
-  log: boolean;
   cssinstance: string | null;
   csslinks: string[] | null;
   csscode: string;
@@ -508,9 +507,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     this.blockroots = ['body', 'td', 'th'];
 
     this._mouseupcallback = e => this._gotMouseUp(e);
-
-    if (this.options.log)
-      console.log('onloadcompletedelayed finished');
 
     // Listen to focus and focusout/focusin (focusin is needed on IE11, focus runs after the element gets focus
     // (rob: my guess is that happens when the old focused element disappears, but not sure)
@@ -1049,8 +1045,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       // execCommand should be called on the document, not the editable area (contenteditable/designmode)
       this.bodydiv.ownerDocument.execCommand(command, showUI, value);
     } catch (e) {
-      if (this.options.log)
-        console.log('ExecCommand exception', e);
+      if (debugFlags.rte)
+        console.log('[rte] ExecCommand exception', e);
       return false;
     }
     return true;
@@ -1156,7 +1152,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       range.assign(Range.fromLocator(loc));
       this.selectionitf.selectRange(range);
 
-      if (modified && (Range.getLogLevel() & 4))
+      if (modified && debugFlags["rte-selection"])
         console.log('getSelectionRange native was not legal (contentEditable error). After normalize', richdebug.getStructuredOuterHTML(this.getBody(), range, true), range.start, range.end);
     }
   }
@@ -1174,7 +1170,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (this.hasFocus()) {
       const range = this.selectionitf.getSelectionRange();
       if (range) {
-        if (Range.getLogLevel() & 4)
+        if (debugFlags["rte-selection"])
           console.log('getSelectionRange have native selection (limited to body node)', richdebug.getStructuredOuterHTML(this.getBody(), range, true), { ...range.start }, { ...range.end });
 
         range.limitToNode(bodynode);
@@ -1183,7 +1179,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
           range.normalize(this.getBody());
           this.selectionitf.selectRange(range);
 
-          if (Range.getLogLevel() & 4)
+          if (debugFlags["rte-selection"])
             console.log('getSelectionRange native was not legal. After normalize', richdebug.getStructuredOuterHTML(this.getBody(), range, true), range.start, range.end);
         }
 
@@ -1192,13 +1188,13 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       } else if (this.currentrange) {
         this.currentrange.limitToNode(bodynode);
 
-        if (Range.getLogLevel() & 4)
+        if (debugFlags["rte-selection"])
           console.log('getSelectionRange no native selection, use saved', richdebug.getStructuredOuterHTML(this.getBody(), this.currentrange, true), this.currentrange.start, this.currentrange.end);
       }
     } else if (this.currentrange) {
       this.currentrange.limitToNode(bodynode);
 
-      if (Range.getLogLevel() & 4)
+      if (debugFlags["rte-selection"])
         console.log('getSelectionRange no focus, use saved', richdebug.getStructuredOuterHTML(this.getBody(), this.currentrange, true), this.currentrange.start, this.currentrange.end);
     }
 
@@ -1206,14 +1202,14 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       // No focus yet, and no saved selection - use default (start of document)
       const locator = new domlevel.Locator(bodynode);
       this.currentrange = new Range(locator, locator);
-      if (Range.getLogLevel() & 4)
+      if (debugFlags["rte-selection"])
         console.log('getSelectionRange no saved selection', richdebug.getStructuredOuterHTML(this.getBody(), this.currentrange, true), this.currentrange.start, this.currentrange.end);
     }
 
     const retval = this.currentrange.clone();
     if (!skipnormalize) {
       retval.normalize(bodynode, true);
-      if (Range.getLogLevel() & 4)
+      if (debugFlags["rte-selection"])
         console.log('getSelectionRange normalized selection', richdebug.getStructuredOuterHTML(this.getBody(), retval, true), retval.start, retval.end);
     }
 
@@ -1233,15 +1229,15 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     const currentrange = range.clone();
     this.currentrange = currentrange;
 
-    if (Range.getLogLevel() & 64)
+    if (debugFlags["rte-selection"])
       console.log('selectrange before limit', richdebug.getStructuredOuterHTML(body, currentrange, true), currentrange.start, currentrange.end);
     currentrange.limitToNode(body);
-    if (Range.getLogLevel() & 64)
+    if (debugFlags["rte-selection"])
       console.log('selectrange after limit', richdebug.getStructuredOuterHTML(body, currentrange, true), currentrange.start, currentrange.end);
 
     if (!options || !options.skipnormalize) {
       currentrange.normalize(body);
-      if (Range.getLogLevel() & 64)
+      if (debugFlags["rte-selection"])
         console.log('selectrange after normalize', richdebug.getStructuredOuterHTML(body, currentrange, true), currentrange.start, currentrange.end);
     }
 
@@ -1250,7 +1246,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (this.hasFocus())
       this.selectionitf.selectRange(currentrange);
 
-    if (Range.getLogLevel() & 64)
+    if (debugFlags["rte-selection"])
       console.log('EA selectRange', richdebug.getStructuredOuterHTML(body, range, false));
 
     this.selectingrange = false;
@@ -2190,7 +2186,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (!inrange)
       return formatting;
 
-    if (Range.getLogLevel() & 16)
+    if (debugFlags["rte-formatting"])
       console.log("gFSR received range", inrange, inrange.start, inrange.end);
 
     // We're modifying range in here
@@ -2215,7 +2211,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     const locator = range.start.clone();
 
-    if (Range.getLogLevel() & 16)
+    if (debugFlags["rte-formatting"])
       console.log('selected before ascend', richdebug.getStructuredOuterHTML(range.getAncestorElement(), range));
 
 
@@ -2285,7 +2281,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     for (let curnode = range.getAncestorElement() as HTMLElement | null; curnode && curnode !== this.bodydiv; curnode = curnode.parentNode as HTMLElement | null)
       relevantnodes.push(curnode);
 
-    if (Range.getLogLevel() & 16)
+    if (debugFlags["rte-formatting"])
       console.log('all gfsfr relevantnodes', relevantnodes);
 
     for (let i = 0; i < relevantnodes.length; ++i) {

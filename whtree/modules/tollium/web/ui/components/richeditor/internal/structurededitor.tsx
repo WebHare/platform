@@ -15,9 +15,6 @@ import type { RTEWidget } from "./types";
 import { parseEmbeddedObjectNode } from "./support";
 import { copySelectionToClipboard } from "./clipboard";
 
-//debug flags
-const debugicc = debugFlags["rte-icc"]; //debug insert container contents. needed to figure out rewriting errors eg on fill
-
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //
 //  The structured editor
@@ -1985,7 +1982,7 @@ export default class StructuredEditor extends EditorBase {
       }
     }
 
-    if (debugicc) {
+    if (debugFlags["rte-icc"]) {
       console.log('parsed (pre clean) ', options.externalcontent);
       this.showParsed(parsed, 1);
     }
@@ -2001,27 +1998,27 @@ export default class StructuredEditor extends EditorBase {
         parsed.push({ type: 'block', style: this.structure.defaultblockstyle, nodes: [] });
     }
 
-    if (debugicc) {
+    if (debugFlags["rte-icc"]) {
       console.log('parsed (' + (options.externalcontent ? 'post' : 'no') + ' clean)');
       this.showParsed(parsed, 1);
       console.log('pre insertParsed: ', richdebug.getStructuredOuterHTML(this.getBody(), { locator: locator }));
     }
 
     let res = this._insertParsed(locator, parsed, options.inblock, inlist, options.isintable, preservelocators);
-    if (debugicc)
+    if (debugFlags["rte-icc"])
       console.log('post insert: ', richdebug.getStructuredOuterHTML(this.getBody(), { locator, res: res }));
 
     // Combine text nodes around parsed stuff
     locator = this.combineAtLocator(this.getBody(), locator, true, [], [res, ...preservelocators]);
     res = this.combineAtLocator(this.getBody(), res, true, [], [locator, ...preservelocators]);
-    if (debugicc)
+    if (debugFlags["rte-icc"])
       console.log('post combine: ', richdebug.getStructuredOuterHTML(this.getBody(), { locator, res }));
 
-    if (debugicc)
+    if (debugFlags["rte-icc"])
       console.log('ICC postinsert, html: ', richdebug.getStructuredOuterHTML(this.getBody(), { locator: locator, res: res }));
     const range = new Range(res, res);
     this.checkDomStructure(range, [locator, res, ...(preservelocators || [])]);
-    if (debugicc)
+    if (debugFlags["rte-icc"])
       console.log('ICC postcheck, html: ', richdebug.getStructuredOuterHTML(this.getBody(), { locator: locator, res: res }));
 
     domlevel.cleanupBogusBreaks(range.getAncestorElement() as HTMLElement, [locator, res, ...(preservelocators || [])]);
@@ -2230,10 +2227,9 @@ export default class StructuredEditor extends EditorBase {
   }
 
   _executeHardEnterOnRange(range: Range): boolean {
-    const debughardenter = false;
     using undolock = this.getUndoLock();
     void undolock;
-    if (debughardenter)
+    if (debugFlags["rte-hardenter"])
       console.log('hard enter start:', richdebug.getStructuredOuterHTML(this.getBody(), { range: range }));
 
     this.checkDomStructure(range);
@@ -2242,7 +2238,7 @@ export default class StructuredEditor extends EditorBase {
     const startblock = this.getBlockAtNode(range.start.element);
     const endblock = this.getBlockAtNode(range.end.element);
 
-    if (debughardenter)
+    if (debugFlags["rte-hardenter"])
       console.log('hard pre:', richdebug.getStructuredOuterHTML(this.getBody(), { range: range, startblock: startblock, endblock: endblock }));
 
     // Expand selection to first/last visible, sres and eres contain the type of content next to the range
@@ -2267,7 +2263,7 @@ export default class StructuredEditor extends EditorBase {
 
     // now, the range contains the entire content to remove, sres and eres contain info about what is net to the range
 
-    if (debughardenter) {
+    if (debugFlags["rte-hardenter"]) {
       console.log(sres, eres);
       console.log('hard outscan:', richdebug.getStructuredOuterHTML(this.getBody(), { range: range }));
     }
@@ -2329,7 +2325,7 @@ export default class StructuredEditor extends EditorBase {
       newblockcontent = this.insertBlockNode(blockinsertlocator, newstyle, true, [range]).contentlocator;
     }
 
-    if (debughardenter)
+    if (debugFlags["rte-hardenter"])
       console.log('post-insert:', richdebug.getStructuredOuterHTML(this.getBody(), { range: range, newblockcontent }));
 
     if (merge_with_new_block)
@@ -2339,13 +2335,13 @@ export default class StructuredEditor extends EditorBase {
       this.requireVisibleContentInBlockAfterLocator(newblockcontent, [range]);
     }
 
-    if (debughardenter)
+    if (debugFlags["rte-hardenter"])
       console.log('pre remove:', richdebug.getStructuredOuterHTML(this.getBody(), { range }));
 
     // range now contains the range from the start of the newly inserted block until the end of the removed content. Remove the range
     let loc = this._removeRangeAndStitch(range, null, { normalize: false });
 
-    if (debughardenter)
+    if (debugFlags["rte-hardenter"])
       console.log('after remove:', richdebug.getStructuredOuterHTML(this.getBody(), { range }));
 
 

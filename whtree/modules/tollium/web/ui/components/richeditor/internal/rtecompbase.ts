@@ -28,7 +28,6 @@ export class RTECompBase {
     this.container = container;
     this.options = {
       allowtags: null,
-      log: false,
       contentareawidth: null,
       imgloadplaceholder: null, //image loader GIF image to use (defaults to embedded spinning loader)
       structure: null,

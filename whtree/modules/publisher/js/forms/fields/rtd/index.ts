@@ -70,7 +70,6 @@ export class RTDEditElement extends JSFormElement<string> {
     //, onStatechange: this._onRTEStateChange.bind(this)
     //FIXME
     //, language: 'en'//parent.app.lang      // FIXME
-    //, log:true
     //FIXME , structure: data.structure
     //, csslinks: [data.cssurl]
     //, cssinstance: data.cssinstance
