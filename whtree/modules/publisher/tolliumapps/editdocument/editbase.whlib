@@ -512,8 +512,15 @@ PUBLIC STATIC OBJECTTYPE MetatabsRenderer <
           INSERT heading INTO components AT END;
         }
 
+        // A checkbox shows its title as the label next to the box, starting in the left column, unless the siteprofile gave it a label of its own
+        IF(layout = "inline" AND newcomp->componenttype = "checkbox" AND newcomp->label = "") {
+          newcomp->label := title;
+          layout := "left";
+        }
+
         newcomp->title := (layout = "inline" ? title : "");
         newcomp->errorlabel := title;
+
         INSERT CELL[ layout := layout = "inline" ? "form" : "left", line := newcomp ] INTO addsection.lines AT END;
         INSERT newcomp INTO components AT END;
       }
@@ -523,17 +530,20 @@ PUBLIC STATIC OBJECTTYPE MetatabsRenderer <
     RETURN sections;
   }
 
+  PUBLIC MACRO InsertSectionLines(OBJECT panel, RECORD section) {
+    //Not InsertComponentAfter: that gives each new line the layout of the line before it.
+    //One line at a time, as a YAML 'lines' holder adds its own lines to the end of the panel when it's inserted
+    FOREVERY(RECORD line FROM section.lines)
+      panel->InsertLinesAfter([[ layout := line.layout, items := OBJECT[ line.line ] ]], DEFAULT OBJECT);
+  }
+
   PUBLIC RECORD FUNCTION RenderTypeIntoTabs(OBJECT contexts, RECORD type, OBJECT maintabs, INTEGER insertpos, RECORD options DEFAULTSTO DEFAULT RECORD) {
     FOREVERY(RECORD section FROM this->PrepareTypeSections(contexts, type, options)) {
       OBJECT newtab := maintabs->InsertTabAt(insertpos, section.title);
       insertpos := insertpos + 1;
 
-      OBJECT ARRAY components := [ newtab ];
-      FOREVERY(RECORD line FROM section.lines) {
-        newtab->layout := line.layout;
-        newtab->InsertComponentAfter(line.line, DEFAULT OBJECT, TRUE);
-        INSERT line.line INTO components AT END;
-      }
+      this->InsertSectionLines(newtab, section);
+      OBJECT ARRAY components := OBJECT[ newtab ] CONCAT (SELECT AS OBJECT ARRAY COLUMN line FROM section.lines);
 
       UPDATE this->metacontrollers SET components := COLUMN components CONCAT VAR components WHERE COLUMN type->namespace = VAR type.namespace;
     }

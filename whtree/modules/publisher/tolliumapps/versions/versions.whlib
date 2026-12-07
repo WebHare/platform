@@ -205,10 +205,7 @@ PUBLIC STATIC OBJECTTYPE History EXTEND PublisherMetadataBase <
           newsection->title := section.title;
           newsection->open := FALSE;
 
-          FOREVERY(RECORD line FROM section.lines) {
-            newsection->panel->layout := line.layout;
-            newsection->panel->InsertComponentAfter(line.line, DEFAULT OBJECT, TRUE);
-          }
+          this->renderer->InsertSectionLines(newsection->panel, section);
           IF (type.workflow)
             ^metadatacontent->InsertComponentAfter(newsection, DEFAULT OBJECT, TRUE);
           ELSE {

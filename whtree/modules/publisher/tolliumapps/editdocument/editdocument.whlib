@@ -187,10 +187,7 @@ PUBLIC STATIC OBJECTTYPE EditDocumentApp EXTEND PublisherEditorBase <
         newsection->title := section.title;
         newsection->open := FALSE;
 
-        FOREVERY(RECORD line FROM section.lines) {
-          newsection->panel->layout := line.layout;
-          newsection->panel->InsertComponentAfter(line.line, DEFAULT OBJECT, TRUE);
-        }
+        this->renderer->InsertSectionLines(newsection->panel, section);
         ^metadatatab->InsertComponentAfter(newsection, DEFAULT OBJECT, TRUE);
       }
     }
