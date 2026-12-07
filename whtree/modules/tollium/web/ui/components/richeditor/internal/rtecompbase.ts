@@ -73,7 +73,7 @@ export class RTECompBase {
     this.stylescopenode.append(this.htmldiv);
 
     const toolbaropts = {
-      hidebuttons: this.options.hidebuttons,
+      hidebuttons: [...this.options.hidebuttons], //copy it, we're adding to it and it may be the caller's array
       allowtags: this.options.allowtags,
       layout: this.options.toolbarlayout || getDefaultToolbarLayout()
     };
