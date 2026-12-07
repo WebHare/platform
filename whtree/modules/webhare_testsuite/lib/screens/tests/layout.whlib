@@ -31,6 +31,11 @@ PUBLIC OBJECTTYPE LayoutTest EXTEND TolliumScreenBase
     OBJECT wtest := this->LoadScreen (".layouttest_split");
     wtest->RunModal();
   }
+  MACRO DoOpenSplitWrap()
+  {
+    OBJECT wtest := this->LoadScreen (".layouttest_splitwrap");
+    wtest->RunModal();
+  }
   MACRO DoOpenBox()
   {
     OBJECT wtest := this->LoadScreen (".layouttest_box");
