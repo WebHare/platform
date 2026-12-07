@@ -66,13 +66,27 @@ PUBLIC OBJECTTYPE __HS_INTERNAL_AsyncCallbackWaitHelperBase
   MACRO GotTimeout(RECORD context)
   {
     this->timeout_cb := 0;
-    IF (NOT this->resolved AND this->HandleCallback(-1, context))
-      this->UnregisterCallbacks();
+    this->RunCallback(-1, context);
   }
 
   MACRO GotHandle(INTEGER handle, RECORD context)
   {
-    IF (NOT this->resolved AND this->HandleCallback(handle, context))
+    this->RunCallback(handle, context);
+  }
+
+  MACRO RunCallback(INTEGER handle, RECORD context) {
+    IF (this->resolved)
+      RETURN;
+
+    BOOLEAN done;
+    TRY {
+      done := this->HandleCallback(handle, context);
+    } CATCH (OBJECT e) {
+      // The exception belongs to the promise of this wait, not to whoever is running the event loop
+      this->HandleException(e);
+      done := TRUE;
+    }
+    IF (done)
       this->UnregisterCallbacks();
   }
 
@@ -106,6 +120,14 @@ PUBLIC OBJECTTYPE __HS_INTERNAL_AsyncCallbackWaitHelperBase
   {
     this->defer.resolve(context);
     RETURN TRUE;
+  }
+
+  /** Override this function to handle an exception thrown by @a HandleCallback. The wait ends after this call.
+      @param e Exception thrown by @a HandleCallback
+  */
+  MACRO HandleException(OBJECT e)
+  {
+    this->defer.reject(e);
   }
 
   /** Override this function for your cancel handling

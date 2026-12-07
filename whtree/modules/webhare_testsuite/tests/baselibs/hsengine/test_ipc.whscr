@@ -91,6 +91,11 @@ MACRO ThrowTest()
   linkb->SendMessage([ __exception := [ type := "myexception", what := "xmsg", extra := "b", trace := DEFAULT RECORD ARRAY ] ]);
   TestThrowsLike("xmsg - b", PTR linka->ReceiveMessage(DEFAULT DATETIME));
 
+  // DoRequest must check the reply id before throwing a received exception
+  linkb->SendExceptionReply(NEW Exception("late exception"), -1);
+  TestThrowsLike("received*reply*to*-1*but*for*", PTR linka->DoRequest([ type := "msg" ]));
+  TestEqMembers([ status := "ok", msg := [ type := "msg" ] ], linkb->ReceiveMessage(DEFAULT DATETIME), "*");
+
   port->Close();
   linka->Close();
   linkb->Close();
@@ -123,6 +128,30 @@ MACRO FlatPorthandlerTest()
   TestThrowsLike("msg1", PTR link->DoRequest([ type := "throw" ]));
   TestThrowsLike("msg2 - ex", PTR link->DoRequest([ type := "throwmyexception" ]));
   TestEq("gone", link->DoRequest([ type := "abort" ]).status);
+
+  link->Close();
+  job->Close();
+}
+
+MACRO AsyncPorthandlerTest() {
+  OBJECT job := StartPortHandler("porthandler-flat");
+
+  OBJECT link := ConnectToIPCPort("porthandler-flat");
+
+  link->autothrow := TRUE;
+  // The exception must reject the promise of the request instead of escaping from the wait for another promise
+  RECORD ARRAY settled := WaitForPromise(CreatePromiseAllSettled(OBJECT[ link->AsyncDoRequest([ type := "throw" ]) ]));
+  TestEq("rejected", settled[0].status);
+  TestEq("msg1", settled[0].reason->what);
+
+  settled := WaitForPromise(CreatePromiseAllSettled(OBJECT[ link->AsyncDoRequest([ type := "throwmyexception" ]) ]));
+  TestEq("rejected", settled[0].status);
+  TestEq("msg2 - ex", settled[0].reason->what);
+
+  // The link must accept new requests after a rejection
+  TestEq([ returned := "rvalue" ], WaitForPromise(link->AsyncDoRequest([ type := "return" ])).msg);
+  TestThrowsLike("msg1", PTR WaitForPromise(link->AsyncDoRequest([ type := "throw" ])));
+  TestEq("gone", WaitForPromise(link->AsyncDoRequest([ type := "abort" ])).status);
 
   link->Close();
   job->Close();
@@ -436,6 +465,39 @@ MACRO AsyncFunctionsTest()
     TestThrowsLike("received*reply*to*-1*but*for*", PTR WaitForPromise(promise));
   }
 
+  // Test AsyncDoRequest with an exception reply to another request
+  {
+    pair := CreateLinkPair();
+    pair.first->autothrow := TRUE;
+    OBJECT promise := pair.first->AsyncDoRequest([ type := "msg" ]);
+    RECORD rec := pair.second->ReceiveMessage(DEFAULT DATETIME);
+    TestEQ("ok", rec.status);
+    pair.second->SendExceptionReply(NEW Exception("late exception"), -1);
+
+    TestThrowsLike("received*reply*to*-1*but*for*", PTR WaitForPromise(promise));
+  }
+
+  // Test receive of an exception with autothrow
+  {
+    pair := CreateLinkPair();
+    pair.second->autothrow := TRUE;
+
+    // The exception must reject the promise of the read instead of escaping from the wait for another promise
+    pair.first->SendMessage([ __exception := [ type := "exception", what := "xmsg", trace := DEFAULT RECORD ARRAY ] ]);
+    RECORD ARRAY settled := WaitForPromise(CreatePromiseAllSettled(OBJECT[ pair.second->AsyncReceiveMessage(MAX_DATETIME) ]));
+    TestEQ("rejected", settled[0].status);
+    TestEQ("xmsg", settled[0].reason->what);
+
+    // An exception that is already waiting must reject the promise too, not throw from AsyncReceiveMessage
+    pair.first->SendMessage([ __exception := [ type := "myexception", what := "xmsg", extra := "b", trace := DEFAULT RECORD ARRAY ] ]);
+    OBJECT promise := pair.second->AsyncReceiveMessage(DEFAULT DATETIME);
+    TestThrowsLike("xmsg - b", PTR WaitForPromise(promise));
+
+    // The link must accept new reads after a rejection
+    pair.first->SendMessage([ type := "msg" ]);
+    TestEQ([ type := "msg" ], WaitForPromise(pair.second->AsyncReceiveMessage(MAX_DATETIME)).msg);
+  }
+
   // Test async accept
   {
     OBJECT port := CreateIPCPort("linkpaircreate." || GenerateUFS128BitId());
@@ -456,6 +518,11 @@ MACRO AsyncFunctionsTest()
     portlink := WaitForPromise(promise);
     link->SendMessage([ test := 1 ]);
     TestEQ([ test := 1], portlink->ReceiveMessage(MAX_DATETIME).msg);
+
+    // Closing the port must cancel a pending accept
+    promise := port->AsyncAccept(MAX_DATETIME);
+    port->Close();
+    TestThrowsLike("*cancelled*", PTR WaitForPromise(promise));
   }
 }
 
@@ -555,6 +622,7 @@ BadPortTest();
 ThrowTest();
 PorthandlerTest();
 FlatPorthandlerTest();
+AsyncPorthandlerTest();
 CallbackTest();
 ImmediateBroadcastCallbackTest();
 AsyncFunctionsTest();
