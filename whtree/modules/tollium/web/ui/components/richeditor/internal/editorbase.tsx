@@ -1101,7 +1101,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       textoffset = 0;
     }
     let nodetext = textnode.nodeValue ?? '';
-    nodetext = nodetext.substr(0, textoffset) + text + nodetext.substr(textoffset);
+    nodetext = nodetext.slice(0, textoffset) + text + nodetext.slice(textoffset);
     textnode.nodeValue = nodetext;
 
     this.selectRange(
@@ -2624,7 +2624,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
   _delayedDetectedInputEvent(event: Event | null) {
     if (event)
-      void Promise.resolve(true).then(() => this._detectedInputEvent(event));
+      queueMicrotask(() => this._detectedInputEvent(event));
     else
       setTimeout(() => this._detectedInputEvent(null), 1);
   }
@@ -2808,7 +2808,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       case 'align_center':
       case 'align_right':
       case 'align_justified':
-        this._setAlignment(action.action.substr(6));
+        this._setAlignment(action.action.slice(6));
         break;
       case 'action-clearformatting':
         // eslint-disable-next-line no-alert -- the RTE has no non-blocking dialog for this (yet)
@@ -2944,7 +2944,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   GetLanguageText(name: string, param1 = "", param2 = "") {
     const langtexts = this._getLangTexts();
     if (langtexts[this.language] && langtexts[this.language][name])
-      return (langtexts[this.language][name]).split('%1').join(param1).split('%2').join(param2);
+      return langtexts[this.language][name].replaceAll('%1', () => param1).replaceAll('%2', () => param2);
     return "";
   }
 

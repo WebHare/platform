@@ -435,7 +435,7 @@ function applyPreserveFunc(preserve: PreservedLocatorList | undefined, func: (lo
   // Eliminate duplicates, double corrections mess up a lot of stuff
   for (const p of preserve) {
     for (const locator of p.getContainedLocators())
-      if (list.indexOf(locator) === -1)
+      if (!list.includes(locator))
         list.push(locator);
   }
 
@@ -479,7 +479,7 @@ function isTransparentNode(node: Node) {
   const uname = node.nodeName.toUpperCase();
 
   const isIgnorable =
-    ["TBODY", "COL", "COLGROUP", "TR", "TFOOT", "THEAD"].indexOf(uname) !== -1;
+    ["TBODY", "COL", "COLGROUP", "TR", "TFOOT", "THEAD"].includes(uname);
 
   return isIgnorable;
 }
@@ -494,7 +494,7 @@ export function isNodeBlockElement(node: Node) {
       'H2', 'H3', 'H4', 'H5', 'H6', 'HR', 'ISINDEX', 'MENU', 'OL', 'P', 'PRE', 'TABLE', 'UL',
       //FIXME: the following tags must be treated as block elements too, make another func for that instead of misusing this one
       'DD', 'DT', 'FRAMESET', 'LI', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR'
-    ].indexOf(uname) !== -1;
+    ].includes(uname);
 
   return isBlockElement;
 }
@@ -512,7 +512,7 @@ function isNodeAlwaysVisibleBlockElement(node: Node) {
       'DD', 'DT', 'FRAMESET', 'LI', 'TBODY', 'TD', 'TFOOT', 'TH', 'THEAD', 'TR'
     ];
 
-  return list.indexOf(uname) !== -1;
+  return list.includes(uname);
 }
 
 /// Returns whether a node required a br when empty to make it visible (and editable for Firefox)
@@ -528,7 +528,7 @@ function doesNodeRequireInterchangeFillingWhenEmpty(node: Node) {
     ['CENTER', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HR', 'P', 'LI'];
 
   const uname = node.nodeName.toUpperCase();
-  return list.indexOf(uname) !== -1;
+  return list.includes(uname);
 }
 
 export function isEmbeddedObject(node: Node) {
@@ -1161,7 +1161,7 @@ export function removeSimpleRange(range: Range, preservelocators: PreservedLocat
     // Just remove the data
     const oldnode = range.start.element;
     const tomove = (oldnode.nodeValue || "").substring(range.start.offset, range.end.offset);
-    oldnode.nodeValue = (oldnode.nodeValue || "").substr(0, range.start.offset) + (oldnode.nodeValue || "").substr(range.end.offset);
+    oldnode.nodeValue = (oldnode.nodeValue || "").slice(0, range.start.offset) + (oldnode.nodeValue || "").slice(range.end.offset);
     fragment.appendChild(document.createTextNode(tomove));
   }
 
@@ -1700,23 +1700,23 @@ export function rewriteWhitespace(maxancestor: Node, locator: Locator, preservel
   let newvalue = elt.nodeValue || "";
 
   // Determine whether the last character was whitespace. Treat start of parent as whitespace (want <b>"\u00a0content"</b>)
-  let prev_whitespace = locator.offset === 0 || ' \t\r\n'.indexOf(newvalue.substr(locator.offset - 1, 1)) !== -1;
+  let prev_whitespace = locator.offset === 0 || ' \t\r\n'.includes(newvalue.slice(locator.offset - 1, locator.offset));
 
   while (locator.offset < newvalue.length) {
     // get the number of whitespace characters following the current locator
     let whitespaces = 0;
-    while (locator.offset + whitespaces < newvalue.length && ' \t\r\n'.indexOf(newvalue.substr(locator.offset + whitespaces, 1)) !== -1)
+    while (locator.offset + whitespaces < newvalue.length && ' \t\r\n'.includes(newvalue.slice(locator.offset + whitespaces, locator.offset + whitespaces + 1)))
       ++whitespaces;
 
     // get the characters we'll look at (1 character if not whitespace). Done if not whitespace or nbsp
-    const part = newvalue.substr(locator.offset, whitespaces || 1);
+    const part = newvalue.slice(locator.offset, locator.offset + (whitespaces || 1));
     if (!whitespaces && part !== "\u00a0")
       break;
 
     // calc the stuff we'll replace the part with, and the new nodevale
     const newpart = prev_whitespace ? "\u00a0" : " ";
     const restoffset = locator.offset + part.length;
-    newvalue = newvalue.substr(0, locator.offset) + newpart + newvalue.substr(locator.offset + part.length);
+    newvalue = newvalue.slice(0, locator.offset) + newpart + newvalue.slice(locator.offset + part.length);
     const newoffset = locator.offset + newpart.length;
 
     // correct all preserved locators
@@ -1739,7 +1739,7 @@ export function rewriteWhitespace(maxancestor: Node, locator: Locator, preservel
     // if so, replace the previous with nbsp
     const scanres = locator.clone().scanForward(maxancestor, { whitespace: true });
     if (["innerblock", "outerblock", "br"].includes(scanres.type))
-      newvalue = newvalue.substr(0, locator.offset - 1) + "\u00a0" + newvalue.substr(locator.offset);
+      newvalue = newvalue.slice(0, locator.offset - 1) + "\u00a0" + newvalue.slice(locator.offset);
   }
 
   // apply changes if needed, record undo
@@ -2066,7 +2066,7 @@ export class Locator {
     if (this.offset > getNodeChildCount(this.element))
       throw new Error("Illegal offset!");
 
-    if (typeof ignore.li === "undefined")
+    if (ignore.li === undefined)
       ignore.li = ignore.blocks;
 
     for (; ;) {
@@ -2083,8 +2083,8 @@ export class Locator {
         this.moveToParent(false);
       } else {
         if ([3, 4].includes(this.element.nodeType)) {
-          const data = (this.element.nodeValue || "").substr(this.offset - 1, 1);
-          const whitespace = ' \t\r\n'.indexOf(data) !== -1;
+          const data = (this.element.nodeValue || "").slice(this.offset - 1, this.offset);
+          const whitespace = ' \t\r\n'.includes(data);
           if (!whitespace || !ignore.whitespace) {
             return {
               type: whitespace ? 'whitespace' : 'char',
@@ -2178,7 +2178,7 @@ export class Locator {
       } else {
         if ([3, 4].includes(this.element.nodeType)) {
           const data = (this.element.nodeValue || "").substring(this.offset, this.offset + 1);
-          const whitespace = ' \t\r\n'.indexOf(data) !== -1;
+          const whitespace = ' \t\r\n'.includes(data);
 
           if (!whitespace || !ignore.whitespace) {
             return {

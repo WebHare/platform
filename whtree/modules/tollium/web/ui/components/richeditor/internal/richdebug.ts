@@ -168,10 +168,10 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
     const intext = node.nodeValue ?? '';
     for (let i = 0; i < intext.length; ++i) {
       text += getNamedLocatorsText(namedlocators, node, i);
-      text += intext.substr(i, 1);
+      text += intext.charAt(i);
     }
     text += getNamedLocatorsText(namedlocators, node, intext.length);
-    const valenc = unescape(escape(encodeString(text, 'attribute')).split('%u').join('\\u').split('%A0').join('\\u00A0'));
+    const valenc = unescape(escape(encodeString(text, 'attribute')).replaceAll('%u', '\\u').replaceAll('%A0', '\\u00A0'));
     retval += '"' + valenc + '"';// + (valenc !== urienc ? ' - "' + urienc + '"' : '');
     return retval;
   }
@@ -194,7 +194,7 @@ function unstructureDom(node: Node, locators: Array<domlevel.Locator | null> = [
     let quoted = false;
     let locator = new domlevel.Locator(node, i);
     for (let a = 0; a < text.length;) {
-      if (text.substr(a, 2) === '(*') {
+      if (text.startsWith('(*', a)) {
         const endpos = text.indexOf('*)', a);
 
         const pos = parseInt(text.substring(a + 2, endpos));
@@ -207,11 +207,11 @@ function unstructureDom(node: Node, locators: Array<domlevel.Locator | null> = [
         foundlocator = true;
         continue;
       }
-      if (text.substr(a, 1) === '"') {
+      if (text[a] === '"') {
         if (!quoted) {
           if (!(result === null)) {
             const next = child.nextSibling;
-            const newnode = document.createTextNode(text.substr(a));
+            const newnode = document.createTextNode(text.slice(a));
             if (next)
               node.insertBefore(newnode, next);
             else
@@ -229,7 +229,7 @@ function unstructureDom(node: Node, locators: Array<domlevel.Locator | null> = [
         continue;
       }
       if (quoted) {
-        result += text.substr(a, 1);
+        result += text.charAt(a);
         ++locator.offset;
       } else
         throw new Error("Unquoted content! " + (node as Element).innerHTML);
@@ -343,7 +343,7 @@ function cloneNodeWithTextQuotesAndMarkedLocators<T extends Node>(node: T, locat
       for (let l = 0; l < locators.length; ++l)
         if (locators[l].element === node && locators[l].offset === i)
           text += '(*' + l + '*)';
-      text += nodeValue.substr(i, 1);
+      text += nodeValue.charAt(i);
     }
     return document.createTextNode(text + '"') as Node as T;
   }

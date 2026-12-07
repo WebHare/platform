@@ -5,17 +5,17 @@ import * as domlevel from "./domlevel";
 export function getOuterPlain(node: Node): string {
   if (domlevel.testType(node, [domlevel.NodeType.element, domlevel.NodeType.documentFragment] as const)) {
     // Don't return contents of certain elements
-    if (('|script|style|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
+    if (['script', 'style'].includes(node.nodeName.toLowerCase()))
       return '';
 
     // Return certain elements as-is
-    if (('|br|hr|img|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
+    if (['br', 'hr', 'img'].includes(node.nodeName.toLowerCase()))
       return getNodeXML(node);
 
     const nodes = [];
 
     // Leave some element tags
-    if (('|blockquote|table|tbody|tr|th|td|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
+    if (['blockquote', 'table', 'tbody', 'tr', 'th', 'td'].includes(node.nodeName.toLowerCase()))
       nodes.push('<' + node.nodeName.toLowerCase() + getNodeXMLAttributes(node as Element) + '>');
 
     // Get subnode texts
@@ -23,11 +23,11 @@ export function getOuterPlain(node: Node): string {
       nodes.push(getOuterPlain(subnode));
 
     // Add newline after certain elements
-    if (('|blockquote|div|dd|dt|fieldset|form|h1|h2|h3|h4|h5|h6|li|p|pre|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
+    if (['blockquote', 'div', 'dd', 'dt', 'fieldset', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'p', 'pre'].includes(node.nodeName.toLowerCase()))
       nodes.push('<br/>');
 
     // Leave some element tags
-    if (('|blockquote|table|tbody|tr|th|td|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
+    if (['blockquote', 'table', 'tbody', 'tr', 'th', 'td'].includes(node.nodeName.toLowerCase()))
       nodes.push('</' + node.nodeName.toLowerCase() + '>');
 
     return nodes.join('');
@@ -40,12 +40,12 @@ export function getOuterPlain(node: Node): string {
     // Replace newlines with <br> nodes within pre elements
     let nodeitr = node.parentNode;
     for (; nodeitr; nodeitr = nodeitr.parentNode)
-      if (('|pre|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
+      if (node.nodeName.toLowerCase() === 'pre')
         break;
     if (nodeitr)
-      value = value.split('\r\n').join('\n')   // Replace \r\n with \n
-        .split('\r').join('\n')     // Replace \r with \n
-        .split('\n').join('<br/>'); // Replace \n with <br/>
+      value = value.replaceAll('\r\n', '\n')   // Replace \r\n with \n
+        .replaceAll('\r', '\n')     // Replace \r with \n
+        .replaceAll('\n', '<br/>'); // Replace \n with <br/>
 
     return value;
   }

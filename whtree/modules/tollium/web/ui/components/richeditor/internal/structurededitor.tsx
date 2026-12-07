@@ -1346,7 +1346,7 @@ export default class StructuredEditor extends EditorBase {
     const inlist = block.islist;
 
     let breakblock = false;
-    if (typeof options.inblock === "undefined") {
+    if (options.inblock === undefined) {
       const downres = locator.clone().scanBackward(this.getBody(), { whitespace: true });
       if (downres.type === 'outerblock') {
         options.inblock = block.islist;

@@ -117,14 +117,14 @@ export function explainIntoLines(parsed: ParsedItem[]) {
 export function fixIntralineSpaves(items: ParsedItem[]) {
   //Remove any initial space
   for (let first = items[0]; first?.type === 'text' && first.value[0] === ' '; first = items[0]) {
-    first.value = first.value.substr(1);
+    first.value = first.value.slice(1);
     if (!first.value) //that was all the data we had?
       items.shift(); //remove first element
   }
 
   //Remove any final space
   for (let last = items.at(-1); last?.type === 'text' && last.value.endsWith(' '); last = items.at(-1)) {
-    last.value = last.value.substr(0, last.value.length - 1);
+    last.value = last.value.slice(0, -1);
     if (!last.value) //that was all the data we had?
       items.pop(); //remove last element
   }
@@ -133,7 +133,7 @@ export function fixIntralineSpaves(items: ParsedItem[]) {
   for (let i = 1; i < items.length; ++i) {
     const item = items[i], previtem = items[i - 1];
     if (item.type === 'text' && item.value[0] === ' ' && previtem.type === 'text' && previtem.value.endsWith(' '))
-      item.value = item.value.substr(1); //strip the starting space
+      item.value = item.value.slice(1); //strip the starting space
   }
 
   //Remove any fully empty textnodes
@@ -300,8 +300,8 @@ export class ContentParser {
       if ((!block || block.type === "cellitem") && ['text', 'textstyle', 'br', "img"].includes(type.type)) {
         // Ignore text nodes with only whitespace in block-less nodes or cellitems
         if (type.type === 'text') {
-          while (type.data && ' \t\r\n'.indexOf(type.data.substr(0, 1)) !== -1)
-            type.data = type.data.substr(1);
+          while (type.data && ' \t\r\n'.includes(type.data[0]))
+            type.data = type.data.slice(1);
           if (!type.data) {
             continue;
           }
@@ -560,7 +560,7 @@ export class ContentParser {
     let istr = ' ';
     while (istr.length < indent)
       istr += istr;
-    istr = istr.substr(0, indent);
+    istr = istr.slice(0, Math.max(indent, 0));
 
     for (let i = 0; i < parsed.length; ++i) {
       const item = parsed[i];
