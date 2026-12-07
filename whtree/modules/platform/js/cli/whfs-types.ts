@@ -1,4 +1,4 @@
-/* Support for `wh whfs list-types` and `wh whfs describe-type` */
+/* Support for `wh whfs list-types` and `wh whfs describe-type`, and parsing WHFS types given on the command line */
 
 import { getExtractedHSConfig } from "@mod-system/js/internal/configuration";
 import { membertypenames } from "@webhare/whfs/src/describe";
@@ -8,6 +8,8 @@ import { getTid, hasTid } from "@webhare/gettid";
 import { nameToCamelCase, omit, regExpFromWildcards, toCamelCase } from "@webhare/std";
 import { db } from "@webhare/whdb";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
+import { CLISyntaxError, type CLIArgumentType } from "@webhare/cli";
+import { getBestMatch } from "@webhare/js-api-tools";
 
 /** WHFS metatypes, using the names used for `metaType` in YAML siteprofiles */
 export type SiteProfileMetaType = "instance" | "folder" | "page" | "upload" | "dataFile" | "blockWidget" | "inlineWidget";
@@ -43,6 +45,48 @@ export function findContentType(name: string): CSPContentType | undefined {
   return types.find(type => type.scopedtype === name || type.namespace === name)
     ?? types.find(type => type.scopedtype.toLowerCase() === name.toLowerCase() || type.namespace.toLowerCase() === name.toLowerCase());
 }
+
+/** Parse a WHFS type given on the command line, throwing a CLISyntaxError with a suggestion if it doesn't exist */
+export function parseWHFSType(input: string): CSPContentType {
+  const type = findContentType(input);
+  if (type)
+    return type;
+  const bestMatch = getBestMatch(input, getAllContentTypes().map(getTypeName));
+  throw new CLISyntaxError(`No such WHFS type '${input}'${bestMatch ? `, did you mean '${bestMatch}'?` : ""}`);
+}
+
+/** Autocomplete a WHFS type given on the command line */
+export function autoCompleteWHFSType(startsWith: string): readonly string[] {
+  return getAllContentTypes().map(getTypeName).filter(name => name.startsWith(startsWith)).sort();
+}
+
+/** CLI argument type for a WHFS type */
+export const whfsTypeOption: CLIArgumentType<CSPContentType> = {
+  parseValue: parseWHFSType,
+  autoComplete: autoCompleteWHFSType,
+  description: "WHFS type, by scoped type (eg platform:filetypes.richdocument), namespace or id",
+};
+
+/** A WHFS type or a mask matching multiple types, as given on the command line */
+export interface WHFSTypeOrMask {
+  input: string;
+  types: CSPContentType[];
+}
+
+/** CLI argument type for a WHFS type, or a mask matching multiple types */
+export const whfsTypeOrMaskOption: CLIArgumentType<WHFSTypeOrMask> = {
+  parseValue(input: string) {
+    if (!/[*?]/.test(input))
+      return { input, types: [parseWHFSType(input)] };
+
+    const types = filterWHFSTypes(getAllContentTypes(), { masks: [input] });
+    if (!types.length)
+      throw new CLISyntaxError(`No WHFS types match '${input}'`);
+    return { input, types };
+  },
+  autoComplete: autoCompleteWHFSType,
+  description: "WHFS type, by scoped type (eg platform:filetypes.richdocument), namespace or id, or a mask matching multiple types (eg 'platform:*')",
+};
 
 export function getSiteProfileMetaType(type: CSPContentType): SiteProfileMetaType {
   if (type.foldertype)
@@ -102,6 +146,20 @@ function getDefinedIn(type: Pick<CSPContentType, "siteprofile" | "line">): strin
 
 export type DescribedWHFSType = { type: string } & ReturnType<typeof describeContentType>;
 
+/** Filter content types on masks and kinds
+ * @param types - Types to filter
+ * @param options - Options:
+ *   masks - only return types whose scoped type or namespace matches one of these masks
+ *   categories - only return types of these kinds
+ * @returns The types matching the options, in their original order
+ */
+export function filterWHFSTypes(types: readonly CSPContentType[], options: { masks?: string[]; categories?: MetaTypeCategory[] }): CSPContentType[] {
+  const maskRegExp = options.masks?.length ? regExpFromWildcards(options.masks, { caseInsensitive: true }) : null;
+  return types.filter(type =>
+    (!maskRegExp || (type.scopedtype && maskRegExp.test(type.scopedtype)) || maskRegExp.test(type.namespace))
+    && (!options.categories?.length || options.categories.includes(getMetaTypeCategory(getSiteProfileMetaType(type)))));
+}
+
 /** List content types
  * @param options - Options:
  *   masks - only return types whose scoped type or namespace matches one of these masks
@@ -111,18 +169,11 @@ export type DescribedWHFSType = { type: string } & ReturnType<typeof describeCon
 export function listContentTypes(options: { masks?: string[]; categories?: MetaTypeCategory[]; members: true }): DescribedWHFSType[];
 export function listContentTypes(options: { masks?: string[]; categories?: MetaTypeCategory[]; members?: boolean }): ListedWHFSType[] | DescribedWHFSType[];
 export function listContentTypes(options: { masks?: string[]; categories?: MetaTypeCategory[]; members?: boolean }): ListedWHFSType[] | DescribedWHFSType[] {
-  const maskRegExp = options.masks?.length ? regExpFromWildcards(options.masks, { caseInsensitive: true }) : null;
   const result: ListedWHFSType[] = [];
   const described: DescribedWHFSType[] = [];
 
-  for (const type of getAllContentTypes()) {
-    if (maskRegExp && !(type.scopedtype && maskRegExp.test(type.scopedtype)) && !maskRegExp.test(type.namespace))
-      continue;
-
+  for (const type of filterWHFSTypes(getAllContentTypes(), options)) {
     const metaType = getSiteProfileMetaType(type);
-    if (options.categories?.length && !options.categories.includes(getMetaTypeCategory(metaType)))
-      continue;
-
     if (options.members) {
       described.push({ type: getTypeName(type), ...describeContentType(type) });
       continue;
