@@ -170,7 +170,7 @@
   display:flex;
   flex-direction: column;
 
-  min-height:1px; // IE11 needs this to properly listen to flex. without it, it doesn't actually limit the height of this element. See testtableedit-free scrolling tests
+  min-height:1px; // without it, flex doesn't actually limit the height of this element. See testtableedit-free scrolling tests
 }
 
 /* Note: we need to be more specific than '.wh-rtd-hash-levpnrdpmyuoibemvydnzw .wh-rtd-editor-htmlnode', so 2 classes + 1 type */
@@ -294,14 +294,6 @@ div.wh-rtd--margins-wide
   margin:5px 0 0 0;
   font:12px Arial, Helvetica;
 }
-.wh-rtd-editor-htmlnode.wh-rtd-withcontentarea .wh-rtd__body.wh-rtd-editor.wh-rtd-formatting > *:after
-{
-  /* Add bogus content, otherwise IE 10 won't display the block because the
-     :before line apparently applies position: absolute to all block content,
-     causing the block to disappear or something... */
-  content: "";
-}
-
 .wh-tableeditor-resize-holder table:focus
 {
   outline: none;

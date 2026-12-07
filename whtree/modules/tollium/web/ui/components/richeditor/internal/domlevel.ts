@@ -162,7 +162,7 @@ export class Range {
       return this;
     }
 
-    // Legalize the selection (outside of unsplittables). Needed for embedded objects in IE.
+    // Legalize the selection (outside of unsplittables)
     this.legalize(maxancestor);
 
     // Minimize the selection
@@ -560,7 +560,7 @@ export function isNodeSplittable(node: Node) {
 }
 
 /** When locator points to segmentbreak (<br> or '\\r', '\\n'), see if the next position
-    is a block boundary. If so, the break isn't visible (except on IE8 and lower)
+    is a block boundary. If so, the break isn't visible
     Assumes locator points at a real segment boundary.
 */
 export function getInvisibleSegmentBreakRange(locator: Locator, maxancestor: Node) {
@@ -610,7 +610,7 @@ export function getVisualEquivalenceRangeInBlock(maxancestor: Node, locator: Loc
   let up = locator.clone();
   let upres = up.scanForward(maxancestor, { whitespace: true });
 
-  // br before block isn't visible on non-IE browsers. Move to before BR.
+  // br before block isn't visible. Move to before BR.
   if (correctpastlastbr && downres.type === 'br' && upres.blockboundary) {
     --down.offset;
     up = down.clone();
@@ -1644,11 +1644,9 @@ export function insertNodesAtLocator(nodes: Node[], locator: Locator, preservelo
 }
 
 export function removeNodeContents(node: Node) {
-  /* Copy childNodes, then remove those from the dom. Must do it that way,
-     because FF invents <br _moz_editor_bogus_node="TRUE"> when removing them one by one
-  */
   const nodes: Node[] = Array.from(node.childNodes);
-  nodes.forEach(child => node.removeChild(child));
+  for (const child of nodes)
+    node.removeChild(child);
 
   return nodes;
 }
@@ -1959,22 +1957,6 @@ export class Locator {
     if (!this.parentIsElementOrFragmentNode())
       throw new Error("Inserting only allowed when parent is a node");
 
-    /* Firefox removes <br _moz_editor_bogus_node> when inserting stuff after it. That messes up our
-       locator system big-time. FF keeps track internally, clearing _moz_editor_bogus_node doesn't work.
-       Inserting a <br> of our own after it makes FF remove its br. Locators shouldn't be in <br>'s anyway,
-       so no preservation needed.
-    */
-    let newbr = null;
-    if (this.offset) {
-      const prev = this.element.childNodes[this.offset - 1];
-      if (testType(prev, NodeType.element) && prev.nodeName.toLowerCase() === 'br' && prev.getAttribute('_moz_editor_bogus_node')) {
-        newbr = document.createElement('br');
-        this.element.insertBefore(newbr, this.getPointedNode());
-        if (prev.parentNode) // Just to be sure.
-          prev.parentNode.removeChild(prev);
-      }
-    }
-
     const pointednode = this.getPointedNode();
 
     this.element.insertBefore(node, pointednode);
@@ -2007,7 +1989,7 @@ export class Locator {
   _correctForNodeRemove(locator: Locator, removed: Node, tocorrect: Locator) {
     if (tocorrect.element === locator.element && tocorrect.offset > locator.offset)
       --tocorrect.offset;
-    else if (tocorrect.element === removed || (removed.contains && removed.contains(tocorrect.element))) //contains doesn't always exist on IE11? is this a textnode issue or just a bug?
+    else if (tocorrect.element === removed || removed.contains(tocorrect.element))
       tocorrect.assign(locator);
   }
 

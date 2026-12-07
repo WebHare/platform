@@ -133,8 +133,6 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
       const attrvalue = String(attributes[i].value || attributes[i].nodeValue || '');
       if (attrvalue) {
         const attrname = String(attributes[i].nodeName);
-        if (attrvalue.substr(0, 9) === "function (") // Readability for IE8
-          continue;
         retval += ' ' + encodeString(attrname, 'attribute') + '="' + encodeString(attrvalue, 'attribute') + '"';
       }
     }
@@ -167,7 +165,7 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
       retval += '#comment:';
 
     let text = '';
-    const intext = node.nodeValue ?? ''; //use temp as accessing long nodeValues is slow on IE
+    const intext = node.nodeValue ?? '';
     for (let i = 0; i < intext.length; ++i) {
       text += getNamedLocatorsText(namedlocators, node, i);
       text += intext.substr(i, 1);

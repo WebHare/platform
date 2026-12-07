@@ -40,7 +40,7 @@ export default class PasteCleanup {
           pnodes[i].remove();
       }
 
-    // IE can copy LI nodes without their parent OL/UL. Create a UL, move them into it
+    // Pasted content can have LI nodes without their parent OL/UL. Create a UL, move them into it
     const linodes = this.data.querySelectorAll('li');
     for (let i = 0; i < linodes.length; ++i) {
       const parent = linodes[i].parentNode;

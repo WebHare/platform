@@ -19,7 +19,6 @@ export function selectRange(range: Range): boolean {
   if (debugFlags["rte-selection"])
     console.log('have selection object', range.start, range.end);
 
-  // Rangy sometimes fails on IE. This standard code passes the tests...
   const domrange = doc.createRange();
   domrange.setStart(range.start.element, range.start.offset);
   domrange.setEnd(range.end.element, range.end.offset);
@@ -33,7 +32,6 @@ export function selectRange(range: Range): boolean {
   if (debugFlags["rte-selection"])
     console.log('SI final selection', selection);
 
-  // Don't detach the domrange. At least IE 10 needs it.
   return true;
 }
 

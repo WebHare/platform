@@ -258,7 +258,7 @@ export default class StructuredEditor extends EditorBase {
       @returns False if it has no data we can use */
   pasteDataTransfer(clipboardData: DataTransfer | null): boolean {
     if (clipboardData && clipboardData.getData) {
-      const types = Array.from(clipboardData.types); //Edge compatibility - it's a DOMStringList there
+      const types = Array.from(clipboardData.types);
 
       if (debugFlags.rte) {
         console.log('[rte] paste', clipboardData, "types", types);
@@ -453,8 +453,7 @@ export default class StructuredEditor extends EditorBase {
     if (this.selectingrange) // Currently within our own selection calls, ignore
       return;
 
-    // This event will be triggered by backspace key, delete key, ctrl-x & delete command in IE 9+. Docs say so.
-    // We'll use it to change the selection when it totally includes the first paragraph
+    // We use this event to change the selection when it totally includes the first paragraph
     const rawselection = this.getSelectionRange();
     rawselection.limitToNode(this.getBody());
 

@@ -100,11 +100,6 @@ function GetNodeXML(node: Node, inner?: boolean): string {
     case 1: { // element
       const elt = node as Element;
       if (!elt.childNodes.length) {
-        // Don't export the bogus Mozilla line break node
-        if (elt.nodeName.toLowerCase() === 'br'
-          && (elt.getAttribute('_moz_editor_bogus_node') === 'TRUE'
-            || elt.getAttribute('type') === '_moz'))
-          break;
         if (!inner)
           s.push('<' + elt.nodeName.toLowerCase() + GetNodeXML_Attributes(elt) + '/>');
       } else {
@@ -431,10 +426,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   private tableeditorstatechangedelay: ReturnType<typeof setTimeout> | null = null;
   private updatetableeditorssetupdone = false;
   private fontslistener: (() => void) | null = null;
-  private repeatupdatetableuntil: number | null = null;
-  private scheduledupdatetableeditors = false;
-  private repeatupdatetabletimeout?: ReturnType<typeof setTimeout>;
-  private repeatupdatetableanimframe?: number;
   private scrollmonitor: scrollmonitor.Monitor;
   private _langtexts?: Record<string, Record<string, string>>;
 
@@ -508,8 +499,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     this._mouseupcallback = e => this._gotMouseUp(e);
 
-    // Listen to focus and focusout/focusin (focusin is needed on IE11, focus runs after the element gets focus
-    // (rob: my guess is that happens when the old focused element disappears, but not sure)
     this._registerFrameEventListeners();
 
     this.language = this.options.language;
@@ -1030,12 +1019,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (this.fontslistener)
       document.fonts.removeEventListener("loadingdone", this.fontslistener);
 
-    if (this.scheduledupdatetableeditors) {
-      if (this.repeatupdatetableanimframe !== undefined)
-        cancelAnimationFrame(this.repeatupdatetableanimframe);
-      clearTimeout(this.repeatupdatetabletimeout);
-    }
-
     this.bodydiv.contentEditable = "false";
   }
 
@@ -1282,11 +1265,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     else
       this.bodydiv.contentEditable = "true";
 
-    // No Firefox, we don't want your fancy inline table editing or object resizing (can only be called _after_ editarea is
-    // connected, i.e. contentEditable is set)
-    this.execCommand("enableInlineTableEditing", false, "false");
-    this.execCommand("enableObjectResizing", false, "false");
-
     this.stateHasChanged();
   }
   editareadisconnect() {
@@ -1324,12 +1302,6 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     // Restore the focus on onfocus event. But don't if focusing because of a click on editable stuff
     if (this.currentrange && !this.ignorenextfocus) {
       this.selectionitf.selectRange(this.currentrange);
-    }
-
-    // Need to explicitly disable inline table editing here, doing it once just isn't enough.
-    if (dompack.getBrowser().name === "firefox") {
-      document.execCommand("enableInlineTableEditing", false, "false");
-      document.execCommand("enableObjectResizing", false, "false");
     }
 
     this.ignorenextfocus = false;
@@ -1580,7 +1552,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   //
 
   /** If the after the locator, there is no visible content inside the block element where the locator is placed,
-      insert a <br> (only when browser needs it, and that means IE)
+      insert a <br>
       @param locator -
       @param preservelocators -
   */
@@ -2673,28 +2645,10 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (!this.updatetableeditorssetupdone) {
       this.updatetableeditorssetupdone = true;
 
-      if (document.fonts && "onloadingdone" in document.fonts) { //FF41+ and Chrome 35+ implement this
-        //whenever a font is loaded, resize table editors
-        this.fontslistener = () => this.updateTableEditors();
-        document.fonts.addEventListener("loadingdone", this.fontslistener);
-      } else { // IE, Edge and Safari
-        // Keep updating the tableeditors for 5 seconds to give the rte time to load external css and fonts
-        this.repeatupdatetableuntil = Date.now() + 5000;
-      }
+      //whenever a font is loaded, resize table editors
+      this.fontslistener = () => this.updateTableEditors();
+      document.fonts.addEventListener("loadingdone", this.fontslistener);
     }
-
-    if (this.repeatupdatetableuntil && Date.now() < this.repeatupdatetableuntil && !this.scheduledupdatetableeditors) {
-      //reschedule us on the next available frame after 200ms has passed
-      this.scheduledupdatetableeditors = true;
-      this.repeatupdatetabletimeout = setTimeout(() => { this.repeatupdatetableanimframe = requestAnimationFrame(() => this.rescheduledUpdateTableEditors()); }, 200);
-    }
-  }
-
-
-
-  rescheduledUpdateTableEditors() {
-    this.scheduledupdatetableeditors = false;
-    this.updateTableEditors();
   }
 
   _executeDeleteByKey(forward: boolean): boolean {
