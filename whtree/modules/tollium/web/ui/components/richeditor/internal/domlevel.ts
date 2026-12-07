@@ -56,10 +56,10 @@ export function testType<T extends NodeType>(node: Node, nodetype: T | readonly 
 
 export function getAttributes(node: HTMLElement, attrlist: string[]) {
   const result: Record<string, string> = {};
-  for (let i = 0; i < attrlist.length; ++i)
-    if (node.hasAttribute(attrlist[i])) {
-      const value = node.getAttribute(attrlist[i]);
-      result[attrlist[i]] = value || "";
+  for (const attrname of attrlist)
+    if (node.hasAttribute(attrname)) {
+      const value = node.getAttribute(attrname);
+      result[attrname] = value || "";
     }
   return result;
 }
@@ -83,8 +83,8 @@ export function setAttributes(node: HTMLElement, attrs: Record<string, string>) 
   if (dompack.getBrowser().name === "firefox")
     keys = keys.reverse();
 
-  for (let i = 0; i < keys.length; ++i)
-    node.setAttribute(keys[i], attrs[keys[i]]);
+  for (const key of keys)
+    node.setAttribute(key, attrs[key]);
 }
 
 // ---------------------------------------------------------------------------
@@ -844,26 +844,26 @@ export function splitDom(ancestor: Node, splitpoints: Array<{ locator: Locator; 
 
   // Move the splitpoints as far up to their ancestor as possible, to avoid unnecessary splits. Done in 2
   // steps because the initial ascend step influences the preservelocators.
-  for (let i = 0; i < splitpoints.length; ++i) {
-    const orglocator = splitpoints[i].locator;
-    splitpoints[i].locator = splitpoints[i].locator.clone();
+  for (const splitpoint of splitpoints) {
+    const orglocator = splitpoint.locator;
+    splitpoint.locator = splitpoint.locator.clone();
 
     // Move locator as far toward ancestor as possible, so we can avoid splitting off empty elements
-    splitpoints[i].locator.ascend(ancestor, splitpoints[i].toward === 'end');
+    splitpoint.locator.ascend(ancestor, splitpoint.toward === 'end');
 
-    const preservetoward = splitpoints[i].preservetoward = splitpoints[i].preservetoward || 'end';
+    const preservetoward = splitpoint.preservetoward = splitpoint.preservetoward || 'end';
     if (!['start', 'end'].includes(preservetoward))
       throw new Error("Illegal preservetoward value '" + preservetoward + "'");
 
-    const cmp = splitpoints[i].locator.compare(orglocator);
+    const cmp = splitpoint.locator.compare(orglocator);
     if (cmp < 0) {
       // Correct preservelocators for the node split
-      applyPreserveFunc(preservelocators, (tocorrect) => _correctForSplitLocatorMove(splitpoints[i].locator, orglocator, preservetoward === 'start', splitpoints[i].locator, tocorrect));
-      splitpoints[i].preservetoward = 'start';
+      applyPreserveFunc(preservelocators, (tocorrect) => _correctForSplitLocatorMove(splitpoint.locator, orglocator, preservetoward === 'start', splitpoint.locator, tocorrect));
+      splitpoint.preservetoward = 'start';
     } else if (cmp > 0) {
       // Correct preservelocators for the node split
-      applyPreserveFunc(preservelocators, (tocorrect) => _correctForSplitLocatorMove(orglocator, splitpoints[i].locator, preservetoward === 'end', splitpoints[i].locator, tocorrect));
-      splitpoints[i].preservetoward = 'end';
+      applyPreserveFunc(preservelocators, (tocorrect) => _correctForSplitLocatorMove(orglocator, splitpoint.locator, preservetoward === 'end', splitpoint.locator, tocorrect));
+      splitpoint.preservetoward = 'end';
     }
   }
 
@@ -1158,8 +1158,8 @@ export function removeSimpleRange(range: Range, preservelocators: PreservedLocat
   if (rangeisnode) {
     // Remove the nodes from the range
     const nodes = Array.from(range.start.element.childNodes).slice(range.start.offset, range.end.offset);
-    for (let i = 0; i < nodes.length; ++i)
-      fragment.appendChild(nodes[i]);
+    for (const node of nodes)
+      fragment.appendChild(node);
   } else {
     // Just remove the data
     const oldnode = range.start.element;
@@ -1622,10 +1622,10 @@ export function cleanupBogusBreaks(node: HTMLElement, preservelocators: Preserve
 
 /// Removes nodes from the DOM
 function removeNodes(nodes: Node[]) {
-  for (let i = 0; i < nodes.length; ++i) {
-    const parentNode = nodes[i].parentNode;
+  for (const node of nodes) {
+    const parentNode = node.parentNode;
     if (parentNode)
-      parentNode.removeChild(nodes[i]);
+      parentNode.removeChild(node);
   }
 }
 
@@ -1640,8 +1640,8 @@ function removeAndInsertNodesAtLocator(nodes: Node[], locator: Locator) {
 */
 export function insertNodesAtLocator(nodes: Node[], locator: Locator, preservelocators?: PreservedLocatorList) {
   let insertpos = locator.clone();
-  for (let i = 0; i < nodes.length; ++i)
-    insertpos = insertpos.insertNode(nodes[i], preservelocators);
+  for (const node of nodes)
+    insertpos = insertpos.insertNode(node, preservelocators);
 
   return insertpos;
 }

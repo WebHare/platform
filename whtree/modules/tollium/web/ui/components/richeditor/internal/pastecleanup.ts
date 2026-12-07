@@ -20,8 +20,8 @@ export default class PasteCleanup {
 
     // Remove the interchange nodes - and all nodes that are left empty because of their removal.
     // FIXME: test for partial table selection
-    for (let i = 0; i < todelete.length; ++i) {
-      let node: Node = todelete[i];
+    for (const item of todelete) {
+      let node: Node = item;
       while (node !== this.data && node.parentNode && !node.firstChild) {
         const parent = node.parentNode;
         parent.removeChild(node);
@@ -42,16 +42,16 @@ export default class PasteCleanup {
 
     // Pasted content can have LI nodes without their parent OL/UL. Create a UL, move them into it
     const linodes = this.data.querySelectorAll('li');
-    for (let i = 0; i < linodes.length; ++i) {
-      const parent = linodes[i].parentNode;
+    for (const linode of linodes) {
+      const parent = linode.parentNode;
       if (!['ol', 'ul'].includes(parent?.nodeName.toLowerCase() || "")) {
-        let node: Node | null = linodes[i];
+        let node: Node | null = linode;
         const nodes = [];
         for (; node && node.nodeType === Node.ELEMENT_NODE && node.nodeName.toLowerCase() === 'li'; node = node.nextSibling)
           nodes.push(node);
 
         const listnode = document.createElement('ul');
-        parent?.insertBefore(listnode, linodes[i]);
+        parent?.insertBefore(listnode, linode);
         for (let j = 0; j < nodes.length; ++j)
           listnode.appendChild(nodes[j]);
       }

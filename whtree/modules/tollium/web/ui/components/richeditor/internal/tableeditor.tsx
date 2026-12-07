@@ -642,8 +642,8 @@ export class TableEditor {
 
         // Move over all subnodes
         const children = Array.from(td.childNodes);
-        for (let i = 0; i < children.length; ++i)
-          elt.appendChild(children[i]);
+        for (const item of children)
+          elt.appendChild(item);
 
 
         // Replace the element, and destroy the old td

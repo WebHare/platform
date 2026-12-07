@@ -133,8 +133,7 @@ export default class StructuredEditor extends EditorBase {
         if (clipboardData.items)
           console.log('[rte] Items', clipboardData.items, "length", clipboardData.items && clipboardData.items.length);
 
-        for (let i = 0; i < types.length; ++i) {
-          const type = types[i];
+        for (const type of types) {
           const data = clipboardData.getData(type);
           console.log("[rte] type ", type, "data(" + (typeof data) + "):", "<", data, ">");
         }
@@ -175,9 +174,7 @@ export default class StructuredEditor extends EditorBase {
         });
         return true;
       } else if (types.includes("Files")) {
-        for (let idx = 0; idx < clipboardData.items.length; ++idx) {
-          const item = clipboardData.items[idx];
-
+        for (const item of clipboardData.items) {
           // Only seen png pastes for now
           if (["image/png"].includes(item.type)) {
             if (debugFlags.rte)
@@ -926,8 +923,7 @@ export default class StructuredEditor extends EditorBase {
 
     const list = this.textstylewhitelistedattributes[nodestyle.nodeName];
     if (list) {
-      for (let i = 0; i < list.length; ++i) {
-        const attrname = list[i];
+      for (const attrname of list) {
         if (nodestyle[attrname] !== textstyle[attrname])
           return false;
       }
@@ -1090,15 +1086,15 @@ export default class StructuredEditor extends EditorBase {
     // FIXME: use something to limit maxancestor to nearest <body><td><th>
 
     const elts = range.querySelectorAll('*') as HTMLElement[];
-    for (let i = 0; i < elts.length; ++i) {
-      if (!elts[i].isContentEditable || !domlevel.isNodeBlockElement(elts[i]))
+    for (const elt of elts) {
+      if (!elt.isContentEditable || !domlevel.isNodeBlockElement(elt))
         continue;
-      blocknodes.push(elts[i]);
+      blocknodes.push(elt);
     }
 
     const blocks: BlockOrRange[] = [];
-    for (let i = 0; i < blocknodes.length; ++i) {
-      const block = this.getBlockAtNode(blocknodes[i]);
+    for (const blocknode of blocknodes) {
+      const block = this.getBlockAtNode(blocknode);
       if (block.islist && block.contentnode === block.node)
         continue;
 
@@ -1144,9 +1140,9 @@ export default class StructuredEditor extends EditorBase {
     const blockranges = this.getBlocksInRange(range, false);
     const blockstyles: BlockStyle[] = [], blockstyletags: string[] = [];
 
-    for (let i = 0; i < blockranges.length; ++i) {
-      const blockstyle = blockranges[i].block?.blockstyle;
-      if (blockranges[i].type !== 'block' || !blockstyle)
+    for (const blockrange of blockranges) {
+      const blockstyle = blockrange.block?.blockstyle;
+      if (blockrange.type !== 'block' || !blockstyle)
         continue;
 
       if (!blockstyletags.includes(blockstyle.tag)) {
@@ -1157,12 +1153,12 @@ export default class StructuredEditor extends EditorBase {
 
     if (blockstyles.length) {
       // Gather the textstyles that are available for all block types
-      for (let i = 0; i < blockstyles.length; ++i) {
-        if (blockstyles[i].istable) // tables don't have textstyles
+      for (const blockstyle of blockstyles) {
+        if (blockstyle.istable) // tables don't have textstyles
           continue;
 
         const newtextstyles = [];
-        const btextstyles = getAllowedTextStyles(blockstyles[i]);
+        const btextstyles = getAllowedTextStyles(blockstyle);
         for (let a = 0; a < btextstyles.length; ++a)
           if (limited.textstyles.includes(btextstyles[a])) {
             newtextstyles.push(btextstyles[a]);
@@ -1175,8 +1171,7 @@ export default class StructuredEditor extends EditorBase {
       state.blockstyle = this.structure.defaultblockstyle;
 
     // Also apply the selections to the actionstates
-    for (let i = 0; i < this.textstyletags.length; ++i) {
-      const styletag = this.textstyletags[i];
+    for (const styletag of this.textstyletags) {
       if (state.actionstate[styletag] && (!limited.textstyles.includes(styletag) || state.isblockwidget))
         state.actionstate[styletag].available = false;
     }
@@ -1264,13 +1259,13 @@ export default class StructuredEditor extends EditorBase {
               }
 
               const res = this.insertBlockNode(locator, node.style, false, preservelocators);
-              for (let j = 0; j < node.nodes.length; ++j) {
+              for (const item of node.nodes) {
                 const newli = document.createElement('li');
                 res.contentlocator.insertNode(newli, preservelocators);
                 ++res.contentlocator.offset;
 
                 locator = new domlevel.Locator(newli);
-                locator = this._insertParsed(locator, node.nodes[j].nodes, true, true, intable, preservelocators);
+                locator = this._insertParsed(locator, item.nodes, true, true, intable, preservelocators);
 
                 this.requireVisibleContentInBlockAfterLocator(locator, [locator]);
               }
@@ -1551,8 +1546,8 @@ export default class StructuredEditor extends EditorBase {
     // to the default block style
     if (!forced && blockstyle.islist) {
       let allmatch = true;
-      for (let i = 0; i < blockranges.length; ++i)
-        if (blockranges[i].type !== 'block' || blockranges[i].block?.blockstyle?.tag !== blockstyle.tag) {
+      for (const blockrange of blockranges)
+        if (blockrange.type !== 'block' || blockrange.block?.blockstyle?.tag !== blockstyle.tag) {
           allmatch = false;
           break;
         }
@@ -1902,9 +1897,7 @@ export default class StructuredEditor extends EditorBase {
 
     const filtered = lists.getLevelActionableListNodes(range, this.getBody()).addable;
 
-    for (let i = 0; i < filtered.length; ++i) {
-      const node = filtered[i];
-
+    for (const node of filtered) {
       // Lists nodes returned as addable are inside a list, and have an li before them or a list before their list
       const oldlist = node.parentNode as HTMLElement;
 
@@ -1951,9 +1944,7 @@ export default class StructuredEditor extends EditorBase {
 
     const filtered = lists.getLevelActionableListNodes(range, this.getBody()).removeable;
 
-    for (let i = 0; i < filtered.length; ++i) {
-      const node = filtered[i];
-
+    for (const node of filtered) {
       // Make sure our li isn't empty
       this.requireVisibleContentInBlockAfterLocator(new domlevel.Locator(node, 0), [orgrange]);
 

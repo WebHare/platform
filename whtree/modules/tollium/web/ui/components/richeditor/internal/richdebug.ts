@@ -129,10 +129,10 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
   if (node.nodeType === Node.ELEMENT_NODE) {
     const attributes = (node as Element).attributes;
     retval += '<' + encodeString(node.nodeName, 'attribute');
-    for (let i = 0; i < attributes.length; ++i) {
-      const attrvalue = String(attributes[i].value || attributes[i].nodeValue || '');
+    for (const attr of attributes) {
+      const attrvalue = String(attr.value || attr.nodeValue || '');
       if (attrvalue) {
-        const attrname = String(attributes[i].nodeName);
+        const attrname = String(attr.nodeName);
         retval += ' ' + encodeString(attrname, 'attribute') + '="' + encodeString(attrvalue, 'attribute') + '"';
       }
     }

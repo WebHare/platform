@@ -153,8 +153,7 @@ abstract class StyleButtonBase extends ToolbarButtonBase {
     this.optionlist = [];
 
     const styles = selstate ? this.getAvailableStyles(selstate) : [];
-    for (let i = 0; i < styles.length; ++i) {
-      const bs = styles[i];
+    for (const bs of styles) {
       const title = bs.def.title ? bs.def.title : bs.tag;
       const opt: HTMLOptionElement = <option class="wh-rtd__toolbaroption" value={bs.tag}>{title}</option>;
       this.optionlist.push(opt);
@@ -419,8 +418,7 @@ export default class RTEToolbar {
   buildButtonBar() {
     this.el.replaceChildren();
 
-    for (let rowidx = 0; rowidx < this.options.layout.length; ++rowidx) {
-      const row = this.options.layout[rowidx];
+    for (const row of this.options.layout) {
       for (let groupidx = 0; groupidx < row.length; ++groupidx) {
         const group = row[groupidx];
 
@@ -457,7 +455,7 @@ export default class RTEToolbar {
 
   onStateChange() {
     const selstate = this.rte.getSelectionState();
-    for (let i = 0; i < this.buttons.length; ++i) //ADDME Perhaps we shouldn't have separators inside the button array, but separate button-layout from list-of-buttons
-      this.buttons[i].updateState(selstate);
+    for (const button of this.buttons) //ADDME Perhaps we shouldn't have separators inside the button array, but separate button-layout from list-of-buttons
+      button.updateState(selstate);
   }
 }

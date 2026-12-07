@@ -782,8 +782,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     range = range.clone();
     const startpath = range.start.getPathFromAncestor(base).reverse();
-    for (let i = 0; i < startpath.length; ++i) {
-      const node = startpath[i];
+    for (const node of startpath) {
       if (node.nodeType === Node.ELEMENT_NODE && (["td", "th"].includes(node.nodeName.toLowerCase()))) {
         range.intersect(Range.fromNodeInner(node));
         changed = true;
@@ -796,8 +795,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
     // if the end locator points within an inner table
     const endpath = range.end.getPathFromAncestor(base).reverse();
-    for (let i = 0; i < endpath.length; ++i) {
-      const node = endpath[i];
+    for (const node of endpath) {
       if (node.nodeType === Node.ELEMENT_NODE && node.nodeName.toLowerCase() === "table") {
         const locator = domlevel.Locator.newPointingTo(node);
         locator.scanBackward(this.getBody(), { whitespace: true, blocks: true }); // if we set past the last block elt, we'll delete that linebreak too, too dangerous
@@ -1980,9 +1978,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (debugFlags["rte-formatting"])
       console.log('all gfsfr relevantnodes', relevantnodes);
 
-    for (let i = 0; i < relevantnodes.length; ++i) {
-      const node = relevantnodes[i];
-
+    for (const node of relevantnodes) {
       switch (node.nodeName.toUpperCase()) {
         case 'A':
           formatting.hyperlink = true;
@@ -2008,8 +2004,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     }
 
     // check delayed surrounds
-    for (let i = 0; i < this.delayedsurrounds.length; ++i) {
-      const info = this.delayedsurrounds[i];
+    for (const info of this.delayedsurrounds) {
       for (let pos = 0; pos < formatting.textstyles.length; ++pos) {
         if (formatting.textstyles[pos].nodeName === info.element) {
           formatting.textstyles.splice(pos, 1);
@@ -2153,16 +2148,16 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       ];
 
     let actiondata;
-    for (let i = 0; i < actionlist.length; ++i)
-      if (actionlist[i].name === action) {
-        actiondata = actionlist[i];
+    for (const item of actionlist)
+      if (item.name === action) {
+        actiondata = item;
         break;
       }
 
     // Ignore the action if not all required tags are in the tagfilter (when supplied)
     if (actiondata) {
-      for (let i = 0; i < actiondata.requiretags.length; ++i)
-        if (!this.options.allowtags.includes(actiondata.requiretags[i]))
+      for (const requiretag of actiondata.requiretags)
+        if (!this.options.allowtags.includes(requiretag))
           return false;
     }
     return true;
@@ -2513,8 +2508,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
         this.insertTextAtCursor(event.key);
 
         // Execute delayed surrounds
-        for (let i = 0; i < this.delayedsurrounds.length; ++i)
-          this._surroundSelection(this.delayedsurrounds[i]);
+        for (const delayedsurround of this.delayedsurrounds)
+          this._surroundSelection(delayedsurround);
         this.ClearDelayedSurrounds();
 
         // Set cursor directly after inserted text
@@ -2610,8 +2605,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (this.activeinputhandler === name)
       return;
 
-    for (let i = 0; i < this.oninputhandlers.length; ++i)
-      if (this.oninputhandlers[i].name === name)
+    for (const oninputhandler of this.oninputhandlers)
+      if (oninputhandler.name === name)
         return;
 
     if (!this.oninputhandlers.length) {
@@ -2639,9 +2634,9 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       this.oninputhandlers = [];
       this.setInputEventAttach(false);
 
-      for (let i = 0; i < copy.length; ++i) {
-        this.activeinputhandler = copy[i].name;
-        copy[i].callback();
+      for (const item of copy) {
+        this.activeinputhandler = item.name;
+        item.callback();
       }
 
       this.activeinputhandler = '';

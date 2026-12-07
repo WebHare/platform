@@ -185,8 +185,7 @@ export class ContentParser {
     const islist = ['ul', 'ol'].includes(nodename);
     const istable = ['table'].includes(nodename);
     let hastables = false;
-    for (let i = 0; i < this.host.structure.blockstyles.length; ++i) {
-      const blockstyle = this.host.structure.blockstyles[i];
+    for (const blockstyle of this.host.structure.blockstyles) {
       hastables = hastables || Boolean(blockstyle.istable);
 
       // importfrom has highest priority. Also overrides list vs nonlist stuff
@@ -291,8 +290,7 @@ export class ContentParser {
     // Copy the children array. parseNode sorts out which of them are elements
     const children = Array.from(node.childNodes) as HTMLElement[];
 
-    for (let ci = 0; ci < children.length; ++ci) {
-      const child = children[ci];
+    for (const child of children) {
       const type = this.parseNode(child);
       if (!type || type.type === 'ignore')
         continue;

@@ -91,7 +91,7 @@ function getNodeXML(node: Node, inner?: boolean): string {
 
 function getNodeXMLAttributes(node: Element) {
   const s = [];
-  for (let i = 0; i < node.attributes.length; ++i)
-    s.push(' ' + node.attributes[i].nodeName.toLowerCase() + '="' + encodeString(node.attributes[i].nodeValue || "", 'attribute') + '"');
+  for (const attr of node.attributes)
+    s.push(' ' + attr.nodeName.toLowerCase() + '="' + encodeString(attr.nodeValue || "", 'attribute') + '"');
   return s.join('');
 }

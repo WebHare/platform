@@ -42,16 +42,16 @@ export function register(rte: CSSRefRequester) {
   const rules = [];
 
   //Add any missing stylesheets
-  for (let i = 0; i < rte.addcss.length; ++i) {
-    const rulepos = findCSSRule(rte.addcss[i]);
+  for (const cssref of rte.addcss) {
+    const rulepos = findCSSRule(cssref);
     if (rulepos) {
       rulepos.rule.rtes.push(rte);
       rules.push(rulepos.rule);
     } else {
       let node, promise = null;
-      if (rte.addcss[i].type === 'link') {
+      if (cssref.type === 'link') {
         node = dompack.create("link", {
-          href: rte.addcss[i].src,
+          href: cssref.src,
           rel: "stylesheet",
           dataset: { whRtdTempstyle: "" }
         }) as HTMLLinkElement;
@@ -63,13 +63,13 @@ export function register(rte: CSSRefRequester) {
           type: "text/css",
           dataset: { whRtdTempstyle: "" }
         }) as HTMLStyleElement;
-        node.textContent = rte.addcss[i].src; //it's CSS, not HTML
+        node.textContent = cssref.src; //it's CSS, not HTML
         document.body.appendChild(node);
       }
 
       const rule = {
-        type: rte.addcss[i].type,
-        src: rte.addcss[i].src,
+        type: cssref.type,
+        src: cssref.src,
         node: node,
         rtes: [rte],
         promise

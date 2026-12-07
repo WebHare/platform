@@ -54,13 +54,13 @@ export function getLevelActionableListNodes(range: domlevel.Range, scope: HTMLEl
 
   // Find the nodes that can be added a level
   let path: Node[] = [];
-  for (let i = 0; i < linodes.length; ++i) {
-    if (!linodes[i].isContentEditable)
+  for (const linode of linodes) {
+    if (!linode.isContentEditable)
       continue;
 
-    if (!linodes[i].previousSibling) {
+    if (!linode.previousSibling) {
       // If this is the first li within a list, and there is another list directly before this list, it may be added to that list
-      const list = linodes[i].parentNode;
+      const list = linode.parentNode;
       if (!list?.parentNode)
         continue;
 
@@ -69,33 +69,33 @@ export function getLevelActionableListNodes(range: domlevel.Range, scope: HTMLEl
       const prevlist = prevlistlocator.getPointedNode();
       if (!prevlist || prevlist === list || (prevlist.nodeName.toUpperCase() !== "UL" && prevlist.nodeName.toUpperCase() !== "OL"))
         continue;
-    } else if (linodes[i].previousSibling?.nodeType !== Node.ELEMENT_NODE || linodes[i].previousSibling?.nodeName.toLowerCase() !== 'li')
+    } else if (linode.previousSibling?.nodeType !== Node.ELEMENT_NODE || linode.previousSibling?.nodeName.toLowerCase() !== 'li')
       continue;
 
     // Don't select partial nodes when our selection starts in a list within that node
-    if (startliparent && linodes[i] !== startliparent && linodes[i].contains(startliparent))
+    if (startliparent && linode !== startliparent && linode.contains(startliparent))
       continue;
 
-    if (!updatePathForNextNode(path, linodes[i]))
-      addable.push(linodes[i]);
+    if (!updatePathForNextNode(path, linode))
+      addable.push(linode);
   }
 
   // Find the nodes that can be removed a level
   path = [];
-  for (let i = 0; i < linodes.length; ++i) {
-    if (!linodes[i].isContentEditable)
+  for (const linode of linodes) {
+    if (!linode.isContentEditable)
       continue;
 
-    const parent = linodes[i].parentNode;
+    const parent = linode.parentNode;
     if (!parent || !domlevel.findParent(parent, "li", scope))
       continue;
 
     // Don't select partial nodes when our selection starts in a list within that node
-    if (linodes[i] !== startliparent && linodes[i].contains(startliparent))
+    if (linode !== startliparent && linode.contains(startliparent))
       continue;
 
-    if (!updatePathForNextNode(path, linodes[i]))
-      removeable.push(linodes[i]);
+    if (!updatePathForNextNode(path, linode))
+      removeable.push(linode);
   }
 
   return { addable: addable, removeable: removeable };

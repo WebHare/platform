@@ -36,9 +36,9 @@ export class TextFormattingState {
   }
 
   getTextStyleByNodeName(nodeName: string) {
-    for (let i = 0; i < this.textstyles.length; ++i)
-      if (this.textstyles[i].nodeName === nodeName)
-        return this.textstyles[i];
+    for (const textstyle of this.textstyles)
+      if (textstyle.nodeName === nodeName)
+        return textstyle;
     return null;
   }
 }
