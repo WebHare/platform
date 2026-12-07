@@ -2,7 +2,7 @@ import * as dompack from '@webhare/dompack';
 
 import { ToolbarButton as GenericToolbarButton, type ToolbarButtonOptions } from '@mod-tollium/web/ui/components/toolbar/toolbars';
 import type { RTEComponent } from './types';
-import type { TextFormattingState } from './editorbase';
+import type { TextFormattingState } from './formattingstate';
 import type StructuredEditor from './structurededitor';
 import type { BlockStyle, CellStyle } from './parsedstructure';
 

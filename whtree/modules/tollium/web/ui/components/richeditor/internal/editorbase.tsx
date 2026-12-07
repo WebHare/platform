@@ -21,278 +21,14 @@ import * as support from "./support";
 import * as icons from '@mod-tollium/js/icons';
 import { Range } from './domlevel';
 import type { BlockStyle, CellStyle, ExternalStructureDef, ParsedStructure } from "./parsedstructure";
-import { encodeString, generateRandomId, throwError } from "@webhare/std";
+import { generateRandomId, throwError } from "@webhare/std";
 import { getFileAsDataURL, requestFile } from '@webhare/upload';
-import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RenderEmbeddedObjectsCallback, RTEComponent, RTEWidget, TargetInfo } from './types';
+import type { GetPlainTextMethod, GetPlainTextOptions, RenderEmbeddedObjectsCallback, RTEComponent, RTEWidget, TargetInfo } from './types';
 import { RTECompBase } from './rtecompbase';
-import { copyPastedImageStyleDimensions, downloadPastedImage, validatePastedImage } from "./utils";
-
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-//
-//  HTML values
-//
-
-// Get a plain text interpretation of the current rte contents
-function GetOuterPlain(node: Node): string {
-  if (domlevel.testType(node, [domlevel.NodeType.element, domlevel.NodeType.documentFragment] as const)) {
-    // Don't return contents of certain elements
-    if (('|script|style|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
-      return '';
-
-    // Return certain elements as-is
-    if (('|br|hr|img|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
-      return GetNodeXML(node);
-
-    const nodes = [];
-
-    // Leave some element tags
-    if (('|blockquote|table|tbody|tr|th|td|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
-      nodes.push('<' + node.nodeName.toLowerCase() + GetNodeXML_Attributes(node as Element) + '>');
-
-    // Get subnode texts
-    for (let subnode = node.firstChild; subnode; subnode = subnode.nextSibling)
-      nodes.push(GetOuterPlain(subnode));
-
-    // Add newline after certain elements
-    if (('|blockquote|div|dd|dt|fieldset|form|h1|h2|h3|h4|h5|h6|li|p|pre|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
-      nodes.push('<br/>');
-
-    // Leave some element tags
-    if (('|blockquote|table|tbody|tr|th|td|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
-      nodes.push('</' + node.nodeName.toLowerCase() + '>');
-
-    return nodes.join('');
-  }
-  if (node.nodeType === 3 || node.nodeType === 4) {
-    if (!node.nodeValue)
-      return '';
-    let value = encodeString(node.nodeValue, 'attribute');
-
-    // Replace newlines with <br> nodes within pre elements
-    let nodeitr = node.parentNode;
-    for (; nodeitr; nodeitr = nodeitr.parentNode)
-      if (('|pre|').indexOf('|' + node.nodeName.toLowerCase() + '|') >= 0)
-        break;
-    if (nodeitr)
-      value = value.split('\r\n').join('\n')   // Replace \r\n with \n
-        .split('\r').join('\n')     // Replace \r with \n
-        .split('\n').join('<br/>'); // Replace \n with <br/>
-
-    return value;
-  }
-  return '';
-}
-
-
-function GetNodeXML(node: Node, inner?: boolean): string {
-  if (!node)
-    return '';
-
-  const s = [];
-  switch (node.nodeType) {
-    case 9: // document
-      if (!inner)
-        s.push('<html><body>');
-      s.push(GetNodeXML((node as Document).body, true));
-      if (!inner)
-        s.push('</body></html>');
-      break;
-    case 1: { // element
-      const elt = node as Element;
-      if (!elt.childNodes.length) {
-        if (!inner)
-          s.push('<' + elt.nodeName.toLowerCase() + GetNodeXML_Attributes(elt) + '/>');
-      } else {
-        if (!inner)
-          s.push('<' + elt.nodeName.toLowerCase() + GetNodeXML_Attributes(elt) + '>');
-        for (let child = elt.firstChild; child; child = child.nextSibling)
-          s.push(GetNodeXML(child, false));
-        if (!inner)
-          s.push('</' + elt.nodeName.toLowerCase() + '>');
-      }
-      break;
-    }
-    case 3: // text
-      if (node.nodeValue)
-        s.push(encodeString(node.nodeValue, 'attribute'));
-      break;
-  }
-  return s.join('');
-}
-
-function GetNodeXML_Attributes(node: Element) {
-  const s = [];
-  for (let i = 0; i < node.attributes.length; ++i)
-    s.push(' ' + node.attributes[i].nodeName.toLowerCase() + '="' + encodeString(node.attributes[i].nodeValue || "", 'attribute') + '"');
-  return s.join('');
-}
-
-function undoMutationEvents(ancestor: Element, records: MutationRecord[], recordrecords: boolean) {
-  const redoRecords: MutationRecord[] = [];
-  let redoObserver;
-
-  if (recordrecords) {
-    redoObserver = new MutationObserver((newrecords) => redoRecords.push(...newrecords));
-    redoObserver.observe(ancestor,
-      {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeOldValue: true,
-        characterData: true,
-        characterDataOldValue: true
-      });
-  }
-
-  for (const rec of records.reverse()) {
-    switch (rec.type) {
-      case "attributes":
-        {
-          if (rec.oldValue === null)
-            if (rec.attributeNamespace)
-              (rec.target as Element).removeAttributeNS(rec.attributeNamespace, rec.attributeName as string);
-            else
-              (rec.target as Element).removeAttribute(rec.attributeName as string);
-          else
-            if (rec.attributeNamespace)
-              (rec.target as Element).setAttributeNS(rec.attributeNamespace, rec.attributeName as string, rec.oldValue);
-            else
-              (rec.target as Element).setAttribute(rec.attributeName as string, rec.oldValue);
-        } break;
-      case "characterData":
-        {
-          rec.target.nodeValue = rec.oldValue;
-        } break;
-      case "childList":
-        {
-          for (const node of rec.addedNodes)
-            (node as Element).remove();
-          if (rec.removedNodes.length) {
-            const nodes = Array.from(rec.removedNodes);
-            if (rec.nextSibling)
-              (rec.nextSibling as ChildNode).before(...nodes);
-            else
-              (rec.target as ParentNode).append(...nodes);
-          }
-        }
-    }
-  }
-
-  if (redoObserver) {
-    redoRecords.push(...redoObserver.takeRecords());
-    redoObserver.disconnect();
-    return redoRecords;
-  }
-
-  return null;
-}
-
-/** This undo item works by using snapshots. The initial method was using domlevel methods that added undo/redo actions
-    to an undo item, but using snapshots is easier (and a lot more memory intensive). The domlevel recording can be
-    re-developed later, because it has clear time/space savings inb the browser session.
-*/
-class EditorUndoItem {
-  editor: EditorBase;
-  preselection: Range;
-  postselection: Range | null;
-  undoRecords: MutationRecord[];
-  redoRecords: MutationRecord[] | null;
-  locks: UndoLock[];
-  undoChangeObserver: MutationObserver | null;
-  finished: undefined | true;
-  onfinish: undefined | ((undoitem: EditorUndoItem) => void);
-
-  constructor(editor: EditorBase, selection: Range) {
-    this.editor = editor;
-    this.preselection = selection.clone();
-    this.postselection = null;
-    this.undoRecords = [];
-    this.redoRecords = null;
-    this.locks = [];
-
-    // Watch all changes happening within this undoitem
-    this.undoChangeObserver = new MutationObserver((records) => this.undoRecords.push(...records));
-    this.undoChangeObserver.observe(editor.getBody(),
-      {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeOldValue: true,
-        characterData: true,
-        characterDataOldValue: true
-      });
-  }
-
-  finish(selection?: Range) {
-    if (!selection)
-      selection = this.editor.getSelectionRange();
-
-    this.undoRecords.push(...(this.undoChangeObserver?.takeRecords() ?? []));
-    this.undoChangeObserver?.disconnect();
-    this.undoChangeObserver = null;
-
-    this.postselection = selection.clone();
-    this.finished = true;
-
-    if (this.onfinish)
-      this.onfinish(this);
-  }
-
-  undo() {
-    this.redoRecords = undoMutationEvents(this.editor.getBody(), this.undoRecords, !this.redoRecords) || this.redoRecords;
-    this.editor.selectRange(this.preselection);
-  }
-
-  redo() {
-    if (!this.redoRecords)
-      throw new Error(`Redo records not available`);
-    undoMutationEvents(this.editor.getBody(), this.redoRecords, false);
-    this.editor.selectRange(this.postselection ?? throwError("Undo item is not finished yet"));
-  }
-}
-
-/** A lock that keeps an undo item open. Acquire it with `using undolock = editor.getUndoLock()`; the undo item is finished
-    once its outermost lock is disposed. */
-class UndoLock implements Disposable {
-  private undoitem: EditorUndoItem | null;
-  private stack: Error | undefined;
-
-  constructor(undoitem: EditorUndoItem | null) {
-    this.undoitem = undoitem;
-    if (undoitem) {
-      undoitem.locks.push(this);
-      this.stack = new Error("undo lock acquisition");
-    }
-  }
-
-  [Symbol.dispose]() {
-    if (!this.undoitem)
-      return;
-
-    const lockpos = this.undoitem.locks.lastIndexOf(this);
-    if (lockpos === -1)
-      return; //already closed by the disposal of an outer lock
-
-    /* Later locks are still open if another async action (eg. a second paste) joined this undo item and hasn't finished
-       yet. Close them too, otherwise the undo item would never be finished. (Don't throw: we may be disposed while an
-       exception is propagating) */
-    for (const laterlock of this.undoitem.locks.slice(lockpos + 1))
-      console.error(`[rte] Undo lock released while a later undo lock was still open, closing that one too`, { released: this.stack, stillopen: laterlock.stack });
-
-    this.undoitem.locks.splice(lockpos);
-    if (!this.undoitem.locks.length)
-      this.undoitem.finish();
-  }
-}
-
-
-const defaultimgplaceholder = "data:image/png;base64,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";
-
-
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-//
-//  Undo stuff
-//
+import { EditorUndoItem, UndoLock } from "./undo";
+import { TextFormattingState, type TextStyleRecord } from "./formattingstate";
+import { getOuterPlain } from "./clearformatting";
+import { copyPastedImageStyleDimensions, defaultimgplaceholder, downloadPastedImage, validatePastedImage } from "./utils";
 
 // ---------------------------------------------------------------------------
 //
@@ -324,9 +60,6 @@ export interface EditorBaseOptions {
   /** Renders pasted embedded objects on the server. If not set, pasted embedded objects are removed as they can't be rendered */
   onRenderEmbeddedObjects?: RenderEmbeddedObjectsCallback;
 }
-
-/// A text style (eg bold or a hyperlink), named by its (normalized) node name. Can also hold preserved attributes
-export type TextStyleRecord = { nodeName: string } & Record<string, string>;
 
 /// Describes an inline element to wrap the selection in, or to remove from it
 export interface SurroundElementInfo {
@@ -1842,7 +1575,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   _clearFormatting() {
     //ADDME: Only clear formatting of selected contents?
     const body = this.getBody();
-    this.setContentsHTML(GetOuterPlain(body));
+    this.setContentsHTML(getOuterPlain(body));
     this.stateHasChanged();
   }
 
@@ -3255,44 +2988,5 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       return [];
 
     return editor.getAvailableBlockStyles(selstate);
-  }
-}
-
-export class TextFormattingState {
-  hyperlink = false;
-  bulletedlist = false;
-  numberedlist = false;
-  alignleft = false;
-  aligncenter = false;
-  alignright = false;
-  alignjustified = false;
-  haveselection = false;
-  isblockwidget = false;
-  isinlinewidget = false;
-
-  textstyles: TextStyleRecord[] = [];
-  propstarget: HTMLElement | null = null;
-
-  actionstate: ActionState = {};
-  actionparent: HTMLElement | null = null; // nearest ol/ul/td/th
-
-  tables: HTMLTableElement[] = [];
-  tablestyle: BlockStyle | null = null;
-  blockstyle: BlockStyle | null = null;
-
-  cellparent: HTMLTableCellElement | null = null;
-
-  /// Set by the structured editor: the text styles that all blocks in the selection allow
-  limited?: { textstyles: string[] };
-
-  hasTextStyle(nodeName: string) {
-    return this.getTextStyleByNodeName(nodeName) !== null;
-  }
-
-  getTextStyleByNodeName(nodeName: string) {
-    for (let i = 0; i < this.textstyles.length; ++i)
-      if (this.textstyles[i].nodeName === nodeName)
-        return this.textstyles[i];
-    return null;
   }
 }

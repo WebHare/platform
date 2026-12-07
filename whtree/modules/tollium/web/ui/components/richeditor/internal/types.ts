@@ -1,5 +1,5 @@
 import type EditorBase from "./editorbase";
-import type { TextFormattingState } from "./editorbase";
+import type { TextFormattingState } from "./formattingstate";
 import type { BlockStyle } from "./parsedstructure";
 
 //Might be better to split this into separate interfaces, but for now this is just inferred based on existing code
