@@ -4595,6 +4595,13 @@ To change a <xs:attribute /> for adding descriptions
       </xs:annotation>
     </xs:attribute>
     <xs:attribute name="detokenizedvalueseparator" type="xs:string" />
+    <xs:attribute name="filterable" type="xs:boolean" default="true">
+      <xs:annotation>
+        <xs:documentation>
+          For type 'checkboxlist' and 'inlinecheckboxlist': whether the user can filter the options by typing. Set to false for lists that shouldn't offer this filter. Defaults to 'true'. Reserved for the upcoming list filter: it has no effect yet.
+        </xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
   </xs:complexType>
 
   <xs:simpleType name="VariableTypes">
@@ -4646,6 +4653,13 @@ To change a <xs:attribute /> for adding descriptions
           <tai:callbacksignature />
         </xs:appinfo>
         <xs:documentation>Invoked when this list receives focus</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="filterable" type="xs:boolean" default="true">
+      <xs:annotation>
+        <xs:documentation>
+          Whether the user can filter the rows of this list by typing. Set to false for lists that shouldn't offer this filter, eg. because they already have their own search field. Defaults to 'true'. Reserved for the upcoming list filter: it has no effect yet.
+        </xs:documentation>
       </xs:annotation>
     </xs:attribute>
     <xs:attribute name="columnheaders" type="xs:boolean" default="true">
@@ -5363,13 +5377,6 @@ To change a <xs:attribute /> for adding descriptions
 
             Called when the user changes the sort column, or whether it is sorted in ascending or descenting order.
 
-        </xs:documentation>
-      </xs:annotation>
-    </xs:attribute>
-    <xs:attribute name="filterable" type="xs:boolean" default="true">
-      <xs:annotation>
-        <xs:documentation>
-          Whether the user can filter the rows of this list by typing. Set to false for lists that shouldn't offer this filter, eg. because they already have their own search field. Defaults to 'true'. Reserved for the upcoming list filter: it has no effect yet.
         </xs:documentation>
       </xs:annotation>
     </xs:attribute>
