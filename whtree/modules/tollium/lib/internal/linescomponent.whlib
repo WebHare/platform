@@ -476,6 +476,15 @@ PUBLIC OBJECTTYPE TolliumLinesContainerBase EXTEND TolliumComponentBase
         item->RecursiveUpdateIsNowVisible();
       }
 
+    // Also insert the subcomponents that aren't inserted yet, like DoInsertComponent does. Skip panels: they insert
+    // their subcomponents into themselves (eg. rightobjecttree in PreInitComponent)
+    FOREVERY(RECORD line FROM lines)
+      FOREVERY(OBJECT item FROM line.items)
+        IF (item NOT EXTENDSFROM TolliumLinesContainerBase)
+          FOREVERY (RECORD rec FROM item->pvt_subcomponents)
+            IF (NOT ObjectExists(rec.comp->pvt_parent) AND rec.comp NOT EXTENDSFROM TolliumSpecialComponent)
+              this->DoInsertComponent(rec.comp, DEFAULT OBJECT, rec.has_break, TRUE);
+
     this->TolliumHandleAfterInsert();
   }
 
