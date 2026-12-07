@@ -416,12 +416,12 @@ PUBLIC STATIC OBJECTTYPE RichDocumentStructure
   */
   RECORD FUNCTION GetTextStyleRecordFromNode(OBJECT node)
   {
-    //structurededitor.js: getTextStyleRecordFromNode
+    //structurededitor.tsx: getTextStyleRecordFromNode
     STRING nodename := ToLowercase(node->nodename);
     IF(nodename="span")
       RETURN DEFAULT RECORD;
 
-    //whrtebase.js: getTextStyleRecordFromNode
+    //editorbase.tsx: getTextStyleRecordFromNode
     IF(nodename="strong")
       nodename := "b";
     IF(nodename="em")
@@ -436,7 +436,7 @@ PUBLIC STATIC OBJECTTYPE RichDocumentStructure
                      , attrs := DEFAULT RECORD ARRAY
                      ];
 
-    //structurededitor.js: getTextStyleRecordFromNode
+    //structurededitor.tsx: getTextStyleRecordFromNode
     STRING ARRAY list;
     IF(CellExists(textstylewhitelistedattributes, nodename))
     {
@@ -1409,7 +1409,7 @@ PUBLIC STATIC OBJECTTYPE RichDocumentStructure
   */
   PUBLIC RECORD FUNCTION LookupStyle(STRING containertag, STRING classname, BOOLEAN fallback)
   {
-    //NOTE:  this function must stay in sync with the matching algorithms in structurededitor.js
+    //NOTE:  this function must stay in sync with ContentParser.parseNode in mod::tollium/web/ui/components/richeditor/internal/structured/parser.ts
     RECORD tagmatch, classmatch, importfrommatch;
     containertag := ToLowercase(containertag);
 
