@@ -2019,29 +2019,27 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (!imgs.length) //nothing to do
       return;
 
-    const busylock = dompack.flagUIBusy();
-    try {
-      const replacementpromises: Array<Promise<void>> = [];
-      for (const img of imgs) {
-        const downloadsrc = img.src;
-        //The placeholder keeps the pasted width/height so it takes the space the image will take (they're removed once it's uploaded)
-        copyPastedImageStyleDimensions(img);
-        img.src = this._getImageDownloadURL();
-        img.classList.add("wh-rtd__img--uploading");
+    using lock = dompack.flagUIBusy();
+    void (lock);
 
-        replacementpromises.push(this._importPastedImage(downloadsrc)
-          .then(result => this._handleUploadedRemoteImage(img, result))
-          .catch(error => {
-            if (debugFlags.rte)
-              console.warn(`[rte] Unable to import pasted image ${downloadsrc.substring(0, 100)}`, error);
-            this._handleUploadedRemoteImage(img, null);
-          }));
-      }
-      await Promise.all(replacementpromises);
-      //TODO show a short notice ("n images could not be copied") instead of silently removing images we couldn't import
-    } finally {
-      busylock.release();
+    const replacementpromises: Array<Promise<void>> = [];
+    for (const img of imgs) {
+      const downloadsrc = img.src;
+      //The placeholder keeps the pasted width/height so it takes the space the image will take (they're removed once it's uploaded)
+      copyPastedImageStyleDimensions(img);
+      img.src = this._getImageDownloadURL();
+      img.classList.add("wh-rtd__img--uploading");
+
+      replacementpromises.push(this._importPastedImage(downloadsrc)
+        .then(result => this._handleUploadedRemoteImage(img, result))
+        .catch(error => {
+          if (debugFlags.rte)
+            console.warn(`[rte] Unable to import pasted image ${downloadsrc.substring(0, 100)}`, error);
+          this._handleUploadedRemoteImage(img, null);
+        }));
     }
+    await Promise.all(replacementpromises);
+    //TODO show a short notice ("n images could not be copied") instead of silently removing images we couldn't import
   }
 
   /** Download a pasted image in the browser and upload it to the server. We download client-side so the server never
