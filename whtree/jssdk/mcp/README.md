@@ -2,16 +2,33 @@
 
 Types for implementing MCP (Model Context Protocol) tools in WebHare modules, and a client for MCP servers.
 
-A WRD schema offers an MCP server at `/.wh/mcp/<module>/<schema>` once dynamic client registration is enabled for it
-(`wh auth setup --dynamic-registrations=true`). Its users authenticate with OAuth2 against the schema's identity
-provider. Any module can add tools to a schema's MCP server.
+## Declaring a server
+
+Modules declare MCP servers in their moduledefinition.yml, and any module can add tools to them:
+
+```yaml
+mcpServers:
+  portal:
+    wrdSchema: customers
+    title: Customer portal
+```
+
+- `wrdSchema` is the WRD schema whose users sign in to the server. Unqualified names refer to schemas of the declaring
+  module. Users sign in with OAuth2 against the schema's identity provider, and their tokens are only valid for this
+  server.
+- The server is offered at `/.wh/mcp/<module>/<server>` (eg. `/.wh/mcp/mymodule/portal`) on the host of the schema's
+  identity provider, once dynamic client registration is enabled for the schema
+  (`wh auth setup --dynamic-registrations=true`).
+
+WebHare declares its own server, `platform:webhare`, for the users of the backend (`system:usermgmt`). It's offered at
+`/.wh/mcp/platform/webhare` on the backend.
 
 ## Declaring a tool
 
 ```yaml
 mcpTools:
   whoami:
-    addToSchemas: [customers]
+    addToServers: [portal]
     title: Who am I
     description: "Returns the user you're signed in as"
     annotations:
@@ -19,8 +36,13 @@ mcpTools:
     onCall: js/mcp.ts#whoami
 ```
 
-- `addToSchemas` lists the WRD schemas whose MCP server offers the tool. Unqualified names refer to schemas of the
-  declaring module; use `module:schema` for schemas of other modules.
+- `addToServers` lists the MCP servers offering the tool. Unqualified names refer to servers of the declaring module;
+  use `module:server` for servers of other modules.
+- The key is the tool's name: lowercase letters, digits and `_`, at most 64 characters. On the declaring module's own
+  servers, clients see that name. On other modules' servers, the name gets the declaring module as a prefix, separated
+  by a `-`: `whoami` from `mymodule` added to `platform:webhare` is offered as `mymodule-whoami`.
+  Module and tool names can't contain a `-`, so tools from different modules never get the same name. The prefixed
+  name must fit in 64 characters too.
 - `inputSchema` (optional) is a JSON Schema (2020-12) with `type: object` describing the tool's arguments. Without it,
   the tool accepts no arguments. Arguments are validated against it before the tool is called: invalid arguments are
   returned to the client as a tool error describing what's wrong, so the handler can rely on its input matching the
@@ -49,8 +71,9 @@ result, so clients can get the type of its `structuredContent` using `MCPToolOut
 
 The context contains:
 
-- `wrdSchema`: the WRD schema whose MCP server received the call, which provides its users. Use this rather than a
-  hardcoded schema tag.
+- `server`: the MCP server that received the call, eg `mymodule:portal`.
+- `wrdSchema`: the WRD schema providing the users of the server that received the call (its `wrdSchema`). Use this
+  rather than a hardcoded schema tag: a tool can be added to several servers, each with its own schema.
 - `user`: the WRD entity id of the user calling the tool.
 - `scopes`: the scopes of the user's access token.
 
@@ -58,16 +81,38 @@ An exception thrown by a tool is logged, and the client gets a tool result with 
 The exception's message isn't passed on, because it may reveal internal details. To report a failure the client's model
 should see and act on, return a result with `isError: true` and a message written for the client.
 
+## Adding instructions
+
+A tool's description can only describe that tool. For guidance that spans tools or explains what the server is for,
+contribute instructions. The server returns them as `instructions` when a client connects (`initialize`), and clients
+generally keep them in their model's context for the whole session.
+
+```yaml
+mcpInstructions:
+  orders:
+    addToServers: [portal]
+    instructions: |
+      This server gives access to the customer portal. Use find_orders to look up an order before asking the user
+      for its details.
+```
+
+- The key identifies the contribution and orders it. Clients don't see it.
+- `addToServers` works as it does for tools.
+- `instructions` is static text of at most 2000 characters. Every user of the server gets it, also users who can't
+  use the tools it describes, so keep internal details out of it.
+- A server joins its contributions with a blank line between them, ordered by module name and then by key. Without
+  contributions it returns no `instructions`.
+
 ## Calling an MCP server
 
-`createMCPClient` creates a client for any MCP server that uses the Streamable HTTP transport, including the MCP
-servers of WRD schemas:
+`createMCPClient` creates a client for any MCP server that uses the Streamable HTTP transport, including WebHare's
+MCP servers:
 
 ```ts
 import { createMCPClient, type MCPToolOutput } from "@webhare/mcp";
 import type { whoami } from "./mcp.ts";
 
-const client = createMCPClient("https://www.example.net/.wh/mcp/mymodule/customers", { bearerToken: accessToken });
+const client = createMCPClient("https://www.example.net/.wh/mcp/mymodule/portal", { bearerToken: accessToken });
 await client.initialize();
 
 const tools = await client.listTools();

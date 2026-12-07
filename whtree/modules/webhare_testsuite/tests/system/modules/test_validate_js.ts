@@ -1,7 +1,6 @@
 import { getResourceEventMasks, WebHareBlob } from "@webhare/services";
 import * as test from "@webhare/test-backend";
-import { runJSBasedGlobalValidators, runJSBasedValidator, TrackedYAML } from "@mod-platform/js/devsupport/validation";
-import { findMCPToolCollisions } from "@mod-platform/js/devsupport/moduledefinition";
+import { runJSBasedValidator, TrackedYAML } from "@mod-platform/js/devsupport/validation";
 
 async function testTrackedYaml() {
   const res = new TrackedYAML<{
@@ -286,24 +285,27 @@ async function testMCPToolValidation() {
     const res = await runJSBasedValidator(WebHareBlob.from(`
 mcpTools:
   wrongtype:
-    addToSchemas: [testschema]
+    addToServers: [webhare_testsuite:testserver]
     inputSchema:
       type: string
     onCall: js/mcp-tools.ts#greet
   badkeyword:
-    addToSchemas: [testschema]
+    addToServers: [webhare_testsuite:testserver]
     inputSchema:
       type: object
       properties:
         name: { type: string, minLength: "x" }
     onCall: js/mcp-tools.ts#greet
   fine:
-    addToSchemas: [testschema]
+    addToServers: [webhare_testsuite:testserver]
     inputSchema: { type: object, properties: { name: { type: string } } }
     onCall: js/mcp-tools.ts#greet
   ${"x".repeat(65)}:
-    addToSchemas: [testschema]
+    addToServers: [webhare_testsuite:testserver]
     onCall: js/mcp-tools.ts#greet
+mcpServers:
+  testserver:
+    wrdSchema: testschema
 `), "mod::webhare_testsuite/moduledefinition.yml");
 
     test.eqPartial([
@@ -314,21 +316,83 @@ mcpTools:
     ], res.messages);
   }
 
-  { //tools with the same name added to the same schema by different modules collide, unqualified schemas refer to the declaring module
-    const tool = { onCall: "js/tools.ts#tool" };
-    test.eq([
-      { module: "mod_a", toolName: "search", wrdSchema: "mod_a:customers", otherModules: ["mod_b"] },
-      { module: "mod_b", toolName: "search", wrdSchema: "mod_a:customers", otherModules: ["mod_a"] }
-    ], findMCPToolCollisions([
-      { module: "mod_a", mcpTools: { search: { ...tool, addToSchemas: ["customers", "other"] }, list: { ...tool, addToSchemas: ["customers"] } } },
-      { module: "mod_b", mcpTools: { search: { ...tool, addToSchemas: ["mod_a:customers", "customers"] } } }, //mod_b:customers doesn't collide
-      { module: "mod_c", mcpTools: { list: { ...tool, addToSchemas: ["mod_b:customers"] } } } //mod_a's list is on another schema
-    ]));
+  { //instructions need servers to add them to and a text, of at most 2000 characters
+    const res = await runJSBasedValidator(WebHareBlob.from(`
+mcpInstructions:
+  noservers:
+    instructions: "Use the tools"
+  notext:
+    addToServers: [webhare_testsuite:testserver]
+  empty:
+    addToServers: [webhare_testsuite:testserver]
+    instructions: ""
+  blank:
+    addToServers: [webhare_testsuite:testserver]
+    instructions: "  "
+  toolong:
+    addToServers: [webhare_testsuite:testserver]
+    instructions: "${"x".repeat(2001)}"
+  fine:
+    addToServers: [webhare_testsuite:testserver]
+    instructions: "${"x".repeat(2000)}"
+mcpServers:
+  testserver:
+    wrdSchema: testschema
+`), "mod::webhare_testsuite/moduledefinition.yml");
+
+    test.eqPartial([
+      { line: 4, message: /must have required property 'addToServers'/, type: "error" },
+      { line: 6, message: /must have required property 'instructions'/, type: "error" },
+      { line: 9, message: /must match pattern/, type: "error" },
+      { line: 12, message: /must match pattern/, type: "error" },
+      { line: 15, message: /must NOT have more than 2000 characters/, type: "error" }
+    ], res.messages);
   }
 
-  { //the installed modules don't have collisions
-    const res = await runJSBasedGlobalValidators("all", ["webhare_testsuite", "platform"]);
-    test.eq([], res.messages.filter(msg => msg.message.startsWith("MCP tool")));
+  { //unqualified server names, and those qualified with this module's name, refer to this module's servers, so they must be declared in the same file
+    const res = await runJSBasedValidator(WebHareBlob.from(`
+mcpServers:
+  declared:
+    wrdSchema: testschema
+mcpTools:
+  sometool:
+    addToServers: [declared, undeclared, othermodule:server, webhare_testsuite:declared, webhare_testsuite:typo]
+    onCall: js/mcp-tools.ts#greet
+mcpInstructions:
+  intro:
+    addToServers: [undeclared]
+    instructions: "Use the tools"
+`), "mod::webhare_testsuite/moduledefinition.yml");
+
+    test.eqPartial([
+      { line: 11, col: 20, message: "MCP server 'undeclared' is not declared in mcpServers", type: "error" },
+      { line: 7, col: 30, message: "MCP server 'undeclared' is not declared in mcpServers", type: "error" },
+      { line: 7, col: 90, message: "MCP server 'webhare_testsuite:typo' is not declared in mcpServers", type: "error" }
+    ], res.messages);
+  }
+
+  { //tools on other modules' servers get their module's name as prefix, and that name must still fit in 64 characters
+    const res = await runJSBasedValidator(WebHareBlob.from(`
+mcpTools:
+  ${"x".repeat(50)}:
+    addToServers: [webhare_testsuite:testserver]
+    onCall: js/mcp-tools.ts#greet
+  ${"y".repeat(50)}:
+    addToServers: [webhare_testsuite:testserver, platform:webhare]
+    onCall: js/mcp-tools.ts#greet
+  dash-name:
+    addToServers: [webhare_testsuite:testserver]
+    onCall: js/mcp-tools.ts#greet
+mcpServers:
+  testserver:
+    wrdSchema: testschema
+`), "mod::webhare_testsuite/moduledefinition.yml");
+
+    test.eqPartial([
+      { message: /must NOT have additional properties/, type: "error" }, //from the JSON schema, for dash-name
+      { line: 7, col: 5, message: `MCP tool '${"y".repeat(50)}' is offered as 'webhare_testsuite-${"y".repeat(50)}', which is longer than 64 characters`, type: "error" },
+      { line: 10, col: 5, message: /^MCP tool 'dash-name': tool names can't contain a '-'/, type: "error" }
+    ], res.messages);
   }
 }
 

@@ -133,7 +133,7 @@ OBJECTTYPE CheckerObject <
     IF (this->options.checktypescript)
       typescriptresultpromise := CheckModuleTypeScriptFiles(modname IN whconstant_builtinmodules ? "platform" : modname);
     checkformattingpromise := CheckModuleJavascriptFormatting(modname, CELL[ this->options.onlypaths, this->options.filemask ]);
-    jsissuespromise := ImportJS("mod::platform/js/devsupport/validation.ts")->runJSBasedGlobalValidators("all", [modname]);
+    jsissuespromise := ImportJS("mod::platform/js/devsupport/validation.ts")->runJSBasedGlobalValidators([modname]);
 
     this->validateconfig := GetModuleValidationConfig(modname = "jssdk" ? "system" : modname);
     IF(this->validateconfig.futuremodule)

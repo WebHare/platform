@@ -1,11 +1,12 @@
 import { litty } from "@webhare/litty";
 
-export function permissionRequestPage({ url, checkScopes, supportedAccessScopes, mcpServerHost, returnHost, unverifiedClient }: {
+export function permissionRequestPage({ url, checkScopes, supportedAccessScopes, mcpServer, returnHost, unverifiedClient }: {
   url: string;
   checkScopes: Array<keyof typeof supportedAccessScopes>;
   supportedAccessScopes: Record<string, string>;
-  /** Host of the MCP server the application requests access to, null if it doesn't */
-  mcpServerHost: string | null;
+  /** Title (or name, if it has no title) and host of the MCP server the application requests access to, null if it doesn't.
+      A host can offer several MCP servers, each with its own tools */
+  mcpServer: { title: string; host: string } | null;
   /** Host the user returns to after approving or denying, which identifies the application */
   returnHost: string;
   /** Set if the application registered itself (dynamic client registration), so we can't verify who it is */
@@ -16,8 +17,8 @@ export function permissionRequestPage({ url, checkScopes, supportedAccessScopes,
           <form method="post" action="${url}" enctype="application/x-www-form-urlencoded" class="wh-form wh-form--allowsubmit wh-form--allowprevious">
             <div class="wh-form__page wh-form__page--visible">
               <h2>Permission Request</h2>
-              ${mcpServerHost ? litty`
-                <p>An AI assistant or other application at <strong>${returnHost}</strong> wants to connect to <strong>${mcpServerHost}</strong> as you.</p>
+              ${mcpServer ? litty`
+                <p>An AI assistant or other application at <strong>${returnHost}</strong> wants to connect to <strong>${mcpServer.title}</strong> at <strong>${mcpServer.host}</strong> as you.</p>
                 <p>If you approve, it can use the tools this website offers to AI assistants, with your access rights - for example reading or changing data you have access to.</p>`
                 : litty`<p>An application at <strong>${returnHost}</strong> is asking for access on your behalf.</p>`}
               ${unverifiedClient ? litty`<p class="wh-wrdauth-form__warning">This application registered itself, so its identity can't be verified. Only approve this if you're connecting it yourself right now.</p>` : ""}

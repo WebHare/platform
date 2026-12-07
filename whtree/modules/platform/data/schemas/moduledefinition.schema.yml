@@ -78,9 +78,15 @@ properties:
   reports:
     description: Reports
     $ref: "#/$defs/Reports"
+  mcpServers:
+    description: MCP servers, offered at /.wh/mcp/<module>/<name>
+    $ref: "#/$defs/McpServers"
   mcpTools:
-    description: MCP tools offered by the MCP servers of WRD schemas
+    description: MCP tools offered by MCP servers
     $ref: "#/$defs/McpTools"
+  mcpInstructions:
+    description: Instructions for the clients of MCP servers
+    $ref: "#/$defs/McpInstructions"
 
 
 $defs:
@@ -728,21 +734,40 @@ $defs:
             enum:
               - application/x-webhare-spreadsheet
 
+  McpServers:
+    type: object
+    description: "Declare MCP servers. A server is offered at /.wh/mcp/<module>/<name> on the host of the identity provider of its WRD schema, once dynamic client registration is enabled for that schema"
+    additionalProperties: false
+    patternProperties:
+      "^[a-z_][a-z0-9_]*$": # Server name, referred to as <module>:<name>
+        type: object
+        additionalProperties: false
+        required: [wrdSchema]
+        properties:
+          wrdSchema:
+            type: string
+            description: "WRD schema whose users sign in to the server, through its identity provider. Unqualified names refer to schemas of this module"
+          title:
+            type: string
+            description: "Human readable title of the server, returned to clients when they connect"
+
   McpTools:
     type: object
-    description: "Declare MCP tools and the WRD schemas whose MCP server offers them. A WRD schema offers an MCP server once dynamic client registration is enabled for it"
+    description: "Declare MCP tools and the MCP servers that offer them. On another module's MCP server, a tool is offered as '<module>-<tool>'"
     additionalProperties: false
     propertyNames:
       maxLength: 64 # Clients turning tools into model tool definitions (eg the Anthropic and OpenAI APIs) accept at most 64 characters
     patternProperties:
-      "^[a-z_][-a-z0-9_]*$": # Tool name as seen by MCP clients
+      # Tool name as seen by MCP clients. On other modules' servers, clients see it as '<module>-<tool>'. No '-' allowed, so
+      # that prefixed names can't collide with unprefixed ones
+      "^[a-z_][a-z0-9_]*$":
         type: object
         additionalProperties: false
-        required: [addToSchemas, onCall]
+        required: [addToServers, onCall]
         properties:
-          addToSchemas:
+          addToServers:
             type: array
-            description: "WRD schemas whose MCP server offers this tool. Unqualified names refer to schemas of this module"
+            description: "MCP servers offering this tool. Unqualified names refer to servers of this module"
             items:
               type: string
           title:
@@ -774,3 +799,24 @@ $defs:
           onCall:
             type: string
             description: "Function implementing the tool. Must satisfy MCPToolHandler"
+
+  McpInstructions:
+    type: object
+    description: "Contribute instructions to MCP servers. A server returns its contributions to its clients when they connect, joined in order of module name and key"
+    additionalProperties: false
+    patternProperties:
+      "^[a-z_][-a-z0-9_]*$": # Identifies the contribution in messages and orders it. Not seen by MCP clients
+        type: object
+        additionalProperties: false
+        required: [addToServers, instructions]
+        properties:
+          addToServers:
+            type: array
+            description: "MCP servers returning these instructions. Unqualified names refer to servers of this module"
+            items:
+              type: string
+          instructions:
+            type: string
+            description: "Guidance for the client (and its model) on using the server and its tools. Every user of the server gets it"
+            pattern: "\\S" # May not be empty or only whitespace
+            maxLength: 2000 # Instructions cost context in every session, and clients may truncate long ones

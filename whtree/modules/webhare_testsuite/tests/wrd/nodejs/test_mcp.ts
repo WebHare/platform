@@ -5,11 +5,16 @@ import { createMCPClient, type MCPHTTPError, type MCPProtocolError, type MCPTool
 import type { whoami } from "@mod-webhare_testsuite/js/mcp-tools";
 import { HTTPSuccessCode } from "@webhare/router";
 import { IncomingWebRequest } from "@webhare/router/src/request";
-import { broadcast, decryptForThisServer, toResourcePath } from "@webhare/services";
+import { backendConfig, broadcast, decryptForThisServer, toResourcePath } from "@webhare/services";
 import { throwError, updateURL } from "@webhare/std";
 import { runInWork } from "@webhare/whdb";
 import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthorizeFlow } from "@mod-platform/js/auth/openid";
+import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
+import { getMCPServerForPath } from "@mod-platform/js/mcp/servers";
+import { getMCPServerInstructions } from "@mod-platform/js/mcp/router";
+import { collectMCPInstructions } from "@mod-system/js/internal/generation/gen_extract_mcp";
+import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 
 const mcpClientCallback = "http://127.0.0.1:33418/callback";
 /** The client registered by testDynamicRegistration */
@@ -28,14 +33,33 @@ async function setupMCP() {
 }
 
 async function getMCPURLs() {
-  // TODO a generic API to get the MCP URL for a given WRDSchema would be nice, but how to figure out the right origin? like loginpages and IDP do?
+  //webhare_testsuite:testserver is offered on the host of testschema's identity provider, the JS test site
   const testsite = await test.getTestSiteJS();
   const origin = new URL(testsite.webRoot).origin;
   return {
     issuer: testsite.webRoot.replace(/\/$/, ""),
-    mcpUrl: origin + "/.wh/mcp/webhare_testsuite/testschema",
-    protectedResourceUrl: origin + "/.well-known/oauth-protected-resource/.wh/mcp/webhare_testsuite/testschema"
+    mcpUrl: origin + "/.wh/mcp/webhare_testsuite/testserver",
+    protectedResourceUrl: origin + "/.well-known/oauth-protected-resource/.wh/mcp/webhare_testsuite/testserver"
   };
+}
+
+function testServerPaths() {
+  test.eqPartial({ name: "webhare_testsuite:testserver", wrdSchema: "webhare_testsuite:testschema", title: "WebHare testsuite" }, getMCPServerForPath("/.wh/mcp/webhare_testsuite/testserver"));
+  test.eq(null, getMCPServerForPath("/.wh/mcp/webhare_testsuite/nosuchserver"));
+  test.eq(null, getMCPServerForPath("/.wh/mcp/webhare_testsuite/testserver/"));
+  test.eq(null, getMCPServerForPath("/.wh/mcp/webhare_testsuite"));
+}
+
+async function testPlatformServer() {
+  //The platform's own server is offered on the backend, for the users of system:usermgmt
+  test.eqPartial({ name: "platform:webhare", wrdSchema: "system:usermgmt" }, getMCPServerForPath("/.wh/mcp/platform/webhare"));
+  const backendOrigin = new URL(backendConfig.backendURL).origin;
+  const metadata = await fetch(backendOrigin + "/.well-known/oauth-protected-resource/.wh/mcp/platform/webhare");
+  //Whether system:usermgmt has dynamic registration enabled depends on the installation
+  if (metadata.ok)
+    test.eqPartial({ resource: backendOrigin + "/.wh/mcp/platform/webhare" }, await metadata.json());
+  else
+    test.eqPartial({ error: /isn't enabled for WRD schema 'system:usermgmt'/ }, await metadata.json());
 }
 
 async function printConnectionInfo() {
@@ -44,7 +68,7 @@ async function printConnectionInfo() {
   console.log(`MCP server:      ${mcpUrl}`);
   console.log(`Sign in as:      ${sysop.login}`);
   console.log(`Password:        ${sysop.password}`);
-  console.log(`Add to Claude:   claude mcp add --transport http webhare-testschema ${mcpUrl}`);
+  console.log(`Add to Claude:   claude mcp add --transport http webhare-testserver ${mcpUrl}`);
 }
 
 async function testProtectedResourceMetadata() {
@@ -77,9 +101,9 @@ async function testProtectedResourceMetadata() {
   test.assert(rootMetadataResponse.ok, "Cannot find authorization server metadata for the root of " + issuerUrl.origin);
   test.eqPartial({ issuer: issuerUrl.origin }, await rootMetadataResponse.json());
 
-  //Schemas that don't exist have no metadata
-  test.eq(404, (await fetch(protectedResourceUrl.replace("/testschema", "/nosuchschema"))).status);
-  test.eq(404, (await fetch(protectedResourceUrl.replace("/webhare_testsuite/testschema", "/nosuchmodule/testschema"))).status);
+  //Servers that aren't declared have no metadata
+  test.eq(404, (await fetch(protectedResourceUrl.replace("/testserver", "/nosuchserver"))).status);
+  test.eq(404, (await fetch(protectedResourceUrl.replace("/webhare_testsuite/", "/nosuchmodule/"))).status);
 }
 
 async function testDynamicRegistration() {
@@ -93,7 +117,7 @@ async function testDynamicRegistration() {
   test.eq({ dynamicRegistration: null }, await getSchemaSettings(testSchema, ["dynamicRegistration"]));
   test.eq(undefined, (await getMetadata()).registration_endpoint);
 
-  //Without dynamic registration MCP clients can't connect, so the schema doesn't offer an MCP server
+  //Without dynamic registration MCP clients can't connect, so the MCP server is unavailable
   test.eq(404, (await fetch(protectedResourceUrl)).status);
   test.eq(404, (await test.throws(/HTTP status 404/, createMCPClient(mcpUrl).ping()) as MCPHTTPError).status);
 
@@ -116,8 +140,8 @@ async function testMCPEndpoint() {
   const { mcpUrl, protectedResourceUrl } = await getMCPURLs();
   const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
 
-  //Unknown schemas have no MCP server
-  test.eq(404, (await test.throws(/HTTP status 404/, createMCPClient(mcpUrl.replace("/testschema", "/nosuchschema")).ping()) as MCPHTTPError).status);
+  //Servers that aren't declared don't exist
+  test.eq(404, (await test.throws(/HTTP status 404/, createMCPClient(mcpUrl.replace("/testserver", "/nosuchserver")).ping()) as MCPHTTPError).status);
 
   ////////////////////////////////////////////////////////////////
   // STORY: Unauthenticated requests are pointed to the protected resource metadata
@@ -147,16 +171,25 @@ async function testMCPEndpoint() {
 
   const client = createMCPClient(mcpUrl, { bearerToken: accessToken, clientInfo: { name: "test_mcp", version: "1.0" } });
 
+  const initializeResult = await client.initialize(); //also sends notifications/initialized, which must be accepted
   test.eqPartial({
     protocolVersion: "2025-06-18",
-    serverInfo: { name: "webhare_testsuite:testschema" }
-  }, await client.initialize()); //also sends notifications/initialized, which must be accepted
+    serverInfo: { name: "webhare_testsuite:testserver", title: "WebHare testsuite" }
+  }, initializeResult);
+
+  /* The instructions added to the server are returned, ordered by key and separated by a blank line. Other installed modules
+     may add instructions to testserver too, so only verify that ours are in there */
+  test.assert(initializeResult.instructions?.includes(
+    "This is the MCP server of the WebHare testsuite. Nothing here is real data.\n\n" +
+    "Call whoami first to find out who you're signed in as.\nThe fail tool always fails, don't retry it."),
+    `Expected our instructions in ${JSON.stringify(initializeResult.instructions)}`);
+  test.assert(!initializeResult.instructions?.includes("a server that doesn't exist"));
   await client.ping();
   test.eq(-32601, (await test.throws(/Method not found/, client.request("no/such/method")) as MCPProtocolError).code);
 
   ////////////////////////////////////////////////////////////////
-  // STORY: The tools added to the schema are listed and can be called
-  /* Other installed modules may add tools to testschema too (addToSchemas works across modules), so only verify ours are
+  // STORY: The tools added to the server are listed and can be called
+  /* Other installed modules may add tools to testserver too (addToServers works across modules), so only verify ours are
      listed as declared, in declaration order */
   const ourToolNames = ["whoami", "greet", "fail"];
   test.eq([
@@ -186,7 +219,7 @@ async function testMCPEndpoint() {
     }
   ], (await client.listTools()).filter(tool => ourToolNames.includes(tool.name)));
 
-  //whoami reads the user from the server's schema using the schema's account settings
+  //whoami reads the user from the schema of the site's wrdauth configuration, using the schema's account settings
   const sysop = test.getUser("sysop");
   const whoamiResult = await client.callTool<MCPToolOutput<typeof whoami>>("whoami", {});
   test.eqPartial({
@@ -251,6 +284,109 @@ async function testMCPEndpoint() {
   test.eq(405, (await fetch(mcpUrl, { headers: { authorization: "Bearer " + accessToken } })).status);
 }
 
+async function testToolsFromOtherModules() {
+  /* Install a module that adds tools to webhare_testsuite:testserver, and declares a server of its own for the same schema.
+     Its tools reuse the testsuite's implementations */
+  const otherModule = `${test.tempModuleNamePrefix}mcptools`;
+  await installTestModule(otherModule, {
+    "moduledefinition.xml": `<?xml version="1.0"?>
+<module xmlns="http://www.webhare.net/xmlns/system/moduledefinition">
+  <meta>
+    <version>0.0.1</version>
+  </meta>
+</module>`,
+    "moduledefinition.yml": `
+mcpServers:
+  otherserver:
+    wrdSchema: webhare_testsuite:testschema
+mcpTools:
+  hello:
+    addToServers: [otherserver, webhare_testsuite:testserver]
+    inputSchema:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+      required: [name]
+      additionalProperties: false
+    onCall: mod::webhare_testsuite/js/mcp-tools.ts#greet
+  crash:
+    addToServers: [webhare_testsuite:testserver]
+    onCall: mod::webhare_testsuite/js/mcp-tools.ts#failTool
+`
+  });
+
+  const { mcpUrl } = await getMCPURLs();
+  const otherServerUrl = new URL(mcpUrl).origin + `/.wh/mcp/${otherModule}/otherserver`;
+  const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
+  const sysopId = test.getUser("sysop").wrdId;
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Tools added to another module's server are offered and called with their module's name as prefix
+  const { accessToken } = await createFirstPartyToken(testSchema, "api", sysopId, { resource: mcpUrl });
+  const client = createMCPClient(mcpUrl, { bearerToken: accessToken });
+  await client.initialize();
+
+  const helloName = `${otherModule}-hello`, crashName = `${otherModule}-crash`;
+  await test.wait(async () => (await client.listTools()).some(tool => tool.name === helloName), `Expected ${helloName} on testserver after installing ${otherModule}`);
+  const toolNames = (await client.listTools()).map(tool => tool.name);
+  test.assert(toolNames.includes(crashName), `Expected ${crashName} in ${JSON.stringify(toolNames)}`);
+  test.assert(!toolNames.includes("hello") && !toolNames.includes("crash"), `Tools of ${otherModule} must not be offered under their bare name`);
+
+  test.eq({ content: [{ type: "text", text: "Hello, Arnold!" }], structuredContent: { greeting: "Hello, Arnold!" } }, await client.callTool(helloName, { name: "Arnold" }));
+  test.eq(-32602, (await test.throws(/error -32602/, client.callTool("hello", { name: "Arnold" })) as MCPProtocolError).code);
+
+  //Errors name the tool as the client knows it
+  const invalidHello = await client.callTool(helloName, {});
+  test.eq(true, invalidHello.isError);
+  test.eq(new RegExp(`^Invalid arguments for tool '${helloName}': .*must have required property 'name'`), invalidHello.content[0].text);
+  test.eq({ content: [{ type: "text", text: `Tool '${crashName}' failed with an internal error` }], isError: true }, await client.callTool(crashName, {}));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The module's own server offers its tools without prefix. Servers of the same schema don't accept each other's tokens
+  await test.throws(/HTTP status 401/, createMCPClient(otherServerUrl, { bearerToken: accessToken }).ping());
+  const otherToken = await createFirstPartyToken(testSchema, "api", sysopId, { resource: otherServerUrl });
+  await test.throws(/HTTP status 401/, createMCPClient(mcpUrl, { bearerToken: otherToken.accessToken }).ping());
+
+  const otherClient = createMCPClient(otherServerUrl, { bearerToken: otherToken.accessToken });
+  test.eqPartial({ serverInfo: { name: `${otherModule}:otherserver` } }, await otherClient.initialize());
+  test.eq(["hello"], (await otherClient.listTools()).map(tool => tool.name));
+  test.eqPartial({ structuredContent: { greeting: "Hello, Arnold!" } }, await otherClient.callTool("hello", { name: "Arnold" }));
+
+  await test.deleteTestModule(otherModule);
+}
+
+function testInstructions() {
+  //Contributions are ordered by module name and then by key, whatever the order of declaration. Unqualified servers refer to the declaring module
+  const contributions = collectMCPInstructions([
+    { module: "mod_b", mcpInstructions: { intro: { addToServers: ["mod_a:customers", "customers"], instructions: "B intro\n" } } },
+    { module: "mod_a1", mcpInstructions: { intro: { addToServers: ["mod_a:customers"], instructions: "A1 intro" } } },
+    {
+      module: "mod_a",
+      mcpInstructions: {
+        tools: { addToServers: ["customers"], instructions: "  A tools\n  second line\n" },
+        intro: { addToServers: ["customers", "other"], instructions: "A intro" },
+        blank: { addToServers: ["customers"], instructions: " \n" } //invalid, reported by validation
+      }
+    },
+    { module: "mod_c" }
+  ]);
+
+  test.eq([
+    { name: "mod_a:intro", addToServers: ["mod_a:customers", "mod_a:other"], instructions: "A intro" },
+    { name: "mod_a:tools", addToServers: ["mod_a:customers"], instructions: "A tools\n  second line" },
+    { name: "mod_a1:intro", addToServers: ["mod_a:customers"], instructions: "A1 intro" },
+    { name: "mod_b:intro", addToServers: ["mod_a:customers", "mod_b:customers"], instructions: "B intro" }
+  ], contributions);
+
+  //A server returns its contributions, separated by a blank line
+  test.eq("A intro\n\nA tools\n  second line\n\nA1 intro\n\nB intro", getMCPServerInstructions(contributions, "mod_a:customers"));
+  test.eq("A intro", getMCPServerInstructions(contributions, "mod_a:other"));
+  test.eq("B intro", getMCPServerInstructions(contributions, "mod_b:customers"));
+  //A server without contributions gets no instructions at all
+  test.eq(undefined, getMCPServerInstructions(contributions, "mod_c:customers"));
+  test.eq(undefined, getMCPServerInstructions([], "mod_a:customers"));
+}
+
 /** Run an authorization code flow like an MCP client does: requesting a token for the MCP server with the resource
     parameter (RFC 8707). Runs the authorize and token endpoints directly, without a browser login */
 async function testAuthorizeWithResource() {
@@ -309,14 +445,14 @@ async function testAuthorizeWithResource() {
   const loginRedirect = await startFlow([mcpUrl.replace(/^https?:\/\/[^/]+/, origin => origin.toUpperCase())]);
 
   /* After logging in, the user must approve the request: otherwise any client could get a token for a user who's already logged
-     in, just by sending them to the authorize URL. The page explains that an AI assistant wants to connect to this website, shows
-     where the user returns to (the redirect URI is verified, the client's name isn't), and warns that a dynamically registered
-     client can't be verified */
+     in, just by sending them to the authorize URL. The page explains that an AI assistant wants to connect to this website's MCP
+     server (named by its title, as a host can offer several), shows where the user returns to (the redirect URI is verified, the
+     client's name isn't), and warns that a dynamically registered client can't be verified */
   const permissionPage = await returnAfterLogin(loginRedirect);
   test.eq(HTTPSuccessCode.Ok, permissionPage.status);
   const permissionHTML = await permissionPage.text();
   test.eq(/Permission Request/, permissionHTML);
-  test.eq(new RegExp(`An AI assistant or other application at <strong>127\\.0\\.0\\.1:33418</strong> wants to connect to <strong>${new URL(mcpUrl).host.replaceAll(".", "\\.")}</strong> as you`), permissionHTML);
+  test.eq(new RegExp(`An AI assistant or other application at <strong>127\\.0\\.0\\.1:33418</strong> wants to connect to <strong>WebHare testsuite</strong> at <strong>${new URL(mcpUrl).host.replaceAll(".", "\\.")}</strong> as you`), permissionHTML);
   test.eq(/its identity can't be verified/, permissionHTML);
   test.eq(/name="?approve"? value="?yes"?/, permissionHTML); //the HTML is minified, so attributes may be unquoted
 
@@ -359,7 +495,7 @@ async function testAuthorizeWithResource() {
   test.assert(tokens.error === null, "Token request failed: " + tokens.error);
 
   //The token works on the MCP server, but not for the schema's other APIs
-  test.eqPartial({ serverInfo: { name: "webhare_testsuite:testschema" } }, await createMCPClient(mcpUrl, { bearerToken: tokens.body.access_token }).initialize());
+  test.eqPartial({ serverInfo: { name: "webhare_testsuite:testserver" } }, await createMCPClient(mcpUrl, { bearerToken: tokens.body.access_token }).initialize());
   test.eq({ error: `Token is restricted to resource '${mcpUrl}'` }, await provider.verifyAccessToken("api", tokens.body.access_token));
 
   ////////////////////////////////////////////////////////////////
@@ -376,11 +512,24 @@ async function testAuthorizeWithResource() {
   test.eq(HTTPSuccessCode.Ok, (await returnAfterLogin(await startFlow([], { scope: "testfw" }))).status);
 }
 
+function testToolNames() {
+  //tools keep their name on their own module's servers, and get their module's name as prefix on other modules' servers
+  test.eq("whoami", getMCPToolName("webhare_testsuite", "whoami", "webhare_testsuite:testserver"));
+  test.eq("webhare_testsuite-whoami", getMCPToolName("webhare_testsuite", "whoami", "platform:webhare"));
+  //a module whose name is a prefix of the server's module is still another module
+  test.eq("webhare-whoami", getMCPToolName("webhare", "whoami", "webhare_testsuite:testserver"));
+}
+
 test.runTests([
+  testToolNames,
   setupMCP,
+  testServerPaths,
+  testPlatformServer,
   testDynamicRegistration, //enables dynamic registration, which the MCP server requires
   printConnectionInfo,
   testProtectedResourceMetadata,
   testMCPEndpoint,
+  testToolsFromOtherModules,
+  testInstructions,
   testAuthorizeWithResource
 ]);

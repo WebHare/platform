@@ -9,7 +9,6 @@ import { pick, regExpFromWildcards, throwError } from "@webhare/std";
 import { getAjvForSchema, knownJSONSchemaMetaSchemas, type AjvValidateFunction, type JSONSchemaObject } from "@webhare/test/src/ajv-wrapper";
 import { getAllModuleYAMLs, getModuleFileTypes } from "@webhare/services/src/moduledefparser";
 import { validateCompiledSiteProfile } from "./siteprofiles";
-import { validateMCPToolNames } from "./moduledefinition";
 import { buildGeneratorContext } from "@mod-system/js/internal/generation/generator";
 import { elements, getAttr } from "@mod-system/js/internal/generation/xmlhelpers";
 import { getApplicabilityError, getMyApplicabilityInfo, isNodeApplicableToThisWebHare, readApplicableToWebHareNode } from "@mod-system/js/internal/generation/shared";
@@ -307,11 +306,9 @@ export async function runYAMLBasedValidator(result: ValidationState, content: We
   return;
 }
 
-export async function runJSBasedGlobalValidators(mode: "siteprofiles" | "all", modules: string[] | "*"): Promise<ValidationResult> {
+export async function runJSBasedGlobalValidators(modules: string[] | "*"): Promise<ValidationResult> {
   const result = new ValidationState({});
   await validateCompiledSiteProfile(result, modules);
-  if (mode === "all")
-    await validateMCPToolNames(result, modules);
   return result.finalize();
 }
 
