@@ -242,6 +242,24 @@
     </body>
   </screen>
 
+  <screen name="layouttest_splitwrap" implementation="none" title="Wrapped text in a split">
+    <body name="body" width="640px" height="480px" spacers="none">
+      <split name="wrapsplit" type="horizontal">
+        <part width="300px" name="wrapsplit_left">
+          <panel name="wrappanel" height="1pr" spacers="all">
+            <text name="wrappedtext"
+                  title=""
+                  width="1pr"
+                  value="This text wraps, so it needs more lines when the split part it's in is made narrower, and fewer lines when it's made wider again."
+                  wordwrap="true" />
+            <text name="textbelow" title="" value="Below" />
+          </panel>
+        </part>
+        <part width="1pr" />
+      </split>
+    </body>
+  </screen>
+
   <screen name="layouttest_box" implementation="none">
     <body name="body">
       <!-- the box is set to 180x120, so even though inner items try to make it bigger, the box should win -->
