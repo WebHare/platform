@@ -125,8 +125,9 @@ int main(int argc, char **argv)
         if (argc == 2) {
                 // No large allocation or upload: only six body bytes per case.
                 // Keep this mode separate so a broken parser can be killed by timeout.
+                unsigned failed = 0, passed = 0;
                 for (const char *length : {"100000000", "ffffffff", "100000001", "200000000", "ffffffffffffffff"})
-                    for (std::size_t split : {std::size_t(1), std::size_t(2), std::size_t(7), std::size_t(4096)}) {
+                    for (std::size_t split : {std::size_t(1), std::size_t(2), std::size_t(7), std::size_t(4096)}) try {
                         Blex::ComplexFileSystem tempfs;
                         RequestParser parser(tempfs);
                         const std::string wire = std::string("POST /synthetic HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n") + length + "\r\nabc";
@@ -135,21 +136,29 @@ int main(int argc, char **argv)
                         std::unique_ptr<Blex::RandomStream> body(parser.OpenBody());
                         char bytes[6];
                         Check(body && body->Read(bytes, sizeof bytes) == sizeof bytes && std::string(bytes, sizeof bytes) == "abcdef", "large chunk corrupted body");
+                        ++passed;
                         std::cout << "PASS large-chunk-progress length=" << length << " split=" << split << "\n";
+                    } catch (std::exception const &e) {
+                        ++failed;
+                        std::cout << "FAIL large-chunk-progress length=" << length << " split=" << split << " " << e.what() << "\n";
                     }
                 // Content-Length used the same narrowing operation. Check a body,
                 // rather than just accepting a large header without any input.
                 for (const char *length : {"4294967296", "4294967295", "4294967297", "8589934592", "18446744073709551615"})
-                    for (std::size_t split : {std::size_t(1), std::size_t(2), std::size_t(7), std::size_t(4096)}) {
+                    for (std::size_t split : {std::size_t(1), std::size_t(2), std::size_t(7), std::size_t(4096)}) try {
                         Blex::ComplexFileSystem tempfs;
                         RequestParser parser(tempfs);
                         const std::string wire = std::string("POST /synthetic HTTP/1.1\r\nHost: localhost\r\nContent-Length: ") + length + "\r\n\r\nabc";
                         Check(Feed(parser, wire, split) == wire.size() && parser.IsExpectingData() && parser.GetBodyBytesReceived() == 3, "large content-length lost progress");
                         Check(Feed(parser, "def", split) == 3 && parser.IsExpectingData() && parser.GetBodyBytesReceived() == 6, "large content-length lost subsequent input");
+                        ++passed;
                         std::cout << "PASS large-length-progress length=" << length << " split=" << split << "\n";
+                    } catch (std::exception const &e) {
+                        ++failed;
+                        std::cout << "FAIL large-length-progress length=" << length << " split=" << split << " " << e.what() << "\n";
                     }
-                std::cout << "RESULT large-size passed=40\n";
-                return 0;
+                std::cout << "RESULT large-size passed=" << passed << " failed=" << failed << "\n";
+                return failed ? 1 : 0;
         }
         const std::string multipart = "--native\r\nContent-Disposition: form-data; name=\"mode\"\r\n\r\nplain\r\n--native\r\nContent-Disposition: form-data; name=\"count\"\r\n\r\n1\r\n--native--\r\n";
         std::ostringstream multipartlength;
