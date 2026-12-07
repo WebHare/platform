@@ -95,6 +95,19 @@ ASYNC FUNCTION TestMetaFields(BOOLEAN readonly) //shared MetaTabs and ObjectProp
   }
 
   TestEq(TT(":Check it"), TT(":extControlledField")->enabled_on_condition.field, 'extControlledField should point to Check it for enabling');
+  //A boolean member's checkbox shows its title as the label next to the box, starting in the left column
+  OBJECT checkit := TT(":Check it");
+  TestEq("Check it", checkit->label);
+  TestEq("", checkit->title);
+  TestEq("Check it", checkit->errorlabel);
+  OBJECT extcontrolled := TT(":extControlledField");
+  RECORD ARRAY lines := checkit->parentpanel->__ExplainLines();
+  RECORD checkitline := SELECT pos := #lines, layout FROM lines WHERE checkit IN (SELECT AS OBJECT ARRAY obj FROM items);
+  TestEq("left", checkitline.layout);
+  //the field after it is back in the form layout
+  TestEq(["form"], SELECT AS STRING ARRAY layout FROM lines WHERE extcontrolled IN (SELECT AS OBJECT ARRAY obj FROM items));
+  //and the lines of the multi field (a YAML 'lines' holder) stay before it, in the order of the siteprofile
+  TestEq(INTEGER[ checkitline.pos - 1 ], SELECT AS INTEGER ARRAY #lines FROM lines WHERE linetitle = "Multi field");
 
   IF(NOT readonly)
     round := round + 1;

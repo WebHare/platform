@@ -83,7 +83,8 @@ PUBLIC OBJECTTYPE TolliumBrowseServerPath EXTEND TolliumComponentBase
     this->path->visible := this->visible;
     this->path->title := this->title;
     this->path->width := this->width;
-    this->parent->InsertComponentAfter(this->path, DEFAULT OBJECT, FALSE);
+    IF(NOT ObjectExists(this->path->pvt_parent)) //InsertLinesBefore/After may have inserted it already
+      this->parent->InsertComponentAfter(this->path, DEFAULT OBJECT, FALSE);
 
     this->browse := this->CreateSubComponent("button");
     this->browse->visible := this->visible AND NOT this->readonly;
