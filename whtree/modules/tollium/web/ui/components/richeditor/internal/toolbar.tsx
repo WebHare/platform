@@ -53,8 +53,8 @@ abstract class ToolbarSimpleButtonBase extends ToolbarButtonBase {
       {
         className: "wh-rtd-button",
         on: {
-          "mousedown": this.mousedown.bind(this),
-          "click": this.click.bind(this),
+          "mousedown": evt => this.mousedown(evt),
+          "click": evt => this.click(evt),
         },
         dataset: { button: buttonname }
       });
@@ -260,8 +260,8 @@ class InsertTableButton extends ToolbarButtonBase {
     this.button.popoverTargetElement = this.listnode;
     this.node = <span class="wh-rtd-tablepicker">{this.button}{this.listnode}</span>;
 
-    this.listnode.addEventListener("mouseleave", this.hoverItem.bind(this));
-    this.listnode.addEventListener("mousemove", this.hoverItem.bind(this));
+    this.listnode.addEventListener("mouseleave", evt => this.hoverItem(evt));
+    this.listnode.addEventListener("mousemove", evt => this.hoverItem(evt));
     this.listnode.addEventListener("click", event => this.doInsertTable(event));
     for (let row = 0; row < this.initialrows; ++row)
       for (let col = 0; col < this.initialcolumns; ++col) {

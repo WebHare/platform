@@ -1587,8 +1587,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   _registerFrameEventListeners() {
     if (!this.frameeventsregistered) {
       this.frameeventsregistered = true;
-      this.bodydiv.addEventListener('focus', this.onFocus.bind(this));
-      this.bodydiv.addEventListener('focusin', this.onFocusIn.bind(this));
+      this.bodydiv.addEventListener('focus', evt => this.onFocus(evt));
+      this.bodydiv.addEventListener('focusin', evt => this.onFocusIn(evt));
       new KeyboardHandler.default(this.bodydiv,
         {
           "Accel+Alt+1": (event: KeyboardEvent) => this._onStyleSwitch(event, 1),
@@ -1602,15 +1602,15 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
           "Accel+Alt+9": (event: KeyboardEvent) => this._onStyleSwitch(event, 9),
           "Accel+Alt+0": (event: KeyboardEvent) => this._onStyleSwitch(event, 0)
         });
-      this.bodydiv.addEventListener('keydown', this._gotKeyDown.bind(this));
-      this.bodydiv.addEventListener('keypress', this._gotKeyPress.bind(this));
-      this.bodydiv.addEventListener('keyup', this._gotKeyUp.bind(this));
-      this.bodydiv.addEventListener('mousedown', this._gotMouseDown.bind(this));
-      this.bodydiv.addEventListener('click', this._gotMouseClick.bind(this));
-      this.bodydiv.addEventListener('paste', this._gotPaste.bind(this));
+      this.bodydiv.addEventListener('keydown', evt => this._gotKeyDown(evt));
+      this.bodydiv.addEventListener('keypress', evt => this._gotKeyPress(evt));
+      this.bodydiv.addEventListener('keyup', evt => this._gotKeyUp(evt));
+      this.bodydiv.addEventListener('mousedown', evt => this._gotMouseDown(evt));
+      this.bodydiv.addEventListener('click', evt => this._gotMouseClick(evt));
+      this.bodydiv.addEventListener('paste', evt => this._gotPaste(evt));
       this.bodydiv.addEventListener('copy', event => void this._gotCopy(event));
       this.bodydiv.addEventListener('cut', event => void this._gotCut(event));
-      this.bodydiv.addEventListener('dblclick', this._gotDoubleClick.bind(this));
+      this.bodydiv.addEventListener('dblclick', evt => this._gotDoubleClick(evt));
 
       /* We handle all drops ourselves, as the browser would insert dropped content without our paste handling, so its
          HTML (including the previews of embedded objects) wouldn't be cleaned up. Content dragged within this editor is
@@ -1649,7 +1649,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       });
 
       if (dompack.getBrowser().name === "firefox")
-        this.bodydiv.addEventListener('DOMNodeRemoved', this._gotDOMNodeRemoved.bind(this));
+        this.bodydiv.addEventListener('DOMNodeRemoved', evt => this._gotDOMNodeRemoved(evt));
     }
   }
 
