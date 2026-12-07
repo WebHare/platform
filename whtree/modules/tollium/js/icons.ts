@@ -6,14 +6,7 @@ import { throwError } from "@webhare/std";
 import * as dompack from "dompack";
 //@ts-expect-error TS doesn't understand this import, esbuild does
 import brokenIcon from '../web/ui/img/broken.svg';
-
-declare global {
-  interface HTMLImageElement { //FIXME clean up, don't extend global interfaces as it'll leak through everywhere
-    knockout: boolean;
-    translatex: number;
-    translatey: number;
-  }
-}
+import { composeIconSVG } from "./internal/composeicon";
 
 type ImageOptions = {
   className?: string;
@@ -137,21 +130,18 @@ async function loadImages() {
       console.info("Received " + result.images.length + " images", result);
 
     // Store the loaded images
-    const loaded = await Promise.all(result.images.map(res => {
+    const loaded = result.images.map(res => {
       // Get the cache entry
       const cached = imagecache.get(res.key) ?? throwError(`Image ${res.key} missing in cache`);
 
       // Process the image (invert, apply overlays)
       return processImage(res.key, res.images, cached.data);
-    }));
+    });
 
-    // loaded holds all resolved promise results
     if (debugFlags.ild)
       console.info("Applying images");
 
     loaded.forEach((loadedimg) => {
-      if (!loadedimg)
-        return;
       // Get the cache entry
       const cached = imagecache.get(loadedimg.key) ?? throwError(`Image ${loadedimg.key} missing in cache`);
 
@@ -189,169 +179,33 @@ function applyLoadedResultToImage(cached: ImageCacheEntry, img: HTMLImageElement
   img.src = cached.result ?? throwError(`Image ${cached.key} has no result`);
 }
 
-async function processImage(key: string, images: Array<RetrievedImagePart>, data: ImageCacheData) {
-  // Check if the base image was found (a default record is returned for broken images)
-  if (!images.length || !images[0]) {
-    console.error("Broken " + (images.length > 1 ? "base " : "") + "image " + key);
-    // Return an empty src, so the 'broken' image is shown
+function processImage(key: string, images: Array<RetrievedImagePart | null>, data: ImageCacheData): { key: string; result?: string } {
+  // A default record (null) is returned for broken images. Return an empty src, so the 'broken' image is shown
+  if (!images.length) {
+    console.error(`Broken image ${key}`);
     return { key };
   }
-  const baseimg = images[0];
-  const basetype = baseimg.type;
-  if (debugFlags.ild)
-    console.log("Received image " + key + " of type " + basetype);
-
-
-  // basedata is the base64-encoded base image data
-  let basedata = baseimg.data;
-
-  // If the image is black and a white image is wanted, invert the image
-  if (baseimg.invertable && basetype === "image/svg+xml" && baseimg.color === "b" && data.color === "w,b") {
-    if (debugFlags.ild)
-      console.log("Inverting image");
-    basedata = invertImage(basedata);
+  const found = images.filter(image => image !== null);
+  if (found.length < images.length) {
+    console.error(`Broken layer ${images.indexOf(null)} of image ${key}`);
+    return { key };
   }
 
-  // Apply overlays, if any
-  if (images.length === 1) {
-    // No extra processing has to be done; return the current image data as data URI
-    return { key, result: "data:" + basetype + ";base64," + basedata };
-  }
-
-  // Base image and overlays are drawn on a canvas, taking pixel ratio into account
-  const canvaswidth = data.width * window.devicePixelRatio, canvasheight = data.height * window.devicePixelRatio;
-
-  // imgnodes is the list of img nodes that are drawn on the composite canvas
-  // imgloads is the list of promises that resolve for each loaded img node (or rejected for broken overlays)
-  const imgnodes: HTMLImageElement[] = [], imgloads: Array<Promise<number>> = [];
-  images.forEach((overlayimg, idx) => {
-    // Check if the overlay image (idx > 0) was found (a default record is returned for broken imagesw)
-    if (idx && !overlayimg) {
-      // Add a rejected promise
-      imgloads.push(Promise.reject(new Error("Broken overlay " + idx + " for " + key)));
-      return;
-    }
-    // The image data is either the base image data or the overlay image data
-    let imgdata = idx ? overlayimg.data : basedata;
-    // If this is a black overlay and a white image is wanted, invert the overlay
-    if (idx && overlayimg.invertable && overlayimg.type === "image/svg+xml" && overlayimg.color === "b" && data.color === "w,b") {
-      if (debugFlags.ild)
-        console.log("Inverting overlay " + idx);
-      imgdata = invertImage(imgdata);
-    }
-
-    const imgsrc = "data:" + overlayimg.type + ";base64," + imgdata;
-    const imgnode = new Image(canvaswidth, canvasheight);
-    imgnode.knockout = overlayimg.knockout;
-    imgnode.translatex = overlayimg.translatex;
-    imgnode.translatey = overlayimg.translatey;
-
-    //ADDME: In Safari, icons are sometimes rendered smaller than they actually are, don't know what causes this...
-
-    // Load the images into drawable img nodes
-    imgloads.push(new Promise((resolve, reject) => {
-      if (debugFlags.ild)
-        console.log("Reading image " + idx);
-      imgnode.onload = function () {
-        if (debugFlags.ild)
-          console.log("Read image " + idx);
-        resolve(idx);
-      };
-      imgnode.onerror = function (e) {
-        reject(new Error("Error reading image " + idx + " for " + key + " (" + imgsrc + ")"));
-      };
-      imgnode.src = imgsrc;
-    }));
-    imgnodes.push(imgnode);
+  const layers = found.map(image => {
+    // If the layer is black and a white image is wanted, invert it
+    if (image.invertable && image.type === "image/svg+xml" && image.color === "b" && data.color === "w,b")
+      return { ...image, data: invertImage(image.data) };
+    return image;
   });
 
-  try {
-    // Wait for all images to be loaded
-    await Promise.all(imgloads);
+  if (debugFlags.ild)
+    console.log(`Received image ${key} with ${layers.length} layer(s), base type ${layers[0].type}`);
 
-    if (debugFlags.ild)
-      console.info("Combining layers");
+  // A single layer can be used as is
+  if (layers.length === 1)
+    return { key, result: `data:${layers[0].type};base64,${layers[0].data}` };
 
-    let canvas = document.createElement("canvas");
-    canvas.width = canvaswidth;
-    canvas.height = canvasheight;
-    let ctx = canvas.getContext("2d") ?? throwError("Could not get canvas 2D context");
-    let layercanvas, layerctx;
-    const canvasstack = [canvas];
-
-    // Draw the layers
-    let idx = 0;
-    for (const imgnode of imgnodes) {
-      // If the layercanvas exists, it is the current backgrondlayer, don't knockout this layer
-      const knockout = !layercanvas;
-      if (knockout) {
-        layercanvas = document.createElement("canvas");
-        layercanvas.width = canvaswidth;
-        layercanvas.height = canvasheight;
-        layerctx = layercanvas.getContext("2d");
-      }
-
-      layerctx!.drawImage(imgnode, imgnode.translatex, imgnode.translatey, canvaswidth, canvasheight);
-
-      if (idx && knockout) { // Knockout overlay
-        if (debugFlags.ild)
-          console.info("Knockout overlay " + idx);
-
-        // Draw a knockout shape by drawing the overlay with a "destination-out" composite operation at positions 1
-        // logical pixel to the top, left, right and bottom
-        ctx.save();
-        ctx.globalCompositeOperation = "destination-out";
-        ctx.imageSmoothingEnabled = false;
-
-        // For very large images (> 192 pixels), widen the knockout outline
-        const range = Math.max(Math.round(canvaswidth / window.devicePixelRatio) / 128, Number(window.devicePixelRatio));
-        for (let x = -range; x <= range; ++x)
-          for (let y = -range; y <= range; ++y)
-            ctx.drawImage(layercanvas!, x, y);
-
-        ctx.restore();
-      }
-
-      // Draw the image
-      ctx.drawImage(layercanvas!, 0, 0);
-
-      if (imgnode.knockout) {
-        // Next layer can knockout this layer
-        layercanvas = null;
-        layerctx = null;
-      } else {
-        if (debugFlags.ild)
-          console.info("Adding stack layer for non-knockout layer " + idx);
-
-        // Create a new canvas
-        canvas = document.createElement("canvas");
-        canvas.width = canvaswidth;
-        canvas.height = canvasheight;
-        ctx = canvas.getContext("2d") ?? throwError("Could not get canvas 2D context");
-        canvasstack.push(canvas);
-      }
-
-      ++idx;
-    }
-
-    // Get and return the image data url
-    if (debugFlags.ild)
-      console.log("Setting cached src " + key);
-
-    // Combine the layers into a single image
-    canvas = document.createElement("canvas");
-    canvas.width = canvaswidth;
-    canvas.height = canvasheight;
-    ctx = canvas.getContext("2d") ?? throwError("Could not get canvas 2D context");
-    for (layercanvas of canvasstack)
-      ctx.drawImage(layercanvas, 0, 0);
-
-    return { key, result: canvas.toDataURL() };
-  } catch (e) {
-    // An overlay could not be loaded, return an empty src, so the 'broken' image is shown
-    console.error(e);
-    return { key };
-  }
+  return { key, result: "data:image/svg+xml;base64," + btoa(composeIconSVG(layers, data.width, data.height)) };
 }
 
 function invertImage(svgdata: string) {

@@ -32,9 +32,10 @@ test.runTests(
       test: async function () {
         const img = test.compByName('image').querySelector('img,canvas');
 
-        //tollium scales up SVGs to match the devicePixelRatio
-        test.eq(100 * window.devicePixelRatio, img.naturalWidth);
-        test.eq(100 * window.devicePixelRatio, img.naturalHeight);
+        //the placeholder is an IXO with several layers, which tollium composes into an SVG declared at a multiple of its size
+        test.assert(img.src.startsWith("data:image/svg+xml"), "placeholder should have been composed into an SVG");
+        test.assert(img.naturalWidth >= 100 * window.devicePixelRatio, `natural width ${img.naturalWidth} is too small for a sharp image`);
+        test.assert(img.naturalHeight >= 100 * window.devicePixelRatio, `natural height ${img.naturalHeight} is too small for a sharp image`);
         test.click(test.getMenu(['I03']));
         await test.waitForUI();
       }
