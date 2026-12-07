@@ -2,6 +2,6 @@
 declare module "@webhare/consilio" {
 }
 
-export { type CatalogListEntry } from "./types";
+export { type CatalogListEntry, type ManagedCatalogDocument, type SiteContentDocument } from "./types";
 export { openCatalog, createCatalog, listCatalogs, type Catalog, type BulkUploadError } from "./catalog";
 export { isValidIndexName, isValidIndexSuffix } from "./support";

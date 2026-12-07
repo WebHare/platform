@@ -1,7 +1,8 @@
-import { createCatalog, openCatalog, isValidIndexName, isValidIndexSuffix, type BulkUploadError } from "@webhare/consilio";
+import { createCatalog, openCatalog, isValidIndexName, isValidIndexSuffix, type BulkUploadError, type Catalog, type SiteContentDocument } from "@webhare/consilio";
 import * as test from "@webhare/test-backend";
 import { beginWork, commitWork } from "@webhare/whdb";
 import { prepConsilioTests, type TestIndexDocType, type TestSuffixedTestType } from "./testhelpers";
+import type { PxlDocType } from "@mod-platform/js/logging/pxllog";
 
 
 async function testBasicAPIs() {
@@ -26,6 +27,9 @@ async function testBasicAPIs() {
   test.eq(false, isValidIndexSuffix("abc-"));
   test.eq(true, isValidIndexSuffix("abc"));
 }
+
+/** The type of `_source` in the hits of a search result */
+type TestHitSource<T extends { hits: { hits: Array<{ _source?: unknown }> } }> = NonNullable<T["hits"]["hits"][number]["_source"]>;
 
 async function testCatalogAPI() {
   const cat = await openCatalog<TestIndexDocType>("webhare_testsuite:testindex");
@@ -103,6 +107,50 @@ async function testCatalogAPI() {
     }
   }, docs2);
 
+  //Test the type of the hits' _source: the catalog's document type, narrowed to the fields selected in _source
+  test.typeAssert<test.Equals<{ title?: string }, TestHitSource<typeof docs2>>>();
+  {
+    const matchOnly = await cat.search({ body: { query: { match: { "title": "Doc 1" } } } });
+    test.typeAssert<test.Equals<{ "@timestamp"?: string; title?: string }, TestHitSource<typeof matchOnly>>>();
+    test.eq("Doc 1", matchOnly.hits.hits[0]._source?.title);
+
+    const sourceTrue = await cat.search({ body: { _source: true } });
+    test.typeAssert<test.Equals<{ "@timestamp"?: string; title?: string }, TestHitSource<typeof sourceTrue>>>();
+    test.eq(["Doc 1"], sourceTrue.hits.hits.map(hit => hit._source?.title));
+
+    const noBody = await cat.search({});
+    test.typeAssert<test.Equals<{ "@timestamp"?: string; title?: string }, TestHitSource<typeof noBody>>>();
+    test.eq(["Doc 1"], noBody.hits.hits.map(hit => hit._source?.title));
+
+    //An explicit type replaces the catalog's document type for the hits (other fields are untyped). The request isn't checked against it
+    const explicitType = await cat.search<{ title: string; extra: number }>({ body: { _source: ["title", "extra"] } });
+    test.typeAssert<test.Equals<{ title?: string; extra?: number } & Record<string, any>, TestHitSource<typeof explicitType>>>();
+    test.eq([{ title: "Doc 1" }], explicitType.hits.hits.map(hit => hit._source));
+
+    //Paths into a field select that field
+    const dottedSource = await cat.search({ body: { _source: ["title.keyword"] } });
+    test.typeAssert<test.Equals<{ title?: string }, TestHitSource<typeof dottedSource>>>();
+    test.eq(1, dottedSource.hits.hits.length); //title.keyword is a subfield in the mapping, it's not in _source, so _source is {} here
+
+    //A field list that isn't a literal can't be checked, and gives the whole document
+    const fieldList: string[] = ["title"];
+    const nonLiteral = await cat.search({ body: { _source: fieldList } });
+    test.typeAssert<test.Equals<{ "@timestamp"?: string; title?: string }, TestHitSource<typeof nonLiteral>>>();
+    test.eq([{ title: "Doc 1" }], nonLiteral.hits.hits.map(hit => hit._source));
+
+    //_id isn't part of _source, but can be queried
+    const byId = await cat.search({ body: { query: { match: { _id: docs1.hits.hits[0]._id } } } });
+    test.eq(["Doc 1"], byId.hits.hits.map(hit => hit._source?.title));
+
+    test.eq(["Doc 1"], await searchTitles(cat));
+
+    //Without a document type, any field can be selected, and fields are untyped
+    const untypedCat = await openCatalog("webhare_testsuite:testindex");
+    const untyped = await untypedCat.search({ body: { _source: ["title"], query: { match: { "title": "Doc 1" } } } });
+    test.typeAssert<test.Equals<{ title?: any }, TestHitSource<typeof untyped>>>();
+    test.eq("DOC 1", untyped.hits.hits[0]._source?.title.toUpperCase());
+  }
+
   //Test we can't incorrectly update it
   {
     const bulk = cat.startBulkAction();
@@ -112,6 +160,84 @@ async function testCatalogAPI() {
     test.eqPartial([{ reason: /mapping set to strict/, doc: { title: "Doc 1" }, _id: docs1.hits.hits[0]._id }], exc.errors);
   }
 }
+
+/** Type checks on Catalog.search() requests. Only type checked, never run. Returns the results whose types are checked, so they count as used */
+async function checkSearchRequestTypes(cat: Catalog<TestIndexDocType>, pxl: Catalog<PxlDocType>, site: Catalog<SiteContentDocument & { pageheading: string }>, withUserId: boolean) {
+  //Unknown fields are rejected in _source and in match queries, also inside bool clauses and post_filter
+  // @ts-expect-error -- 'titel' is not a field of TestIndexDocType
+  await cat.search({ body: { _source: ["titel"] } });
+  // @ts-expect-error -- 'titel' is not a field of TestIndexDocType
+  await cat.search({ body: { _source: ["titel.keyword"] } });
+  // @ts-expect-error -- 'titel' is not a field of TestIndexDocType
+  await cat.search({ body: { query: { match: { "titel": "Doc 1" } } } });
+  // @ts-expect-error -- 'titel' is not a field of TestIndexDocType
+  await cat.search({ body: { query: { bool: { must: [{ bool: { should: [{ match: { "titel": "Doc 1" } }] } }] } } } });
+  // @ts-expect-error -- 'titel' is not a field of TestIndexDocType
+  await cat.search({ body: { query: { bool: { filter: { match: { "titel": "Doc 1" } } } } } });
+  // @ts-expect-error -- 'titel' is not a field of TestIndexDocType
+  await cat.search({ body: { query: { bool: { must_not: [{ match: { "titel": "Doc 1" } }] } } } });
+  // @ts-expect-error -- 'titel' is not a field of TestIndexDocType
+  await cat.search({ body: { post_filter: { match: { "titel": "Doc 1" } } } });
+  await cat.search({ body: { query: { match: { "title.keyword": "Doc 1" } } } });
+
+  await cat.search({ body: { post_filter: { match: { "title": "Doc 1" } } } });
+
+  //An empty field list gives the whole document
+  const noFields = await cat.search({ body: { _source: [] } });
+  test.typeAssert<test.Equals<{ "@timestamp"?: string; title?: string }, TestHitSource<typeof noFields>>>();
+
+  //Document types with template literal keys: a path selects the field it starts with
+  const pxlHits = await pxl.search({ body: { _source: ["event", "mod_platform.formmeta_id", "user_agent.os"], query: { match: { "mod_platform.formmeta_id": "x" } } } });
+  test.typeAssert<test.Equals<Partial<Pick<PxlDocType, "event" | "mod_platform" | "user_agent">>, TestHitSource<typeof pxlHits>>>();
+
+  //Field lists built with a conditional spread aren't literals: they give the whole document
+  const conditional = await pxl.search({ body: { _source: ["event", ...(withUserId ? ["userid"] : [])] } });
+  test.typeAssert<test.Equals<Partial<Omit<PxlDocType, "_id">>, TestHitSource<typeof conditional>>>();
+
+  //The fields Consilio adds to site content can be combined with a module's own fields
+  const siteHits = await site.search({ body: { _source: ["body", "pageheading"], query: { match: { groupid: "123" } } } });
+  test.typeAssert<test.Equals<{ body?: string; pageheading?: string }, TestHitSource<typeof siteHits>>>();
+
+  return [noFields, pxlHits, conditional, siteHits];
+}
+
+/** Type checks on the search() overload for an explicit type, and on catalogs whose document type is a union. Only type checked, never run */
+async function checkSearchTypeVariants(cat: Catalog<TestIndexDocType>, multi: Catalog<MultiDocType>) {
+  //An explicit type only types the hits: the request isn't checked against it. (The '@ts-expect-error's in checkSearchRequestTypes
+  //verify that a request with an error doesn't fall through to this overload when no type is specified)
+  const explicitType = await cat.search<{ other: string }>({ body: { _source: ["title"] } });
+  test.typeAssert<test.Equals<{ other?: string } & Record<string, any>, TestHitSource<typeof explicitType>>>();
+
+  //With _source: false, the hits have no _source
+  const noSource = await cat.search({ body: { _source: false } });
+  test.typeAssert<test.Equals<undefined, (typeof noSource)["hits"]["hits"][number]["_source"]>>();
+
+  //A union of document types: fields of all members can be selected and queried
+  // @ts-expect-error -- 'z' is not a field of any member
+  await multi.search({ body: { _source: ["z"] } });
+  await multi.search({ body: { query: { match: { y: 1 } } } });
+  const multiAll = await multi.search({});
+  const multiSource = multiAll.hits.hits[0]._source;
+  if (multiSource?.kind === "a")
+    test.typeAssert<test.Equals<string | undefined, typeof multiSource.x>>();
+  //A field that only some members have can be read without narrowing
+  const multiX = await multi.search({ body: { _source: ["x"] } });
+  test.typeAssert<test.Equals<string | undefined, TestHitSource<typeof multiX>["x"]>>();
+
+  return [explicitType, noSource, multiX];
+}
+
+/** A document type that is a union */
+type MultiDocType = { kind: "a"; x: string } | { kind: "b"; y: number };
+
+/** A generic helper can't have its field names checked against an unknown document type, but can pass its type parameter explicitly */
+async function searchTitles<DocType extends { title: string }>(cat: Catalog<DocType>) {
+  const result = await cat.search<DocType>({ body: { _source: ["title"], query: { match: { title: "Doc 1" } } } });
+  return result.hits.hits.map(hit => hit._source?.title);
+}
+
+void checkSearchRequestTypes;
+void checkSearchTypeVariants;
 
 async function testSuffixes() {
   await beginWork();
