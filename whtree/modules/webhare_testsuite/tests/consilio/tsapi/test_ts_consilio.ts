@@ -122,7 +122,7 @@ async function testCatalogAPI() {
     test.typeAssert<test.Equals<{ "@timestamp"?: string; title?: string }, TestHitSource<typeof noBody>>>();
     test.eq(["Doc 1"], noBody.hits.hits.map(hit => hit._source?.title));
 
-    //An explicit type replaces the catalog's document type: the request is checked against it, and other fields are untyped
+    //An explicit type replaces the catalog's document type for the hits (other fields are untyped). The request isn't checked against it
     const explicitType = await cat.search<{ title: string; extra: number }>({ body: { _source: ["title", "extra"] } });
     test.typeAssert<test.Equals<{ title?: string; extra?: number } & Record<string, any>, TestHitSource<typeof explicitType>>>();
     test.eq([{ title: "Doc 1" }], explicitType.hits.hits.map(hit => hit._source));
