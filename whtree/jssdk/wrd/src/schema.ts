@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- too much any's needed for generic types */
-import { db, nextVal } from "@webhare/whdb";
+import { db, isWorkOpen, nextVal, onFinishWork } from "@webhare/whdb";
 import { type AnySchemaType, type AllowedFilterConditions, type RecordOutputMap, type SchemaTypeDefinition, recordizeOutputMap, type WRDInsertable, type WRDUpdatable, type CombineSchemas, type OutputMap, type RecordizeOutputMap, type RecordizeEnrichOutputMap, type MapRecordOutputMap, type AttrRef, type EnrichOutputMap, type CombineRecordOutputMaps, combineRecordOutputMaps, WRDAttributeTypes, type MapEnrichRecordOutputMap, type MapEnrichRecordOutputMapWithDefaults, recordizeEnrichOutputMap, type MatchObjectQueryable, type EnsureExactForm, type UpsertMatchQueryable, type WhereFields, type WhereConditions, type WhereValueOptions, type WRDMetaType, WRDMetaTypes, WRDBaseAttributeTypes } from "./types";
 export type { SchemaTypeDefinition } from "./types";
 import { loadlib, type HSVMObject } from "@webhare/harescript";
@@ -7,7 +7,7 @@ import { ensureScopedResource, setScopedResource } from "@webhare/services/src/c
 import { tagToHS, tagToJS, checkValidWRDTag, type WRDAttributeConfiguration, isValidWRDSchemaTag } from "./wrdsupport";
 import { getSchemaData, schemaExists, type SchemaData } from "./db";
 import { getDefaultJoinRecord, runSimpleWRDQuery } from "./queries";
-import { generateRandomId, isTemporalInstant, isTruthy, omit, pick, stringify, throwError } from "@webhare/std";
+import { attempt, generateRandomId, isTemporalInstant, isTruthy, omit, pick, stringify, throwError } from "@webhare/std";
 import { type EnrichmentResult, executeEnrichment, type RequiredKeys } from "@mod-system/js/internal/util/algorithms";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { __internalUpdEntity } from "./updates";
@@ -282,6 +282,23 @@ class SchemaDataInvalidationCollector {
 
 let schemaUpdateListener: SchemaUpdateListener | null = null;
 
+/** Drop the cached data of all schema objects in this process referring to a schema if the current work is rolled back.
+ * Use this when the current work creates or modifies the schema: other schema objects may cache the uncommitted data,
+ * and the wrd:schema.<id>.change event that would invalidate it is only broadcast on commit */
+export function invalidateSchemaCachesOnRollback(schemaId: number) {
+  if (!isWorkOpen()) //nothing to roll back
+    return;
+  onFinishWork({ onRollback: () => schemaUpdateListener?.invalidate({ type: "schema", id: schemaId }) }, { uniqueTag: `wrd:invalidateschemaonrollback.${schemaId}` });
+}
+
+/** Immediately drop the cached data of all schema objects in this process referring to a schema whose metadata was
+ * changed by the current work (they would otherwise only be invalidated after commit), and again if that work is rolled back
+ * @param except - Schema object to skip, eg. because it reloads the data itself */
+export function invalidateSchemaCachesAfterMetadataChange(schemaId: number, except?: WRDSchemaType<any>) {
+  invalidateSchemaCachesOnRollback(schemaId);
+  schemaUpdateListener?.invalidate({ type: "schema", id: schemaId }, except);
+}
+
 type CallbackValue<T> = T | (() => T) | (() => Promise<T>);
 type UpsertOptions<T extends object, Other extends object> = object extends T ? [{ ifNew?: CallbackValue<T> } & Other] | [] : [{ ifNew: CallbackValue<T> } & Other];
 
@@ -308,8 +325,12 @@ export class WRDSchemaType<S extends SchemaTypeDefinition = AnySchemaType> {
   async getId(opts?: { allowMissing?: boolean }): Promise<number>;
 
   async getId({ allowMissing = false } = {}): Promise<number | null> {
-    if (this.schemaData)
-      return (await this.schemaData).schema.id;
+    if (this.schemaData) {
+      //if the load failed (eg. the schema doesn't exist), we'll check the database ourselves
+      const loaded = await attempt(this.schemaData, null);
+      if (loaded)
+        return loaded.schema.id;
+    }
     const dbschema = await db<PlatformDB>().selectFrom("wrd.schemas").select(["id"]).where("name", "=", this.tag).executeTakeFirst();
     if (dbschema)
       return dbschema.id;
@@ -332,7 +353,16 @@ export class WRDSchemaType<S extends SchemaTypeDefinition = AnySchemaType> {
     using invalidationCollector = new SchemaDataInvalidationCollector(schemaUpdateListener);
     const data = getSchemaData(this.tag);
     this.schemaData = data;
-    schemaUpdateListener.addSchema(this, await data, invalidationCollector.invalidations, () => this.__clearCache());
+    let loaded: SchemaData;
+    try {
+      loaded = await data;
+    } catch (e) {
+      //don't cache the failure (eg. the schema doesn't exist yet), or we'd keep failing after the schema has been created
+      if (this.schemaData === data)
+        this.schemaData = undefined;
+      throw e;
+    }
+    schemaUpdateListener.addSchema(this, loaded, invalidationCollector.invalidations, () => this.__clearCache());
     return data;
   }
 
@@ -340,9 +370,7 @@ export class WRDSchemaType<S extends SchemaTypeDefinition = AnySchemaType> {
    * in this process referring to the same schema (they would otherwise only be invalidated after commit)
    */
   /*private*/ async __reloadAfterMetadataChange(): Promise<void> {
-    const schemaId = await this.getId();
-    schemaUpdateListener ??= new SchemaUpdateListener();
-    schemaUpdateListener.invalidate({ type: "schema", id: schemaId }, this);
+    invalidateSchemaCachesAfterMetadataChange(await this.getId(), this);
     await this.__ensureSchemaData({ refresh: true });
   }
 
