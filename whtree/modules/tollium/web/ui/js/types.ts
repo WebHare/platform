@@ -77,7 +77,8 @@ export interface TolliumToddService {
   }>, nocache: boolean): Promise<{
     images: Array<{
       key: string;
-      images: RetrievedImagePart[];
+      /** The layers of the image. null for a layer that could not be found */
+      images: Array<RetrievedImagePart | null>;
     }>;
   }>;
 }
