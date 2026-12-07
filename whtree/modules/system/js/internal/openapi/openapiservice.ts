@@ -11,7 +11,7 @@ import type { LoggableRecord } from "@webhare/services/src/logmessages";
 import { getExtractedConfig } from "../configuration";
 import { isTruthy, pick, whenAborted } from "@webhare/std";
 import { handleCrossOriginResourceSharing } from "../../../../platform/js/webserver/cors";
-import { decodeYAML } from "@mod-platform/js/devsupport/validation";
+import { decodeYAML } from "@mod-platform/js/devsupport/yaml";
 import { CodeContext } from "@webhare/services/src/codecontexts";
 import { mergeIntoBundled } from "./merge";
 import { signalOnResourceChange } from "@webhare/services/src/resourcetools";

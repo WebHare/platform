@@ -1,7 +1,7 @@
 //I guess we're extending the theme of the 'validation' folder to 'validation and parsing'
 
 import { toSnakeCase } from "@webhare/hscompat";
-import { decodeYAML } from "@mod-platform/js/devsupport/validation";
+import { decodeYAML } from "@mod-platform/js/devsupport/yaml";
 
 export { decodeYAML };
 

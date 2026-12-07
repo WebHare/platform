@@ -1,4 +1,4 @@
-import { TrackedYAML } from "@mod-platform/js/devsupport/validation";
+import { TrackedYAML } from "@mod-platform/js/devsupport/yaml";
 import type { AnyWRDSchema } from "./schema";
 import { WRDSchemaType } from "@webhare/wrd/src/schema";
 

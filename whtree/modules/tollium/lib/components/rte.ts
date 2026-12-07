@@ -1,4 +1,5 @@
-import { TrackedYAML, type ValidationMessageWithType } from "@mod-platform/js/devsupport/validation";
+import type { ValidationMessageWithType } from "@mod-platform/js/devsupport/validation";
+import { TrackedYAML } from "@mod-platform/js/devsupport/yaml";
 import { YAML } from "@webhare/deps";
 import { buildRTDFromHareScriptRTD, exportAsHareScriptRTD, type HareScriptRTD } from "@webhare/hscompat";
 import { buildRTD, exportFileAsFetch } from "@webhare/services";
