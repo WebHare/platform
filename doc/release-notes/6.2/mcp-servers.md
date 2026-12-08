@@ -10,8 +10,15 @@ Modules can offer MCP (Model Context Protocol) servers, so AI assistants can cal
 - A server's declaration names the WRD schema of its users (`wrdSchema`). They sign in with OAuth2 against that schema's
   identity provider, and their tokens are only valid for that server. With `primaryUserSchema: true` instead, the users
   of the backend (the primary user management schema) sign in.
-- The server is offered at `/.wh/mcp/<module>/<server>` on the host of that identity provider, once dynamic client
-  registration is enabled for the schema (`wh auth setup --dynamic-registrations=true`).
+- The server is offered at `/.wh/mcp/<module>/<server>` on the host of that identity provider.
+- MCP clients register themselves with the identity provider, also when the schema's dynamic client registration is
+  disabled. They can only use the redirect URIs of local applications (loopback addresses) and known hosted clients
+  (eg claude.ai, ChatGPT, Gemini, Microsoft 365 Copilot, vscode.dev), and only get tokens for the schema's MCP
+  servers. `wh mcp setup` can turn this off or allow more redirect URIs for a schema.
+- Because of `platform:webhare` (below), every backend now accepts such registrations by default. Each registration
+  creates a client in the primary user management schema, which is deleted after 6 hours if it never gets a token. To
+  turn this off, run `wh mcp setup platform:webhare --registration=false`.
+- `wh mcp list`, `wh mcp describe`, `wh mcp setup` and `wh mcp clients` show and manage the servers and their clients.
 
 WebHare declares its own server, `platform:webhare`, for the backend's users (the primary user management schema), at
 `/.wh/mcp/platform/webhare` on the backend. It has no tools of its own yet: modules can add theirs.

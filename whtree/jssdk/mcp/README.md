@@ -20,8 +20,28 @@ mcpServers:
   schema sign in: the users of the WebHare backend. That schema is a setting of the installation, so the server follows
   it when it changes.
 - The server is offered at `/.wh/mcp/<module>/<server>` (eg. `/.wh/mcp/mymodule/portal`) on the host of the schema's
-  identity provider, once dynamic client registration is enabled for the schema
-  (`wh auth setup --dynamic-registrations=true`).
+  identity provider.
+
+`wh mcp list` lists the declared servers and `wh mcp describe <server>` shows a server's URL, tools and instructions.
+
+## Client registration
+
+MCP clients register themselves with the schema's identity provider (RFC 7591 dynamic client registration). A schema
+with MCP servers accepts such registrations even when its dynamic registration (`wh auth setup --dynamic-registrations`)
+is disabled, with two restrictions:
+
+- Every redirect URI must be listed in `mod::platform/data/facts/mcp-clients.yml`: a loopback address with any port
+  (for local applications such as Claude Code and VS Code), or the callback of a known hosted client (eg claude.ai,
+  ChatGPT, Gemini, Microsoft 365 Copilot, vscode.dev).
+- The client can only get tokens for the schema's MCP servers, without scopes. It can't get tokens for the schema's
+  other APIs.
+
+Clients registered while dynamic registration is enabled have neither restriction.
+
+`wh mcp setup <server>` configures this per schema, so for all servers of the schema: `--registration=false` stops MCP
+clients from registering (and makes the servers unavailable unless dynamic registration is enabled), and
+`--add-redirect-uri`/`--remove-redirect-uri` manage extra redirect URIs (URLPatterns). `wh mcp clients <server>` lists
+the registered MCP clients and can delete them.
 
 WebHare declares its own server, `platform:webhare`, for the users of the backend (`primaryUserSchema: true`). It's
 offered at `/.wh/mcp/platform/webhare` on the backend. To offer tools to backend users, add them to this server rather
