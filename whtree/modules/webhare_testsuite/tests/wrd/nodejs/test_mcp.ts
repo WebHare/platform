@@ -11,6 +11,7 @@ import { runInWork } from "@webhare/whdb";
 import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthorizeFlow } from "@mod-platform/js/auth/openid";
 import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
+import { matchMCPRedirectURI } from "@mod-platform/js/mcp/clients";
 import { getMCPServerForPath, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
 import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
 import { getAuthSettings } from "@webhare/auth/src/settings";
@@ -627,8 +628,42 @@ function testToolNames() {
   test.eq("webhare-whoami", getMCPToolName("webhare", "whoami", "webhare_testsuite:testserver"));
 }
 
+async function testMCPRedirectURIs() {
+  //Native clients listen on a loopback address, with any port and path (RFC 8252 section 7.3)
+  test.eq({ name: "Local application" }, await matchMCPRedirectURI("http://127.0.0.1:7799/mcp-oauth/callback"));
+  test.eq({ name: "Local application" }, await matchMCPRedirectURI("http://localhost:64544/callback"));
+  test.eq({ name: "Local application" }, await matchMCPRedirectURI("http://[::1]:5000/callback?state=1"));
+  test.eq({ name: "Local application" }, await matchMCPRedirectURI("http://127.0.0.1/callback"));
+  test.eq(null, await matchMCPRedirectURI("https://127.0.0.1:7799/callback"), "loopback clients don't use https");
+  test.eq(null, await matchMCPRedirectURI("http://127.0.0.1.example.com:7799/callback"));
+  test.eq(null, await matchMCPRedirectURI("http://localhost.example.com/callback"));
+  test.eq(null, await matchMCPRedirectURI("http://192.168.1.1:7799/callback"));
+
+  //Hosted clients only get their exact redirect URIs
+  test.eq({ name: "Claude" }, await matchMCPRedirectURI("https://claude.ai/api/mcp/auth_callback"));
+  test.eq({ name: "Claude" }, await matchMCPRedirectURI("HTTPS://CLAUDE.AI/api/mcp/auth_callback"));
+  test.eq({ name: "ChatGPT" }, await matchMCPRedirectURI("https://chatgpt.com/connector_platform_oauth_redirect"));
+  test.eq(null, await matchMCPRedirectURI("https://claude.ai/api/mcp/auth_callback/other"));
+  test.eq(null, await matchMCPRedirectURI("http://claude.ai/api/mcp/auth_callback"));
+  test.eq(null, await matchMCPRedirectURI("https://claude.ai:8443/api/mcp/auth_callback"));
+  test.eq(null, await matchMCPRedirectURI("https://evil.example.com/api/mcp/auth_callback"));
+
+  //Gemini callbacks are a path per app or user, under /r/ or /a/ on Google's hosts
+  test.eq({ name: "Gemini" }, await matchMCPRedirectURI("https://oauth-redirect.googleusercontent.com/r/app-123"));
+  test.eq(null, await matchMCPRedirectURI("https://oauth-redirect.googleusercontent.com/x/app-123"));
+  test.eq(null, await matchMCPRedirectURI("https://oauth-redirect.googleusercontent.com.example.com/r/app-123"));
+
+  //Never credentials, fragments or other schemes
+  test.eq(null, await matchMCPRedirectURI("http://user:secret@127.0.0.1:7799/callback"));
+  test.eq(null, await matchMCPRedirectURI("https://user@claude.ai/api/mcp/auth_callback"));
+  test.eq(null, await matchMCPRedirectURI("http://127.0.0.1:7799/callback#fragment"));
+  test.eq(null, await matchMCPRedirectURI("cursor://anysphere.cursor-mcp/oauth/callback"));
+  test.eq(null, await matchMCPRedirectURI("not a url"));
+}
+
 test.runTests([
   testToolNames,
+  testMCPRedirectURIs,
   setupMCP,
   testServerPaths,
   testPlatformServer,
