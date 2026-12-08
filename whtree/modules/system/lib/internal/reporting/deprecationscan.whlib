@@ -9,6 +9,7 @@ LOADLIB "mod::system/lib/mailer.whlib";
 
 LOADLIB "mod::wrd/lib/internal/dbschema.whlib";
 LOADLIB "mod::wrd/lib/internal/support.whlib";
+LOADLIB "mod::wrd/lib/internal/psp/psps.whlib";
 
 BOOLEAN warn_max_datetime := GetEnvironmentVariable("WEBHARE_WARN_MAX_DATETIME") != "";
 
@@ -103,8 +104,46 @@ PUBLIC RECORD FUNCTION GetDeprecationScanReport()
 
   wrd_brokenaddresses := SELECT *, attributetag := DescribeAttribute(attribute) FROM wrd_brokenaddresses;
 
+  /* Payment providers should all use a JS driver: 'wrd:js' (a raw driver path) or a PSP registered in a moduledefinition.
+     wrd:external and wrd:unavailable are HareScript-based but not legacy, so we accept those too */
+  RECORD ARRAY paymentprovidermembers := SELECT id
+                                           FROM wrd.attrs
+                                          WHERE attributetype = wrd_attributetype_paymentprovider;
+
+  RECORD ARRAY pspsettings := SELECT entity, attribute, rawdata, blobdata
+                                FROM wrd.entity_settings
+                               WHERE attribute IN (SELECT AS INTEGER ARRAY id FROM paymentprovidermembers);
+
+  RECORD ARRAY availablepsps := GetAvailablePSPs();
+  RECORD ARRAY wrd_legacypsps;
+  FOREVERY(RECORD setting FROM pspsettings) {
+    STRING psptype;
+    TRY {
+      VARIANT data := setting.rawdata != "" ? DecodeHSON(setting.rawdata) : DecodeHSONBlob(setting.blobdata);
+      IF(TypeID(data) = TypeID(RECORD) AND CellExists(data, "type") AND TypeID(data.type) = TypeID(STRING))
+        psptype := data.type;
+    } CATCH {
+      //an unreadable value is reported as an unknown driver, so it doesn't prevent the rest of the scan
+    }
+
+    RECORD pspinfo := SELECT * FROM availablepsps WHERE ToUppercase(tag) = ToUppercase(psptype);
+    IF(RecordExists(pspinfo) AND (pspinfo.js OR pspinfo.tag = "wrd:js" OR NOT pspinfo.legacy))
+      CONTINUE;
+
+    INSERT CELL[ setting.entity, setting.attribute, psptype := RecordExists(pspinfo) ? pspinfo.tag : psptype ] INTO wrd_legacypsps AT END;
+  }
+
+  wrd_legacypsps := SELECT entities := GroupedValues(entity), attribute, psptype, num := COUNT(*)
+                      FROM wrd_legacypsps
+                  GROUP BY attribute, psptype;
+
+  wrd_legacypsps := SELECT *
+                         , attributetag := DescribeAttribute(attribute)
+                         , known := RecordExists(SELECT FROM availablepsps WHERE tag = wrd_legacypsps.psptype)
+                      FROM wrd_legacypsps;
+
   INTEGER ARRAY broken_entities;
-  FOREVERY(RECORD tocheck FROM wrd_brokenaddresses CONCAT wrd_brokenemails CONCAT wrd_brokendates)
+  FOREVERY(RECORD tocheck FROM wrd_brokenaddresses CONCAT wrd_brokenemails CONCAT wrd_brokendates CONCAT wrd_legacypsps)
     broken_entities := broken_entities CONCAT tocheck.entities;
   broken_entities := GetSortedSet(broken_entities);
 
@@ -112,6 +151,7 @@ PUBLIC RECORD FUNCTION GetDeprecationScanReport()
   wrd_brokenaddresses := FilterAliveEntities(wrd_brokenaddresses, alive_entities);
   wrd_brokenemails := FilterAliveEntities(wrd_brokenemails, alive_entities);
   wrd_Brokendates := FilterAliveEntities(wrd_Brokendates, alive_entities);
+  wrd_legacypsps := FilterAliveEntities(wrd_legacypsps, alive_entities);
 
   RETURN CELL[ creationdate := now
              , versioninfo := GetWebHareVersionInfo()
@@ -121,11 +161,13 @@ PUBLIC RECORD FUNCTION GetDeprecationScanReport()
              , wrd_brokenaddresses
              , wrd_brokendates
              , wrd_brokentimes
+             , wrd_legacypsps
              , numissues := Length(fs_maxdatetime_settings)
                             + Length(wrd_brokenemails)
                             + Length(wrd_brokenaddresses)
                             + Length(wrd_brokendates)
                             + Length(wrd_brokentimes)
+                            + Length(wrd_legacypsps)
              ];
 }
 
@@ -164,4 +206,13 @@ PUBLIC MACRO PrintDeprecationScanReport(RECORD report)
       Print(`* WRD Attribute #${wrd_brokenaddress.attribute} (${wrd_brokenaddress.attributetag}) contains ${wrd_brokenaddress.num} instance(s) of an old-style address. Run fixaddressfields?\n`);
   ELSE
     Print(`- Good! No old WRD Address attribute values\n`);
+
+  IF(Length(report.wrd_legacypsps) > 0)
+    FOREVERY(RECORD wrd_legacypsp FROM report.wrd_legacypsps)
+      IF(wrd_legacypsp.known)
+        Print(`* WRD Attribute #${wrd_legacypsp.attribute} (${wrd_legacypsp.attributetag}) contains ${wrd_legacypsp.num} payment provider(s) using the legacy HareScript driver '${wrd_legacypsp.psptype}'. Switch them to a payment provider with a JS driver\n`);
+      ELSE
+        Print(`* WRD Attribute #${wrd_legacypsp.attribute} (${wrd_legacypsp.attributetag}) contains ${wrd_legacypsp.num} payment provider(s) using driver '${wrd_legacypsp.psptype}', which is not available on this server. Install its module or switch them to a payment provider with a JS driver\n`);
+  ELSE
+    Print(`- Good! No WRD payment providers using a legacy HareScript driver\n`);
 }
