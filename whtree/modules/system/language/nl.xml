@@ -1174,7 +1174,7 @@
         <text tid="server">Server</text>
         <text tid="servername">Servernaam</text>
         <text tid="serverroles">Serverrollen</text>
-        <text tid="serverroles-env">De serverrollen worden ingesteld door de host (WEBHARE_SERVERROLES) en kunnen hier niet gewijzigd worden.</text>
+        <text tid="serverroles-env">De host stelt de serverrollen in (WEBHARE_SERVERROLES), daarom zijn de actieve rollen: <param p="1"/>. Wijzigingen die hier gemaakt worden hebben geen effect zolang WEBHARE_SERVERROLES ingesteld is.</text>
         <text tid="servertype">Servertype (OTAP)</text>
         <text tid="servertype-acceptance">Acceptatie</text>
         <text tid="servertype-development">Ontwikkeling</text>

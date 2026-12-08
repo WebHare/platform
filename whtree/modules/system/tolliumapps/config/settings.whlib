@@ -85,7 +85,7 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
       WriteRegistryKey("system.global.servername", ^servername->value);
     //built-in roles are derived from the environment and DTAP stage, never stored
     STRING ARRAY newroles := SortArray(ArrayDelete(^serverroles->value, this->builtinroles));
-    BOOLEAN roleschanged := ^serverroles->enabled AND Detokenize(newroles, " ") != Detokenize(this->storedroles, " ");
+    BOOLEAN roleschanged := Detokenize(newroles, " ") != Detokenize(this->storedroles, " ");
     IF(roleschanged)
       WriteRegistryKey("system.global.serverroles", Detokenize(newroles, " "));
     WriteRegistryKey("system.backend.layout.title", ^displayname->value);
@@ -185,12 +185,15 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
     this->storedroles := SortArray(stored);
     ^serverroles->value := stored CONCAT (SELECT AS STRING ARRAY role FROM ToRecordArray(GetServerRoles(), "role") WHERE role IN this->builtinroles);
 
-    // The host decides the roles when WEBHARE_SERVERROLES is set, see resolveServerRoles
-    STRING lockedtid := GetEnvironmentVariable("WEBHARE_SERVERROLES") != "" ? ".serverroles-env" : "";
-    ^serverroles->enabled := lockedtid = "";
-    ^serverroleslockedpanel->visible := lockedtid != "";
-    IF(lockedtid != "")
-      ^serverroleslocked->value := this->GetTid(lockedtid);
+    // When WEBHARE_SERVERROLES is set, the host decides the roles, see resolveServerRoles. The list stays editable, eg to set
+    // the roles to use once the host no longer sets them, and the note shows which roles are actually active
+    BOOLEAN hostroles := GetEnvironmentVariable("WEBHARE_SERVERROLES") != "";
+    ^serverroleslockedpanel->visible := hostroles;
+    IF(hostroles)
+    {
+      STRING ARRAY activeroles := ArrayDelete(GetServerRoles(), this->builtinroles);
+      ^serverroleslocked->value := this->GetTid(".serverroles-env", Length(activeroles) > 0 ? Detokenize(activeroles, ", ") : "-");
+    }
   }
 
   MACRO RefreshGLobalDashboard(BOOLEAN iscommit)
