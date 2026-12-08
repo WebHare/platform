@@ -8,6 +8,7 @@ import { runInWork } from "@webhare/whdb";
 import { backendConfig } from "@webhare/services";
 import { throwError } from "@webhare/std";
 import { runAuthMaintenance } from "@mod-platform/js/auth/support";
+import { getSharedApplicabilityError } from "@mod-system/js/internal/generation/shared";
 import { wrd, type WRDSchemaLike } from "@webhare/wrd";
 
 let apiSysopToken: FirstPartyToken, infiniteToken: FirstPartyToken;
@@ -110,7 +111,31 @@ async function tryWHAPI() {
   using directFetch = await getDirectOpenAPIFetch("platform:api", { baseURL: apiurl });
 
   const api = new OpenAPIApiClient(directFetch, { bearerToken: apiSysopToken!.accessToken });
-  test.eqPartial({ status: 200, body: { user: { email: "sysop@beta.webhare.net" } } }, await api.get("/meta"));
+  const meta = await api.get("/meta");
+  test.eqPartial({
+    status: 200,
+    body: {
+      user: { email: "sysop@beta.webhare.net" },
+      applicability: { whVersion: backendConfig.whVersion, dtapStage: backendConfig.dtapstage, serverName: backendConfig.serverName, serverRoles: [...backendConfig.serverRoles ?? []] }
+    }
+  }, meta);
+  test.assert(meta.status === 200 && meta.body.applicability);
+  const applicability = meta.body.applicability;
+  test.eq(/^\d+\.\d+\.\d+$/, applicability.modules.webhare_testsuite, "Module versions should be included");
+  test.assert(!("env" in applicability), "Environment variables should not be shared");
+
+  //Check restrictions against the returned information
+  test.eq(null, getSharedApplicabilityError(applicability, { whVersion: `>=${backendConfig.whVersion}`, ifModules: ["webhare_testsuite"], dtapStages: [backendConfig.dtapstage] }));
+  test.eq(/does not satisfy range/, getSharedApplicabilityError(applicability, { whVersion: ">=999.0.0" }));
+  test.eq(/not installed/, getSharedApplicabilityError(applicability, { ifModules: ["no_such_module"] }));
+  test.eq(/environment variables/, getSharedApplicabilityError(applicability, { envVars: ["WEBHARE_DATAROOT"] }));
+  test.eq(/environment variables/, getSharedApplicabilityError(applicability, { not: [{ envVars: ["WEBHARE_NO_SUCH_VARIABLE"] }] }));
+  test.eq(/too old/, getSharedApplicabilityError(undefined, {}), "Older servers don't return applicability information");
+
+  //Server roles are shared, so both role restrictions and their negation can be checked
+  test.eq(null, getSharedApplicabilityError({ ...applicability, serverRoles: ["platform:production"] }, { serverRoles: ["platform:production"] }));
+  test.eq(/Requires one of the server roles/, getSharedApplicabilityError({ ...applicability, serverRoles: [] }, { serverRoles: ["platform:production"] }));
+  test.eq(/should not be met is met/, getSharedApplicabilityError({ ...applicability, serverRoles: ["webhare_testsuite:mailer"] }, { not: [{ serverRoles: ["webhare_testsuite:mailer"] }] }));
 
   const infiniteApi = new OpenAPIApiClient(directFetch, { bearerToken: infiniteToken!.accessToken });
   test.eqPartial({ status: 200, body: { user: { email: "sysop@beta.webhare.net" } } }, await infiniteApi.get("/meta"));

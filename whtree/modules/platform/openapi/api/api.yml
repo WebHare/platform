@@ -365,9 +365,37 @@ components:
     Meta:
       type: object
       additionalProperties: false
+      required: [user]
       properties:
         user:
           $ref: "#/components/schemas/User"
+        applicability:
+          $ref: "#/components/schemas/Applicability"
+
+    Applicability:
+      type: object
+      description: Information about the server needed to check ifWebHare-style restrictions against it. Missing on older servers (including some builds that report 6.2.1), so treat a missing value as a server that is too old
+      additionalProperties: false
+      required: [whVersion, dtapStage, serverName, modules, serverRoles]
+      properties:
+        whVersion:
+          type: string
+          description: WebHare version, eg 6.2.1
+        dtapStage:
+          type: string
+          enum: [development, test, acceptance, production]
+        serverName:
+          type: string
+        modules:
+          type: object
+          description: Installed modules and their versions (an empty string if a module has no version)
+          additionalProperties:
+            type: string
+        serverRoles:
+          type: array
+          description: Active server roles
+          items:
+            type: string
 
     User:
       type: object

@@ -82,6 +82,7 @@ export class GenerateContext {
   }
 }
 
+/** Keep in sync with ApplicabilityInfo (and its OpenAPI schema in platform/openapi/api/api.yml) when adding fields */
 interface WebHareVersionInfo {
   versionnum: number;
   version: string;
@@ -112,6 +113,57 @@ export function getMyApplicabilityInfo({ unsafeEnv = false } = {}): WebHareVersi
     env: getEnvironment(unsafeEnv),
     serverroles: [...backendConfig.serverRoles ?? []]
   };
+}
+
+/** Information about a WebHare server needed to check ifWebHare restrictions from another server. Returned by the API's GET /meta.
+ * Keep in sync with WebHareVersionInfo when adding fields */
+export interface ApplicabilityInfo {
+  whVersion: string;
+  dtapStage: DtapStage;
+  serverName: string;
+  /** Installed modules and their versions (an empty string if a module has no version) */
+  modules: Record<string, string>;
+  /** Active server roles */
+  serverRoles: string[];
+}
+
+/** Get the applicability information of this server that may be shared with other servers. It doesn't include environment variables */
+export function getSharedApplicabilityInfo(): ApplicabilityInfo {
+  return {
+    whVersion: backendConfig.whVersion,
+    dtapStage: backendConfig.dtapstage,
+    serverName: backendConfig.serverName,
+    modules: Object.fromEntries(Object.entries(backendConfig.module).map(([name, mod]) => [name, mod.version || ''])),
+    serverRoles: [...backendConfig.serverRoles ?? []]
+  };
+}
+
+function hasEnvVarRestrictions(restrictions: IfWebHare): boolean {
+  return Boolean(restrictions.envVars?.length) || (restrictions.not ?? []).some(hasEnvVarRestrictions);
+}
+
+/** Check whether restrictions match another server, given its applicability information
+ * @param info - Applicability information from the server's GET /meta. Undefined if the server is too old to return it
+ * @returns null if the restrictions match, otherwise the reason why not. Restrictions on environment variables (also
+ *   inside `not`) never match, as the information doesn't include them
+*/
+export function getSharedApplicabilityError(info: ApplicabilityInfo | undefined, restrictions: IfWebHare): string | null {
+  if (!info)
+    return `The server is too old to check restrictions against it`;
+  //Checked up front: inside 'not', an environment variable that seems unset would make the restriction match
+  if (hasEnvVarRestrictions(restrictions))
+    return `Restrictions on environment variables can't be checked against another server`;
+
+  return getApplicabilityError({
+    versionnum: 0, //only used when 'version' is missing
+    version: info.whVersion,
+    dtapstage: info.dtapStage,
+    servername: info.serverName,
+    modules: Object.keys(info.modules),
+    modversions: Object.values(info.modules),
+    env: {},
+    serverroles: info.serverRoles
+  }, restrictions);
 }
 
 function getSemVerFromClassicVersion(oldversion: number) {
