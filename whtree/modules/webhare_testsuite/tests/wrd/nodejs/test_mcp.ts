@@ -100,6 +100,15 @@ async function testProtectedResourceMetadata() {
   const rootMetadataResponse = await fetch(issuerUrl.origin + "/.well-known/oauth-authorization-server/");
   test.assert(rootMetadataResponse.ok, "Cannot find authorization server metadata for the root of " + issuerUrl.origin);
   test.eqPartial({ issuer: issuerUrl.origin }, await rootMetadataResponse.json());
+  //RFC 8414 puts the metadata of an issuer without a path at the well-known URI itself, without a trailing slash. Clients may not follow a redirect
+  const bareRootMetadataResponse = await fetch(issuerUrl.origin + "/.well-known/oauth-authorization-server", { redirect: "manual" });
+  test.eq(200, bareRootMetadataResponse.status);
+  test.eqPartial({ issuer: issuerUrl.origin }, await bareRootMetadataResponse.json());
+
+  //Browser based MCP clients read all metadata with cross-origin requests
+  const browserHeaders = { origin: "https://claude.ai" };
+  for (const metadataUrl of [protectedResourceUrl, insertedMetadataUrl, issuerUrl.origin + "/.well-known/oauth-authorization-server", issuer + "/.well-known/openid-configuration"])
+    test.eq("*", (await fetch(metadataUrl, { headers: browserHeaders })).headers.get("access-control-allow-origin"), `Missing CORS headers on ${metadataUrl}`);
 
   //Servers that aren't declared have no metadata
   test.eq(404, (await fetch(protectedResourceUrl.replace("/testserver", "/nosuchserver"))).status);
@@ -147,6 +156,23 @@ async function testMCPEndpoint() {
   // STORY: Unauthenticated requests are pointed to the protected resource metadata
   const unauthenticated = await test.throws(/HTTP status 401/, createMCPClient(mcpUrl).ping()) as MCPHTTPError;
   test.eq(`Bearer resource_metadata="${protectedResourceUrl}"`, unauthenticated.headers.get("www-authenticate"));
+
+  //Browser based MCP clients need CORS to read the challenge on the 401 (so it must be exposed) and to send the Authorization header
+  test.eq("*", unauthenticated.headers.get("access-control-allow-origin"));
+  test.eq(/\bwww-authenticate\b/i, unauthenticated.headers.get("access-control-expose-headers"));
+  const preflight = await fetch(mcpUrl, {
+    method: "OPTIONS",
+    headers: {
+      "origin": "https://claude.ai",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "authorization,content-type,mcp-protocol-version"
+    }
+  });
+  test.assert(preflight.ok, "Preflight request should succeed");
+  test.eq("*", preflight.headers.get("access-control-allow-origin"));
+  test.eq(/\bPOST\b/, preflight.headers.get("access-control-allow-methods"));
+  for (const header of ["authorization", "content-type", "mcp-protocol-version"])
+    test.eq(new RegExp(`\\b${header}\\b`, "i"), preflight.headers.get("access-control-allow-headers"));
 
   const badToken = await test.throws(/HTTP status 401/, createMCPClient(mcpUrl, { bearerToken: "not-a-token" }).ping()) as MCPHTTPError;
   test.eq(/^Bearer resource_metadata=".*", error="invalid_token"/, badToken.headers.get("www-authenticate"));
