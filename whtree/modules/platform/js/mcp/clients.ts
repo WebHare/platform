@@ -39,8 +39,11 @@ async function getMCPClients(): Promise<CompiledMCPClient[]> {
 
 /** Find the MCP client a redirect URI belongs to
     @param redirectURI - Redirect URI a client wants to register
-    @returns The client the URI matches, or null if MCP clients may not register this redirect URI */
-export async function matchMCPRedirectURI(redirectURI: string): Promise<{ name: string } | null> {
+    @param extraRedirectURIs - Redirect URIs (URLPatterns) allowed for a schema in addition to mcp-clients.yml. Invalid
+      patterns are ignored
+    @returns The client the URI matches (with a null name for an extra redirect URI), or null if MCP clients may not
+      register this redirect URI */
+export async function matchMCPRedirectURI(redirectURI: string, extraRedirectURIs: string[] = []): Promise<{ name: string | null } | null> {
   const url = URL.parse(redirectURI);
   //URLPatterns match any username, password and fragment unless they say otherwise. Redirect URIs never need them
   if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash)
@@ -49,5 +52,18 @@ export async function matchMCPRedirectURI(redirectURI: string): Promise<{ name: 
   for (const client of await getMCPClients())
     if (client.patterns.some(pattern => pattern.test(url)))
       return { name: client.name };
+  for (const pattern of extraRedirectURIs)
+    if (isValidURLPattern(pattern) && new URLPattern(pattern).test(url))
+      return { name: null };
   return null;
+}
+
+/** Check whether a string is a valid URLPattern */
+export function isValidURLPattern(pattern: string): boolean {
+  try {
+    new URLPattern(pattern);
+    return true;
+  } catch {
+    return false;
+  }
 }

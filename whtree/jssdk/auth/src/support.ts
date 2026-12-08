@@ -55,6 +55,9 @@ export type WRDDynamicRegistrationSettings = {
 export type WRDDynamicClientRegistration = {
   request: Record<string, unknown>;
   clientIp: string;
+  /** Registered as an MCP client while the schema's dynamic registration was disabled. It can only get tokens for the
+      schema's MCP servers */
+  mcpOnly?: true;
   registrationAccessTokenHash?: string;
 };
 

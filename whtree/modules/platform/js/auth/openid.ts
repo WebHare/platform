@@ -2,6 +2,8 @@ import * as crypto from "node:crypto";
 import { type WebHareRouter, type WebRequest, type WebResponse, createContentPageRequest, createJSONResponse, createRedirectResponse, createWebResponse, HTTPErrorCode } from "@webhare/router";
 import { getApplyTesterForObject } from "@webhare/whfs/src/applytester";
 import { getMCPServerForPath, getMCPServerURL, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
+import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
+import { matchMCPRedirectURI } from "@mod-platform/js/mcp/clients";
 //TOOD make this a public export somewhere? but should it include wrdOrg and wrdPerson though
 import { getSchemaSettings, wrd, type WRDSchema, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
 import { listSites, openFileOrFolder, openFolder, openSite } from "@webhare/whfs";
@@ -350,6 +352,14 @@ export async function startAuthorizeFlow<T extends SchemaTypeDefinition>(provide
       return createOIDCErrorResponse(callerInfo, "invalid_target", `Unknown resource '${requestedResources[0]}'`);
   }
 
+  //Clients registered as MCP clients only get tokens for the schema's MCP servers, without any scopes
+  if (client[0].dynamicRegistration?.mcpOnly) {
+    if (!resource)
+      return createOIDCErrorResponse(callerInfo, "invalid_target", `This client can only request tokens for an MCP server, which it must pass as 'resource'`);
+    if (scopes.length)
+      return createOIDCErrorResponse(callerInfo, "invalid_scope", `This client can't request scopes`);
+  }
+
   if (prompt === "none" && !curuser) { //TODO can we also shortcircuit the wrdauth redirects below in case prompt===none but a user IS logged in?
     return createOIDCErrorResponse(callerInfo, "login_required", `Prompt is 'none' but no user is logged in`);
   }
@@ -693,9 +703,12 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
       }, { headers: { "cache-control": "no-store", pragma: "no-cache" } });
     }
 
-    // Clients may retain the endpoint after it disappears from discovery.
+    /* Anyone can register once the admin has enabled dynamic registration for the schema. Otherwise only MCP clients can,
+       if the schema has MCP servers: they must use a redirect URI listed for MCP clients, and only get tokens for those
+       servers. Clients may retain the endpoint after it disappears from discovery */
     const settings = await getSchemaSettings(wrdschema, ["dynamicRegistration"]);
-    if (settings.dynamicRegistration?.enabled !== true)
+    const mcpRegistration = settings.dynamicRegistration?.enabled === true ? null : await getMCPRegistrationSettings(wrdschemaTag);
+    if (mcpRegistration && !mcpRegistration.acceptsMCPClients)
       return createJSONResponse(403, { error: "Dynamic registration is disabled" });
     if (req.method !== "POST")
       return createJSONResponse(405, { error: "Registration requires POST" }, { headers: { allow: "POST" } });
@@ -714,6 +727,12 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
       || !registration.redirect_uris.every((url: unknown) => typeof url === "string" && URL.canParse(url)
         && ["http:", "https:"].includes(new URL(url).protocol) && !new URL(url).hash))
       return createJSONResponse(400, { error: "invalid_redirect_uri", error_description: "Expected nonempty HTTP(S) redirect_uris without fragments" });
+    /* Without open registration, other clients are refused with a 403 like before MCP registration existed: WebHare peers
+       (registerDynamicClient) take that as 'dynamic registration unavailable' and fall back to legacy peering */
+    if (mcpRegistration)
+      for (const redirectURI of registration.redirect_uris as string[])
+        if (!await matchMCPRedirectURI(redirectURI, mcpRegistration.extraRedirectURIs))
+          return createJSONResponse(403, { error: "invalid_redirect_uri", error_description: `Dynamic registration is disabled, and redirect URI '${redirectURI}' isn't allowed for MCP clients` });
     if ("client_name" in registration && typeof registration.client_name !== "string")
       return createJSONResponse(400, { error: "invalid_client_metadata", error_description: "client_name must be a string" });
     /* Clients (eg. MCP clients) often also request refresh_token. We don't support that (yet) so we only grant authorization_code
@@ -740,7 +759,8 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
         dynamicRegistration: {
           request: registration as Record<string, unknown>,
           clientIp: req.clientIp,
-          registrationAccessTokenHash: hashClientSecret(registrationAccessToken)
+          registrationAccessTokenHash: hashClientSecret(registrationAccessToken),
+          ...mcpRegistration ? { mcpOnly: true } : {}
         }
       });
       return relyingParty;

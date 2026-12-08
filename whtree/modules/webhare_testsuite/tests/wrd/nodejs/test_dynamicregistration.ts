@@ -233,6 +233,15 @@ async function disableDynamicRegistration() {
       test.eq(401, (await fetch(server.registrationClientUri, { headers: { Authorization: "Bearer " + server.registrationAccessToken } })).status);
     }
 
+  /* The test schema has an MCP server, so MCP clients can still register. A peer with an https callback can't: it's refused
+     with a 403, so it falls back to legacy peering */
+  test.eq({ status: "dynamicRegistrationUnavailable" },
+    await registerAtRemoteWebHare(testsite.webRoot, { wrdSchema: userSchema, authCallback: "https://peer.example.net/.wh/common/oauth2/" }));
+  test.eq(existingServers.length, (await userSchema.query("wrdauthServer").select("wrdId").execute()).length);
+
+  /* Our own callback is on http://127.0.0.1/ in CI, which MCP registration accepts as a local application, so disable MCP
+     registration too to test the default callback and the metadata of a schema without any registration */
+  await runInWork(() => updateSchemaSettings(testSchema, { dynamicRegistration: { enabled: false, mcp: { enabled: false } } }));
   test.eq({ status: "dynamicRegistrationUnavailable" },
     await registerAtRemoteWebHare(testsite.webRoot, { wrdSchema: userSchema }));
   test.eq(existingServers.length, (await userSchema.query("wrdauthServer").select("wrdId").execute()).length);
