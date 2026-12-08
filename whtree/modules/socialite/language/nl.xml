@@ -72,20 +72,6 @@
         <text tid="formname">Formuliernaam</text>
       </textgroup>
     </textgroup>
-    <textgroup gid="plugins">   <!-- screens.plugins -->
-      <textgroup gid="seotab">   <!-- screens.plugins.seotab -->
-        <textgroup gid="seotab">   <!-- screens.plugins.seotab.seotab -->
-          <text tid="canonical">Canonieke link</text>
-          <text tid="indexing">Zoekmachine indexering</text>
-          <text tid="noarchive">Niet archiveren/cachen (noarchive)</text>
-          <text tid="nofollow">Volg geen links (nofollow)</text>
-          <text tid="noindex">Niet opslaan in index (noindex)</text>
-          <text tid="noodp">ODP omschrijving niet gebruiken</text>
-          <text tid="noydir">Yahoo! Directory omschrijving niet gebruiken</text>
-          <text tid="tabtitle">SEO</text>
-        </textgroup>
-      </textgroup>
-    </textgroup>
   </textgroup>
   <textgroup gid="tolliumcomponents">   <!-- tolliumcomponents -->
     <textgroup gid="map">   <!-- tolliumcomponents.map -->

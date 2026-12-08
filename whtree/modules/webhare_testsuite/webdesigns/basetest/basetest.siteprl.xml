@@ -268,14 +268,6 @@
     <dynamicexecution webpageobjectname="mod::webhare_testsuite/lib/publisher/testsitedesign.whlib#WebPage" />
   </filetype>
 
-  <!-- SEO tab -->
-  <apply>
-    <not>
-      <to type="all" pathmask="*seotab*" />
-    </not>
-    <seotab xmlns="http://www.webhare.net/xmlns/socialite" features="canonicalurl" />
-  </apply>
-
   <apply>
     <and>
       <to type="index" />
@@ -284,7 +276,6 @@
       </not>
     </and>
     <robots xmlns="http://www.webhare.net/xmlns/consilio" />
-    <seotab xmlns="http://www.webhare.net/xmlns/socialite" features="robots canonicalurl" />
   </apply>
 
   <!-- enable texteditors -->

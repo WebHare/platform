@@ -72,20 +72,6 @@
         <text tid="formname">Form name</text>
       </textgroup>
     </textgroup>
-    <textgroup gid="plugins">   <!-- screens.plugins -->
-      <textgroup gid="seotab">   <!-- screens.plugins.seotab -->
-        <textgroup gid="seotab">   <!-- screens.plugins.seotab.seotab -->
-          <text tid="canonical">Canonical URL</text>
-          <text tid="indexing">Search engine indexing</text>
-          <text tid="noarchive">Do not archive/cache (noarchive)</text>
-          <text tid="nofollow">Don't follow links (nofollow)</text>
-          <text tid="noindex">Don't store in index (noindex)</text>
-          <text tid="noodp">Don't use the ODP description</text>
-          <text tid="noydir">Don't use the Yahoo! Directory description</text>
-          <text tid="tabtitle">SEO</text>
-        </textgroup>
-      </textgroup>
-    </textgroup>
   </textgroup>
   <textgroup gid="tolliumcomponents">   <!-- tolliumcomponents -->
     <textgroup gid="map">   <!-- tolliumcomponents.map -->
