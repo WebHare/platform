@@ -33,7 +33,6 @@ RUNTESTARGS=()
 COVERAGE=
 ADDMODULES=
 ISMODULETEST=
-ISJSPACKAGETEST=
 ISPLATFORMTEST=
 NOAUTOMODULEDIR=
 TESTFAIL=0
@@ -418,10 +417,6 @@ while true; do
   elif [ "$1" == "--noautomoduledir" ]; then
     NOAUTOMODULEDIR=1
     shift
-  elif [ "$1" == "--jspackage" ]; then
-    ISJSPACKAGETEST=1
-    export TESTFW_WEBHARE_ENABLE_DEVKIT=1 #The actual test logic is in the devkit
-    shift
   elif [ "$1" == "--twohares" ] ; then
     TESTFW_TWOHARES=1
     shift
@@ -452,7 +447,6 @@ export USEPODMAN
 
 IMPLICITARGS=()
 if [ -n "$ISMODULETEST" ]; then
-  [ -z "$ISPACKAGETEST" ] || die "Cannot specify both --jspackage and --m"
   if [ -n "$CI_PROJECT_DIR" ] && [ -z "$NOAUTOMODULEDIR" ]; then
     TESTINGMODULE="$CI_PROJECT_DIR"
     TESTINGMODULENAME="$(basename "$TESTINGMODULE")"
@@ -467,19 +461,6 @@ if [ -n "$ISMODULETEST" ]; then
     fi
   fi
   TESTINGMODULEREF="${TESTINGMODULENAME}"
-elif [ -n "$ISJSPACKAGETEST" ]; then
-  if [ -n "$CI_PROJECT_DIR" ]; then
-    TESTINGMODULE="$CI_PROJECT_DIR"
-    TESTINGMODULENAME="$(basename "$TESTINGMODULE")"
-    IMPLICITARGS+=("$TESTINGMODULENAME")
-  else
-    TESTINGMODULE="$(cd "$1" ; pwd)"
-    [ -f "${TESTINGMODULE}/package.json" ] || die "Invalid package in $TESTINGMODULE"
-    TESTINGMODULENAME="$TESTINGMODULE"
-    shift
-    [ -n "$TESTINGMODULE" ] || die "Please specify a package to run"
-  fi
-  TESTINGMODULEREF="jspackagetest"
 else
   [ -n "$WEBHARE_CHECKEDOUT_TO" ] || die "If we're testing WebHare code code, WEBHARE_CHECKEDOUT_TO must be set"
   ISPLATFORMTEST=1
@@ -681,7 +662,7 @@ if [ -n "$ISPLATFORMTEST" ]; then # NOTE: we *also* know we're running 5.4 then,
   if [ -z "$TESTLIST" ]; then
     TESTLIST="all"
   fi
-elif [ -n "$ISMODULETEST" ]; then
+else
   TESTINGMODULEDIR="$TESTINGMODULE" # we look in the current directory first
 
   if [ ! -d "$TESTINGMODULEDIR" ]; then
@@ -737,23 +718,6 @@ fi
 
 if [ -z "$TESTLIST" ]; then
   TESTLIST="$TESTINGMODULENAME"
-fi
-
-if [ -n "$ISJSPACKAGETEST" ]; then
-  DESTCOPYDIR="/testpackage/"
-  RunDocker exec "$TESTENV_CONTAINER1" mkdir "$DESTCOPYDIR"
-  tar "${HOSTTAROPTIONS[@]}" -C "${TESTINGMODULE}" -c . | RunDocker exec -i "$TESTENV_CONTAINER1" tar -C "$DESTCOPYDIR" -x || exit_failure_sh "Module copy failed!"
-  unblock_containers
-  wait_for_poststarts
-  if is_atleast_version 5.7.0 ; then # only 5.7.0+ ships with useful testscripts
-    if ! RunDocker exec "$TESTENV_CONTAINER1" wh devkit:testjspackage "$DESTCOPYDIR" ; then
-      testfail "testjspackage failed"
-    fi
-  fi
-  finalize_tests # should exit with 0 or 1 depending on the test results
-
-  # shellcheck disable=SC2317  # Don't warn about unreachable commands in this file - it's here just in case until we have.. expect-shellcheck-error?
-  exit 255
 fi
 
 # TODO: shouldn't harescript just create /opt/whdata/tmp so stuff just works?
