@@ -37,3 +37,13 @@ export async function getMCPRegistrationSettings(wrdSchema: string): Promise<MCP
     acceptsMCPClients: servers.length > 0 && mcpRegistration
   };
 }
+
+/** Check whether clients can register with a WRD schema to use its MCP servers: either the schema accepts any client
+    (dynamicRegistration.enabled) or it accepts MCP clients. MCP clients can't connect without registering, so the schema's
+    MCP servers are only offered while this is true
+    @param wrdSchema - Tag of the schema
+    @returns True if MCP clients can register */
+export async function canMCPClientsRegister(wrdSchema: string): Promise<boolean> {
+  const settings = await getMCPRegistrationSettings(wrdSchema);
+  return settings.openRegistration || settings.acceptsMCPClients;
+}

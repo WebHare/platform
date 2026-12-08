@@ -9,7 +9,8 @@
 import { createJSONResponse, createWebResponse, HTTPErrorCode, HTTPSuccessCode, type WebHareRouter, type WebRequest, type WebResponse } from "@webhare/router";
 import { backendConfig } from "@webhare/services";
 import { IdentityProvider } from "@webhare/auth/src/identity";
-import { getSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
+import { wrd, type WRDSchemaLike } from "@webhare/wrd";
+import { canMCPClientsRegister } from "./registration";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import { getOpenIDIssuer } from "../auth/openid";
 import { getMCPServerForPath, getMCPServerURL, getMCPServerWRDSchema } from "./servers";
@@ -74,11 +75,9 @@ async function lookupMCPServer(origin: string, mcpPath: string): Promise<MCPServ
   if (!await authSchema.exists())
     return createJSONResponse(HTTPErrorCode.NotFound, { error: `WRD schema '${wrdSchemaTag}' of MCP server '${declaration.name}' does not exist` });
 
-  /* MCP clients register themselves (dynamic client registration), so a server is only usable once the admin has enabled
-     that for its schema */
-  const { dynamicRegistration } = await getSchemaSettings(authSchema, ["dynamicRegistration"]);
-  if (dynamicRegistration?.enabled !== true)
-    return createJSONResponse(HTTPErrorCode.NotFound, { error: `MCP server '${declaration.name}' is unavailable, as dynamic client registration isn't enabled for WRD schema '${wrdSchemaTag}'` });
+  //MCP clients register themselves (dynamic client registration), so a server is only usable while they can
+  if (!await canMCPClientsRegister(wrdSchemaTag))
+    return createJSONResponse(HTTPErrorCode.NotFound, { error: `MCP server '${declaration.name}' is unavailable, as MCP clients can't register with WRD schema '${wrdSchemaTag}'` });
 
   const issuer = await getOpenIDIssuer(wrdSchemaTag);
   if (!issuer)

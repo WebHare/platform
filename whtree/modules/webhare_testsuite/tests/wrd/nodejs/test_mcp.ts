@@ -68,15 +68,15 @@ async function testPlatformServer() {
 
   const backendOrigin = new URL(backendConfig.backendURL).origin;
   const metadata = await fetch(backendOrigin + "/.well-known/oauth-protected-resource/.wh/mcp/platform/webhare");
-  //Whether the primary user management schema has dynamic registration enabled depends on the installation
+  //MCP clients can register with the primary user management schema unless the installation disabled that
   if (metadata.ok)
     test.eqPartial({ resource: backendOrigin + "/.wh/mcp/platform/webhare" }, await metadata.json());
   else
-    test.eqPartial({ error: new RegExp(`isn't enabled for WRD schema '${primarySchema}'`) }, await metadata.json());
+    test.eqPartial({ error: new RegExp(`MCP clients can't register with WRD schema '${primarySchema}'|No identity provider site`) }, await metadata.json());
 }
 
 async function testLocalServer() {
-  //Dynamic registration isn't enabled yet, so the server isn't offered over HTTP. It's still available in-process
+  //openMCPServer calls the server in-process, without going through HTTP and OAuth tokens
   const sysop = test.getUser("sysop");
   const server = await openMCPServer("webhare_testsuite:testserver", { user: sysop.wrdId, scopes: ["testfw"] });
   test.eqPartial({ server: "webhare_testsuite:testserver", title: "WebHare testsuite", wrdSchema: "webhare_testsuite:testschema" }, server);
@@ -212,7 +212,7 @@ async function testProtectedResourceMetadata() {
 }
 
 async function testMCPClientRegistration() {
-  const { issuer } = await getMCPURLs();
+  const { issuer, mcpUrl, protectedResourceUrl } = await getMCPURLs();
   const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
   const issuerUrl = new URL(issuer);
   const getMetadata = async () => await (await fetch(issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname)).json() as { registration_endpoint?: string };
@@ -250,8 +250,15 @@ async function testMCPClientRegistration() {
     code_challenge: createCodeChallenge(createCodeVerifier(), "S256"),
     code_challenge_method: "S256"
   });
-  const noResource = await startAuthorizeFlow(provider, authorizeUrl.toString(), "https://www.example.net/login/", null);
-  test.eq("invalid_target", new URL(noResource.headers.get("location")!).searchParams.get("error"));
+  const authorize = async (params: Record<string, string>) => {
+    const response = await startAuthorizeFlow(provider, updateURL(authorizeUrl.toString(), params).toString(), "https://www.example.net/login/", null);
+    return new URL(response.headers.get("location") ?? throwError("No location header in startAuthorizeFlow response"));
+  };
+  test.eq("invalid_target", (await authorize({})).searchParams.get("error"));
+  test.eq("invalid_scope", (await authorize({ resource: mcpUrl, scope: "testfw" })).searchParams.get("error"));
+  //For the MCP server, it gets to log in
+  const loginRedirect = await authorize({ resource: mcpUrl });
+  test.eq("https://www.example.net/login/", loginRedirect.origin + loginRedirect.pathname);
 
   ////////////////////////////////////////////////////////////////
   // STORY: Extra redirect URIs, and disabling MCP registration
@@ -259,9 +266,13 @@ async function testMCPClientRegistration() {
   test.eq(201, (await register(registrationEndpoint, ["https://www.example.net/mcp/callback"])).status);
   test.eq(403, (await register(registrationEndpoint, ["https://www.example.net/other/callback"])).status);
 
+  //Without any registration, MCP clients can't connect, so the MCP server is unavailable
   await runInWork(() => updateSchemaSettings(testSchema, { dynamicRegistration: { enabled: false, mcp: { enabled: false } } }));
   test.eq(undefined, (await getMetadata()).registration_endpoint);
   test.eq(403, (await register(registrationEndpoint, [mcpClientCallback])).status);
+  test.eq(404, (await fetch(protectedResourceUrl)).status);
+  test.eq(404, (await test.throws(/HTTP status 404/, createMCPClient(mcpUrl).ping()) as MCPHTTPError).status);
+  test.eq("invalid_target", (await authorize({ resource: mcpUrl })).searchParams.get("error"));
 
   await runInWork(() => updateSchemaSettings(testSchema, { dynamicRegistration: null }));
 }
@@ -276,9 +287,9 @@ async function testDynamicRegistration() {
   //Open dynamic registration is up to the admin. The metadata already offers the endpoint for MCP clients (testMCPClientRegistration)
   test.eq({ dynamicRegistration: null }, await getSchemaSettings(testSchema, ["dynamicRegistration"]));
 
-  //Without dynamic registration MCP clients can't connect, so the MCP server is unavailable
-  test.eq(404, (await fetch(protectedResourceUrl)).status);
-  test.eq(404, (await test.throws(/HTTP status 404/, createMCPClient(mcpUrl).ping()) as MCPHTTPError).status);
+  //The MCP server doesn't need it, as MCP clients can register anyway
+  test.eq(200, (await fetch(protectedResourceUrl)).status);
+  test.eq(401, (await test.throws(/HTTP status 401/, createMCPClient(mcpUrl).ping()) as MCPHTTPError).status);
 
   await runInWork(() => updateSchemaSettings(testSchema, { dynamicRegistration: { enabled: true } }));
   const registrationEndpoint = (await getMetadata()).registration_endpoint;

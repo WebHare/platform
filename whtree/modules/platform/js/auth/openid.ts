@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import { type WebHareRouter, type WebRequest, type WebResponse, createContentPageRequest, createJSONResponse, createRedirectResponse, createWebResponse, HTTPErrorCode } from "@webhare/router";
 import { getApplyTesterForObject } from "@webhare/whfs/src/applytester";
 import { getMCPServerForPath, getMCPServerURL, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
-import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
+import { canMCPClientsRegister, getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
 import { matchMCPRedirectURI } from "@mod-platform/js/mcp/clients";
 //TOOD make this a public export somewhere? but should it include wrdOrg and wrdPerson though
 import { getSchemaSettings, wrd, type WRDSchema, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
@@ -83,7 +83,7 @@ type TokenResponse = {
 };
 
 /** Check whether a schema's identity provider issues tokens for a resource (RFC 8707). For now the only resources are the
-    MCP servers of the schema, which are only usable while dynamic client registration is enabled
+    MCP servers of the schema, which are only usable while MCP clients can register
     @param schemaTag - WRD schema of the identity provider
     @param resource - Normalized resource URL
     @returns True if the identity provider issues tokens for this resource */
@@ -91,8 +91,7 @@ async function isProtectedResource(schemaTag: string, resource: string): Promise
   const server = getMCPServerForPath(new URL(resource).pathname);
   if (!server || await getMCPServerWRDSchema(server) !== schemaTag)
     return false;
-  const { dynamicRegistration } = await getSchemaSettings(wrd<WRDSchemaLike["platform:basewrdschema"]>(schemaTag), ["dynamicRegistration"]);
-  if (dynamicRegistration?.enabled !== true)
+  if (!await canMCPClientsRegister(schemaTag))
     return false;
   const issuer = await getOpenIDIssuer(schemaTag);
   return issuer !== null && getMCPServerURL(server.name, issuer) === resource;
