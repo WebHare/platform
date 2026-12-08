@@ -19,6 +19,7 @@ import { getAuthSettings } from "@webhare/auth/src/settings";
 import { getMCPServerInstructions } from "@mod-platform/js/mcp/tools";
 import { collectMCPInstructions } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
+import { spawnSync } from "node:child_process";
 
 const mcpClientCallback = "http://127.0.0.1:33418/callback";
 /** The client registered by testDynamicRegistration */
@@ -679,6 +680,40 @@ async function testMCPRedirectURIs() {
   test.eq(null, await matchMCPRedirectURI("not a url"));
 }
 
+function runWHMCP(args: string[]) {
+  return spawnSync("wh", ["mcp", ...args], { shell: false, encoding: "utf-8", stdio: ["inherit", "pipe", "pipe"] });
+}
+
+async function testMCPCli() {
+  const { mcpUrl, issuer, protectedResourceUrl } = await getMCPURLs();
+
+  const list = runWHMCP(["list", "--json"]);
+  test.eq(0, list.status, list.stderr);
+  const servers = JSON.parse(list.stdout);
+  test.eqPartial({ wrdSchema: "webhare_testsuite:testschema", primaryUserSchema: false, url: mcpUrl, mcpRegistration: { enabled: true } },
+    servers.find((server: { name: string }) => server.name === "webhare_testsuite:testserver"));
+  test.eqPartial({ wrdSchema: await getPrimaryUserSchemaTag(), primaryUserSchema: true },
+    servers.find((server: { name: string }) => server.name === "platform:webhare"));
+
+  const filtered = runWHMCP(["list", "--json", "--schema", "webhare_testsuite:testschema"]);
+  test.eq(["webhare_testsuite:testserver"], JSON.parse(filtered.stdout).map((server: { name: string }) => server.name));
+
+  const describe = runWHMCP(["describe", "--json", "webhare_testsuite:testserver"]);
+  test.eq(0, describe.status, describe.stderr);
+  const info = JSON.parse(describe.stdout);
+  test.eqPartial({ url: mcpUrl, issuer, protectedResourceMetadataUrl: protectedResourceUrl }, info);
+  test.assert(info.tools.some((tool: { name: string }) => tool.name === "whoami"));
+  test.assert(info.instructions);
+
+  //Tools added by another module get its prefix
+  const platform = JSON.parse(runWHMCP(["describe", "--json", "platform:webhare"]).stdout);
+  test.assert(platform.tools.every((tool: { name: string; module: string }) => tool.name.startsWith(tool.module + "-")));
+
+  const unknown = runWHMCP(["describe", "webhare_testsuite:no_such_server"]);
+  test.eq(1, unknown.status);
+  test.eq(/No MCP server 'webhare_testsuite:no_such_server'/, unknown.stderr);
+}
+
 test.runTests([
   testToolNames,
   testMCPRedirectURIs,
@@ -693,5 +728,6 @@ test.runTests([
   testMCPEndpoint,
   testToolsFromOtherModules,
   testInstructions,
-  testAuthorizeWithResource
+  testAuthorizeWithResource,
+  testMCPCli
 ]);
