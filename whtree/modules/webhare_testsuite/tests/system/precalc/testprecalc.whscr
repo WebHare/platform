@@ -110,9 +110,14 @@ ASYNC MACRO PrecalcTest()
   testEQ("valid", val2.cachestate);
   TestEQ(TRUE, val2.lastuse >= pre AND val2.lastuse <= post);
 
-  AWAIT Delay(60); // after 50ms, should be gone
-  val2 := AWAIT GetPrecalcMetadata(CELL[ type := "test5" ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc5");
-  TestEQ("n/a", val2.cachestate);
+  // after 1000ms without use, it should be gone. GetPrecalcMetadata doesn't count as a use
+  DATETIME waituntil := AddTimeToDate(30000, GetCurrentDateTime());
+  WHILE ((AWAIT GetPrecalcMetadata(CELL[ type := "test5" ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc5")).cachestate != "n/a") {
+    IF (GetCurrentDateTime() > waituntil)
+      THROW NEW Exception("Timeout waiting for the unused item to be discarded");
+    AWAIT Delay(50);
+  }
+  TestEQ(TRUE, GetMsecsDifference(val2.lastuse, GetCurrentDateTime()) >= 1000); // the discard timeout counts from lastuse, which is set before the calculation starts
 
   // Test if calculated requests during which are reset during first calculation give back correct value
   OBJECT pval1 := GetPrecalculatedData(CELL[ type := "test6-1", sleep := 100, liverefreshtimeout := 0, crashat := MAX_DATETIME ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
@@ -232,26 +237,40 @@ ASYNC MACRO PrecalcTest()
   }
 
   {
-    // ignoring liverefreshtimeout by liverefreshtimeout
+    // a recalculation throwing PrecalcDiscardQueryException discards the query
     ResetCache();
 
     // Place data in cache (new item, so indefinite wait)
-    DATETIME cancelat := AddTimeToDate(30, GetCurrentDateTime());
     val1 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test9", cancelat ],
+          CELL[ type := "test9" ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc7");
 
     TestEQ(17, val1.result);
-    AWAIT Delay(50); // after 20ms, cancelat should trigger
+
+    // make the recalculation discard the query
+    testfw->BeginWork();
+    WriteRegistryKey("webhare_testsuite.tests.response", "discard");
+    testfw->CommitWork();
 
     // hard expire with data in cache
     BroadcastEvent("webhare_testsuite:test.system.precalc.cache.f7.hard", DEFAULT RECORD);
 
-    AWAIT Delay(50); // little time for recalc to start
+    // the service recalculates the expired item by itself. wait until that discarded the item, while it's running
+    // we'd still get the stale value
+    waituntil := AddTimeToDate(30000, GetCurrentDateTime());
+    WHILE ((AWAIT GetPrecalcMetadata(CELL[ type := "test9" ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc7")).cachestate != "n/a") {
+      IF (GetCurrentDateTime() > waituntil)
+        THROW NEW Exception("Timeout waiting for the recalculation to discard the item");
+      AWAIT Delay(10);
+    }
 
     TestRejectedLike("*discarded*",GetPrecalculatedData(
-          CELL[ type := "test9", cancelat ],
+          CELL[ type := "test9" ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc7"));
+
+    testfw->BeginWork();
+    WriteRegistryKey("webhare_testsuite.tests.response", "");
+    testfw->CommitWork();
   }
 
   ResetCache();
