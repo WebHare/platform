@@ -66,8 +66,8 @@ async function testPageResponse() {
   test.eq({ otherData: 112233 }, config["webhare_testsuite:otherdata"]);
   test.eq({ notOurAlarmCode: 424242 }, config["webhare_testsuite:basetestjs"]);
 
-  //Verify the GTM noscript is present
-  test.eq(/.*<noscript>.*<iframe.*src=".*googletagmanager.com.*id=GTM-TN7QQM".*<\/noscript>.*/, responsetext.replaceAll("\n", " "));
+  //Verify the GTM noscript is gone, the current GTM install code no longer has one
+  test.assert(!responsetext.includes("googletagmanager.com/ns.html"), "GTM noscript iframe should not be present");
 
   //Render a widget
   const jsWidget1 = await sitereq.renderWidget(await buildInstance({
