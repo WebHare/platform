@@ -12,7 +12,8 @@ import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from
 import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthorizeFlow } from "@mod-platform/js/auth/openid";
 import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 import { matchMCPRedirectURI } from "@mod-platform/js/mcp/clients";
-import { getMCPServerForPath, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
+import { getMCPServerForPath, getMCPServersForSchema, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
+import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
 import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
 import { getAuthSettings } from "@webhare/auth/src/settings";
 import { getMCPServerInstructions } from "@mod-platform/js/mcp/tools";
@@ -137,6 +138,23 @@ async function testLocalServer() {
   const platformServer = await openMCPServer("platform:webhare", { user: backendUser });
   test.eq(primarySchema, platformServer.wrdSchema);
   await test.throws(new RegExp(`is not an entity of WRD schema '${primarySchema}'`), openMCPServer("platform:webhare", { user: sysop.wrdId }));
+}
+
+async function testMCPRegistrationSettings() {
+  //The servers of a schema, also those using the primary user management schema
+  test.eq(["webhare_testsuite:testserver"], (await getMCPServersForSchema("webhare_testsuite:testschema")).map(server => server.name));
+  test.assert((await getMCPServersForSchema(await getPrimaryUserSchemaTag())).some(server => server.name === "platform:webhare"));
+  test.eq([], await getMCPServersForSchema("webhare_testsuite:no_such_schema"));
+
+  //MCP registration is available by default for a schema with MCP servers, independent of dynamicRegistration.enabled
+  const schema = wrd<WRDSchemaLike["platform:basewrdschema"]>("webhare_testsuite:testschema");
+  const { dynamicRegistration } = await getSchemaSettings(schema, ["dynamicRegistration"]);
+  test.eqPartial({ mcpRegistration: true, acceptsMCPClients: true, extraRedirectURIs: [] }, await getMCPRegistrationSettings("webhare_testsuite:testschema"));
+
+  await runInWork(() => updateSchemaSettings(schema, { dynamicRegistration: { enabled: dynamicRegistration?.enabled ?? false, mcp: { enabled: false, extraRedirectURIs: ["https://mcp.example.com/callback"] } } }));
+  test.eqPartial({ mcpRegistration: false, acceptsMCPClients: false, extraRedirectURIs: ["https://mcp.example.com/callback"] }, await getMCPRegistrationSettings("webhare_testsuite:testschema"));
+  await runInWork(() => updateSchemaSettings(schema, { dynamicRegistration }));
+  test.eqPartial({ mcpRegistration: true, acceptsMCPClients: true, extraRedirectURIs: [] }, await getMCPRegistrationSettings("webhare_testsuite:testschema"));
 }
 
 async function printConnectionInfo() {
@@ -668,6 +686,7 @@ test.runTests([
   testServerPaths,
   testPlatformServer,
   testLocalServer,
+  testMCPRegistrationSettings,
   testDynamicRegistration, //enables dynamic registration, which the MCP server requires
   printConnectionInfo,
   testProtectedResourceMetadata,

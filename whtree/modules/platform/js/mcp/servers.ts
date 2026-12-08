@@ -42,3 +42,13 @@ export function getMCPServerURL(server: string, issuer: string): string {
 export async function getMCPServerWRDSchema(server: MCPServerDescriptor): Promise<string> {
   return server.wrdSchema ?? await getPrimaryUserSchemaTag();
 }
+
+/** Get the MCP servers whose users sign in with a WRD schema
+    @param wrdSchema - Tag of the schema
+    @returns The declarations of its servers, in the order they're declared */
+export async function getMCPServersForSchema(wrdSchema: string): Promise<MCPServerDescriptor[]> {
+  const servers = getExtractedConfig("mcp").servers ?? [];
+  //Without a primary user management schema (the backend has no wrdAuth settings), servers using it have no users
+  const primarySchema = servers.some(server => server.wrdSchema === null) ? await getPrimaryUserSchemaTag().catch(() => null) : null;
+  return servers.filter(server => (server.wrdSchema ?? primarySchema) === wrdSchema);
+}
