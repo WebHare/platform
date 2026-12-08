@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import { type WebHareRouter, type WebRequest, type WebResponse, createContentPageRequest, createJSONResponse, createRedirectResponse, createWebResponse, HTTPErrorCode } from "@webhare/router";
 import { getApplyTesterForObject } from "@webhare/whfs/src/applytester";
-import { getMCPServerForPath, getMCPServerURL } from "@mod-platform/js/mcp/servers";
+import { getMCPServerForPath, getMCPServerURL, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
 //TOOD make this a public export somewhere? but should it include wrdOrg and wrdPerson though
 import { getSchemaSettings, wrd, type WRDSchema, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
 import { listSites, openFileOrFolder, openFolder, openSite } from "@webhare/whfs";
@@ -87,7 +87,7 @@ type TokenResponse = {
     @returns True if the identity provider issues tokens for this resource */
 async function isProtectedResource(schemaTag: string, resource: string): Promise<boolean> {
   const server = getMCPServerForPath(new URL(resource).pathname);
-  if (server?.wrdSchema !== schemaTag)
+  if (!server || await getMCPServerWRDSchema(server) !== schemaTag)
     return false;
   const { dynamicRegistration } = await getSchemaSettings(wrd<WRDSchemaLike["platform:basewrdschema"]>(schemaTag), ["dynamicRegistration"]);
   if (dynamicRegistration?.enabled !== true)

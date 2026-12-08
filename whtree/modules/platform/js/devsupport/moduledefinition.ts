@@ -32,6 +32,24 @@ export async function validateModuleDefinition(resourceName: string, content: Tr
         });
     }
   };
+  //A server's users come from either a fixed WRD schema or the primary user management schema
+  for (const [name, server] of Object.entries(content.doc?.mcpServers || {})) {
+    const hasWRDSchema = server?.wrdSchema !== undefined, hasPrimary = server?.primaryUserSchema === true;
+    if (hasWRDSchema !== hasPrimary)
+      continue;
+    result.messages.push({
+      type: "error",
+      resourcename: resourceName,
+      line: 0,
+      col: 0,
+      ...content.getPositionForPointer(`/mcpServers/${name}`),
+      message: hasWRDSchema
+        ? `MCP server '${name}' can't have both a wrdSchema and primaryUserSchema`
+        : `MCP server '${name}' needs a wrdSchema or primaryUserSchema`,
+      source: "validation"
+    });
+  }
+
   for (const [name, contribution] of Object.entries(content.doc?.mcpInstructions || {}))
     checkServers(`/mcpInstructions/${name}`, contribution?.addToServers);
 

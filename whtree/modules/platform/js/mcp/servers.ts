@@ -5,6 +5,7 @@
    TypeScript, so the identity provider and the protected resource metadata can look up which server a URL offers */
 
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
+import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
 import type { MCPServerDescriptor } from "@mod-system/js/internal/generation/gen_extract_mcp";
 
 export const mcpPathPrefix = "/.wh/mcp/";
@@ -25,4 +26,12 @@ export function getMCPServerForPath(pathname: string): MCPServerDescriptor | nul
     @returns The URL */
 export function getMCPServerURL(server: string, issuer: string): string {
   return new URL(issuer).origin + mcpPathPrefix + server.replace(":", "/");
+}
+
+/** Get the WRD schema whose users sign in to an MCP server. For a server declared with primaryUserSchema, that's the
+    primary user management schema, which is a setting of the installation and so is looked up on every call
+    @param server - The server's declaration
+    @returns The schema's tag */
+export async function getMCPServerWRDSchema(server: MCPServerDescriptor): Promise<string> {
+  return server.wrdSchema ?? await getPrimaryUserSchemaTag();
 }

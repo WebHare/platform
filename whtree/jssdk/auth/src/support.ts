@@ -1,10 +1,12 @@
 import type { SchemaTypeDefinition } from "@webhare/wrd/src/types";
 import type { WRDSchema, WRDSchemaLike, WRDSchemaType } from "@webhare/wrd";
-import { getApplyTesterForURL, type WRDAuthPluginSettings } from "@webhare/whfs/src/applytester";
+import { getApplyTesterForObject, getApplyTesterForURL, type WRDAuthPluginSettings } from "@webhare/whfs/src/applytester";
 import { getIdCookieName } from "./cookie-support";
 import type { ServersideCookieOptions } from "@webhare/dompack/src/cookiebuilder";
 import { getSchemaSettings } from "@webhare/wrd/src/settings";
 import { updateURL } from "@webhare/std";
+import { openFolder } from "@webhare/whfs";
+import { whconstant_whfsid_webharebackend } from "@mod-system/js/internal/webhareconstants";
 export { getAuthSettings } from "./settings";
 
 export type WRDAuthLoginSettings = {
@@ -63,6 +65,16 @@ export type PrepAuthResult = {
     wrdSchema: string;
   };
 };
+
+/** Get the tag of the primary user management schema (the one used to log into the WebHare backend) */
+export async function getPrimaryUserSchemaTag(): Promise<string> {
+  //The wrdAuth settings of the backend site, like GetPrimaryWebhareAuthPlugin in HareScript
+  const backend = await getApplyTesterForObject(await openFolder(whconstant_whfsid_webharebackend));
+  const wrdSchema = (await backend.getWRDAuth())?.wrdSchema;
+  if (!wrdSchema)
+    throw new Error("The WebHare backend has no WRD schema for its users");
+  return wrdSchema;
+}
 
 //We're making this entrypoint explicit to find dangerous paths later (eg these do not consider clientwebserver id which might make URL interpretation complex?)
 export async function prepAuthForURL(url: string, cookieName: string | null) {

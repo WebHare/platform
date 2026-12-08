@@ -5,7 +5,6 @@ import { formatTable } from "@mod-platform/js/cli/output";
 import { type AnyWRDSchema, type WRDSchemaLike, type WRDSchemaType, getSchemaSettings, isValidWRDTag, updateSchemaSettings, wrd } from '@webhare/wrd';
 import YAML from 'yaml';
 import { loadlib } from '@webhare/harescript/src/contextvm';
-import type { HSVMObject } from '@webhare/harescript/src/harescript';
 import { importJSObject } from '@webhare/services';
 import { beginWork, commitWork } from '@webhare/whdb';
 import { compressUUID, createFirstPartyToken, decodeJWT, IdentityProvider, type AuthTokenOptions } from "@webhare/auth/src/identity";
@@ -13,7 +12,7 @@ import { pick } from '@webhare/std';
 import { CLIRuntimeError, enumOption, runCli } from "@webhare/cli";
 import { registerOAuthApplication, enableOpenIDServer, getOpenIDIssuer, getOpenIDMetadataURL, type AuthCustomizer, getDefaultOAuth2RedirectURL } from '@webhare/auth';
 import { getAuthServerMetadataURL } from '@mod-platform/js/auth/openid';
-import { prepAuthForURL } from '@webhare/auth/src/support';
+import { getPrimaryUserSchemaTag, prepAuthForURL } from '@webhare/auth/src/support';
 import { listOAuth2Initiations } from '@mod-platform/js/auth/oauth2-initiations';
 import { clusterSecretTypes, deleteRetiredSecret, disableRetiredSecret, enableRetiredSecret, getRetiredSecretUsage, listClusterSecrets, rotateClusterSecrets } from '@mod-platform/js/auth/secret-rotation';
 import type { ClusterSecretType } from '@webhare/services/src/config';
@@ -31,8 +30,7 @@ async function getUserApiSchemaName(opts: { schema?: string }): Promise<string> 
   if (opts?.schema)
     return opts.schema;
 
-  const primaryPlugin = await loadlib("mod::system/lib/userrights.whlib").GetPrimaryWebhareAuthPlugin() as HSVMObject;
-  return await (await primaryPlugin.$get<HSVMObject>("wrdschema")).$get<string>("tag");
+  return await getPrimaryUserSchemaTag();
 }
 
 async function describeIdp(schema: WRDSchemaType<WRDSchemaLike["wrd:idp"]>) {

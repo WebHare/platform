@@ -46,8 +46,9 @@ export type MCPServerDescriptor = {
   name: ModuleQualifiedName;
   /** Human readable title. Empty if not set */
   title: string;
-  /** Fully qualified tag of the WRD schema whose users sign in to the server */
-  wrdSchema: string;
+  /** Fully qualified tag of the WRD schema whose users sign in to the server, or null for the primary user management
+      schema. That is a setting of the installation, so it's looked up when the server is used (getMCPServerWRDSchema) */
+  wrdSchema: string | null;
 };
 
 export type MCPExtract = {
@@ -87,9 +88,9 @@ export async function generateMCP(context: GenerateContext): Promise<string> {
 
   for (const mod of context.moduledefs)
     for (const [name, server] of Object.entries(mod.modYml?.mcpServers || {})) {
-      if (typeof server?.wrdSchema !== "string")
+      if (server?.primaryUserSchema === true ? server.wrdSchema !== undefined : typeof server?.wrdSchema !== "string")
         continue; //invalid declaration, the moduledefinition validation reports it
-      retval.servers.push({ name: `${mod.name}:${name}`, title: server.title || "", wrdSchema: addModule(mod.name, server.wrdSchema) });
+      retval.servers.push({ name: `${mod.name}:${name}`, title: server.title || "", wrdSchema: server.wrdSchema !== undefined ? addModule(mod.name, server.wrdSchema) : null });
     }
 
   for (const mod of context.moduledefs)

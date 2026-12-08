@@ -16,12 +16,16 @@ mcpServers:
 - `wrdSchema` is the WRD schema whose users sign in to the server. Unqualified names refer to schemas of the declaring
   module. Users sign in with OAuth2 against the schema's identity provider, and their tokens are only valid for this
   server.
+- Instead of `wrdSchema`, a server can set `primaryUserSchema: true` to let the users of the primary user management
+  schema sign in: the users of the WebHare backend. That schema is a setting of the installation, so the server follows
+  it when it changes.
 - The server is offered at `/.wh/mcp/<module>/<server>` (eg. `/.wh/mcp/mymodule/portal`) on the host of the schema's
   identity provider, once dynamic client registration is enabled for the schema
   (`wh auth setup --dynamic-registrations=true`).
 
-WebHare declares its own server, `platform:webhare`, for the users of the backend (`system:usermgmt`). It's offered at
-`/.wh/mcp/platform/webhare` on the backend.
+WebHare declares its own server, `platform:webhare`, for the users of the backend (`primaryUserSchema: true`). It's
+offered at `/.wh/mcp/platform/webhare` on the backend. To offer tools to backend users, add them to this server rather
+than declaring your own.
 
 ## Declaring a tool
 

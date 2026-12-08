@@ -9,7 +9,7 @@ import { wrd, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
 import { writeAuthAuditEvent } from "./audit";
 import { IdentityProvider, prepareLogin, type SetAuthCookies } from "./identity";
 import { getAuthSettings } from "./settings";
-import { prepAuthForURL } from "./support";
+import { getPrimaryUserSchemaTag, prepAuthForURL } from "./support";
 import { ensureAuthObject, getAuthorizationInterface } from "./userrights";
 
 declare module "@webhare/services" {
@@ -72,12 +72,6 @@ export interface CreateTestUserOptions {
 
 function pickRandom<T>(list: T[]): T {
   return list[Math.floor(Math.random() * list.length)];
-}
-
-/** Get the tag of the primary user management schema (the one used to log into the WebHare backend) */
-export async function getPrimaryUserSchemaTag(): Promise<string> {
-  const primaryPlugin = await loadlib("mod::system/lib/userrights.whlib").GetPrimaryWebhareAuthPlugin() as HSVMObject;
-  return await (await primaryPlugin.$get<HSVMObject>("wrdschema")).$get<string>("tag");
 }
 
 async function openSchema(schema?: string): Promise<UserMgmtSchema> {

@@ -394,6 +394,30 @@ mcpServers:
       { line: 10, col: 5, message: /^MCP tool 'dash-name': tool names can't contain a '-'/, type: "error" }
     ], res.messages);
   }
+
+  { //a server's users come from either wrdSchema or the primary user management schema, not both
+    const res = await runJSBasedValidator(WebHareBlob.from(`
+mcpServers:
+  fixed:
+    wrdSchema: testschema
+  primary:
+    primaryUserSchema: true
+  both:
+    wrdSchema: testschema
+    primaryUserSchema: true
+  neither:
+    title: No users
+  notprimary:
+    primaryUserSchema: false
+`), "mod::webhare_testsuite/moduledefinition.yml");
+
+    test.eqPartial([
+      { line: 13, col: 24, message: /must be equal to constant/, type: "error" }, //from the JSON schema, for notprimary
+      { line: 8, col: 5, message: "MCP server 'both' can't have both a wrdSchema and primaryUserSchema", type: "error" },
+      { line: 11, col: 5, message: "MCP server 'neither' needs a wrdSchema or primaryUserSchema", type: "error" },
+      { line: 13, col: 5, message: "MCP server 'notprimary' needs a wrdSchema or primaryUserSchema", type: "error" }
+    ], res.messages);
+  }
 }
 
 test.runTests([
