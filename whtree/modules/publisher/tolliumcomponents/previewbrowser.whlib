@@ -26,7 +26,7 @@ PUBLIC STATIC OBJECTTYPE PreviewBrowser EXTEND TolliumFragmentBase <
   //
 
   STRING lastsethtmlvalue;
-  ///'official' target we preview, eg where we take apply rules from (targetobject)
+  ///Object last shown by SetFileId (a file, an indexless folder or an id we can't preview), used to detect changes
   INTEGER previewfileid;
   ///Actual URL we want to show
   STRING currenturl;
@@ -349,10 +349,14 @@ PUBLIC STATIC OBJECTTYPE PreviewBrowser EXTEND TolliumFragmentBase <
       STRING message := GetHTMLTid("publisher:tolliumcomponents.previewbrowser.folderwithoutindex", baseinfo.name);
       previewdata := [ sandbox := TRUE, url := "", suppresswhy := "folder-without-index", messages := [[ message := message ]]
                      ];
+      //Record the folder as what we're showing, or reselecting the previously shown file would be seen as 'no change'
+      this->previewfileid := baseinfo.id;
       ^previewlistener->masks := STRING[];
     } ELSE { //we had nothing to show you
       previewdata := [ sandbox := TRUE, url := "", suppresswhy := "nothing-selected", messages := RECORD[]
                      ];
+      this->previewfileid := fileid;
+      ^previewlistener->masks := STRING[];
     }
 
     this->UpdateBrowser(previewdata);
