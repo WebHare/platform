@@ -162,6 +162,11 @@
     <debugflag name="calljs-alt" description="Use alternative CallJS service" />
     <debugflag name="nodeservices" description="Log node services activity" />
     <debugflag name="openid" description="Log OpenID/OAuth2 server and client authorization flow steps to the debug log" />
+    <debugflag name="rte" description="Log rich text editor actions (initialization, pasting, undo items, dirty state)" />
+    <debugflag name="rte-selection" description="Log how the rich text editor reads, normalizes and sets the selection" />
+    <debugflag name="rte-formatting" description="Log how the rich text editor calculates the formatting state of the selection" />
+    <debugflag name="rte-icc" description="Log how the structured rich text editor parses and inserts content" />
+    <debugflag name="rte-hardenter" description="Log how the structured rich text editor handles the enter key" />
   </development>
 
   <moduleregistry>

@@ -239,8 +239,9 @@ Events fired by the editor:
 
 ## Debugging
 
-- All debug logging is enabled with debug flags. `rte` is the general flag (initialization, pasting, undo items,
-  dirty state). The noisier parts have their own flag, always named `rte-<part>`:
+- All debug logging is enabled with debug flags, which are declared in `mod::platform/moduledefinition.xml`. `rte` is the
+  general flag (initialization, pasting, undo items, dirty state). The noisier parts have their own flag, always
+  named `rte-<part>`:
   - `rte-selection`: reading, normalizing and setting the selection.
   - `rte-formatting`: calculating the formatting state of the selection.
   - `rte-icc`: parsing and inserting content (`insertContainerContents`).
