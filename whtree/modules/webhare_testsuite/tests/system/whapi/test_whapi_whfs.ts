@@ -66,17 +66,26 @@ async function testWHFSAPI() {
       modified: /^2.*/,
       type: "platform:foldertypes.system"
     }, result2.body.children?.find(_ => _.name === "webhare-private"));
+
+    //Children of a folder outside a site can be the roots of sites (the folder containing a site root can't be in a site itself)
+    const siteRootParent = await api.get("/whfs/object", { params: { path: testRoot.whfsPath.replace(/[^/]+\/$/, ""), children: true } });
+    test.assert(siteRootParent.status === 200);
+    test.assert(!("siteName" in siteRootParent.body));
+    test.eqPartial({ siteName: testSite.name, sitePath: "/" }, siteRootParent.body.children?.find(_ => _.whfsPath === testRoot.whfsPath));
   }
 
   //find our testsite
   const testSiteRootPath = (await (await test.getTestSiteJS()).openFolder("/")).whfsPath;
   const testSiteRoot = await api.get("/whfs/object", { params: { path: testSiteRootPath, children: true } });
   test.assert(testSiteRoot.status === 200, `Should be able to find our test site`);
+  test.eqPartial({ siteName: testSite.name, sitePath: "/" }, testSiteRoot.body);
 
   test.eqPartial({
     name: "TestPages",
     whfsPath: testSiteRootPath + "TestPages/",
-    isFolder: true
+    isFolder: true,
+    siteName: testSite.name,
+    sitePath: "/TestPages/"
   }, testSiteRoot.body.children?.find(_ => _.name === "TestPages"));
 
   //Read the simple testpage
@@ -84,7 +93,9 @@ async function testWHFSAPI() {
   test.eqPartial({
     name: "simpletest.rtd",
     whfsPath: simpleTestPage,
-    type: "platform:filetypes.richdocument"
+    type: "platform:filetypes.richdocument",
+    siteName: testSite.name,
+    sitePath: "/TestPages/simpletest.rtd"
   }, (await api.get("/whfs/object", { params: { path: simpleTestPage } })).body);
 
   //Get its metadata

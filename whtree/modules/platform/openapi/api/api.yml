@@ -433,6 +433,12 @@ components:
         link:
           type: string
           description: The link to the object if published. Ignored if set
+        siteName:
+          type: string
+          description: Name of the site the object is in, if any. Ignored if set
+        sitePath:
+          type: string
+          description: Path of the object inside its site (eg. "/folder/file"), if it's in a site. Links to objects in a site are exported as `site::<siteName><sitePath>`. Ignored if set
 
     CreateWHFSObject:
       $ref: "#/components/schemas/WHFSObject"
