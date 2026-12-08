@@ -16,6 +16,7 @@ PUBLIC STATIC OBJECTTYPE GTMPlugin EXTEND WebDesignPluginBase
   PUBLIC PROPERTY integration(pvt_integration, SetIntegration);
   PUBLIC PROPERTY launch(pvt_launch, SetLaunch);
   PUBLIC PROPERTY script(pvt_script, SetScript);
+  /// @deprecated Ignored, the GTM install code no longer has a noscript pixel
   PUBLIC PROPERTY pixel(pvt_pixel, SetPixel);
 
   UPDATE PUBLIC MACRO ConfigureYamlPlugin(OBJECT webcontext, RECORD ARRAY records) { //override this to receive configuration from plugins with yaml_property=
@@ -112,11 +113,10 @@ PUBLIC STATIC OBJECTTYPE GTMPlugin EXTEND WebDesignPluginBase
   {
     this->SetupPluginConfig();
 
-    /* https://support.google.com/tagmanager/answer/6103696?hl=en
-       - the script part as high as possible in the head, the noscript as high as possible in the body
+    /* https://support.google.com/tagmanager/answer/14847097
+       - the install code goes as high as possible in the head. it no longer has a noscript part for the body
        */
     webdesign->InsertWithCallback(PTR this->DoTagManager_Head(webdesign), "dependencies-top");
-    webdesign->InsertWithCallback(PTR this->DoTagManager_Body(webdesign), "body-top");
     webdesign->InsertWithCallback(PTR this->PrintDatalayerPushes, "body-bottom");
   }
 
@@ -126,21 +126,10 @@ PUBLIC STATIC OBJECTTYPE GTMPlugin EXTEND WebDesignPluginBase
       RETURN;
 
     BOOLEAN compact := webdesign->wittyencoding LIKE "*-NI";
-    STRING script := this->pvt_script ?? "//www.googletagmanager.com/gtm.js";
-    STRING code := "<script>";
-    code := code || `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='${EncodeJava(script)}?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${EncodeJava(this->pvt_account)}');`;
-    code := code || "</script>" || (compact?'':'\n');
-    Print(code);
-  }
-  MACRO DoTagManager_Body(OBJECT webdesign)
-  {
-    IF(this->pvt_account = "" OR this->pvt_launch != "pagerender" OR webdesign->ispreviewpage)
-      RETURN;
-
-    //The noscript code is probably always useful. no need to intercept it
-    BOOLEAN compact := webdesign->wittyencoding LIKE "*-NI";
-    STRING pixel := this->pvt_pixel ?? "//www.googletagmanager.com/ns.html";
-    STRING code := `<noscript><iframe src="${EncodeJava(pixel)}?id=${EncodeURL(this->pvt_account)}" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>` || (compact?'':'\n');
+    STRING script := this->pvt_script ?? "https://www.googletagmanager.com/gtm.js";
+    STRING code := `<script async src="${EncodeValue(script || "?id=" || EncodeURL(this->pvt_account))}"></script>`
+                   || `<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());</script>`
+                   || (compact?'':'\n');
     Print(code);
   }
 >;

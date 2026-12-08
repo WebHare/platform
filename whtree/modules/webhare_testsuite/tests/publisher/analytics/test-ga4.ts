@@ -1,11 +1,6 @@
 import * as test from '@mod-system/js/wh/testframework';
-import { forceResetConsent } from '../data/publisher-testsupport';
+import { checkForGTM, forceResetConsent } from '../data/publisher-testsupport';
 
-function checkForGTM(opts: { remote: boolean; snippet: boolean }) {
-  test.eq(0, test.qSA("script[src*='gtm.tn7qqm.js']").length, `gtm.tn7qqm.js should NOT be loaded`);
-  test.eq(opts.remote ? 1 : 0, test.qSA("script[src*='googletagmanager.com/gtm']").length, `googletagmanager.com/gtm should ${opts.remote ? '' : 'NOT '}be loaded`);
-  test.eq(opts.snippet ? 1 : 0, test.qSA("script:not([src])").filter(n => n.textContent?.includes("gtm.start")).length, `GTM snippet should ${opts.snippet ? '' : 'NOT '}be present`);
-}
 function checkForAnonymizeIp(expect: boolean) {
   const config = test.getWin().dataLayer.find(_ => _[0] === 'config');
   test.assert(config);
@@ -31,7 +26,7 @@ test.runTests(
       await test.load(test.getTestSiteRoot() + 'testpages/dynamicpage?ga4_integration=inpage&gtmplugin_integration=none');
       test.assert(test.qS("script[src*='googletagmanager.com/gtag']")); //should be directly embedded
 
-      checkForGTM({ remote: false, snippet: false });
+      checkForGTM({});
 
       //Check datalayerpush
       // test.eq("dynamicpage", Array.from(test.getWin().dataLayer).filter(node => node.val === "HiThere")[0].filename);
@@ -41,7 +36,7 @@ test.runTests(
     async function () {
       await test.load(test.getTestSiteRoot() + 'testpages/dynamicpage?gtmplugin_integration=none');
       await test.wait(() => test.qS("script[src*='googletagmanager.com/gtag']"));
-      checkForGTM({ remote: false, snippet: false });
+      checkForGTM({});
 
       // test.eq(undefined, test.getWin().gtm_consent);
       // checkForGTM({remote:1});
@@ -147,7 +142,7 @@ test.runTests(
       test.assert(test.qS("script[src*='googletagmanager.com/gtag']")); //should be directly embedded
 
       await test.wait(() => getAnalyticsHits(/.*/).length > 0);
-      checkForGTM({ remote: false, snippet: false });
+      checkForGTM({});
       checkForAnonymizeIp(true);
     },
 
@@ -157,7 +152,7 @@ test.runTests(
 
       await test.wait(() => getAnalyticsHits(/.*/).length > 0);
 
-      checkForGTM({ remote: false, snippet: false });
+      checkForGTM({});
       checkForAnonymizeIp(true);
     },
   ]);

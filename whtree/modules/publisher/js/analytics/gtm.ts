@@ -54,11 +54,16 @@ export async function init() {
     return false;
 
   didinit = true;
-  window.dataLayer.push({ 'gtm.start': Date.now() });
 
   //give other event handlers a chance to run and add their events - many GTM users expect all variables to be available when their script starts
   await new Promise(resolve => window.setTimeout(resolve, 1));
-  window.dataLayer.push({ event: 'gtm.js' });
+
+  //Equivalent of the gtag('js', new Date()) in the official install code (https://support.google.com/tagmanager/answer/14847097)
+  //This has to be an arguments object, or GTM won't recognize it as a command
+  (function gtag(..._args: unknown[]) {
+    // eslint-disable-next-line prefer-rest-params -- GTM requires the arguments object itself
+    window.dataLayer.push(arguments as unknown as DataLayerEntry);
+  })('js', new Date);
 
   await loadScript("https://www.googletagmanager.com/gtm.js?id=" + encodeURIComponent(gtmsettings.a));
 }

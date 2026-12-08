@@ -49,17 +49,12 @@ export function hookComposer(init: PagePluginInit, response: PagePluginRequest) 
     //TODO implement all of gtmplugin.whlib
     //TODO stop calling ourselves socialite
     if (hookdata.integration === 'script' && hookdata.launch === 'pagerender') {
-      //adding us as a simple script. our own JS has no control over when we get loaded but we follow the official source integration guide
-      //hookdata.account is safe to embed without encoding if the above match passed.
+      //adding us as a simple script. our own JS has no control over when we get loaded but we follow the official install code:
+      //https://support.google.com/tagmanager/answer/14847097
       response.insertAt("dependencies-top",
-        litty`<script>(function (w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='//www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','${hookdata.account}');</script>`);
+        litty`<script async src="https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(hookdata.account)}"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());</script>`);
     } else {
       response.setFrontendData("socialite:gtm", { a: hookdata.account, m: hookdata.launch === 'manual' });
-    }
-
-    if (hookdata.launch === 'pagerender') {
-      //The noscript code is probably always useful. no need to intercept it
-      response.insertAt("body-bottom", litty`<noscript><iframe src="//www.googletagmanager.com/ns.html?id=${hookdata.account}" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>`);
     }
   }
 
