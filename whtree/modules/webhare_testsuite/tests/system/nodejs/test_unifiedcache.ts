@@ -2,7 +2,7 @@ import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { createWRDTestSchema } from "@mod-webhare_testsuite/js/wrd/testhelpers";
 import { loadlib } from "@webhare/harescript";
 import { backendConfig, ResourceDescriptor, toFSPath } from "@webhare/services";
-import { explainImageProcessing, getUCSubUrl, getUnifiedCC, packImageResizeMethod, unpackImageResizeMethod, type ResourceMetadata } from "@webhare/services/src/descriptor";
+import { explainImageProcessing, fromMetaDatatoResized, getUCSubUrl, getUnifiedCC, packImageResizeMethod, unpackImageResizeMethod, type ResourceMetadata } from "@webhare/services/src/descriptor";
 import { beginWork, commitWork } from "@webhare/whdb";
 import { whfsType } from "@webhare/whfs";
 import { getSharpResizeOptions, isImageLossless } from "@mod-platform/js/cache/imgcache";
@@ -421,6 +421,12 @@ async function testImgCacheTokens() {
 
   test.eqPartial({ item: { type: 1, id: 123, cc: 456, resizemethod: { method: 'fill', setwidth: 25, setheight: 25, quality: 0 } } }, await analyze(jpegJsTok, '.jpg'));
   test.eqPartial({ item: { type: 1, id: 123, cc: 456, resizemethod: { method: 'fill', setwidth: 25, setheight: 25, quality: 85 } } }, await analyze(jpegJsTokExplicit85, '.jpg'));
+
+  //the uploaded file's own name may use either .tif or .tiff, both should be dropped from the URL
+  for (const fileName of ["scan.tif", "scan.tiff", "scan.TIFF"]) {
+    const exampleTiff = { ...examplePng, mediaType: "image/tiff", fileName, dominantColor: null };
+    test.eq(/\/scan\.jpg$/, fromMetaDatatoResized(1, exampleTiff, { method: "none", format: "image/jpeg" }).link, `Should not keep the extension of '${fileName}'`);
+  }
 }
 
 async function testImgCache() {
