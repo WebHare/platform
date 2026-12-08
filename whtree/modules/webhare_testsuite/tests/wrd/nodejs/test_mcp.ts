@@ -13,7 +13,7 @@ import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthoriz
 import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 import { getMCPServerForPath, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
 import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
-import { getMCPServerInstructions } from "@mod-platform/js/mcp/router";
+import { getMCPServerInstructions } from "@mod-platform/js/mcp/tools";
 import { collectMCPInstructions } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 
