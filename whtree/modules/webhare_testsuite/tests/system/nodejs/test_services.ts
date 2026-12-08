@@ -7,6 +7,8 @@ import type { ConfigurableSubsystem } from "@mod-platform/js/configure/applyconf
 import { parseModuleQualifiedName, toHSSnakeCase } from "@webhare/services/src/naming";
 import type { TestClass } from "./data/calls2";
 import { getVersionInteger } from "@mod-system/js/internal/configuration";
+import { rm, stat } from "node:fs/promises";
+import { join } from "node:path";
 
 function ensureProperPath(inpath: string) {
   test.eq(/^\/.+\/$/, inpath, `Path should start and end with a slash: ${inpath}`);
@@ -52,6 +54,25 @@ async function testServices() {
   test.assert(await services.isWebHareRunning()); //But it's hard to test it returning "false" for the test framework
   test.eq(/^[\d]+\.[\d].[\d]+$/, services.backendConfig.whVersion, "Assert semantic version - and assuming we'll never want build suffixes etc in this version");
   test.assert(getVersionInteger() > 0, "Make sure getVersionInteger() doesn't fail/throw");
+
+  test.eq(process.env.WEBHARE_TEMP ? join(process.env.WEBHARE_TEMP, "/") : services.backendConfig.dataRoot + "tmp/", services.getTempDir());
+  test.assert((await stat(services.getTempDir())).isDirectory());
+
+  { //A WEBHARE_TEMP that doesn't exist yet is created, and gets a trailing slash
+    const origTemp = process.env.WEBHARE_TEMP;
+    const newTemp = services.getTempDir() + "test_services_gettempdir";
+    await rm(newTemp, { recursive: true, force: true });
+    try {
+      process.env.WEBHARE_TEMP = newTemp;
+      test.eq(newTemp + "/", services.getTempDir());
+      test.assert((await stat(newTemp)).isDirectory());
+    } finally {
+      if (origTemp === undefined)
+        delete process.env.WEBHARE_TEMP;
+      else
+        process.env.WEBHARE_TEMP = origTemp;
+    }
+  }
 
   //@ts-expect-error Verify invoking LoadJSFunction without a type signature is a TS error
   await importJSFunction("@webhare/services#log");

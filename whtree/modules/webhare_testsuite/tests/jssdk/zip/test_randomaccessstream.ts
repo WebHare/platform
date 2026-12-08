@@ -2,7 +2,7 @@ import * as test from "@webhare/test-backend";
 import { promises as fs } from "node:fs";
 import { RandomAccessReadStream } from "@webhare/zip/src/randomaccessstream";
 import path from "node:path";
-import { backendConfig } from "@webhare/services";
+import { getTempDir } from "@webhare/services";
 
 async function testRandomAccessReadStream() {
 
@@ -45,8 +45,7 @@ async function testRandomAccessReadStream() {
     await using arrayBufferStream = await RandomAccessReadStream.from(sourceData);
     await using blobStream = await RandomAccessReadStream.from(new Blob([sourceData]));
 
-    const tmpDir = process.env.WEBHARE_TEMP || path.join(backendConfig.dataRoot || "tmp/");
-    const tempname = path.join(tmpDir, "$tmp$" + Math.random());
+    const tempname = path.join(getTempDir(), "$tmp$" + Math.random());
     await fs.writeFile(tempname, sourceData, { flag: "wx" });
     await using fileStream = await RandomAccessReadStream.fromDisk(tempname);
     await using streamStream = await RandomAccessReadStream.from(new Blob([sourceData]).stream());
