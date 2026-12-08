@@ -1,0 +1,25 @@
+# Used by tests/publisher/filemanager/test_objectprops.whscr
+apply:
+  - to:
+      sitePath: "*ui-translations*"
+    baseProps:
+      alternateLanguages: [en, nl, de]
+  # Files named '*-xx' and everything in folders named '*-xx' get language xx ('nl' comes from basetestjs.siteprl.yml)
+  - to:
+      sitePath: "*ui-translations*-en"
+    siteLanguage: en
+  - to:
+      sitePath: "*ui-translations*-en/*"
+    siteLanguage: en
+  - to:
+      sitePath: "*ui-translations*-de"
+    siteLanguage: de
+  - to:
+      sitePath: "*ui-translations*-de/*"
+    siteLanguage: de
+  - to:
+      sitePath: "*ui-translations*-en-gb"
+    siteLanguage: en-GB
+  - to:
+      sitePath: "*ui-translations*-en-gb/"
+    siteLanguage: en-GB

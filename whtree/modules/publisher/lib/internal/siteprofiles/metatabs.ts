@@ -48,6 +48,8 @@ interface MetaTabs {
     requireTitle: boolean;
     seoTab: boolean;
     seoTitle: boolean;
+    /** Languages for which translations can be set up in the object properties */
+    alternateLanguages: string[];
   };
   /** Relevant policy objects */
   policies: PolicyMap;
@@ -224,6 +226,7 @@ export async function describeMetaTabs(applytester: WHFSApplyTester, options: {
       isUnlisted: baseProps.isunlisted,
       requireTitle: baseProps.requiretitle,
       seoTab: baseProps.seotab,
+      alternateLanguages: baseProps.alternatelanguages,
     }
   };
 

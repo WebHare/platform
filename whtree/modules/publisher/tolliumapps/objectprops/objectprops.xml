@@ -125,6 +125,13 @@
               <text name="deleted" tid=".deleted" visible="false" />
               <text name="originallocation" visible="false" />
             </tab>
+            <!-- custom tabs are inserted after the main tab (see extendposition), so they end up before this one -->
+            <tab name="translationstab" tid=".translationstab" visible="false">
+              <heading name="translationstab_heading" tid=".translationstab" />
+              <text name="translationsunknownlang" tid=".translations.unknownlang" visible="false" />
+              <text name="translationsnoanchor" tid=".translations.noanchor" visible="false" />
+              <panel name="translationfields" width="1pr" />
+            </tab>
             <tab name="tasksettings" height="1pr">
               <heading name="tasksettings_heading" doclink="publisher:objectprops/tasks" tid=".tasksettings" />
               <grid>

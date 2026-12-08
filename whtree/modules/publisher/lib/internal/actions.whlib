@@ -1,6 +1,7 @@
 ﻿<?wh
 
 LOADLIB "wh::filetypes/archiving.whlib";
+LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::tollium/lib/gettid.whlib";
 
@@ -471,7 +472,19 @@ PUBLIC RECORD FUNCTION RestoreWHFSObjects(INTEGER ARRAY objids)
     FOREVERY(RECORD obj FROM objgroup.torestore)
     {
       STRING newname := dest->GenerateUniqueName(obj.currentname, [ safename := FALSE ]);
+      //Restored objects (for a folder: also everything inside it) whose translations got another page in their language
+      //meanwhile leave them: they must not take the translation away from that page. Gathered before the move, as CallJS
+      //may run in another transaction that doesn't see it. This doesn't hold the translations mutex, so a setTranslations
+      //running at the same time can still add a page in that language; wh whfs check-translations reports such duplicates
+      RECORD ARRAY takenlangs := CallJS("@webhare/whfs/src/translations.ts#getTakenTranslationLanguages", obj.id);
       OpenWHFSObject(obj.id)->MoveTo(dest, newname);
+      FOREVERY(RECORD taken FROM takenlangs)
+      {
+        //GetSiteLanguage returns 'en' for an object without a site language. Clearing its group is harmless then, as such
+        //an object isn't a translation anyway
+        IF(ToLowercase(GetApplyTesterForObject(taken.id)->GetSiteLanguage()) IN taken.langs)
+          OpenWHFSObject(taken.id)->SetInstanceData("platform:web.config", [ translation_group := "" ], [ isvisibleedit := FALSE ]);
+      }
       INSERT CELL[ id := obj.id, restoredto := dest->whfspath, renamedto := newname != obj.currentname ? newname :"" ] INTO retval.restored AT END;
     }
   }

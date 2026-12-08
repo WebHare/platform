@@ -1,5 +1,6 @@
 <?wh
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
@@ -321,11 +322,255 @@ ASYNC MACRO TestObjectPropsThroughObjectEditor()
 }
 
 
+/* The structure in the JS temp folder of the test site. translations.siteprl.yml offers translations in en, nl and de
+   for folders below ui-translations, and sets the site language from the suffix of the name of a file or its folder:
+
+     ui-translations/
+     ├── root-en/        linked to root-nl/ and root-de/ in the first story: the parent folders with translations
+     │   ├── page
+     │   ├── page2
+     │   ├── page3
+     │   ├── gb-page-en-gb   ('en-GB')
+     │   └── sub/        linked to root-nl/sub/
+     │       └── subpage
+     ├── root-nl/
+     │   ├── pagina
+     │   ├── pagina2
+     │   └── sub/
+     ├── root-de/
+     │   ├── seite
+     │   └── seite2
+     ├── loose-en        no parent folder with translations
+     ├── loose-nl
+     └── loose-folder-en-gb/   ('en-GB')
+*/
+RECORD ARRAY FUNCTION GetTranslationRefs(INTEGER objid) {
+  RECORD ARRAY translations := CallJS([ camelcase := TRUE ], "@webhare/whfs#getTranslations", objid);
+  RETURN SELECT lang, id FROM translations;
+}
+
+/// Get the field for a language on the Translations tab (TT(":Dutch") finds the text inside it instead)
+OBJECT FUNCTION TranslationField(STRING title) {
+  RETURN SELECT AS OBJECT comp
+           FROM ToRecordArray(TT("translationfields")->GetTopDownAllComponents(), "comp")
+          WHERE MemberExists(comp, "acceptfolders") AND comp->title = title;
+}
+
+/// Pick a translation as the user does: the browse dialog sets the value and calls onchange
+MACRO PickTranslation(STRING title, INTEGER id) {
+  OBJECT field := TranslationField(title);
+  field->value := id;
+  field->onchange();
+}
+
+ASYNC MACRO OpenProps(OBJECT obj) {
+  AWAIT ExpectScreenChange(+1, PTR TTLaunchApp("publisher:app", [ calltype := "direct", params := STRING[ obj->whfspath ] ]));
+  AWAIT ExpectScreenChange(+1, PTR TTClick("props"));
+}
+
+ASYNC MACRO SaveProps() {
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":Ok"));
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+}
+
+ASYNC MACRO TestTranslationsTab() {
+  GetPrimary()->BeginWork();
+  OBJECT folder := GetTestsuiteJSTempFolder()->CreateFolder([ name := "ui-translations" ]);
+  OBJECT rooten := folder->CreateFolder([ name := "root-en" ]);
+  OBJECT rootnl := folder->CreateFolder([ name := "root-nl" ]);
+  OBJECT rootde := folder->CreateFolder([ name := "root-de" ]);
+  OBJECT page := rooten->CreateFile([ name := "page" ]);
+  OBJECT page2 := rooten->CreateFile([ name := "page2" ]);
+  OBJECT page3 := rooten->CreateFile([ name := "page3" ]);
+  OBJECT pagegb := rooten->CreateFile([ name := "gb-page-en-gb" ]);
+  OBJECT pagina := rootnl->CreateFile([ name := "pagina" ]);
+  OBJECT pagina2 := rootnl->CreateFile([ name := "pagina2" ]);
+  OBJECT seite := rootde->CreateFile([ name := "seite" ]);
+  OBJECT seite2 := rootde->CreateFile([ name := "seite2" ]);
+  OBJECT suben := rooten->CreateFolder([ name := "sub" ]);
+  OBJECT subnl := rootnl->CreateFolder([ name := "sub" ]);
+  OBJECT subpage := suben->CreateFile([ name := "subpage" ]);
+  OBJECT looseen := folder->CreateFile([ name := "loose-en" ]);
+  OBJECT loosenl := folder->CreateFile([ name := "loose-nl" ]);
+  OBJECT loosefoldergb := folder->CreateFolder([ name := "loose-folder-en-gb" ]);
+  GetPrimary()->CommitWork();
+
+  // STORY: A folder without a parent folder with translations gets a field for every language of the siteprofile except
+  //        its own, and can pick any folder
+  AWAIT OpenProps(rooten);
+  TestEq(TRUE, TTIsVisible("translationstab"));
+  TestEq(FALSE, ObjectExists(TranslationField("English")), "No field for the folder's own language");
+  TestEq(INTEGER[], TranslationField("Dutch")->roots);
+  PickTranslation("Dutch", rootnl->id);
+  PickTranslation("German", rootde->id);
+  AWAIT SaveProps();
+  TestEq([[ lang := "de", id := rootde->id ], [ lang := "nl", id := rootnl->id ]], GetTranslationRefs(rooten->id));
+
+  // STORY: A file without a parent folder with translations can't change its translations
+  AWAIT OpenProps(looseen);
+  TestEq(FALSE, TTIsVisible("translationstab"), "It has no translations either, so there's nothing to show");
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+  CallJS([ camelcase := TRUE ], "mod::webhare_testsuite/js/translations.ts#linkTranslations", looseen->id, [ nl := loosenl->id ]);
+  AWAIT OpenProps(looseen);
+  TestEq(TRUE, TTIsVisible("translationstab"));
+  TestEq(TRUE, TTIsVisible("translationsnoanchor"));
+  TestEq(loosenl->id, TranslationField("Dutch")->value);
+  TestEq(TRUE, TranslationField("Dutch")->readonly);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+
+  // STORY: Below a folder with translations, a file gets a field for every language of that folder's translations, and
+  //        picks from the folder in that language
+  AWAIT OpenProps(page);
+  TestEq(FALSE, TTIsVisible("translationsnoanchor"));
+  TestEq(FALSE, ObjectExists(TranslationField("English")), "No field for the page's own language");
+  TestEq(INTEGER[ rootnl->id ], TranslationField("Dutch")->roots);
+  TestEq(INTEGER[ rootde->id ], TranslationField("German")->roots);
+  PickTranslation("Dutch", page->id);
+  AWAIT ExpectWorkErrors(PTR TTClick(":Ok"), [ messagemask := "*cannot be its own translation*" ]);
+  PickTranslation("Dutch", pagina->id);
+  PickTranslation("German", pagina->id);
+  AWAIT ExpectWorkErrors(PTR TTClick(":Ok"), [ messagemask := "*already used as a translation*" ]);
+  PickTranslation("German", pagina2->id);
+  AWAIT ExpectWorkErrors(PTR TTClick(":Ok"), [ messagemask := "*site language 'nl'*translation for 'de'*" ]);
+  PickTranslation("German", 0);
+  AWAIT SaveProps();
+  TestEq([[ lang := "nl", id := pagina->id ]], GetTranslationRefs(page->id));
+  TestEq([[ lang := "en", id := page->id ]], GetTranslationRefs(pagina->id));
+
+  // STORY: The highest folder with translations decides where translations can be picked from, so linking folders below
+  //        it doesn't limit their files
+  CallJS([ camelcase := TRUE ], "mod::webhare_testsuite/js/translations.ts#linkTranslations", suben->id, [ nl := subnl->id ]);
+  AWAIT OpenProps(subpage);
+  TestEq(INTEGER[ rootnl->id ], TranslationField("Dutch")->roots);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+
+  // STORY: A folder with a translation group that isn't a member (it has no site language) isn't the highest folder
+  GetPrimary()->BeginWork();
+  folder->SetInstanceData("platform:web.config", [ translation_group := "stale-group" ], [ isvisibleedit := FALSE ]);
+  GetPrimary()->CommitWork();
+  AWAIT OpenProps(subpage);
+  TestEq(INTEGER[ rootnl->id ], TranslationField("Dutch")->roots);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+  GetPrimary()->BeginWork();
+  folder->SetInstanceData("platform:web.config", [ translation_group := "" ], [ isvisibleedit := FALSE ]);
+  GetPrimary()->CommitWork();
+
+  // STORY: Picking a page that has translations shows its translations in the other fields
+  AWAIT OpenProps(seite);
+  PickTranslation("Dutch", pagina->id);
+  TestEq(page->id, TranslationField("English")->value, "page is the English translation of pagina");
+  PickTranslation("Dutch", pagina2->id);
+  TestEq(0, TranslationField("English")->value, "pagina2 has no translations, so the filled in field is restored");
+  PickTranslation("Dutch", pagina->id);
+  TestEq(page->id, TranslationField("English")->value);
+  AWAIT SaveProps();
+  TestEq([[ lang := "en", id := page->id ], [ lang := "nl", id := pagina->id ]], GetTranslationRefs(seite->id));
+  TestEq([[ lang := "de", id := seite->id ], [ lang := "nl", id := pagina->id ]], GetTranslationRefs(page->id));
+
+  // STORY: Picking a page with other translations switches to those
+  CallJS([ camelcase := TRUE ], "mod::webhare_testsuite/js/translations.ts#linkTranslations", seite2->id, [ nl := pagina2->id ]);
+  AWAIT OpenProps(page);
+  TestEq(seite->id, TranslationField("German")->value);
+  PickTranslation("German", seite2->id);
+  TestEq(pagina2->id, TranslationField("Dutch")->value, "pagina2 is the Dutch translation of seite2");
+  AWAIT SaveProps();
+  TestEq([[ lang := "de", id := seite2->id ], [ lang := "nl", id := pagina2->id ]], GetTranslationRefs(page->id));
+  TestEq([[ lang := "de", id := seite->id ]], GetTranslationRefs(pagina->id), "The old translations stay together");
+
+  // STORY: Picking a page whose translations already have a page in our language asks whether to take that page out
+  AWAIT OpenProps(page2);
+  AWAIT ExpectAndAnswerMessageBox("no", PTR PickTranslation("Dutch", pagina2->id), [ messagemask := "*is the 'en' version*" ]);
+  TestEq(0, TranslationField("Dutch")->value, "The pick is undone");
+  TestEq(0, TranslationField("German")->value);
+  AWAIT ExpectAndAnswerMessageBox("yes", PTR PickTranslation("Dutch", pagina2->id), [ messagemask := "*is the 'en' version*" ]);
+  TestEq(seite2->id, TranslationField("German")->value);
+  AWAIT SaveProps();
+  TestEq([[ lang := "de", id := seite2->id ], [ lang := "nl", id := pagina2->id ]], GetTranslationRefs(page2->id));
+  TestEq(RECORD[], GetTranslationRefs(page->id), "page was taken out");
+
+  // STORY: Removing a translation
+  AWAIT OpenProps(page2);
+  PickTranslation("German", 0);
+  AWAIT SaveProps();
+  TestEq([[ lang := "nl", id := pagina2->id ]], GetTranslationRefs(page2->id));
+  TestEq(RECORD[], GetTranslationRefs(seite2->id));
+
+  // STORY: No field for a more general language than our own: an 'en-GB' page or folder is already 'en'
+  AWAIT OpenProps(pagegb);
+  TestEq(FALSE, ObjectExists(TranslationField("English")), "No field for 'en' below the 'en' folder");
+  TestEq(TRUE, ObjectExists(TranslationField("Dutch")));
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+  AWAIT OpenProps(loosefoldergb);
+  TestEq(FALSE, ObjectExists(TranslationField("English")), "No field for 'en' from alternateLanguages");
+  TestEq(TRUE, ObjectExists(TranslationField("Dutch")));
+  TestEq(TRUE, ObjectExists(TranslationField("German")));
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+
+  // STORY: An existing translation for a more general language (setTranslations allows it) is shown, and can be removed
+  CallJS([ camelcase := TRUE ], "mod::webhare_testsuite/js/translations.ts#linkTranslations", pagegb->id, [ en := page3->id ]);
+  AWAIT OpenProps(pagegb);
+  TestEq(page3->id, TranslationField("English")->value);
+  PickTranslation("English", 0);
+  AWAIT SaveProps();
+  TestEq(RECORD[], GetTranslationRefs(pagegb->id));
+
+  // STORY: A new page can set its translations, with the language it gets in its folder
+  AWAIT ExpectScreenChange(+1, PTR TTLaunchApp("publisher:app", [ calltype := "direct", params := STRING[ pagina->whfspath ] ]));
+  AWAIT ExpectScreenChange(+1, PTR TTClick("newfile"));
+  TTFillByTitle("types", "Testsuite: pagelists"); //just open something that won't launch a new document editor
+  AWAIT ExpectScreenChange(0, PTR TTClick(":Ok")); // ok new file, immediately opens props
+  TT(":Title")->value := "new pagina";
+  TestEq(FALSE, ObjectExists(TranslationField("Dutch")), "No field for the new page's own language");
+  PickTranslation("English", page->id);
+  AWAIT SaveProps();
+  INTEGER newpagina := SELECT AS INTEGER id FROM system.fs_objects WHERE parent = rootnl->id AND title = "new pagina";
+  TestEq(TRUE, newpagina != 0);
+  TestEq([[ lang := "nl", id := newpagina ]], GetTranslationRefs(page->id));
+
+  // STORY: Without write access the Translations tab is read-only, like the rest of the dialog
+  testfw->BeginWork();
+  testfw->GetUserObject("lisa")->UpdateGrant("grant", "system:fs_browse", OpenTestsuiteJSSite()->rootobject->id, testfw->GetUserObject("lisa"), [ allowselfassignment := TRUE ]);
+  testfw->CommitWork();
+  testfw->SetTestUser("lisa");
+  AWAIT OpenProps(page2);
+  TestEq(TRUE, TT("name")->readonly, "The dialog is read-only");
+  TestEq(pagina2->id, TranslationField("Dutch")->value);
+  TestEq(TRUE, TranslationField("Dutch")->readonly);
+  TestEq(TRUE, TranslationField("German")->readonly);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+  testfw->SetTestUser("sysop");
+
+  // STORY: Taking a page out of the translations requires full access to it (clearing all fields doesn't: that only takes
+  //        the page itself out)
+  CallJS([ camelcase := TRUE ], "mod::webhare_testsuite/js/translations.ts#linkTranslations", page2->id, [ nl := pagina2->id, de := seite2->id ]);
+  testfw->BeginWork();
+  testfw->GetUserObject("lisa")->UpdateGrant("grant", "system:fs_fullaccess", rooten->id, testfw->GetUserObject("lisa"), [ allowselfassignment := TRUE ]);
+  testfw->CommitWork();
+  testfw->SetTestUser("lisa");
+  AWAIT OpenProps(page2);
+  TestEq(FALSE, TranslationField("Dutch")->readonly);
+  PickTranslation("Dutch", 0);
+  AWAIT ExpectWorkErrors(PTR TTClick(":Ok"), [ messagemask := "*full access to '" || pagina2->whfspath || "'*" ]);
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":Cancel"));
+  AWAIT ExpectScreenChange(-1, PTR TTEscape); //close filemgr
+  testfw->SetTestUser("sysop");
+  TestEq([[ lang := "de", id := seite2->id ], [ lang := "nl", id := pagina2->id ]], GetTranslationRefs(page2->id));
+}
+
 RunTestframework([ PTR ObjectProps
                  , PTR ObjectPropsWithYamlFields
                  , PTR TestRenameSiteConflict
                  , PTR TestPinFlip
                  , PTR TestClearedNameFollowsTitle
                  , PTR TestObjectPropsThroughObjectEditor
+                 , PTR TestTranslationsTab
                  ], [ testusers := [[ login := "sysop", grantrights := ["system:sysop"] ]
+                                   ,[ login := "lisa" ] //only gets browse rights, in TestTranslationsTab
                                    ]]);

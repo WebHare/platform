@@ -32,5 +32,8 @@ export { createWHFSExportZip, storeWHFSExport, type ExportWHFSOptions, type WHFS
 export { importIntoWHFS, pruneWHFSImport, type ImportWHFSOptions, type ImportWHFSResult, type ImportWHFSProgress, type ImportWHFSAction, type WHFSImportPruneScope, type PruneWHFSImportOptions, type PruneWHFSImportResult } from "./import";
 export { parseYamlPluginConfig } from "./applytester";
 
+export { getTranslations, setTranslations, planTranslations, translationsMutex } from "./translations";
+export type { Translation, TranslationRef, GetTranslationsOptions, TranslationGroupMember, TranslationPlan, TranslationProblem } from "./translations";
+
 export { lookupInWHFSRegister, setWHFSRegisterSlot } from "./register";
 export { WHFSError, type WHFSErrorCode } from "./error";

@@ -4,6 +4,7 @@ import type { DataLayerEntry } from "@webhare/frontend";
 import type { SchemaOrg } from "@webhare/deps";
 import { resizeTSDescriptor, type ExportedTSDescriptor } from "@webhare/hscompat";
 import type { ResourceDescriptor, ResizeMethod } from "@webhare/services";
+import type { Translation } from "@webhare/whfs";
 
 
 const INITIAL_ROBOTS_TAG = {
@@ -49,6 +50,12 @@ function fixupFAQPage(item: StructuredDataItem): NormalizedFaqPage | null {
 /** Value of a field in PageMetadata.consilioFields. Records are allowed for catalog fields mapped as objects */
 export type ConsilioFieldValue = string | number | boolean | string[] | { [key: string]: ConsilioFieldValue };
 
+/** A language version of the current page, see PageMetadata.translations */
+export type PageTranslation = Translation & {
+  /** True for the page itself */
+  isCurrent: boolean;
+};
+
 /** Manages page level metadata */
 export class PageMetadata {
   viewport = "width=device-width, initial-scale=1";
@@ -59,6 +66,11 @@ export class PageMetadata {
   description = "";
   keywords = "";
   canonicalUrl: string | null = null;
+
+  /** Language versions of this page, including the page itself (`isCurrent`) and, for languages without a
+   * translation, the translation of the closest parent folder that has one or that folder itself (`isFallback`). Sorted by language. Empty if
+   * there are no translations. Used to generate the `<link rel="alternate" hreflang>` tags */
+  translations: PageTranslation[] = [];
 
   /** H1/pageHeading to use for this page */
   pageHeading = "";

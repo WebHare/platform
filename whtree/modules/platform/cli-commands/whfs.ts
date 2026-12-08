@@ -17,6 +17,7 @@ import { loadlib } from '@webhare/harescript';
 import { join } from 'path';
 import { exportFileAsFetch, WebHareBlob } from '@webhare/services';
 import { omit } from '@webhare/std';
+import { runCheckTranslations } from '@mod-platform/js/whfs/check-translations';
 
 
 async function displayUsage(opts: { threshold: number; maxDepth?: number; versionsInSite?: boolean; format: "table" | "json" }) {
@@ -413,6 +414,16 @@ This shows per type the number of files and folders of that type (objects), with
           console.log(JSON.stringify({ link }));
         else
           console.log(link);
+      }
+    },
+    "check-translations": {
+      description: "Report translation groups with more than one member with the same language or with both folders and files (on stderr, exits with an error then), and translation groups that don't do anything",
+      flags: {
+        "fix": "Split translation groups with both folders and files, and clear the translation groups that don't do anything (on objects without a site language, or on the only object with that group)",
+      },
+      main: async ({ opts }) => {
+        if (!await runCheckTranslations({ fix: opts.fix, json: opts.json }))
+          process.exitCode = 1;
       }
     },
     "show-usage": {

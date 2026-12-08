@@ -390,6 +390,9 @@ types:
       canonical:
         type: whfsRef
         comment: Points to the canonical URL of this page. No defined effect yet on folders
+      translationGroup:
+        type: string
+        comment: Translation group of this file or folder. All files and folders with the same translation group are translations of each other, their languages are their site languages. Managed by setTranslations in @webhare/whfs
 
 deleteTypes:
   - http://www.webhare.net/xmlns/publisher/version # redundant with fs_history table. Deleted in WH6.0

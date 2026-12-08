@@ -2,6 +2,7 @@ import type * as Sp from "@mod-platform/generated/schema/siteprofile";
 import { parseResourcePath, resolveResource, toFSPath } from "@webhare/services";
 import { addModule, toHSSnakeCase } from "@webhare/services/src/naming";
 import { CSPMemberType, type CSPAddToCatalog, type CSPApplyRule, type CSPApplyTo, type CSPApplyToTestData, type CSPApplyToTo, type CSPBaseProperties, type CSPContentType, type CSPDynamicExecution, type CSPMember, type CSPMemberOverride, type CSPModifyType, type CSPRTDAllowedObject, type CSPRTDBlockStyle, type CSPRTDCellStyle, type CSPSiteFilter, type CSPSiteSetting, type CSPSource, type CSPWebRule, type CSPWidgetEditor, type YamlComponentDefinition } from "@webhare/whfs/src/siteprofiles";
+import { isValidLang } from "@webhare/whfs/src/langtags";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolveGid, resolveTid } from "@webhare/gettid/src/clients";
@@ -683,6 +684,7 @@ function parseBaseProps(context: SiteProfileParserContext, props: Sp.ApplyBasePr
       // seotab probably shouldn't be configurable once you switch to YAML. or we make them explicit temporary opt-outs
       seotab: true,
       pageheading: false,
+      alternatelanguages: [],
       //NOTE these don't enable a configurable setting, but enforce it! it should probably not be part of <baseproperties>/baseProps
       noindex: false,
       nofollow: false,
@@ -695,6 +697,9 @@ function parseBaseProps(context: SiteProfileParserContext, props: Sp.ApplyBasePr
         context.addMessage({ type: "warning", message: `The baseProps property '${oldName}' will be deprecated in the future, use '${newName}' instead` }, props);
 
     const haslist = new Set(typedKeys(props).map(k => k.toUpperCase()));
+    for (const lang of props.alternateLanguages ?? [])
+      if (!isValidLang(lang))
+        context.addMessage({ type: "error", message: `Invalid language code '${lang}' in alternateLanguages, expected a language tag in its canonical casing such as 'en' or 'en-US'` }, props);
 
     return {
       haslist: [...haslist].toSorted() as Array<Uppercase<keyof CSPBaseProperties>>,
@@ -707,7 +712,8 @@ function parseBaseProps(context: SiteProfileParserContext, props: Sp.ApplyBasePr
       noindex: props.noIndex || props.noindex || false,
       nofollow: props.noFollow || props.nofollow || false,
       noarchive: props.noArchive || props.noarchive || false,
-      pageheading: props.pageHeading || false
+      pageheading: props.pageHeading || false,
+      alternatelanguages: props.alternateLanguages || []
     };
   }
 }

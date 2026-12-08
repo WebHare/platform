@@ -661,6 +661,7 @@ PUBLIC OBJECT FUNCTION CreateMetatabsRenderer(RECORD objdata) {
       page_heading := FALSE,
       is_unlisted := FALSE,
       require_title := FALSE,
+      alternate_languages := STRING[]
     ]
   ], metatabsconfig);
 

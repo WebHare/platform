@@ -146,6 +146,10 @@ function createAPIError(req: TypedRestRequest<AuthorizedWRDAPIUser, "*">, e: WHF
     case "object-not-found":
       statusCode = 404; // Not Found
       break;
+    case "no-site-language": //only thrown by setTranslations, which this API doesn't use
+    case "language-mismatch":
+    case "in-other-group":
+      throw e;
     default:
       throw new Error(`Unhandled WHFS error code: ${e.code satisfies never}`);
   }

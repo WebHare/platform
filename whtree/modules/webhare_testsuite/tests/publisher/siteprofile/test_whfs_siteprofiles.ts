@@ -80,6 +80,8 @@ async function testSiteProfiles() {
 
   test.eq("en", await (await getApplyTester("site::webhare_testsuite.testsitejs/testpages/markdownpage")).getSiteLanguage(), "Undefined falls back to 'en'");
   test.eq("ps-AF", await (await getApplyTester("site::webhare_testsuite.testsitejs/testpages/staticpage-ps-af")).getSiteLanguage());
+  test.eq(null, await (await getApplyTester("site::webhare_testsuite.testsitejs/testpages/markdownpage")).getSiteLanguage({ allowMissing: true }), "allowMissing returns null instead of 'en'");
+  test.eq("ps-AF", await (await getApplyTester("site::webhare_testsuite.testsitejs/testpages/staticpage-ps-af")).getSiteLanguage({ allowMissing: true }));
 
   {
     const emptyfolder = await (await test.getTestSiteJS()).openFolder("testsuiteportal/empty folder");
