@@ -55,8 +55,10 @@ test.runTests(
       test.click(test.qSA(comp, "div.t-chips__chip")[2]);
       await test.waitForUI(); // onselect handler triggers modality layer
 
+      // double click in a single gesture. two separate test.click()s only become a dblclick if they are less than 100ms apart
       comp = testpanel.querySelector('t-chips') as HTMLDivElement;
-      test.click(test.qSA(comp, "div.t-chips__chip")[2]);
+      const thirdchip = test.qSA(comp, "div.t-chips__chip")[2];
+      await test.sendMouseGesture([{ el: thirdchip, down: 0 }, { up: 0 }, { el: thirdchip, down: 0 }, { up: 0 }]);
       await test.waitForUI();
       test.eq("1", tt.comp("opencounter").querySelector("input")?.value);
 
