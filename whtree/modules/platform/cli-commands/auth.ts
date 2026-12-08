@@ -1,5 +1,6 @@
 // @webhare/cli: Control WebHare users and rights
 
+import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
 import jwt from "jsonwebtoken";
 import { formatTable } from "@mod-platform/js/cli/output";
 import { type AnyWRDSchema, type WRDSchemaLike, type WRDSchemaType, getSchemaSettings, isValidWRDTag, updateSchemaSettings, wrd } from '@webhare/wrd';
@@ -38,6 +39,7 @@ async function describeIdp(schema: WRDSchemaType<WRDSchemaLike["wrd:idp"]>) {
   return {
     openIdServer: settings.loginSettings?.openIdServer === true,
     dynamicRegistration: settings.dynamicRegistration?.enabled === true,
+    mcpRegistration: await getMCPRegistrationSettings(schema.tag).then(mcp => ({ enabled: mcp.mcpRegistration, servers: mcp.servers.map(server => server.name) })),
     issuer: await getOpenIDIssuer(schema.tag),
     keys: pick(settings.signingKeys, ["availableSince", "keyId"]),
     metadataUrl: await getOpenIDMetadataURL(schema.tag),
@@ -95,14 +97,17 @@ runCli({
           console.log("OpenID Provider: " + (idp.openIdServer ? "enabled" : "disabled"));
           console.log("OpenID Metadata: " + (idp.metadataUrl || "not available"));
           console.log("Dynamic registration: " + (idp.dynamicRegistration ? "enabled" : "disabled"));
+          console.log("MCP registration: " + (!idp.mcpRegistration.servers.length ? "not available, the schema has no MCP servers"
+            : `${idp.mcpRegistration.enabled ? "enabled" : "disabled"} (for ${idp.mcpRegistration.servers.join(", ")}, see 'wh mcp')`));
         }
       }
     },
     setup: {
       shortDescription: "Configure authentication settings",
-      description: "Configure the authentication settings of a schema. Dynamic client registration (RFC 7591) is required by MCP clients",
+      description: "Configure the authentication settings of a schema. Dynamic client registration (RFC 7591) lets any client register itself, with any http(s) redirect URI. "
+        + "WebHare peers and other OpenID clients need it. MCP clients don't: they can register with a schema that has MCP servers anyway (see 'wh mcp setup')",
       options: {
-        "dynamic-registrations": { description: "Allow clients to register themselves (true or false)", type: enumOption(["true", "false"]) }
+        "dynamic-registrations": { description: "Allow any client to register itself (true or false)", type: enumOption(["true", "false"]) }
       },
       main: async ({ opts }) => {
         const wrdSchema = await getUserApiSchemaName(opts);
@@ -111,7 +116,9 @@ runCli({
           throw new CLIRuntimeError("Nothing to configure, specify eg. --dynamic-registrations=true", { showHelp: true });
 
         await beginWork();
-        await updateSchemaSettings(schema, { dynamicRegistration: { enabled: opts.dynamicRegistrations === "true" } });
+        //Keep the other settings, eg. those for MCP registration (wh mcp setup)
+        const { dynamicRegistration } = await getSchemaSettings(schema, ["dynamicRegistration"]);
+        await updateSchemaSettings(schema, { dynamicRegistration: { ...dynamicRegistration, enabled: opts.dynamicRegistrations === "true" } });
         await commitWork();
 
         const idp = await describeIdp(schema);

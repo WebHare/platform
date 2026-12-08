@@ -778,6 +778,11 @@ async function testMCPCli() {
   test.eq(1, unknown.status);
   test.eq(/No MCP server 'webhare_testsuite:no_such_server'/, unknown.stderr);
 
+  //wh auth describe shows MCP registration next to dynamic registration
+  const authDescribe = spawnSync("wh", ["auth", "--schema", "webhare_testsuite:testschema", "describe", "--json"], { shell: false, encoding: "utf-8", stdio: ["inherit", "pipe", "pipe"] });
+  test.eq(0, authDescribe.status, authDescribe.stderr);
+  test.eqPartial({ dynamicRegistration: true, mcpRegistration: { enabled: true, servers: ["webhare_testsuite:testserver"] } }, JSON.parse(authDescribe.stdout));
+
   ////////////////////////////////////////////////////////////////
   // STORY: wh mcp setup configures MCP registration for the server's schema
   const schema = wrd<WRDSchemaLike["platform:basewrdschema"]>("webhare_testsuite:testschema");
@@ -815,6 +820,13 @@ async function testMCPCli() {
   test.eq(0, deleted.status, deleted.stderr);
   test.eq([clients[1].clientId], listClients().map(client => client.clientId));
   test.eq(1, runWHMCP(["clients", "webhare_testsuite:testserver", "--delete", mcpClient?.clientId ?? ""]).status);
+
+  //wh auth setup changes open registration without losing the MCP registration settings
+  setup(["--registration=false"]);
+  const authSetup = spawnSync("wh", ["auth", "--schema", "webhare_testsuite:testschema", "setup", "--dynamic-registrations=false"], { shell: false, encoding: "utf-8", stdio: ["inherit", "pipe", "pipe"] });
+  test.eq(0, authSetup.status, authSetup.stderr);
+  test.eq({ dynamicRegistration: { enabled: false, mcp: { enabled: false } } }, await getSchemaSettings(schema, ["dynamicRegistration"]));
+  setup(["--registration=true"]);
 }
 
 test.runTests([
