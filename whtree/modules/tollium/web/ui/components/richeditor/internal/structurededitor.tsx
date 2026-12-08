@@ -293,10 +293,16 @@ export default class StructuredEditor extends EditorBase {
           pastecontent.append(parsed.body.firstChild);
 
         /* 'Copy image' in a browser offers both the HTML (with the remote image URL) and the image itself. Prefer the
-           image data, as we can't download the remote URL if its server doesn't send CORS headers */
+           image data, as we can't download the remote URL if its server doesn't send CORS headers.
+           Only do this if the image is all the pasted content shows: apps like Word also offer an image, but that's a
+           rendering of the whole selection, not of the image inside it. Don't require a bare <img>, as Office wraps
+           even a single copied picture in paragraphs and spans */
         const pastedimgs = pastecontent.querySelectorAll("img");
         const imagefiles = Array.from((clipboardData.files ?? []) as FileList).filter(file => file.type.startsWith("image/"));
-        const objecturl = pastedimgs.length === 1 && imagefiles.length === 1 ? this.createPastedObjectURL(imagefiles[0]) : null;
+        const isonlyimage = pastedimgs.length === 1
+          && !pastecontent.textContent.trim()
+          && !pastecontent.querySelector("table, hr, svg, video, audio, iframe, object, embed, canvas");
+        const objecturl = isonlyimage && imagefiles.length === 1 ? this.createPastedObjectURL(imagefiles[0]) : null;
         if (objecturl)
           pastedimgs[0].src = objecturl;
 

@@ -611,6 +611,37 @@ test.runTests(
       }
     },
 
+    "Ignore clipboard rendering of pasted content",
+    async function () {
+      const rte = rtetest.getRTE(test.getWin(), 'structured');
+      const editor = rte.getEditor() as StructuredEditor;
+      rtetest.setStructuredContent(editor, '<p class="normal">"Start(*0*)"</p>');
+
+      //Word offers the HTML (with a local image URL) and a rendering of the whole selection. That rendering must not replace the image
+      const rendering = new File([await (await fetch("/tollium_todd.res/webhare_testsuite/tollium/logo.png")).blob()], "image.png", { type: "image/png" });
+      await rtetest.paste(editor, {
+        typesdata: { "text/html": `<p>Word text <img src="file:///C:/Users/someone/AppData/Local/Temp/msohtmlclip1/01/clip_image001.png"></p>` },
+        files: [rendering]
+      });
+      await test.wait(() => !rte.qS(".wh-rtd__img--uploading"));
+      await test.wait("ui");
+
+      test.eq(0, rte.qSA("img").length, "The rendering should not have been used for the unusable local image");
+      test.eq(/Word text/, rte.getBody().textContent);
+
+      //If just the picture was copied, the rendering is that picture. Word still wraps it in a paragraph
+      rtetest.setStructuredContent(editor, '<p class="normal">"Start(*0*)"</p>');
+      await rtetest.paste(editor, {
+        typesdata: { "text/html": `<p class=MsoNormal><span lang=NL><img width=20 height=10 src="file:///C:/Users/someone/AppData/Local/Temp/msohtmlclip1/01/clip_image001.png"></span><o:p></o:p></p>` },
+        files: [rendering]
+      });
+      await test.wait(() => !rte.qS(".wh-rtd__img--uploading"));
+      await test.wait("ui");
+
+      test.eq(1, rte.qSA("img").length, "A single copied picture should use the clipboard image");
+      test.assert(!rte.qR<HTMLImageElement>("img").src.startsWith("blob:"), "Image should have been uploaded");
+    },
+
     "Paste percent-encoded image data URL",
     async function () {
       const rte = rtetest.getRTE(test.getWin(), 'structured');
