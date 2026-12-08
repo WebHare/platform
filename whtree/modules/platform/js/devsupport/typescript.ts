@@ -7,6 +7,7 @@ import { whconstant_builtinmodules } from "@mod-system/js/internal/webhareconsta
 import { storeDiskFile } from "@webhare/system-tools";
 import { generateTSConfigTextForModule } from "@mod-system/js/internal/generation/gen_typescript";
 import { prepTSHost } from "@webhare/test/src/testsupport";
+import { registerSharedTSProgram } from "./sharedprograms";
 
 function mapDiagnostics(basedir: string, diagnostics: ts.Diagnostic[]): ValidationMessageWithType[] {
   const issues: ValidationMessageWithType[] = [];
@@ -176,18 +177,41 @@ async function getTSCFiles(modulename: string) {
   return await getValidatableFiles(config, modulename, { fileMask: /\.(ts|tsx)$/ });
 }
 
+/** Get the files to check for a TypeScript project. The core modules and the jssdk share one project ('platform'), and
+    checking it checks the files of all of them (not just the ones the platform module imports) */
+async function getTSCProjectFiles(modulename: string) {
+  const isPlatform = modulename === "jssdk" || whconstant_builtinmodules.includes(modulename);
+  if (!isPlatform)
+    return await getTSCFiles(modulename);
+
+  const files = await Promise.all([...whconstant_builtinmodules, "jssdk"].map(getTSCFiles));
+  return files.flat();
+}
+
 export async function checkUsingTSC(modulename: string, options?: { files: string[] }): Promise<ValidationMessageWithType[]> {
   const isPlatform = modulename === "jssdk" || whconstant_builtinmodules.includes(modulename);
   const projectRoot = isPlatform ? backendConfig.installationRoot : backendConfig.module[modulename].root;
   const projectFile = projectRoot + "tsconfig.json";
-  if (!isPlatform) //Update if needed
-    await storeDiskFile(projectFile, await generateTSConfigTextForModule(modulename), { overwrite: true, onlyIfChanged: true });
 
-  const tsbuildinfodir = backendConfig.dataRoot + "caches/platform/typescript";
-  await mkdir(tsbuildinfodir, { recursive: true });
+  //Register before the first await, so an ESLint run started right after us will wait for our program
+  const sharedProgram = Promise.withResolvers<ts.Program | null>();
+  registerSharedTSProgram(projectFile, sharedProgram.promise);
 
-  const files = options?.files ?? await getTSCFiles(modulename);
-  let { host, tsOptions, program, diagnostics, builderProgram } = await prepTSHost(projectFile, { setFiles: files, ignoreErrors: true, tsBuildInfoFile: path.join(tsbuildinfodir, modulename + ".tsbuildinfo") });
+  let prepared;
+  try {
+    if (!isPlatform) //Update if needed
+      await storeDiskFile(projectFile, await generateTSConfigTextForModule(modulename), { overwrite: true, onlyIfChanged: true });
+
+    const tsbuildinfodir = backendConfig.dataRoot + "caches/platform/typescript";
+    await mkdir(tsbuildinfodir, { recursive: true });
+
+    const files = options?.files ?? await getTSCProjectFiles(modulename);
+    prepared = await prepTSHost(projectFile, { setFiles: files, ignoreErrors: true, tsBuildInfoFile: path.join(tsbuildinfodir, modulename + ".tsbuildinfo") });
+  } finally {
+    sharedProgram.resolve(prepared?.program ?? null);
+  }
+  const { host, tsOptions, program, builderProgram } = prepared;
+  let { diagnostics } = prepared;
 
   const emitResult = builderProgram.emit();
   diagnostics = diagnostics.concat(emitResult.diagnostics);
