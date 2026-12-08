@@ -2,8 +2,17 @@
 
   <sitesettings>
     <webruleset xmlns="http://www.webhare.net/xmlns/system/moduledefinition" priority="after">
-      <webrule path="/.well-known/openid-configuration" match="exact" router="/js/auth/metadata.ts#wellKnownRouter" />
-      <webrule path="/.well-known/oauth-authorization-server" match="exact" router="/js/auth/metadata.ts#oauthAuthorizationServerRouter" />
+      <!-- Browser based clients (eg. MCP clients) read the metadata with cross-origin requests -->
+      <webrule path="/.well-known/openid-configuration" match="exact" router="/js/auth/metadata.ts#wellKnownRouter">
+        <addheader header="Access-Control-Allow-Origin" value="*" />
+        <addheader header="Access-Control-Allow-Methods" value="GET, OPTIONS" />
+        <addheader header="Access-Control-Allow-Headers" value="accept, content-type, mcp-protocol-version" />
+      </webrule>
+      <webrule path="/.well-known/oauth-authorization-server" match="exact" router="/js/auth/metadata.ts#oauthAuthorizationServerRouter">
+        <addheader header="Access-Control-Allow-Origin" value="*" />
+        <addheader header="Access-Control-Allow-Methods" value="GET, OPTIONS" />
+        <addheader header="Access-Control-Allow-Headers" value="accept, content-type, mcp-protocol-version" />
+      </webrule>
     </webruleset>
   </sitesettings>
 
