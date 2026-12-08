@@ -1,7 +1,7 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { createFirstPartyToken, type JWTPayload } from "@webhare/auth";
 import { createCodeVerifier, IdentityProvider } from "@webhare/auth/src/identity";
-import { createMCPClient, type MCPHTTPError, type MCPProtocolError, type MCPToolOutput } from "@webhare/mcp";
+import { createMCPClient, openMCPServer, type MCPHTTPError, type MCPProtocolError, type MCPServerOpenError, type MCPToolOutput } from "@webhare/mcp";
 import type { whoami } from "@mod-webhare_testsuite/js/mcp-tools";
 import { HTTPSuccessCode } from "@webhare/router";
 import { IncomingWebRequest } from "@webhare/router/src/request";
@@ -13,6 +13,7 @@ import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthoriz
 import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 import { getMCPServerForPath, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
 import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
+import { getAuthSettings } from "@webhare/auth/src/settings";
 import { getMCPServerInstructions } from "@mod-platform/js/mcp/tools";
 import { collectMCPInstructions } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
@@ -24,7 +25,9 @@ let mcpClient: { clientId: string; clientSecret: string } | undefined;
 async function setupMCP() {
   await test.resetWTS({
     users: {
-      sysop: { grantRights: ["system:sysop"] }
+      sysop: { grantRights: ["system:sysop"] },
+      blocked: {},
+      closed: {}
     },
     wrdSchema: "webhare_testsuite:testschema",
     schemaDefinitionResource: toResourcePath(__dirname + "/data/usermgmt_oidc.wrdschema.xml")
@@ -67,6 +70,72 @@ async function testPlatformServer() {
     test.eqPartial({ resource: backendOrigin + "/.wh/mcp/platform/webhare" }, await metadata.json());
   else
     test.eqPartial({ error: new RegExp(`isn't enabled for WRD schema '${primarySchema}'`) }, await metadata.json());
+}
+
+async function testLocalServer() {
+  //Dynamic registration isn't enabled yet, so the server isn't offered over HTTP. It's still available in-process
+  const sysop = test.getUser("sysop");
+  const server = await openMCPServer("webhare_testsuite:testserver", { user: sysop.wrdId, scopes: ["testfw"] });
+  test.eqPartial({ server: "webhare_testsuite:testserver", title: "WebHare testsuite", wrdSchema: "webhare_testsuite:testschema" }, server);
+  test.assert(server.instructions?.includes("This is the MCP server of the WebHare testsuite."), `Expected our instructions in ${JSON.stringify(server.instructions)}`);
+  test.eq(["whoami", "greet", "fail"], (await server.listTools()).map(tool => tool.name).filter(name => ["whoami", "greet", "fail"].includes(name)));
+
+  //Tools get the user, server and scopes we opened the server with
+  const whoamiResult = await server.callTool<MCPToolOutput<typeof whoami>>("whoami");
+  test.eq(undefined, whoamiResult.isError);
+  test.eqPartial({ wrdSchema: "webhare_testsuite:testschema", entityId: sysop.wrdId, login: sysop.login, scopes: ["testfw"] }, whoamiResult.structuredContent);
+
+  //Arguments are validated, and failing tools don't reveal their exception, just like over HTTP
+  test.eq({ content: [{ type: "text", text: "Hello, Arnold!" }], structuredContent: { greeting: "Hello, Arnold!" } }, await server.callTool("greet", { name: "Arnold" }));
+  test.eqPartial({ isError: true, content: [{ text: /^Invalid arguments for tool 'greet': .*must have required property 'name'/ }] }, await server.callTool("greet"));
+  test.eq({ content: [{ type: "text", text: "Tool 'fail' failed with an internal error" }], isError: true }, await server.callTool("fail"));
+
+  //Unknown tools and non-object arguments are protocol errors, as over HTTP
+  test.eq(-32602, (await test.throws(/error -32602.*Unknown tool: nosuchtool/, server.callTool("nosuchtool")) as MCPProtocolError).code);
+  test.eq(-32602, (await test.throws(/error -32602/, server.callTool("whoami", ["x"] as unknown as Record<string, unknown>)) as MCPProtocolError).code);
+
+  //The server must be declared, and the user must be an entity of its schema
+  test.eq("unknown-server", (await test.throws(/No MCP server named 'webhare_testsuite:nosuchserver'/, openMCPServer("webhare_testsuite:nosuchserver", { user: sysop.wrdId })) as MCPServerOpenError).code);
+  test.eq("unknown-user", (await test.throws(/User #2147483647 is not an entity of WRD schema 'webhare_testsuite:testschema'/, openMCPServer("webhare_testsuite:testserver", { user: 2147483647 })) as MCPServerOpenError).code);
+
+  //Like the HTTP endpoint for the owner of a token, we refuse users whose account isn't active
+  const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
+  const blocked = test.getUser("blocked").wrdId;
+  await openMCPServer("webhare_testsuite:testserver", { user: blocked });
+  await runInWork(() => testSchema.update("wrdPerson", blocked, { wrdauthAccountStatus: { status: "blocked", reason: "test_mcp" } }));
+  test.eq("account-disabled", (await test.throws(new RegExp(`User #${blocked} of MCP server 'webhare_testsuite:testserver' has been disabled`), openMCPServer("webhare_testsuite:testserver", { user: blocked })) as MCPServerOpenError).code);
+  const closed = test.getUser("closed").wrdId;
+  await openMCPServer("webhare_testsuite:testserver", { user: closed });
+  await runInWork(() => testSchema.close("wrdPerson", closed));
+  test.eq("user-closed", (await test.throws(new RegExp(`User #${closed} has been closed in WRD schema 'webhare_testsuite:testschema'`), openMCPServer("webhare_testsuite:testserver", { user: closed })) as MCPServerOpenError).code);
+  const primarySchema = await getPrimaryUserSchemaTag();
+  //A fresh installation (eg. CI) has no users in the primary schema yet, so we add our own
+  const primaryUserSchema = wrd<"*">(primarySchema);
+  const authSettings = await getAuthSettings(primaryUserSchema) ?? throwError(`No account type set for '${primarySchema}'`);
+  const loginAttribute = authSettings.loginAttribute ?? throwError(`No login attribute set for '${primarySchema}'`);
+  const backendUserLogin = "mcp-backenduser@beta.webhare.net";
+  const backendUser = await runInWork(async () => {
+    //Remove the account left behind by an earlier run, so we always start with a fresh, active account
+    const oldUsers = await primaryUserSchema.query(authSettings.accountType).where(loginAttribute, "=", backendUserLogin).historyMode("all").select("wrdId").execute();
+    if (oldUsers.length)
+      await primaryUserSchema.delete(authSettings.accountType, oldUsers);
+    //The account closes itself after an hour, so it won't linger in the user management of the server running this test
+    return await primaryUserSchema.insert(authSettings.accountType, {
+      wrdClosed: new Date(Date.now() + 60 * 60 * 1000),
+      [loginAttribute]: backendUserLogin,
+      ...(authSettings.emailAttribute ? { [authSettings.emailAttribute]: backendUserLogin } : {}),
+      wrdFirstName: "MCP",
+      wrdLastName: "Backend user",
+      ...(authSettings.hasWhuserUnit ? { whuserUnit: await primaryUserSchema.search("whuserUnit", "wrdTitle", "Users", { matchCase: false }) ?? await primaryUserSchema.insert("whuserUnit", { wrdTitle: "Users" }) } : {}),
+      ...(authSettings.hasAccountStatus ? { wrdauthAccountStatus: { status: "active" } } : {})
+    });
+  });
+  await test.throws(/is not an entity of WRD schema 'webhare_testsuite:testschema'/, openMCPServer("webhare_testsuite:testserver", { user: backendUser }));
+
+  //A server with primaryUserSchema is opened for the users of the primary user management schema
+  const platformServer = await openMCPServer("platform:webhare", { user: backendUser });
+  test.eq(primarySchema, platformServer.wrdSchema);
+  await test.throws(new RegExp(`is not an entity of WRD schema '${primarySchema}'`), openMCPServer("platform:webhare", { user: sysop.wrdId }));
 }
 
 async function printConnectionInfo() {
@@ -251,6 +320,11 @@ async function testMCPEndpoint() {
       inputSchema: { type: "object", properties: {}, additionalProperties: false }
     }
   ], (await client.listTools()).filter(tool => ourToolNames.includes(tool.name)));
+
+  //The server offers the same tools in-process
+  const localServer = await openMCPServer("webhare_testsuite:testserver", { user: test.getUser("sysop").wrdId });
+  test.eq(await client.listTools(), await localServer.listTools());
+  test.eq(initializeResult.instructions, localServer.instructions);
 
   //whoami reads the user from the schema of the site's wrdauth configuration, using the schema's account settings
   const sysop = test.getUser("sysop");
@@ -558,6 +632,7 @@ test.runTests([
   setupMCP,
   testServerPaths,
   testPlatformServer,
+  testLocalServer,
   testDynamicRegistration, //enables dynamic registration, which the MCP server requires
   printConnectionInfo,
   testProtectedResourceMetadata,

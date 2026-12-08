@@ -1,4 +1,5 @@
-/* The tools and instructions an MCP server offers, and calling its tools */
+/* The tools and instructions an MCP server offers, and calling its tools. Shared by the HTTP endpoint (router.ts) and the
+   in-process API (local.ts), so both offer the same tools under the same names and call them the same way */
 
 import { importJSFunction, logError } from "@webhare/services";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";

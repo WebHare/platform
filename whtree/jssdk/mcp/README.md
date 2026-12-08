@@ -129,3 +129,35 @@ if (!result.isError)
 errors from the server, such as calling an unknown tool, throw an `MCPProtocolError` with the error `code`. HTTP errors,
 such as a missing or invalid bearer token, throw an `MCPHTTPError` with the `status` and `headers` of the response.
 `request()` and `notify()` send any other JSON-RPC request or notification.
+
+## Calling a server in-process
+
+Server-side code can use the tools of a declared MCP server directly, without the HTTP endpoint and OAuth2. For example,
+a chatbot can offer a server's tools to a model on behalf of the signed-in user:
+
+```ts
+import { openMCPServer } from "@webhare/mcp";
+
+const user = await context.getRequestUser(schema); //authenticate the user yourself
+const server = await openMCPServer("mymodule:portal", { user });
+
+const tools = await server.listTools();
+const result = await server.callTool("whoami");
+```
+
+- `openMCPServer` doesn't authenticate anything: the tools are called as `user`, so only pass a user you have
+  authenticated. It checks `user` as the HTTP endpoint checks the owner of an access token, and throws an
+  `MCPServerOpenError` if the server isn't declared, or if `user` isn't an entity of the server's WRD schema, has been
+  closed or has an account status that isn't active. Its `code` tells which: `unknown-server`, `unknown-schema`,
+  `unknown-user`, `user-closed` or `account-disabled`, so you can tell a user who may no longer use the server from a
+  bug in your own code.
+- The user is only checked when the server is opened. Open the server for each request (eg. each RPC call) rather than
+  keeping the connection, so a user who is disabled later can't keep using its tools.
+- The server doesn't need to be offered over HTTP: its schema needs no identity provider, and dynamic client
+  registration doesn't have to be enabled.
+- `listTools()` and `callTool()` behave as they do over HTTP and have the same signatures as on the client from
+  `createMCPClient`. Arguments are validated against the tool's `inputSchema`, and a tool that fails or throws returns a
+  result with `isError: true` and doesn't reveal the exception's message. An unknown tool throws an `MCPProtocolError`
+  with code `-32602`.
+- `scopes` (optional) sets the `scopes` tools get in their context. It defaults to none.
+- `instructions` has the server's instructions, as returned on `initialize`.
