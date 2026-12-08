@@ -290,8 +290,8 @@ test.runTests(
       const scriptnode = test.getDoc().createElement("script");
       quote.parentNode.insertBefore(scriptnode, quote);
 
-      // Give paste handlers chance to run
-      await test.sleep(1);
+      // Wait for the paste handlers to run (they run on a timer in the editor's frame)
+      await test.wait(() => !rte.qS("style") && !rte.qS("script"));
       test.eq(null, rte.qS("style")); //should be removed!
       test.eq(null, rte.qS("script")); //should be removed!
 
