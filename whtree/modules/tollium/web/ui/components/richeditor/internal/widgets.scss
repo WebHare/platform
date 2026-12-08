@@ -4,7 +4,6 @@
 {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
-  -moz-user-select: none;
   user-select: none;
 
   clear:both;
@@ -204,7 +203,6 @@ div.wh-rtd--margins-wide
 .wh-rtd-embeddedobject--block > * > .wh-rtd-embeddedobject__stickyheader
 {
   position: absolute;
-  position: -webkit-sticky; //Safari 12
   position: sticky;
   top: 0px;
   left: 0px;

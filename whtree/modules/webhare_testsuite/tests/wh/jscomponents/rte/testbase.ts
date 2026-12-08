@@ -5,7 +5,7 @@ import * as test from "@mod-tollium/js/testframework";
 import * as rtetest from "@mod-tollium/js/testframework-rte";
 import * as domlevel from '@mod-tollium/web/ui/components/richeditor/internal/domlevel';
 import * as rteapi from '@mod-tollium/web/ui/components/richeditor';
-import Range from '@mod-tollium/web/ui/components/richeditor/internal/dom/range';
+import { Range } from '@mod-tollium/web/ui/components/richeditor/internal/domlevel';
 
 const useblockfill = true;
 

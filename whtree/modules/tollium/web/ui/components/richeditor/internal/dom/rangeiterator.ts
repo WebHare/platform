@@ -17,8 +17,6 @@ export default class RangeIterator2 {
   constructor(xrange: domlevel.Range) {
     this.range = xrange.clone();
 
-    //console.log('ITR2 org range', richdebug.getStructuredOuterHTML(this.range.getAncestorElement(), { range: this.range }, true));
-
     if (this.range.isCollapsed())
       return;
 
@@ -39,8 +37,6 @@ export default class RangeIterator2 {
     this.localend = this.range.end.clone();
     this.localend.ascend(this.ancestor, false, true);
 
-    //console.log('ITR2 mod range', richdebug.getStructuredOuterHTML(this.ancestor, { range: this.range, localstart: this.localstart, localend: this.localend, current: this.current }, true));
-
     this.current = this.localstart.clone();
 
     this.node = this.localstart.getPointedNode();
@@ -59,17 +55,13 @@ export default class RangeIterator2 {
   }
 
   nextInternal(recursive: boolean) {
-    //console.log('ITR2 nextRecursive', richdebug.getStructuredOuterHTML(this.ancestor, { range: this.range, localstart: this.localstart, localend: this.localend, current: this.current }, true));
     if (!this.ancestor || !this.node || !this.current || this.current.equals(this.range.end)) {
-      //console.log(' immediately at end');
       this.node = null;
       return false;
     }
 
     if (this.localstart && this.current.equals(this.localstart)) {
-      //console.log(' at localstart');
       if (this.localstart.equals(this.range.start)) {
-        //console.log(' localstart === range.start');
         this.localstart = null;
       } else {
         this.localstart = this.range.start.clone();
@@ -77,7 +69,6 @@ export default class RangeIterator2 {
 
         this.current.assign(this.localstart);
         this.node = this.current.getPointedNode();
-        //console.log(' followed localstart', richdebug.getStructuredOuterHTML(this.ancestor, { range: this.range, localstart: this.localstart, localend: this.localend, current: this.current }, true));
         return true;
       }
     }
@@ -86,21 +77,16 @@ export default class RangeIterator2 {
       ++this.current.offset;
       this.current.ascend(this.ancestor, true);
 
-      //console.log(' no child, ++offset && ascended', richdebug.getStructuredOuterHTML(this.ancestor, { range: this.range, localstart: this.localstart, localend: this.localend, current: this.current }, true));
-
       if (this.current.equals(this.range.end)) {
-        //console.log(' at end');
         this.node = null;
         return false;
       } else {
-        //console.log(' ok');
         this.node = this.current.getPointedNode();
         return true;
       }
     }
 
     if (this.localend && this.current.equals(this.localend)) {
-      //console.log(' at localend');
       if (this.localend.equals(this.range.end)) {
         this.node = null;
         return false;
@@ -112,13 +98,9 @@ export default class RangeIterator2 {
       this.current.element = this.node;
       this.current.offset = 0;
 
-      //console.log(' followed localend', richdebug.getStructuredOuterHTML(this.ancestor, { range: this.range, localstart: this.localstart, localend: this.localend, current: this.current }, true));
-
       this.node = this.current.getPointedNode();
       return true;
     } else {
-      //console.log(' into child', richdebug.getStructuredOuterHTML(this.ancestor, { range: this.range, localstart: this.localstart, localend: this.localend, current: this.current }, true));
-
       this.current.element = this.node;
       this.current.offset = 0;
 

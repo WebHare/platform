@@ -2,7 +2,7 @@ import * as dompack from '@webhare/dompack';
 
 import { ToolbarButton as GenericToolbarButton, type ToolbarButtonOptions } from '@mod-tollium/web/ui/components/toolbar/toolbars';
 import type { RTEComponent } from './types';
-import type { TextFormattingState } from './editorbase';
+import type { TextFormattingState } from './formattingstate';
 import type StructuredEditor from './structurededitor';
 import type { BlockStyle, CellStyle } from './parsedstructure';
 
@@ -53,8 +53,8 @@ abstract class ToolbarSimpleButtonBase extends ToolbarButtonBase {
       {
         className: "wh-rtd-button",
         on: {
-          "mousedown": this.mousedown.bind(this),
-          "click": this.click.bind(this),
+          "mousedown": evt => this.mousedown(evt),
+          "click": evt => this.click(evt),
         },
         dataset: { button: buttonname }
       });
@@ -153,13 +153,9 @@ abstract class StyleButtonBase extends ToolbarButtonBase {
     this.optionlist = [];
 
     const styles = selstate ? this.getAvailableStyles(selstate) : [];
-    for (let i = 0; i < styles.length; ++i) {
-      const bs = styles[i];
+    for (const bs of styles) {
       const title = bs.def.title ? bs.def.title : bs.tag;
       const opt: HTMLOptionElement = <option class="wh-rtd__toolbaroption" value={bs.tag}>{title}</option>;
-
-      //@ts-expect-error shouldn't expando-prop it..
-      opt.blockstyle = bs;
       this.optionlist.push(opt);
     }
 
@@ -263,8 +259,8 @@ class InsertTableButton extends ToolbarButtonBase {
     this.button.popoverTargetElement = this.listnode;
     this.node = <span class="wh-rtd-tablepicker">{this.button}{this.listnode}</span>;
 
-    this.listnode.addEventListener("mouseleave", this.hoverItem.bind(this));
-    this.listnode.addEventListener("mousemove", this.hoverItem.bind(this));
+    this.listnode.addEventListener("mouseleave", evt => this.hoverItem(evt));
+    this.listnode.addEventListener("mousemove", evt => this.hoverItem(evt));
     this.listnode.addEventListener("click", event => this.doInsertTable(event));
     for (let row = 0; row < this.initialrows; ++row)
       for (let col = 0; col < this.initialcolumns; ++col) {
@@ -422,8 +418,7 @@ export default class RTEToolbar {
   buildButtonBar() {
     this.el.replaceChildren();
 
-    for (let rowidx = 0; rowidx < this.options.layout.length; ++rowidx) {
-      const row = this.options.layout[rowidx];
+    for (const row of this.options.layout) {
       for (let groupidx = 0; groupidx < row.length; ++groupidx) {
         const group = row[groupidx];
 
@@ -460,7 +455,7 @@ export default class RTEToolbar {
 
   onStateChange() {
     const selstate = this.rte.getSelectionState();
-    for (let i = 0; i < this.buttons.length; ++i) //ADDME Perhaps we shouldn't have separators inside the button array, but separate button-layout from list-of-buttons
-      this.buttons[i].updateState(selstate);
+    for (const button of this.buttons) //ADDME Perhaps we shouldn't have separators inside the button array, but separate button-layout from list-of-buttons
+      button.updateState(selstate);
   }
 }

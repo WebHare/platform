@@ -1,6 +1,6 @@
 import * as domlevel from "./domlevel";
 import { encodeString } from "@webhare/std";
-import Range from './dom/range';
+import { Range } from './domlevel';
 import type EditorBase from './editorbase';
 
 type NamedLocators = Record<string, domlevel.Locator>;
@@ -113,7 +113,7 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
     return '<undefined>';
 
   let retval = '';
-  if (node.nodeType === 11 || node.nodeType === 9) {
+  if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE || node.nodeType === Node.DOCUMENT_NODE) {
     for (let i = 0; i < node.childNodes.length; ++i) {
       if (i !== 0 && !indent)
         retval += ' ';
@@ -126,15 +126,13 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
     retval += getNamedLocatorsText(namedlocators, node, node.childNodes.length, indent);
     return retval;
   }
-  if (node.nodeType === 1) {
+  if (node.nodeType === Node.ELEMENT_NODE) {
     const attributes = (node as Element).attributes;
     retval += '<' + encodeString(node.nodeName, 'attribute');
-    for (let i = 0; i < attributes.length; ++i) {
-      const attrvalue = String(attributes[i].value || attributes[i].nodeValue || '');
+    for (const attr of attributes) {
+      const attrvalue = String(attr.value || attr.nodeValue || '');
       if (attrvalue) {
-        const attrname = String(attributes[i].nodeName);
-        if (attrvalue.substr(0, 9) === "function (") // Readability for IE8
-          continue;
+        const attrname = String(attr.nodeName);
         retval += ' ' + encodeString(attrname, 'attribute') + '="' + encodeString(attrvalue, 'attribute') + '"';
       }
     }
@@ -158,22 +156,22 @@ function getStructuredOuterHTMLInternal(node: Node | undefined, namedlocators: N
       retval += getIndentedLineBreak(indent);
     return retval + '</' + encodeString(node.nodeName, 'attribute') + '>';
   }
-  if (node.nodeType === 3 || node.nodeType === 4 || node.nodeType === 8) {
-    if (node.nodeType === 3)
+  if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE || node.nodeType === Node.COMMENT_NODE) {
+    if (node.nodeType === Node.TEXT_NODE)
       retval += '#text:';
-    if (node.nodeType === 4)
+    if (node.nodeType === Node.CDATA_SECTION_NODE)
       retval += '#cdata:';
-    if (node.nodeType === 8)
+    if (node.nodeType === Node.COMMENT_NODE)
       retval += '#comment:';
 
     let text = '';
-    const intext = node.nodeValue ?? ''; //use temp as accessing long nodeValues is slow on IE
+    const intext = node.nodeValue ?? '';
     for (let i = 0; i < intext.length; ++i) {
       text += getNamedLocatorsText(namedlocators, node, i);
-      text += intext.substr(i, 1);
+      text += intext.charAt(i);
     }
     text += getNamedLocatorsText(namedlocators, node, intext.length);
-    const valenc = unescape(escape(encodeString(text, 'attribute')).split('%u').join('\\u').split('%A0').join('\\u00A0'));
+    const valenc = unescape(escape(encodeString(text, 'attribute')).replaceAll('%u', '\\u').replaceAll('%A0', '\\u00A0'));
     retval += '"' + valenc + '"';// + (valenc !== urienc ? ' - "' + urienc + '"' : '');
     return retval;
   }
@@ -185,7 +183,7 @@ function unstructureDom(node: Node, locators: Array<domlevel.Locator | null> = [
   for (let i = 0; i < node.childNodes.length;) {
     const child = node.childNodes[i];
 
-    if (child.nodeType !== 3) {
+    if (child.nodeType !== Node.TEXT_NODE) {
       unstructureDom(child, locators);
       ++i;
       continue;
@@ -196,7 +194,7 @@ function unstructureDom(node: Node, locators: Array<domlevel.Locator | null> = [
     let quoted = false;
     let locator = new domlevel.Locator(node, i);
     for (let a = 0; a < text.length;) {
-      if (text.substr(a, 2) === '(*') {
+      if (text.startsWith('(*', a)) {
         const endpos = text.indexOf('*)', a);
 
         const pos = parseInt(text.substring(a + 2, endpos));
@@ -209,11 +207,11 @@ function unstructureDom(node: Node, locators: Array<domlevel.Locator | null> = [
         foundlocator = true;
         continue;
       }
-      if (text.substr(a, 1) === '"') {
+      if (text[a] === '"') {
         if (!quoted) {
           if (!(result === null)) {
             const next = child.nextSibling;
-            const newnode = document.createTextNode(text.substr(a));
+            const newnode = document.createTextNode(text.slice(a));
             if (next)
               node.insertBefore(newnode, next);
             else
@@ -231,7 +229,7 @@ function unstructureDom(node: Node, locators: Array<domlevel.Locator | null> = [
         continue;
       }
       if (quoted) {
-        result += text.substr(a, 1);
+        result += text.charAt(a);
         ++locator.offset;
       } else
         throw new Error("Unquoted content! " + (node as Element).innerHTML);
@@ -321,7 +319,7 @@ class SourceDebugger {
 
 function getAllLocatorsInNode(node: Node): domlevel.Locator[] {
   let list: domlevel.Locator[] = [];
-  if (node.nodeType === 3) {
+  if (node.nodeType === Node.TEXT_NODE) {
     for (let i = 0; i <= (node.nodeValue ?? '').length; ++i)
       list.push(new domlevel.Locator(node, i));
   } else {
@@ -338,14 +336,14 @@ function getAllLocatorsInNode(node: Node): domlevel.Locator[] {
 }
 
 function cloneNodeWithTextQuotesAndMarkedLocators<T extends Node>(node: T, locators: domlevel.Locator[]): T {
-  if (node.nodeType === 3) {
+  if (node.nodeType === Node.TEXT_NODE) {
     const nodeValue = node.nodeValue ?? '';
     let text = '"';
     for (let i = 0; i <= nodeValue.length; ++i) {
       for (let l = 0; l < locators.length; ++l)
         if (locators[l].element === node && locators[l].offset === i)
           text += '(*' + l + '*)';
-      text += nodeValue.substr(i, 1);
+      text += nodeValue.charAt(i);
     }
     return document.createTextNode(text + '"') as Node as T;
   }

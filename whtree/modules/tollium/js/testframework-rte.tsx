@@ -3,7 +3,7 @@ import * as test from './testframework';
 import * as richdebug from '@mod-tollium/web/ui/components/richeditor/internal/richdebug';
 import * as domlevel from '@mod-tollium/web/ui/components/richeditor/internal/domlevel';
 import * as snapshots from '@mod-tollium/web/ui/components/richeditor/internal/snapshots';
-import Range from '@mod-tollium/web/ui/components/richeditor/internal/dom/range';
+import { Range } from '@mod-tollium/web/ui/components/richeditor/internal/domlevel';
 import RangeIterator2 from '@mod-tollium/web/ui/components/richeditor/internal/dom/rangeiterator';
 import * as diff from 'diff';
 import type ObjRTE from '@mod-tollium/webdesigns/webinterface/components/rte/rte.tsx';

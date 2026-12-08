@@ -4,7 +4,7 @@
 import * as test from "@mod-tollium/js/testframework";
 import * as richdebug from '@mod-tollium/web/ui/components/richeditor/internal/richdebug';
 import * as domlevel from '@mod-tollium/web/ui/components/richeditor/internal/domlevel';
-import Range from '@mod-tollium/web/ui/components/richeditor/internal/dom/range';
+import { Range } from '@mod-tollium/web/ui/components/richeditor/internal/domlevel';
 
 function cloneWithLocatorText(node: Node, locators: domlevel.Locator[], options?: { textQuote: string }) {
   options = { textQuote: '"', ...options };
@@ -166,13 +166,13 @@ test.runTests(
         const win = test.getWin();
         const rte = win.rte.getEditor();
 
-        rte.setContentsHTML('<div><p>a</p><p><br _moz_editor_bogus_node="_moz"></p></div>');
+        rte.setContentsHTML('<div><p>a</p><p><br></p></div>');
         let locators = getAllLocators(win, rte.getBody().firstChild);
-        testEqHTMLEx('<div>(*0*)<p>(*1*)"(*2*)a(*3*)"(*4*)</p>(*5*)<p>(*6*)<br _moz_editor_bogus_node="_moz">(*7*)</p>(*8*)</div>', rte.getBody(), locators);
+        testEqHTMLEx('<div>(*0*)<p>(*1*)"(*2*)a(*3*)"(*4*)</p>(*5*)<p>(*6*)<br>(*7*)</p>(*8*)</div>', rte.getBody(), locators);
 
         let newelt = document.createElement('br');
         locators[4].insertNode(newelt, locators);
-        testEqHTMLEx('<div>(*0*)<p>(*1*)"(*2*)a(*3*)"<br>(*4*)</p>(*5*)<p>(*6*)<br _moz_editor_bogus_node="_moz">(*7*)</p>(*8*)</div>', rte.getBody(), locators);
+        testEqHTMLEx('<div>(*0*)<p>(*1*)"(*2*)a(*3*)"<br>(*4*)</p>(*5*)<p>(*6*)<br>(*7*)</p>(*8*)</div>', rte.getBody(), locators);
 
         newelt = document.createElement('br');
         locators[7].insertNode(newelt, locators);

@@ -37,7 +37,7 @@ function parseNode(node: Node) {
   };
 
   switch (node.nodeType) {
-    case 1: // element
+    case Node.ELEMENT_NODE:
       {
         if (domlevel.isEmbeddedObject(node)) {
           // No need to recurse into embedded objects (only done when result.childNodes is an array)
@@ -49,8 +49,8 @@ function parseNode(node: Node) {
           result.attrs = domlevel.getAllAttributes(node as HTMLElement);
         }
       } break;
-    case 3: // text
-    case 4: // cdata
+    case Node.TEXT_NODE:
+    case Node.CDATA_SECTION_NODE:
       {
         result.type = "text";
         result.nodeValue = node.nodeValue;
@@ -98,7 +98,6 @@ export function compressSnapshotChildNodes(left: Snapshot, right: Snapshot): { l
 */
 export function compressSnapshotChildNodes(left: Snapshot | ParseResult, right: Snapshot | ParseResult) {
   if (!left.childNodes || !right.childNodes) {
-    //console.log(`cscn not both children`, left, right);
     return null;
   }
 
@@ -120,8 +119,6 @@ export function compressSnapshotChildNodes(left: Snapshot | ParseResult, right: 
     for (let ri = 0; ri < rightChildNodeLength; ++ri) {
       const r = right.childNodes[ri];
       if (l.node === r.node && r.childNodes) {
-        //console.log(` compare `, l, r);
-
         const res = compressSnapshotChildNodes(l, r);
         if (res) {
           havechange = true;
@@ -133,8 +130,6 @@ export function compressSnapshotChildNodes(left: Snapshot | ParseResult, right: 
   }
 
   if (leftChildNodeLength !== rightChildNodeLength) {
-    //console.log(`cscn childnode len`, left, right);
-
     return havechange ? { left, right } : null;
   }
 
@@ -146,8 +141,6 @@ export function compressSnapshotChildNodes(left: Snapshot | ParseResult, right: 
       || (l.childNodes || r.childNodes) // childnodes are eliminated if equal
       || l.nodeValue !== r.nodeValue
       || !attrsEqual(l.attrs, r.attrs, r.node.nodeName.toLowerCase() === "img")) {
-      //console.log(`cscn childnode idx ${i} differs`, left, right);
-
       return havechange ? { left, right } : null;
     }
   }
@@ -155,7 +148,6 @@ export function compressSnapshotChildNodes(left: Snapshot | ParseResult, right: 
   left.childNodes = null;
   right.childNodes = null;
 
-  //console.log(`cscn children equal`, left, right);
   return { left, right };
 }
 

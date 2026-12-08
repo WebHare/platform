@@ -1,5 +1,5 @@
 import EditorBase, { type EditorBaseOptions } from './editorbase';
-import type Range from './dom/range';
+import type { Range } from './domlevel';
 
 export default class FreeEditor extends EditorBase {
   constructor(element: HTMLElement, options: Partial<EditorBaseOptions>) {

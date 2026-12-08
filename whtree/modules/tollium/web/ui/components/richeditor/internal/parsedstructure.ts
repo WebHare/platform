@@ -66,9 +66,7 @@ export class ParsedStructure {
     if (structure.cellstyles)
       this.parseCellStyles(structure.cellstyles);
 
-    for (let i = 0; i < this.blockstyles.length; ++i) {
-      const style = this.blockstyles[i];
-
+    for (const style of this.blockstyles) {
       if (style.listtype === 'ordered')
         this.defaultorderedliststyle = this.defaultorderedliststyle || style;
       if (style.listtype === 'unordered')
@@ -103,8 +101,7 @@ export class ParsedStructure {
   }
 
   parseBlockStyles(inblockstyles: ExternalStructureDef["blockstyles"]) {
-    for (let i = 0; i < inblockstyles.length; ++i) {
-      const inblockstyle = inblockstyles[i];
+    for (const inblockstyle of inblockstyles) {
       const classname = inblockstyle.tag.toLowerCase();
       const containertag = inblockstyle.containertag.toLowerCase();
 
@@ -156,9 +153,9 @@ export class ParsedStructure {
   }
 
   getBlockStyleByTag(tagname: string) {
-    for (let i = 0; i < this.blockstyles.length; ++i)
-      if (this.blockstyles[i].tag.toUpperCase() === tagname.toUpperCase())
-        return this.blockstyles[i];
+    for (const blockstyle of this.blockstyles)
+      if (blockstyle.tag.toUpperCase() === tagname.toUpperCase())
+        return blockstyle;
     return null;
   }
 

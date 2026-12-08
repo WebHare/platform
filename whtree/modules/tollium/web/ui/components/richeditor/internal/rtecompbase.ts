@@ -28,7 +28,6 @@ export class RTECompBase {
     this.container = container;
     this.options = {
       allowtags: null,
-      log: false,
       contentareawidth: null,
       imgloadplaceholder: null, //image loader GIF image to use (defaults to embedded spinning loader)
       structure: null,
@@ -41,7 +40,6 @@ export class RTECompBase {
       csslinks: null,
       csscode: '',
       preloadedcss: null,
-      breakupnodes: [],
       htmlclass: '',
       bodyclass: '',
 
@@ -74,7 +72,7 @@ export class RTECompBase {
     this.stylescopenode.append(this.htmldiv);
 
     const toolbaropts = {
-      hidebuttons: this.options.hidebuttons,
+      hidebuttons: [...this.options.hidebuttons], //copy it, we're adding to it and it may be the caller's array
       allowtags: this.options.allowtags,
       layout: this.options.toolbarlayout || getDefaultToolbarLayout()
     };
