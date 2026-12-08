@@ -4,6 +4,7 @@ import { CLIRuntimeError, enumOption, runCli } from "@webhare/cli";
 import { getOpenIDIssuer } from "@webhare/auth";
 import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { runInWork } from "@webhare/whdb";
+import { compressUUID } from "@webhare/auth/src/identity";
 import { isValidURLPattern } from "@mod-platform/js/mcp/clients";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import type { MCPServerDescriptor } from "@mod-system/js/internal/generation/gen_extract_mcp";
@@ -69,6 +70,22 @@ function describeRegistration(info: Awaited<ReturnType<typeof describeServer>>):
   if (!info.mcpRegistration.enabled)
     return "disabled";
   return info.issuer ? "enabled" : "enabled, but the schema has no identity provider site";
+}
+
+/** List the clients that registered with a WRD schema as MCP clients */
+async function getMCPClients(wrdSchema: string) {
+  const clients = await wrd<WRDSchemaLike["wrd:idp"]>(wrdSchema).query("wrdauthApplication")
+    .select(["wrdId", "wrdGuid", "wrdCreated", "dynamicStatus", "dynamicRegistration", "callbackUrls"])
+    .where("dynamicStatus", "!=", null)
+    .execute();
+  return clients.filter(client => client.dynamicRegistration?.mcpOnly).map(client => ({
+    wrdId: client.wrdId,
+    clientId: compressUUID(client.wrdGuid),
+    name: typeof client.dynamicRegistration?.request.client_name === "string" ? client.dynamicRegistration.request.client_name : "",
+    status: client.dynamicStatus,
+    registered: client.wrdCreated,
+    redirectURIs: client.callbackUrls.map(callback => callback.url)
+  }));
 }
 
 runCli({
@@ -137,6 +154,41 @@ runCli({
         console.log(tools.length ? formatTable(tools.map(tool => ({ ...tool, readOnly: tool.readOnly ? "yes" : "" }))) : "none");
         console.log("\nInstructions:");
         console.log(instructions ?? "none");
+      }
+    },
+    clients: {
+      shortDescription: "List the MCP clients registered for a server",
+      description: "List the clients that registered as MCP clients with the identity provider of an MCP server's WRD schema (so for all its MCP servers). "
+        + "A client's status is 'created' until it first gets a token, and 'active' after that. Clients that registered while the schema accepted any client aren't listed",
+      options: {
+        "delete": { description: "Delete this client (by client ID), which ends the access it was given", multiple: true }
+      },
+      arguments: [{ name: "<server>", description: "Server, eg. platform:webhare" }],
+      main: async ({ opts, args }) => {
+        const wrdSchema = await getMCPServerWRDSchema(getServer(args.server));
+        if (!await wrd<WRDSchemaLike["wrd:idp"]>(wrdSchema).exists())
+          throw new CLIRuntimeError(`WRD schema '${wrdSchema}' of MCP server '${args.server}' doesn't exist`);
+
+        let clients = await getMCPClients(wrdSchema);
+        if (opts.delete?.length) {
+          const toDelete = opts.delete.map(clientId => clients.find(client => client.clientId === clientId) ?? (() => {
+            throw new CLIRuntimeError(`No MCP client '${clientId}' is registered with WRD schema '${wrdSchema}'`);
+          })());
+          await runInWork(() => wrd<WRDSchemaLike["wrd:idp"]>(wrdSchema).delete("wrdauthApplication", toDelete.map(client => client.wrdId)));
+          clients = clients.filter(client => !toDelete.includes(client));
+          if (!opts.json)
+            console.log(`Deleted ${toDelete.length === 1 ? "1 client" : `${toDelete.length} clients`}`);
+        }
+
+        if (opts.json) {
+          console.log(JSON.stringify(clients.map(({ wrdId, ...client }) => client), null, 2));
+          return;
+        }
+        if (!clients.length) {
+          console.log(`No MCP clients are registered with WRD schema '${wrdSchema}'`);
+          return;
+        }
+        console.log(formatTable(clients.map(client => ({ clientId: client.clientId, name: client.name, status: client.status, registered: client.registered, redirectURIs: client.redirectURIs.join(" ") }))));
       }
     },
     setup: {

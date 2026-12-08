@@ -798,6 +798,23 @@ async function testMCPCli() {
 
   test.eqPartial({ mcpRegistration: { enabled: true, extraRedirectURIs: [] } }, setup(["--registration=true", "--remove-redirect-uri", "https://app.example.com/callback"]));
   test.eq({ dynamicRegistration: { enabled: true, mcp: {} } }, await getSchemaSettings(schema, ["dynamicRegistration"]));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: wh mcp clients lists (and deletes) the clients registered by testMCPClientRegistration, not the others
+  const listClients = () => {
+    const result = runWHMCP(["clients", "--json", "webhare_testsuite:testserver"]);
+    test.eq(0, result.status, result.stderr);
+    return JSON.parse(result.stdout) as Array<{ clientId: string; name: string; redirectURIs: string[] }>;
+  };
+  const clients = listClients();
+  test.eq(2, clients.length);
+  test.assert(clients.every(client => client.name === "test_mcp (MCP registration)"));
+  test.assert(!clients.some(client => client.clientId === mcpClient?.clientId), "the client registered with open registration isn't an MCP client");
+
+  const deleted = runWHMCP(["clients", "--json", "webhare_testsuite:testserver", "--delete", clients[0].clientId]);
+  test.eq(0, deleted.status, deleted.stderr);
+  test.eq([clients[1].clientId], listClients().map(client => client.clientId));
+  test.eq(1, runWHMCP(["clients", "webhare_testsuite:testserver", "--delete", mcpClient?.clientId ?? ""]).status);
 }
 
 test.runTests([
