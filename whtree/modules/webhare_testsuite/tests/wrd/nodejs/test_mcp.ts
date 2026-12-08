@@ -777,6 +777,27 @@ async function testMCPCli() {
   const unknown = runWHMCP(["describe", "webhare_testsuite:no_such_server"]);
   test.eq(1, unknown.status);
   test.eq(/No MCP server 'webhare_testsuite:no_such_server'/, unknown.stderr);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: wh mcp setup configures MCP registration for the server's schema
+  const schema = wrd<WRDSchemaLike["platform:basewrdschema"]>("webhare_testsuite:testschema");
+  const setup = (args: string[]) => {
+    const result = runWHMCP(["setup", "--json", "webhare_testsuite:testserver", ...args]);
+    test.eq(0, result.status, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  test.eqPartial({ wrdSchema: "webhare_testsuite:testschema", servers: ["webhare_testsuite:testserver"], mcpRegistration: { enabled: true, extraRedirectURIs: ["https://app.example.com/callback"] } },
+    setup(["--add-redirect-uri", "https://app.example.com/callback"]));
+  test.eqPartial({ mcpRegistration: { enabled: false, extraRedirectURIs: ["https://app.example.com/callback"] } }, setup(["--registration=false"]));
+  //Changing MCP registration leaves open registration alone
+  test.eqPartial({ dynamicRegistration: { enabled: true, mcp: { enabled: false } } }, await getSchemaSettings(schema, ["dynamicRegistration"]));
+
+  test.eq(1, runWHMCP(["setup", "webhare_testsuite:testserver", "--remove-redirect-uri", "https://other.example.com/"]).status);
+  test.eq(1, runWHMCP(["setup", "webhare_testsuite:testserver", "--add-redirect-uri", "not a pattern"]).status);
+  test.eq(1, runWHMCP(["setup", "webhare_testsuite:testserver"]).status, "nothing to configure");
+
+  test.eqPartial({ mcpRegistration: { enabled: true, extraRedirectURIs: [] } }, setup(["--registration=true", "--remove-redirect-uri", "https://app.example.com/callback"]));
+  test.eq({ dynamicRegistration: { enabled: true, mcp: {} } }, await getSchemaSettings(schema, ["dynamicRegistration"]));
 }
 
 test.runTests([

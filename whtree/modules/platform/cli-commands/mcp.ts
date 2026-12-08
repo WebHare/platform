@@ -1,14 +1,16 @@
 // @webhare/cli: Manage MCP servers
 
-import { CLIRuntimeError, runCli } from "@webhare/cli";
+import { CLIRuntimeError, enumOption, runCli } from "@webhare/cli";
 import { getOpenIDIssuer } from "@webhare/auth";
-import { wrd, type WRDSchemaLike } from "@webhare/wrd";
+import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
+import { runInWork } from "@webhare/whdb";
+import { isValidURLPattern } from "@mod-platform/js/mcp/clients";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import type { MCPServerDescriptor } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { getAuthServerMetadataURL } from "@mod-platform/js/auth/openid";
 import { formatTable } from "@mod-platform/js/cli/output";
 import { getMCPServerInstructions } from "@mod-platform/js/mcp/tools";
-import { getMCPServerURL, getMCPServerWRDSchema, mcpPathPrefix } from "@mod-platform/js/mcp/servers";
+import { getMCPServersForSchema, getMCPServerURL, getMCPServerWRDSchema, mcpPathPrefix } from "@mod-platform/js/mcp/servers";
 import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
 import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 
@@ -135,6 +137,63 @@ runCli({
         console.log(tools.length ? formatTable(tools.map(tool => ({ ...tool, readOnly: tool.readOnly ? "yes" : "" }))) : "none");
         console.log("\nInstructions:");
         console.log(instructions ?? "none");
+      }
+    },
+    setup: {
+      shortDescription: "Configure how MCP clients register",
+      description: "Configure how MCP clients register with the identity provider of an MCP server's WRD schema. These settings belong to the schema, so they apply to all its MCP servers. "
+        + "MCP clients can register by default, with the redirect URIs in mod::platform/data/facts/mcp-clients.yml (local applications and known hosted clients such as claude.ai and ChatGPT). "
+        + "Clients that register this way can only get tokens for the schema's MCP servers",
+      options: {
+        "registration": { description: "Let MCP clients register themselves (true or false)", type: enumOption(["true", "false"]) },
+        "add-redirect-uri": { description: "Also let MCP clients register this redirect URI, a URLPattern (eg. https://app.example.com/callback or https://*.example.com/*)", multiple: true },
+        "remove-redirect-uri": { description: "Remove a redirect URI added with --add-redirect-uri", multiple: true }
+      },
+      arguments: [{ name: "<server>", description: "Server, eg. platform:webhare" }],
+      main: async ({ opts, args }) => {
+        const server = getServer(args.server);
+        const wrdSchema = await getMCPServerWRDSchema(server);
+        const schema = wrd<WRDSchemaLike["platform:basewrdschema"]>(wrdSchema);
+        if (!await schema.exists())
+          throw new CLIRuntimeError(`WRD schema '${wrdSchema}' of MCP server '${server.name}' doesn't exist`);
+        const add = opts.addRedirectUri ?? [], remove = opts.removeRedirectUri ?? [];
+        if (!opts.registration && !add.length && !remove.length)
+          throw new CLIRuntimeError("Nothing to configure, specify eg. --registration=false or --add-redirect-uri", { showHelp: true });
+        for (const pattern of add)
+          if (!isValidURLPattern(pattern) || !/^https?:\/\//.test(pattern))
+            throw new CLIRuntimeError(`'${pattern}' isn't a valid URLPattern for an http(s) redirect URI`);
+
+        await runInWork(async () => {
+          const { dynamicRegistration } = await getSchemaSettings(schema, ["dynamicRegistration"]);
+          const current = dynamicRegistration?.mcp ?? {};
+          const unknown = remove.filter(pattern => !current.extraRedirectURIs?.includes(pattern));
+          if (unknown.length)
+            throw new CLIRuntimeError(`Not an added redirect URI: ${unknown.join(", ")}`);
+
+          const extraRedirectURIs = [...new Set([...(current.extraRedirectURIs ?? []).filter(pattern => !remove.includes(pattern)), ...add])];
+          const enabled = opts.registration ? opts.registration === "true" : current.enabled;
+          await updateSchemaSettings(schema, {
+            dynamicRegistration: {
+              enabled: dynamicRegistration?.enabled ?? false,
+              mcp: {
+                ...enabled === false ? { enabled } : {},
+                ...extraRedirectURIs.length ? { extraRedirectURIs } : {}
+              }
+            }
+          });
+        });
+
+        const info = await describeServer(server);
+        const affected = (await getMCPServersForSchema(wrdSchema)).map(candidate => candidate.name);
+        if (opts.json) {
+          console.log(JSON.stringify({ wrdSchema, servers: affected, mcpRegistration: info.mcpRegistration }, null, 2));
+          return;
+        }
+        console.log(`MCP registration for WRD schema ${wrdSchema}: ${describeRegistration(info)}`);
+        if (info.mcpRegistration?.extraRedirectURIs.length)
+          console.log("Extra redirect URIs: " + info.mcpRegistration.extraRedirectURIs.join(", "));
+        if (affected.length > 1)
+          console.log("This also applies to: " + affected.filter(name => name !== server.name).join(", "));
       }
     }
   }
