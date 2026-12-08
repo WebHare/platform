@@ -76,7 +76,7 @@
   position:absolute;
   top:0;
   left:0;
-  bottom:50px;
+  bottom:0;
   right:0;
   overflow-y:auto;
   width:313px;
@@ -194,70 +194,7 @@
   margin-left: 4px;
 }
 
-.dashboard__footer
-{
-  bottom: 0px;
-  height: 50px;
-  font-size: 13px;
-  left: 0px;
-  position: absolute;
-  width: 313px;
-  z-index:1; /* ensure logout button is reachable on small widths, otherwise news will overlap */
-}
-
-#dashboard-user
-{
-  left: 14px;
-  top: 20px;
-  position: absolute;
-}
-
-#dashboard-user-name
-{
-  max-width: 180px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: inline-block;
-  cursor: pointer;
-}
-
-div#dashboard-logout
-{
-  position:absolute;
-  top:20px;
-  right:14px;
-  cursor: pointer;
-
-  html:not(.wh-wrdauth--isloggedin) &
-  {
-    display:none;
-  }
-}
-
- #dashboard-user-name:hover
-,#dashboard-logout:hover
-{
-  text-decoration: underline;
-}
-
-#dashboard-user .dashboard__userimg
-{
-  float: left;
-  margin-right: 2px;
-  width:16px;
-  height:16px;
-}
-
-#dashboard-logout .dashboard__logoutimg
-{
-  float: right;
-  margin-left: 2px;
-  width:16px;
-  height:16px;
-}
-
-.dashboard__apps, .dashboard__footer
+.dashboard__apps
 {
   color: #ffffff;
 }
@@ -274,15 +211,6 @@ div#dashboard-logout
   line-height: 20px;
   max-width: 100%;
   white-space: nowrap;
-}
-
-#dashboard__footer
-{
-  color: #ffffff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-  background-color: #4a4a4a;
-  border-top: 1px solid #ffffff;
-  box-shadow: inset 0px 5px 1px rgba(0,0,0,.2);
 }
 
 .dasboard__noapps
@@ -307,8 +235,4 @@ div#dashboard-logout
   margin-top:15px;
   text-decoration:underline;
   color:inherit;
-}
-
-#dashboard-logout
-{
 }

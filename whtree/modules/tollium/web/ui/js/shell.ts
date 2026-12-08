@@ -42,6 +42,7 @@ import { AppMgr } from './shell/appmgr';
 import * as $todd from './support';
 import { type ApplicationBase, type ApplicationOptions, BackendApplication, FrontendEmbeddedApplication, registerJSApp } from './application';
 import ApplicationBar from './shell/applicationbar';
+import UserMenu from './shell/usermenu';
 import "./apps/dashboard";
 import "./apps/oauth";
 import "../css/vars.scss";
@@ -58,7 +59,7 @@ import { getTid } from "@webhare/gettid";
 import "../common.lang.json";
 
 import TolliumShell, { type AppStartResponse } from "@mod-tollium/shell/platform/shell";
-import type { AppLaunchInstruction, ShellInstruction, MenuAppGroup, NewsItem } from '@mod-platform/js/tollium/types';
+import type { AppLaunchInstruction, ShellInstruction, MenuAppGroup, NewsItem, UserMenuItem } from '@mod-platform/js/tollium/types';
 import { logout } from '@webhare/frontend';
 
 // Prevent reloading or closing the window (activated if any of the applications is dirty)
@@ -90,12 +91,19 @@ class ShellSettings { //see applicationportal.whlib GetCurrentShellSettings
   dashboardbg: WrappedCachedImage | null = null;
   displayimage: string = '';
   displayname: string = '';
-  personalsettings: AppLaunchInstruction | null = null;
+  usermenu: UserMenuItem[] = [];
+  /** The user's name, or if not set the login or email address. When opened as another user without any of these: the
+   * entity's title or `#<id>` */
   userdisplayname: string = '';
+  /** The user's login, if any */
+  userlogin: string = '';
   browsertitleprefix: string = '';
+  /** 'Opened as ...' when opened as another user, shown in the user menu */
   openinfo: string = '';
   checkinterval: number = 0;
   issysop: boolean = false;
+  /** Opened as another user ('openas') */
+  isimpersonated: boolean = false;
   notificationslocation: "none" | "browser" | "desktop" = "browser";
   feedbacktoken: string = "";
   initialinstructions: AppLaunchInstruction[] = [];
@@ -114,6 +122,7 @@ class IndyShell extends TolliumShell {
 
   appmgr = new AppMgr(this);
   applicationbar: ApplicationBar | null = null;
+  usermenu: UserMenu | null = null;
 
   towl = new TowlNotifications(this);
   transportmgr = new TransportManager(
@@ -218,11 +227,6 @@ class IndyShell extends TolliumShell {
 
     return application;
   }
-  editPersonalSettings() {
-    if (this.settings.personalsettings)
-      this.executeInstruction(this.settings.personalsettings);
-  }
-
   checkDirtyState() {
     // If any of the applications is dirty, add the beforeunload listener, otherwise remove it
     if ($todd.applications.some(app => app.dirty)) {
@@ -279,8 +283,10 @@ class IndyShell extends TolliumShell {
     window.addEventListener("drop", evt => dompack.stop(evt));
 
     const appbar = document.getElementById('t-apptabs');
-    if (appbar)
+    if (appbar) {
+      this.usermenu = new UserMenu(this, appbar);
       this.applicationbar = new ApplicationBar(this, appbar);
+    }
 
     registerJSApp('tollium:builtin.placeholder', PlaceholderApp);
 
@@ -416,11 +422,6 @@ class IndyShell extends TolliumShell {
     this.towl.setNotificationLocation(settings.notificationslocation);
 
     dompack.dispatchCustomEvent(window, 'tollium:settingschange', { bubbles: true, cancelable: false });
-    const openinfo = dompack.qS("#openinfo");
-    if (openinfo) {
-      openinfo.style.display = settings.openinfo ? "block" : "none";
-      openinfo.textContent = settings.openinfo;
-    }
 
     const curapp = $todd.applicationstack.at(-1);
     if (curapp)

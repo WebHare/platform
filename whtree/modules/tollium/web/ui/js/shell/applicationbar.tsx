@@ -354,6 +354,11 @@ export default class ApplicationBar {
     const fixed_width = this.fixed_node.offsetWidth;
     const dyn_scroll_pos = this.dyn_content_node.scrollLeft;
     const nav_width = this.nav_node.offsetWidth;
+    // The user menu (avatar) and the feedback trigger are at the right end of the bar. Leave room for them (and for the
+    // bar's right margin). The shell updates the feedback trigger before the user menu, which calls us after updating
+    const rightnodes = [this.shell.usermenu?.node, this.node.querySelector<HTMLElement>(":scope > .wh-tollium__feedback")];
+    const rightnodes_left = Math.min(...rightnodes.filter(node => node && !node.hidden).map(node => node!.offsetLeft));
+    const usermenu_width = Number.isFinite(rightnodes_left) ? total_width - rightnodes_left : 0;
 
     // Calc the requested width from the width of the content
     let dyn_scroll_width = 0;
@@ -361,7 +366,7 @@ export default class ApplicationBar {
     if (lasttab)
       dyn_scroll_width = lasttab.offsetLeft + lasttab.offsetWidth;
 
-    const dyn_width = total_width - fixed_width;
+    const dyn_width = total_width - fixed_width - usermenu_width;
     const overflow = dyn_scroll_width > dyn_width;
     const dyn_content_width = dyn_width - (overflow ? nav_width : 0);
 

@@ -39,7 +39,9 @@ export default class TolliumFeedbackAPI {
     };
 
     this.trigger.addEventListener("click", evt => void handleClick(evt));
-    document.body.append(this.trigger);
+    // In the application tabs, left of the user menu (see webinterface.scss). Not fixed to the top of the window, as a
+    // banner above the application tabs (eg. on a restored WebHare) can push them down
+    (document.getElementById("t-apptabs") ?? document.body).append(this.trigger);
 
   }
 

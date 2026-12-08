@@ -387,7 +387,7 @@
       <text tid="parsererrors">There were errors processing the screen's definition file</text>
     </textgroup>
     <textgroup gid="messageboxes">   <!-- commondialogs.messageboxes -->
-      <text tid="addedtostartmenu">This item has been added to your Start Menu Favorites. <br/><br/>You can manage your favorites in your Personal Settings: click on your username displayed at the bottom of the Start Menu.</text>
+      <text tid="addedtostartmenu">This item has been added to your Start Menu Favorites. <br/><br/>You can manage your favorites in your Personal Settings: click on your avatar at the top right and choose 'Personal settings'.</text>
       <text tid="alreadyaddedtostartmenu">This item has already been added to the favorites.</text>
       <text tid="applaunchfailure">The application '<param p="1"/>' could not be started</text>
       <text tid="confirmclearformatting">Are you sure you want to discard all style?<br/><br/>This operation cannot be undone.</text>
@@ -648,7 +648,6 @@
     </textgroup>
     <textgroup gid="dashboard">   <!-- shell.dashboard -->
       <text tid="apptitle">WebHare</text>
-      <text tid="logout">Log out</text>
       <text tid="mountwebhare">Mount server over WebDav</text>
       <text tid="noapps">No match for '<param p="1"/>'</text>
       <text tid="resetimagecache">Reset image cache</text>
@@ -713,6 +712,11 @@
         <text tid="speed">Speed</text>
         <text tid="title">Uploading</text>
       </textgroup>
+    </textgroup>
+    <textgroup gid="usermenu">   <!-- shell.usermenu -->
+      <text tid="logout">Log out</text>
+      <text tid="personalsettings">Personal settings</text>
+      <text tid="title">User menu</text>
     </textgroup>
   </textgroup>
   <textgroup gid="tilde" keepemptyreason="These are the new common texts, and cannot be revoked once used">   <!-- tilde -->

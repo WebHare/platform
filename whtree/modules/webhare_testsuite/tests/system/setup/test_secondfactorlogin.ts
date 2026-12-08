@@ -60,7 +60,7 @@ test.runTests(
 
     "enable TOTP",
     async function enable2FA() {
-      test.click(await test.waitForElement("#dashboard-user-name"));
+      await test.runUserMenuItem("personalsettings");
       await test.waitForUI();
       test.click(test.qSA("button").filter(e => e.textContent === "Change")[1]);
       await test.waitForUI();
@@ -150,7 +150,7 @@ test.runTests(
       await test.waitForUI();
 
       // should be logged in
-      test.assert(Boolean(test.qS("#dashboard-logout")));
+      test.assert(test.qS("#t-usermenu:not([hidden])"));
 
       // verify lastlogin is updated
       const userinfo = await rpc("webhare_testsuite:authtestsupport").getUserInfo("pietje@allow2fa.test.webhare.net");
@@ -170,7 +170,7 @@ test.runTests(
       await test.waitForUI();
 
       // should be logged in
-      test.assert(Boolean(test.qS("#dashboard-logout")));
+      test.assert(test.qS("#t-usermenu:not([hidden])"));
 
       // logout
       await test.runTolliumLogout();
@@ -234,7 +234,7 @@ test.runTests(
       await test.waitForUI();
 
       // should be logged in
-      test.assert(Boolean(test.qS("#dashboard-logout")));
+      test.assert(test.qS("#t-usermenu:not([hidden])"));
 
       // logout
       await test.runTolliumLogout();
@@ -263,7 +263,7 @@ test.runTests(
       (test.findElement(["a,button", /Login/]) ?? throwError("Confirm button not found")).click();
       await test.wait('load');
       await test.waitForUI();
-      test.assert(Boolean(test.qS("#dashboard-logout")));
+      test.assert(test.qS("#t-usermenu:not([hidden])"));
       await test.runTolliumLogout();
 
       await testwrd.runLogin('pietje@allow2fa.test.webhare.net', 'xecret');

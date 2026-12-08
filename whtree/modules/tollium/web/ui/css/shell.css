@@ -71,7 +71,7 @@ img:not([src])
   right: 8px;
   top: 0;
   white-space: nowrap;
-  background-position: right 12px top 50%;
+  background-position: right 48px top 50%; /* left of the user menu */
   background-size: contain;
   background-repeat: no-repeat;
 }
@@ -156,10 +156,95 @@ img:not([src])
   position: absolute;
 }
 
-div#openinfo
+/* The user's avatar at the right end of the application tabs, opens the user menu */
+.t-usermenu
 {
-  position:absolute;
-  right:0;
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.t-usermenu[hidden]
+{
+  display: none;
+}
+.t-usermenu__avatar
+{
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background-color: rgba(255, 255, 255, .15);
+}
+.t-usermenu:hover .t-usermenu__avatar
+, .t-usermenu:focus-visible .t-usermenu__avatar
+, .t-usermenu[aria-expanded="true"] .t-usermenu__avatar
+{
+  background-color: rgba(255, 255, 255, .3);
+}
+/* Opened as another user: a red avatar (the red of the map markers), so it's clear you aren't working as yourself */
+.t-usermenu--impersonated .t-usermenu__avatar
+{
+  background-color: #ac0010;
+}
+.t-usermenu--impersonated:hover .t-usermenu__avatar
+, .t-usermenu--impersonated:focus-visible .t-usermenu__avatar
+, .t-usermenu--impersonated[aria-expanded="true"] .t-usermenu__avatar
+{
+  background-color: #e40015;
+}
+ul.wh-menulist li.disabled.t-usermenu__user
+{
+  color: #000000;
+  cursor: default;
+  /* menu items have a fixed height, but this one may have two lines */
+  height: auto;
+}
+.t-usermenu__openinfo
+, .t-usermenu__username
+, .t-usermenu__userlogin
+{
+  display: block;
+  max-width: 250px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.t-usermenu__username
+{
+  font-weight: bold;
+}
+/* Opened as another user, in the same red as the avatar */
+.t-usermenu__openinfo
+{
+  color: #ac0010;
+  font-size: 90%;
+  line-height: 18px;
+  padding-top: 3px;
+}
+.t-usermenu__userlogin
+{
+  color: #6c6c6c;
+  font-size: 90%;
+  line-height: 18px;
+  padding-bottom: 3px;
+}
+/* In the left padding of the item, so the titles of items with and without an icon line up */
+.t-usermenu__itemicon
+{
+  position: absolute;
+  left: 2px;
+  top: 3px;
 }
 
   .t-apptabs__navtab

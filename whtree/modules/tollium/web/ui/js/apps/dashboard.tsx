@@ -5,7 +5,6 @@ import { getTid } from "@webhare/gettid";
 import * as toddImages from "@mod-tollium/js/icons";
 import KeyboardHandler from 'dompack/extra/keyboard';
 import "../../common.lang.json";
-import { runSimpleScreen } from '@mod-tollium/web/ui/js/dialogs/simplescreen';
 import { registerJSApp, type ApplicationBase } from "../application";
 import type { IndyShell } from '../shell';
 import type { MenuAppGroup, ShellInstruction } from '@mod-platform/js/tollium/types';
@@ -164,7 +163,6 @@ class DashboardApp {
     this.node =
       <div id="dashboard" className="dashboard">
         {this.dashboardappsnode}
-        <div className="dashboard__footer" childNodes={this.createDashboardFooter()} />
         <div id="dashboard-bg" />
         <div id="dashboard-newsarea" />
       </div>;
@@ -282,16 +280,6 @@ class DashboardApp {
       dompack.qR(allappnodes[curpos], 'a').focus();
   }
 
-  createDashboardFooter() {
-    return [
-      <div id="dashboard-user" on={{ "click": () => this.shell.editPersonalSettings() }} />,
-      <div id="dashboard-logout" on={{ "click": () => this.runLogout() }}>
-        <span>{getTid("tollium:shell.dashboard.logout")}</span>
-        {toddImages.createImage('tollium:actions/logout', 16, 16, 'w', { className: "dashboard__logoutimg" })}
-      </div>
-    ];
-  }
-
   _createAppMenu(items: MenuAppGroup[]) {
     // Single menu item with an app
     const AppMenuItem = ({ section, app }: { section: MenuAppGroup; app: MenuAppGroup["apps"][number] }) =>
@@ -338,7 +326,7 @@ class DashboardApp {
   }
 
   updateShellSettings() {
-    if (!dompack.qS('#dashboard-user')) //  app has been terminated?
+    if (!this.node.isConnected) //  app has been terminated?
       return;
 
     const settings = this.shell.getCurrentSettings();
@@ -346,12 +334,6 @@ class DashboardApp {
     this._updateShortcuts(settings.apps);
 
     this.dashboardappsnode!.firstChild!.replaceWith(newmenu);
-
-    dompack.qS('#dashboard-user')?.replaceChildren();
-    const usericon = settings.issysop ? 'tollium:users/manager' : 'tollium:users/user';
-    dompack.qR('#dashboard-user').append(
-      toddImages.createImage(usericon, 16, 16, 'w', { className: "dashboard__userimg" }),
-      <span id="dashboard-user-name">{settings.userdisplayname}</span>);
 
     dompack.qR('#dashboard-bg').style.background = settings.dashboardbg ? settings.dashboardbg.css : `url("/.tollium/ui/skins/default/dashboard_background.jpg") center/cover`;
 
@@ -384,19 +366,6 @@ class DashboardApp {
       return;
 
     this.shell.executeInstruction(instr);
-  }
-  async runLogout() {
-    const response = await
-      runSimpleScreen(this.app, {
-        title: getTid("tollium:shell.logout.title"),
-        text: getTid("tollium:shell.logout.surelogout"),
-        buttons: [
-          { name: 'yes', title: getTid("~yes") },
-          { name: 'no', title: getTid("~no") }
-        ]
-      });
-    if (response === 'yes')
-      this.shell.doLogoff();
   }
 
   /** Animates the selected element into view, with 250ms transition. Make sure the selected element moves

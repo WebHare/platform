@@ -665,6 +665,22 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
     RETURN newsitems;
   }
 
+  RECORD ARRAY FUNCTION GetUserMenu()
+  {
+    //the shell adds its own items (eg 'Log out'), see UserMenuItem in mod::platform/js/tollium/types.ts
+    //no items when not logged in (yet), eg. in the login app
+    IF (NOT ObjectExists(this->currentuser))
+      RETURN RECORD[];
+
+    RETURN
+        [ [ name := "personalsettings"
+          , title := GetTid("tollium:shell.usermenu.personalsettings")
+          , icon := ""
+          , instr := GetAppLaunchInstruction(this->config.personalsettingsapp, [ reuse_instance := "always" ])
+          ]
+        ];
+  }
+
   RECORD FUNCTION GetCurrentShellSettings()
   {
     BOOLEAN issysop := ObjectExists(this->currentuser) AND this->currentuser->HasRight("system:sysop");
@@ -681,12 +697,14 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
             , dashboardbg := this->GetDashboardBackground()
             , displayimage := ""
             , displayname := ""
-            , personalsettings := GetAppLaunchInstruction(this->config.personalsettingsapp, [reuse_instance := "always" ])
-            , userdisplayname :=    ObjectExists(this->currentuser) ? this->currentuser->realname ?? this->currentuser->login : ""
+            , usermenu := this->GetUserMenu()
+            , userdisplayname :=    ObjectExists(this->currentuser) ? this->currentuser->realname ?? this->currentuser->login ?? this->currentuser->emailaddress : ""
+            , userlogin :=          ObjectExists(this->currentuser) ? this->currentuser->login : ""
             , browsertitleprefix := ObjectExists(this->currentuser) ? this->currentuser->GetRegistryKey("system.prefs.browsertitleprefix", "") : ""
             , openinfo := ""
             , checkinterval := issupervisor ? ToInteger(GetWebVariable("checkinterval"), 5 * 60) * 1000 : 0
             , issysop := issysop
+            , isimpersonated := this->impersonatedentity != 0
             , notificationslocation := GetWebVariable("notifications") IN ["0","off"] ? "none"
                                        : GetWebVariable("notifications") = "browser" ? "browser"
                                        : ObjectExists(this->currentuser) ? this->currentuser->GetRegistryKey("system.prefs.shownotifications", "desktop") : "desktop"
@@ -694,18 +712,18 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
             , initialinstructions := this->CalculateInitialInstructions()
             ];
 
-    IF(this->impersonatedentity != 0) //no images, no layout title
+    IF(this->impersonatedentity != 0) //shown in the user menu
     {
       portalsettings.openinfo := GetTid("tollium:shell.openedas", this->impersonatedtitle);
+      IF (portalsettings.userdisplayname = "") //an entity without a name, login or email address
+        portalsettings.userdisplayname := this->impersonatedtitle;
     }
-    ELSE
-    {
-      OBJECT tabbarimg := OpenWHFSObjectByPath("/webhare-private/system/backend/tabbarimage");
-      IF(ObjectExists(tabbarimg))  //image takes precedence over layout title
-        portalsettings.displayimage := GetCachedImageLink(tabbarimg->GetWrapped(),  [ method := "fit", setheight := 72 ]); //2x apptabs height
-      ELSE  //show the (configurable) system title
-        portalsettings.displayname := ReadRegistryKey("system.backend.layout.title");
-    }
+
+    OBJECT tabbarimg := OpenWHFSObjectByPath("/webhare-private/system/backend/tabbarimage");
+    IF(ObjectExists(tabbarimg))  //image takes precedence over layout title
+      portalsettings.displayimage := GetCachedImageLink(tabbarimg->GetWrapped(),  [ method := "fit", setheight := 72 ]); //2x apptabs height
+    ELSE  //show the (configurable) system title
+      portalsettings.displayname := ReadRegistryKey("system.backend.layout.title");
     RETURN portalsettings;
   }
 
