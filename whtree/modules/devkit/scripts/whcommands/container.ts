@@ -176,6 +176,27 @@ function resolveModule(arg: string): MountedModule {
   return { name: path.basename(root), root };
 }
 
+/** Resolve --module arguments, refusing two different modules with the same name as they'd be mounted at the same path.
+    @param existing - Modules already mounted. One of the arguments that resolves to the same module is skipped, one with the same name but another root is an error */
+function resolveModules(args: string[], existing: MountedModule[] = []): MountedModule[] {
+  const modules = [...existing];
+  const given = new Set<string>(); //names passed in args, to detect repeating a module
+  for (const arg of args) {
+    const module = resolveModule(arg);
+    if (given.has(module.name))
+      throw new CLIRuntimeError(`Module '${module.name}' was specified more than once`);
+    given.add(module.name);
+
+    const mounted = modules.find(other => other.name === module.name);
+    if (!mounted)
+      modules.push(module);
+    else if (mounted.root !== module.root)
+      throw new CLIRuntimeError(`Module '${module.name}' is already mounted from ${mounted.root}, can't mount it from ${module.root} too`);
+    //else: already mounted from the same directory, nothing to do
+  }
+  return modules;
+}
+
 /** Everything 'create' needs to set up a container, and 'recreate' needs to set it up again the same way */
 interface ContainerSettings {
   name: string;
@@ -215,7 +236,9 @@ function createContainer(settings: ContainerSettings, podmanName = containerPref
     "-v", `${buildRootVolume}:/opt/whbuildroot`,
     ...(settings.privileged ? ["--privileged"] : []),
     settings.image,
-    "sleep", "infinity",
+    // Not a plain 'sleep infinity': as pid 1 bash reaps orphaned child processes (no zombies), and the trap makes
+    // 'podman stop' end the container right away, as pid 1 ignores TERM without a handler
+    "bash", "-c", "trap 'exit 0' TERM INT; sleep infinity & wait",
   ]);
 }
 
@@ -233,7 +256,7 @@ function getContainerSettings(container: DevkitContainer): ContainerSettings {
     checkout: container.checkout,
     gitCommonDir: gitMount?.Source ?? null,
     writableGit: gitMount?.RW ?? false,
-    modules: container.modules,
+    modules: [...container.modules], //copy: 'recreate' adds to the settings' modules and mustn't modify the container object
     hostPort: container.hostPort,
     image: info.Config.Image,
     privileged: info.HostConfig.Privileged,
@@ -244,6 +267,11 @@ function getContainerSettings(container: DevkitContainer): ContainerSettings {
 function getImageId(image: string): string | null {
   const result = runPodman(["image", "inspect", "--format", "{{.Id}}", image], { allowFail: true });
   return result.status === 0 ? result.stdout.trim() : null;
+}
+
+/** Get the ID of the image a container was created from (which may no longer be the image its tag points to) */
+function getContainerImageId(container: { containerName: string }): string {
+  return runPodman(["inspect", "--type", "container", "--format", "{{.Image}}", container.containerName]).stdout.trim();
 }
 
 function allocateHostPort(): number {
@@ -288,10 +316,7 @@ runCli({
           throw new CLIRuntimeError(`Image ${opts.image} not found, build it first using addons/docker-build/build-devcontainer.sh`);
 
         const { checkout, gitCommonDir } = prepareCheckout(args.checkout, { force: opts.force });
-        const modules = opts.module.map(resolveModule);
-        const duplicate = modules.find((module, idx) => modules.findIndex(other => other.name === module.name) !== idx);
-        if (duplicate)
-          throw new CLIRuntimeError(`Module '${duplicate.name}' was specified more than once`);
+        const modules = resolveModules(opts.module);
         const hostPort = allocateHostPort();
         prepareVolume(args.name, opts.image);
         createContainer({ name: args.name, checkout, gitCommonDir, writableGit: opts.writableGit, modules, hostPort, image: opts.image, privileged: opts.privileged, ci: opts.ci });
@@ -323,6 +348,47 @@ runCli({
         console.log(formatTable(containers.map(container => ({ name: container.name, state: container.state, watcher: container.watcher, rescue: container.rescueURL, checkout: container.checkout, modules: container.modules.map(module => module.name).join(", ") }))));
       }
     },
+    "inspect": {
+      shortDescription: "Show the configuration of a container",
+      description: "Show the settings a container was created with (checkout, modules, image, port, volume, options), as 'recreate' would reuse them, and its current state",
+      flags: { "json": "Output as JSON" },
+      arguments: [{ name: "<name>", description: "Container name", type: containerNameArg }],
+      async main({ args, opts }) {
+        const container = getContainer(args.name);
+        const settings = getContainerSettings(container);
+        const info = {
+          ...settings,
+          containerName: container.containerName,
+          state: container.state,
+          watcher: await getWatcherState(container.name),
+          imageId: getContainerImageId(container),
+          currentImageId: getImageId(settings.image), //what the image tag points to now, differs from imageId if the image was rebuilt after the container was created
+          volume: getVolumeName(container.name),
+          rescueURL: `http://127.0.0.1:${settings.hostPort}/`,
+        };
+        if (opts.json) {
+          console.log(JSON.stringify(info, null, 2));
+          return;
+        }
+
+        const lines = [
+          { setting: "name", value: info.name },
+          { setting: "container", value: info.containerName },
+          { setting: "state", value: info.state },
+          { setting: "watcher", value: info.watcher },
+          { setting: "checkout", value: info.checkout },
+          { setting: "git directory", value: info.gitCommonDir ? `${info.gitCommonDir} (${info.writableGit ? "read-write" : "read-only"})` : "-" },
+          { setting: "modules", value: info.modules.map(module => `${module.name} (${module.root})`).join(", ") || "-" },
+          { setting: "image", value: `${info.image} (${info.imageId.substring(0, 12)}${!info.currentImageId ? ", tag no longer exists" : info.currentImageId !== info.imageId ? `, newer image available: ${info.currentImageId.substring(0, 12)}, use 'recreate' to switch` : ""})` },
+          { setting: "volume", value: info.volume },
+          { setting: "rescue port", value: `${info.hostPort}, ${info.rescueURL}` },
+          { setting: "privileged", value: info.privileged ? "yes" : "no" },
+          { setting: "ci", value: info.ci ? "yes" : "no" },
+        ];
+        for (const line of lines)
+          console.log(`${line.setting.padEnd(14)} ${line.value}`);
+      }
+    },
     "start": {
       shortDescription: "Start a container and its file watcher",
       arguments: [{ name: "<name>", description: "Container name", type: containerNameArg }],
@@ -342,12 +408,10 @@ runCli({
     },
     "recreate": {
       shortDescription: "Recreate a container from the current image, keeping its volume",
-      description: "Recreate a container with the same settings, from the image it was created with (eg. after rebuilding it with build-devcontainer.sh) or the one given with --image. Its volume (database, build directory, node_modules) and checkout are kept as they are. A running container is stopped first, including any WebHare running in it. The container is started afterwards",
-      flags: {
-        "ci": "Set WEBHARE_CI=1 in the container (a container already set up this way keeps it)",
-      },
+      description: "Recreate a container with the same settings, from the image it was created with (eg. after rebuilding it with build-devcontainer.sh) or the one given with --image. With --module, more modules are mounted (modules can't be removed again). Its volume (database, build directory, node_modules) and checkout are kept as they are. A running container is stopped first, including any WebHare running in it. The container is started afterwards",
       options: {
         "image": { description: "Switch to this image instead of the one the container was created with" },
+        "module": { description: `Extra module to mount in ${modulesRootInContainer}, as a path or the name of a module installed in this WebHare`, multiple: true },
       },
       arguments: [{ name: "<name>", description: "Container name", type: containerNameArg }],
       async main({ args, opts }) {
@@ -355,14 +419,13 @@ runCli({
         const settings = getContainerSettings(container);
         if (opts.image)
           settings.image = opts.image;
-        if (opts.ci)
-          settings.ci = true;
+        settings.modules = resolveModules(opts.module, settings.modules);
         const imageId = getImageId(settings.image);
         if (!imageId)
           throw new CLIRuntimeError(`Image ${settings.image} not found, build it first using addons/docker-build/build-devcontainer.sh`);
         if (runPodman(["volume", "exists", getVolumeName(container.name)], { allowFail: true }).status !== 0)
           throw new CLIRuntimeError(`The volume of '${container.name}' (${getVolumeName(container.name)}) is missing, so recreating it would start without a database and build. Remove the container and create it again instead`);
-        const oldImageId = runPodman(["inspect", "--type", "container", "--format", "{{.Image}}", container.containerName]).stdout.trim();
+        const oldImageId = getContainerImageId(container);
 
         // Create the new container before removing the old one, so a failing create leaves the old container in place
         const podmanName = containerPrefix + container.name;

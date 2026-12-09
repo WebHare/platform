@@ -953,7 +953,8 @@ success.node $(PREFIX)/jssdk/tsrun/dist/resolveplugin.js $(PREFIX)/modules/platf
 			$(PREFIX)/modules/devkit/package.json \
 			$(PREFIX)/modules/platform/scripts/bootstrap/finalize-webhare.sh \
 			$(PREFIX)/etc/platform.conf \
-			$(addprefix $(PREFIX)/,$(WHAP_INSTALLABLES))
+			$(addprefix $(PREFIX)/,$(WHAP_INSTALLABLES)) \
+			$(wildcard $(PREFIX)/modules/webhare_testsuite/package.json $(PREFIX)/modules/webhare_testsuite/package-lock.json)
 	$(PREFIX)/bin/wh finalize-webhare
 	touch $@
 

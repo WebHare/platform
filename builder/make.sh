@@ -199,6 +199,7 @@ fi
 
 export WHBUILD_CCACHE_DIR="$WHBUILD_BUILDROOT/ccache" #for ccache only
 export WHBUILD_BUILDCACHE_DIR="$WHBUILD_BUILDROOT/buildcache" #for other build artifcates
+export EM_CACHE="$WHBUILD_BUILDROOT/emscripten-cache-$WHBUILD_EMSCRIPTEN_VERSION" #for emscripten shared libraries
 
 mkdir -p "$WHBUILD_CCACHE_DIR" "$WHBUILD_BUILDCACHE_DIR"
 
