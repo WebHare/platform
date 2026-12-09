@@ -137,10 +137,11 @@ async function testDisconnects(protocol: BackendServiceProtocol) {
   await test.wait(() => numClients === 2, `${protocol}: Both clients should be connected and the service should see them`);
 
   //Send a message to instance 1 and immediately disconnect it. then try instance 2 and see if the service got killed because we dropped the outgoing line
-  const promise = instance1.getAsyncLUE(60_000); //give us plenty of time to kill the connection
+  const promise = instance1.getAsyncLUE(); //the service waits 50ms before responding, but close() should cancel the request regardless
   await sleep(1); //give the command time to be flushed
   instance1.close(); //kill the link from our side
   await test.throws(/Request is cancelled, link was closed/, promise, `Request should throw`);
+  await test.throws(/link has already been closed/, instance1.getAsyncLUE(), `Requests after close() should throw`);
   await test.wait(() => numClients === 1, `${protocol}: Service should see the client has gone away`);
 
   await sleep(100); //give the demoservice time to answer. we know it's a racy test so it might give false positives..

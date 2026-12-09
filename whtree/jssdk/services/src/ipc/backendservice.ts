@@ -32,19 +32,19 @@ export class ServiceBase extends EventTarget {
 }
 
 export class UnixSocketServiceBase extends EventTarget {
-  #socket: Socket;
+  #closeLink: () => void;
 
-  constructor(socket: Socket) {
+  constructor(closeLink: () => void) {
     super();
-    this.#socket = socket;
+    this.#closeLink = closeLink;
   }
 
   close(): void {
-    this.#socket.end();
+    this.#closeLink();
   }
 
   [Symbol.dispose](): void {
-    this.#socket.end();
+    this.#closeLink();
   }
 }
 
@@ -121,6 +121,7 @@ export class UnixSocketServiceProxy<T extends object> extends UnixSocketLineBase
   constructorPromise?: Promise<unknown>;
   linger: boolean;
   private sb: UnixSocketServiceBase;
+  #disconnected = false;
 
   constructor(sb: UnixSocketServiceBase, socket: Socket, args: unknown[], awaitConstructor: boolean, linger: boolean) {
     super(socket);
@@ -134,6 +135,9 @@ export class UnixSocketServiceProxy<T extends object> extends UnixSocketLineBase
   }
 
   processMessage(message: USLMethodResponse | ServiceEventMessage): void {
+    if (this.#disconnected)
+      return; //closed on our side, so ignore responses and events that were already underway
+
     if ("event" in message) {
       this.sb.dispatchEvent(new CustomEvent(message.event, { detail: message.data }));
       return;
@@ -156,9 +160,20 @@ export class UnixSocketServiceProxy<T extends object> extends UnixSocketLineBase
     }
   }
 
+  /** Close the link, cancelling any requests still waiting for a response */
+  close(): void {
+    super.close();
+    this.processDisconnect(); //end() only closes our side, so don't wait for the socket's close event, which may only come after responses already underway
+  }
+
   processDisconnect(): void {
+    if (this.#disconnected)
+      return; //already processed (eg we closed the link ourselves before the socket's close event came in)
+
+    this.#disconnected = true;
     for (const [, { reject }] of this.openRequests)
       reject(new Error(`Request is cancelled, link was closed`));
+    this.openRequests.clear();
     this.sb.dispatchEvent(new CustomEvent("close"));
   }
 
@@ -180,6 +195,9 @@ export class UnixSocketServiceProxy<T extends object> extends UnixSocketLineBase
   }
 
   async remotingFunc(method: string, args: unknown[]) {
+    if (this.#disconnected)
+      throw new Error(`IPC link has already been closed`); //same message as the bridge protocol
+
     const id = ++this.nextMsgId;
     const calldata: USLMethodCall = { id, method, ...args ? { args } : null };
     const defer = Promise.withResolvers<unknown>();
@@ -252,7 +270,7 @@ async function openUnixSocketService<Service extends object>(name: string, args:
   }
 
   socket.off("error", onConnectError);
-  const sb = new UnixSocketServiceBase(socket);
+  const sb = new UnixSocketServiceBase(() => proxy.close());
   const proxy = new UnixSocketServiceProxy(sb, socket, args, options?.awaitConstructor || false, options?.linger || false);
   const service = new Proxy(sb, proxy) as ConvertToClientInterface<Service>;
   if (options?.awaitConstructor)
