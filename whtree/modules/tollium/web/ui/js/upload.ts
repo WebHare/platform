@@ -113,7 +113,12 @@ export async function handleImageUpload(component: ToddCompBase, file: File | { 
       filename: string;
       filetoken: string;
     }>, uploadcallback: () => void) => {
-      // Only called when a file is actually uploaded
+      if (!files.length) { //upload failed (the user has been told) or was cancelled
+        uploadcallback();
+        done.editcallback();
+        return;
+      }
+
       const extradata = {
         imageeditor: {
           // source_fsobject: parseInt(file.source_fsobject) || 0, //FIXME where to preserve this? what is the source? why do we even have this number on the client side?
