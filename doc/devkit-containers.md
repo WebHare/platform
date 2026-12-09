@@ -38,16 +38,21 @@ wh devkit:container exec my-feature
 wh devkit:container exec my-feature wh runtest system.nodejs.test_rtd
 ```
 
-Pass `--ci` to `create` or `recreate` to set `WEBHARE_CI=1` in the container.
+Pass `--ci` to `create` to set `WEBHARE_CI=1` in the container. This sets up the webhare_testsuite
+test site, recommended when running tests.
 
 Other subcommands:
 - `list` shows all devkit containers, whether they and their file watcher are running, and their rescue port URL
+- `inspect <name>` shows the configuration a container was created with (checkout, modules, image, volume, port, options)
+  and its current state. Use `--json` for machine-readable output
 - `stop <name>` and `start <name>` stop and restart a container. Its volume is kept
 - `recreate <name>` replaces a container with a new one with the same settings (checkout, modules, port, `--privileged`,
   `--writable-git`, `--ci`), created from the current version of its image, eg. after you rebuilt the image with
-  `build-devcontainer.sh`. Pass `--image` to switch to another image. Its volume and checkout are kept as they are, but
+  `build-devcontainer.sh`. Pass `--image` to switch to another image, or `--module` (repeatable) to mount additional
+  modules (a mounted module can't be removed again). Its volume and checkout are kept as they are, but
   anything else changed inside the container (eg. packages installed with `dnf`) is lost, as is a running WebHare. The
-  new container is started
+  new container is started. After adding modules, run `exec <name> wh fixmodules` to install their missing npm packages
+  (see "How a container is set up")
 - `remove <mask>` removes the containers whose name matches the mask, which may contain `*` and `?` wildcards (eg.
   `wh devkit:container remove 'feature-*'`). If any of them is running, nothing is removed unless you add `--force`.
   Their volumes (database, build directory and `node_modules`) are removed too, unless you add `--keep-volumes`. A
@@ -65,7 +70,12 @@ can't interact with it should pass `--no-tty`.
   repository
 - Modules passed with `--module` are mounted in `/opt/whmodules/<module>`, where WebHare finds them through
   `WEBHARE_MODULEPATHS`. Pass a path to the module, or the name of a module installed in the WebHare you run
-  `wh devkit:container` from to mount that module's directory. Repeat the option to mount several modules
+  `wh devkit:container` from to mount that module's directory. Repeat the option to mount several modules. Their npm
+  packages aren't installed by `wh make install`: run `wh devkit:container exec <name> wh fixmodules` after
+  creating the container or adding modules, and again when a module's `package.json` changes
+- `wh make install` does update the npm packages of the checkout's own `webhare_testsuite` module (it runs
+  `wh fixmodules` when that module is present, and reruns when its `package.json` or `package-lock.json` change, eg.
+  after a rebase). Production images don't contain the module and skip this
 - `--ci` sets `WEBHARE_CI=1` in the container. When WebHare first initializes its database it then sets up a backend
   at `http://127.0.0.1/` (only reachable inside the container) and prepares for the testsuite, as in CI. Tests that
   use the `webhare_testsuite` test sites (eg. `wh webhare_testsuite:reset` or the WRD test schema) need this. It only
