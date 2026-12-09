@@ -21,14 +21,15 @@ INTEGER file := ToInteger(GetWebVariable("file"),0);
 INTEGER64 chunksize := sess.chunksize;
 BLOB body := GetRequestBody();
 
+//Answer invalid requests with a 400 so the client knows retrying won't help
 IF(offset_ < 0 OR offset_ % chunksize != 0)
-  THROW NEW Exception(`Invalid offset`);
+  AbortWithHTTPError(400, "Invalid offset");
 IF(file < 0 OR file >= Length(sess.manifest.files))
-  THROW NEW Exception(`Invalid file`);
+  AbortWithHTTPError(400, "Invalid file");
 
 INTEGER64 expectsize := MIN[]([chunksize, INTEGER64(sess.manifest.files[file].size) - offset_]);
 IF(Length(body) > expectsize)
-  THROW NEW Exception(`Invalid chunk size, got ${Length(body)}, expected ${expectsize} bytes`);
+  AbortWithHTTPError(400, `Invalid chunk size, got ${Length(body)}, expected ${expectsize} bytes`);
 
 STRING targetdir := GetModuleStorageRoot("platform") || "uploads/" || sessionid || "/";
 CreateDiskDirectoryRecursive(targetdir, FALSE);
