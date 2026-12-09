@@ -67,15 +67,3 @@
   cursor:default;
   color:rgb(152, 152, 152);
 }
-
-.wh-submenu-noscroll
-{
-  overflow-x: hidden;
-}
-
-.wh-menu-expose-for-measurement
-{
-  display: block !important;
-  position: absolute !important;
-  visibility: hidden !important;
-}
