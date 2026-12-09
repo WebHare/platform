@@ -114,7 +114,12 @@ export function getXMLSiteProfiles(mod: string, resourceBase: string, modXml: Do
     if (!isNodeApplicableToThisWebHare(node, ""))
       continue;
 
-    siteProfiles.push(resolveResource(resourceBase, getAttr(node, "path")));
+    const path = getAttr(node, "path");
+    if (!path) {
+      console.error(`Module '${mod}' has a <siteprofile> without a 'path' in its moduledefinition.xml, ignoring it`);
+      continue;
+    }
+    siteProfiles.push(resolveResource(resourceBase, path));
   }
 
   return siteProfiles;
@@ -140,6 +145,10 @@ export async function generateWebDesigns(context: GenerateContext): Promise<stri
       for (const sp of mod.modYml.siteProfiles) {
         if (sp.ifWebHare && !matchesThisServer(sp.ifWebHare))
           continue;
+        if (!sp.path) {
+          console.error(`Module '${mod.name}' has a siteProfiles entry without a 'path' in its moduledefinition.yml, ignoring it`);
+          continue;
+        }
         siteProfiles.add(resolveResource(mod.resourceBase, sp.path));
       }
 

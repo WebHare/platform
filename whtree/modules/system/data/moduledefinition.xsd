@@ -1590,7 +1590,7 @@
         </xs:element>
         <xs:element name="siteprofile">
           <xs:complexType>
-            <xs:attribute name="path" type="xs:string" />
+            <xs:attribute name="path" type="xs:string" use="required" />
             <xs:attributeGroup ref="ApplicabletoWebHare" />
           </xs:complexType>
         </xs:element>
