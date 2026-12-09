@@ -87,6 +87,9 @@ properties:
   mcpInstructions:
     description: Instructions for the clients of MCP servers
     $ref: "#/$defs/McpInstructions"
+  serverRoles:
+    description: Server roles offered by this module
+    $ref: "#/$defs/ServerRoles"
 
 
 $defs:
@@ -114,6 +117,11 @@ $defs:
           $ref: "#/$defs/DtapStage"
       serverNames:
         description: "Restrict to specific servers (by server name)"
+        type: array
+        items:
+          type: string
+      serverRoles:
+        description: "Only apply if the server has any of these server roles (full role names, eg 'mymodule:primary')"
         type: array
         items:
           type: string
@@ -825,3 +833,19 @@ $defs:
             description: "Guidance for the client (and its model) on using the server and its tools. Every user of the server gets it"
             pattern: "\\S" # May not be empty or only whitespace
             maxLength: 2000 # Instructions cost context in every session, and clients may truncate long ones
+
+  ServerRoles:
+    type: object
+    description: "Declare server roles offered by this module. The full name of a role is <module>:<tag>"
+    additionalProperties: false
+    patternProperties:
+      "^[a-z0-9][-.a-z0-9_]*[a-z0-9]$": # Role tag, see isValidModuleQualifiedName
+        type: object
+        additionalProperties: false
+        properties:
+          title:
+            type: string
+            description: "Human readable title of this role"
+          tid:
+            type: string
+            description: "TID of the title of this role"

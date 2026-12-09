@@ -1172,8 +1172,10 @@
         <text tid="scripttimeout">Script time-out</text>
         <text tid="security">Beveiliging</text>
         <text tid="server">Server</text>
-        <text tid="servername">Server name</text>
-        <text tid="servertype">Server type (OTAP)</text>
+        <text tid="servername">Servernaam</text>
+        <text tid="serverroles">Serverrollen</text>
+        <text tid="serverroles-env">De host stelt de serverrollen in (WEBHARE_SERVERROLES), daarom zijn de actieve rollen: <param p="1"/>. Wijzigingen die hier gemaakt worden hebben geen effect zolang WEBHARE_SERVERROLES ingesteld is.</text>
+        <text tid="servertype">Servertype (OTAP)</text>
         <text tid="servertype-acceptance">Acceptatie</text>
         <text tid="servertype-development">Ontwikkeling</text>
         <text tid="servertype-production">Productie</text>
@@ -1357,6 +1359,8 @@
         <text tid="recheck-scheduled">Een recheck voor dit probleem is ingepland</text>
         <text tid="runintervalchecks">Intervalchecks inplannen</text>
         <text tid="server">Serverversie</text>
+        <text tid="serverroles">Serverrollen</text>
+        <text tid="serverroles-none">Geen</text>
         <text tid="since">Sinds</text>
         <text tid="snooze">Snooze</text>
         <text tid="snoozed_until">Gesnoozed tot <param p="1"/></text>
