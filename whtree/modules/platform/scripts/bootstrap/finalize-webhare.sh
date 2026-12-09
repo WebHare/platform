@@ -176,6 +176,11 @@ logWithTime "Rebuild plaform:* assetpacks"
 rm -rf "$WEBHARE_DIR/modules/platform/generated/ap" "$WEBHARE_DIR/modules/platform/generated/ap.metadata" 2>/dev/null || true # ignore errors, often triggered by rebuilding while active
 wh assetpack compile --foreground "platform:*"
 
+if wh getmoduledir webhare_testsuite > /dev/null 2>&1; then # update webhare_testsuite packages if the module is present (devcontainer or local checkout)
+  logWithTime "Update webhare_testsuite packages"
+  wh fixmodules --nocompile
+fi
+
 logWithTime "Final checks"
 if ls "$WEBHARE_HSBUILDCACHE"/*direct* >/dev/null 2>&1 ; then
   echo "Found direct files in the compile cache."
