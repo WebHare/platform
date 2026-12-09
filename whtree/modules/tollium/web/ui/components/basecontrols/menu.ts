@@ -56,13 +56,6 @@ interface MenuCandidateElement extends HTMLUListElement {
   [MenuController]?: MenuList;
 }
 
-// Menus being closed in the current eventloop
-let closingmenus = [];
-
-function cleanClosingMenus() {
-  closingmenus = [];
-}
-
 function getParents(node: HTMLElement) {
   const retval = [];
   for (; node; node = node.parentNode as HTMLElement)
@@ -202,7 +195,6 @@ function openSubMenu(parentmenu: MenuList, li: HTMLLIElement): MenuList | null {
   if (!submenu._fireOpenCloseEvent(true))
     return null;
 
-  closingmenus = []; //if we're back to opening menus, forget about the close list
   submenu._openMenu({ type: "element", element: li }, parentmenu.currentalign === 'right' ? 'left' : 'right', parentmenu, parentmenu.currentalign, "left", li);
 
   return submenu;
@@ -216,7 +208,6 @@ function openAsList(submenu: MenuList, eventnode: HTMLElement, anchor: MenuPosit
   if (!submenu._fireOpenCloseEvent(true))
     return;
 
-  closingmenus = []; //if we're back to opening menus, forget about the close list
   releaseIframeFocus();
   submenu._openMenu(anchor, preferreddirection, null, preferredalign, exitdirection, owner);
   if (pointerIsDown)
@@ -230,7 +221,6 @@ function ensureSubMenu(ul: MenuCandidateElement): MenuList {
 
   return (ul[MenuController] || (ul[MenuController] = new MenuList(ul))) as MenuList;
 }
-
 
 class MenuList {
   el: HTMLElement;
@@ -246,7 +236,6 @@ class MenuList {
   substitutionnode: HTMLElement | null = null;
   private menuAnchor: MenuAnchorState | null = null;
   removeOnClose = false;
-  preferreddirection: PreferredDirection = '';
   /// Node that opened the root menu, receives the open and close events of this menu and its submenus
   eventnode: HTMLElement = document.documentElement;
 
@@ -273,10 +262,6 @@ class MenuList {
     });
 
     this.el.classList.add("wh-menulist");
-  }
-
-  isInMenu(node: EventTarget | null) {
-    return node && node instanceof HTMLElement && this.el.contains(node);
   }
 
   private setMenuAnchor(element: HTMLElement, direction: PreferredDirection, align: PreferredDirection | null, removeElementOnClose = false) {
@@ -326,7 +311,6 @@ class MenuList {
     this.el.style.removeProperty("position-anchor");
     this.el.style.removeProperty("position-area");
     this.el.style.removeProperty("justify-self");
-    this.el.style.removeProperty("align-self");
     this.el.classList.remove("wh-menulist--anchored");
     this.el.classList.remove("wh-menulist--anchored-submenu");
   }
@@ -608,7 +592,7 @@ class MenuList {
   /** Opens a menu relative to its element or point anchor. */
   _openMenu(anchor: MenuPositionAnchor, preferreddirection: PreferredDirection, parentmenu: MenuList | null, preferredalign: PreferredDirection | null, exitdirection: ExitDirection, owner?: HTMLLIElement) {
     if (debugFlags.men)
-      console.log("[men] openMenu called, prefdir:", preferreddirection, "prefalign:", preferreddirection, "exitdir", exitdirection);
+      console.log("[men] openMenu called, prefdir:", preferreddirection, "prefalign:", preferredalign, "exitdir", exitdirection);
 
     this._fixupDividers();
 
@@ -630,7 +614,6 @@ class MenuList {
     this.depth = parentmenu ? parentmenu.depth + 1 : 1;
     this.el.classList.add('level-' + this.depth);
     this.currentalign = preferredalign;
-    this.preferreddirection = preferreddirection;
     this.exitdirection = exitdirection || 'notspecified';
 
     if (anchor.type === "point")
@@ -661,9 +644,6 @@ class MenuList {
       activeMenus.splice(activeIdx, 1);
 
     this._selectItem(null);
-
-    closingmenus.push(this.el);
-    setTimeout(cleanClosingMenus, 0);
 
     const cureventnode = this.eventnode;
     if (debugFlags.men)
