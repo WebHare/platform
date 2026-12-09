@@ -54,7 +54,7 @@ PUBLIC RECORD FUNCTION TestFunc5(RECORD keydata)
   RETURN
       [ value :=                [ result := 14, now := GetCurrentDateTime() ]
       , lastuseroundfactor :=   "1ms"
-      , discardunusedtimeout := "50ms"
+      , discardunusedtimeout := "1000ms"
       ];
 }
 
@@ -75,9 +75,7 @@ PUBLIC RECORD FUNCTION TestFunc6(RECORD keydata)
 
 PUBLIC RECORD FUNCTION TestFunc7(RECORD keydata)
 {
-  DATETIME now := GetCurrentDateTime();
-  BroadcastEvent("webhare_testsuite:system.precalc.testfunc7", CELL[ now, keydata.cancelat ]);
-  IF (now > keydata.cancelat)
+  IF(ReadRegistryKey("webhare_testsuite.tests.response") = "discard")
     THROW NEW PrecalcDiscardQueryException();
 
   RETURN
