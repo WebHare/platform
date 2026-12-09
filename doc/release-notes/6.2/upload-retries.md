@@ -20,3 +20,11 @@ fails.
 
 To test how your code deals with failing uploads, pass `debugFailures` to `createUploadSession`, or enable the
 `upload-flaky` (every chunk fails once) or `upload-fail` (the second chunk of every file keeps failing) debug flags.
+
+## Tollium
+
+### Failed uploads show an error and can be retried
+When an upload in the backend (eg. in the Publisher) fails after the automatic retries, an error dialog now asks the
+user to check their internet connection, with buttons to retry or cancel the upload. Retrying continues where the
+upload stopped. An upload that can't succeed on a retry (eg. one the server rejected as invalid) shows an error with
+only a Close button. Before, the upload dialog disappeared without any message.
