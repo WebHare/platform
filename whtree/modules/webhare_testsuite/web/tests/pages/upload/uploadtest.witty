@@ -7,15 +7,23 @@
 </p>
 
 <p>
+  Simulated failures (JSON, see createUploadSession's debugFailures): <input id="debugfailures" type="text" size="80"><br>
+  Initial retry delay (ms): <input id="retrydelay" type="number">
+</p>
+
+<p>
   <button id="upload" type="button">Test upload</button><br>
   <button id="uploadmultiple" type="button">Test multi upload</button><br>
   <button id="uploadimages" type="button">Test images upload</button><br>
   <button id="abort" type="button">ABORT</button><br>
+  <button id="resume" type="button">Resume last upload</button><br>
 </p>
 
 <p>
   File progress: <progress id="fileprogress"></progress><span id="fileprogresstext"></span><br>
   Bytes progress: <progress id="bytesprogress"></progress><span id="bytesprogresstext"></span><br>
+  Retries:
+  <pre id="retries"></pre>
   Files:
   <pre id="files"></pre>
 </p>
