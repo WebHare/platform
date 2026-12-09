@@ -104,8 +104,11 @@ class ApplicationTab {
 
   private onActivateTab(event: Event) {
     dompack.stop(event);
-    if (this.app)
-      this._appbar.shell.appmgr.activate(this.app);
+    if (!this.app)
+      return;
+    this._appbar.shell.appmgr.activate(this.app);
+    // activate() does nothing if the app is already active, but its tab may have been scrolled out of view
+    this._appbar.scrollToTab(this);
   }
 
   onUpdateScreen(event: Event) {
@@ -216,8 +219,8 @@ export default class ApplicationBar {
     this.scroll_right_node.addEventListener("mouseover", evt => this.scrollMouseOver(evt, 1));
     this.scroll_right_node.addEventListener("mouseout", evt => this.scrollCancel(evt));
 
-    this._resize();
-    window.addEventListener("resize", () => this._resize());
+    // The room for the dynamic tabs changes with the window, the fixed tabs, the user menu and the feedback trigger
+    new ResizeObserver(() => this._resize()).observe(this.dyn_node);
   }
 
   private scrollCancel(_event?: Event) {
@@ -347,30 +350,14 @@ export default class ApplicationBar {
   }
 
   _resize() {
-    const parent = this.node.parentElement;
-    if (!parent)
-      return;
-    const total_width = parent.offsetWidth;
-    const fixed_width = this.fixed_node.offsetWidth;
+    // The layout (see shell.css) gives the dynamic tabs the room that's left, we only need to check whether they fit
+    const overflow = this.dyn_content_node.scrollWidth > this.dyn_node.clientWidth;
+    this.node.classList.toggle("t-apptabs--overflow", overflow);
+
+    // Measure after toggling the overflow class, which makes room for the navigation tab
     const dyn_scroll_pos = this.dyn_content_node.scrollLeft;
-    const nav_width = this.nav_node.offsetWidth;
-
-    // Calc the requested width from the width of the content
-    let dyn_scroll_width = 0;
-    const lasttab = this.dyn_content_node.lastElementChild as HTMLElement | null;
-    if (lasttab)
-      dyn_scroll_width = lasttab.offsetLeft + lasttab.offsetWidth;
-
-    const dyn_width = total_width - fixed_width;
-    const overflow = dyn_scroll_width > dyn_width;
-    const dyn_content_width = dyn_width - (overflow ? nav_width : 0);
-
     const can_scroll_left = dyn_scroll_pos !== 0;
-    const can_scroll_right = dyn_scroll_width - dyn_content_width - dyn_scroll_pos >= 1;
-
-    this.dyn_node.style.left = fixed_width + 'px';
-    this.dyn_node.style.width = dyn_width + 'px';
-    this.dyn_content_node.style.width = dyn_content_width + 'px';
+    const can_scroll_right = this.dyn_content_node.scrollWidth - this.dyn_content_node.clientWidth - dyn_scroll_pos >= 1;
 
     this.node.classList.toggle("t-apptabs--canscrollleft", can_scroll_left);
     this.node.classList.toggle("t-apptabs--canscrollright", can_scroll_right);
@@ -385,21 +372,22 @@ export default class ApplicationBar {
   }
 
   updateActiveApp() {
-    this.node.style.display = this.anyShortcuts() ? "block" : "none";
+    this.node.style.display = this.anyShortcuts() ? "" : "none";
     for (const appnode of this.node.querySelectorAll(".t-apptab--activeapp"))
       appnode.classList.remove("t-apptab--activeapp");
 
     const appidx = this.apps.findIndex(app => app.app === $todd.getActiveApplication());
     if (appidx >= 0) {
       this.apps[appidx].root.classList.add("t-apptab--activeapp");
-
-      // Scroll to active node
-      this.apps[appidx].root.scrollIntoView();
-      this.scrollstate = null;
-
-      this._resize();
+      this.scrollToTab(this.apps[appidx]);
     }
     this.recalculateCSSClasses();
+  }
+  /** Scroll the dynamic tabs to show a tab */
+  scrollToTab(tab: ApplicationTab) {
+    tab.root.scrollIntoView();
+    this.scrollstate = null;
+    this._resize();
   }
   anyShortcuts() {
     return this.apps.length > 0;

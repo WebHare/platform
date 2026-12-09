@@ -394,9 +394,9 @@ async function verifyAsOpenIDSP() {
   console.log("Password changed to: " + newPassword);
 
   { //wait for WebHare username
-    const usernameNode = await page.waitForSelector("#dashboard-user-name");
+    const usernameNode = await page.waitForSelector("#t-usermenu:not([hidden])");
     test.eq(/portal1-oidc\/$/, page.url(), "We should be on the OIDC protected portal (and especially NOT on /portal1/ or it forgot to redirect us back");
-    test.eq("Sysop McTestsuite (OIDC)", await page.evaluate(el => el?.textContent, usernameNode), "If (OIDC) is missing we're on the wrong portal!");
+    test.eq("Sysop McTestsuite (OIDC)", await page.evaluate(el => (el as HTMLElement | null)?.dataset.userdisplayname, usernameNode), "If (OIDC) is missing we're on the wrong portal!");
   }
 
   //verify user's lastlogin was updated

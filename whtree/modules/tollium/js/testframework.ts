@@ -382,8 +382,21 @@ export function getListRowData(listrow: HTMLElement): Record<string, unknown> {
   return result;
 }
 
+/** Wait for the shell to show the logged in user, and return the user's name as shown in the user menu (the avatar top right) */
+export async function waitForUserDisplayName(): Promise<string> {
+  return (await test.waitForElement("#t-usermenu:not([hidden])")).dataset.userdisplayname ?? "";
+}
+
+/** Open the user menu (the avatar top right) and select an item
+ * @param name - Name of the item, eg 'personalsettings' or 'logout'
+ */
+export async function runUserMenuItem(name: string) {
+  test.click(await test.waitForElement("#t-usermenu:not([hidden])"));
+  test.click(await test.waitForElement(`li[data-usermenu-item="${name}"]`));
+}
+
 export async function runTolliumLogout({ expectLang = "" } = {}) {
-  test.click(await test.waitForElement("#dashboard-logout"));
+  await runUserMenuItem("logout");
   await test.waitForUI();
   clickToddButton(expectLang === "nl" ? 'Ja' : 'Yes');
 

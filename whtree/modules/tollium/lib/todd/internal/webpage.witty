@@ -12,7 +12,6 @@
 
   <div class="wh-shell__root" spellcheck="false">
     <div class="t-apptabs" id="t-apptabs">
-      <div id="openinfo"></div>
       <div class="t-apptabs__fixed"></div>
       <div class="t-apptabs__dynamic">
         <div class="t-apptabs__content"></div>

@@ -88,7 +88,7 @@ test.runTests(
 
         test.assert(!textedit_comp.getEnabled());
 
-        const button_node = test.qSA("button")[0];
+        const button_node = test.getCurrentScreen().qS("button");
         test.click(button_node);
         await test.wait("ui");
       }

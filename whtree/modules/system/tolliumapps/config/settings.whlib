@@ -93,14 +93,16 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
       ELSE IF(RecordExists(^dashboardbackground->value))
         backendfolder->CreateFile([name := "dashboardbackground", type := 12, data := ^dashboardbackground->value.data]);
 
+      //the logo is only disabled (and keeps its value) when the title is selected, but the logo takes precedence over the title
+      RECORD newdisplayimage := ^displaytype->value = "displayimage" ? ^displayimage->value : DEFAULT RECORD;
       OBJECT displayimage := backendfolder->OpenByName("tabbarimage");
       IF(ObjectExists(displayimage))
-        IF(RecordExists(^displayimage->value))
-          displayimage->UpdateMetadata([ wrapped := ^displayimage->value ]);
+        IF(RecordExists(newdisplayimage))
+          displayimage->UpdateMetadata([ wrapped := newdisplayimage ]);
         ELSE
           displayimage->DeleteSelf();
-      ELSE IF(RecordExists(^displayimage->value))
-        backendfolder->CreateFile([name := "tabbarimage", type := 12, data := ^displayimage->value.data]);
+      ELSE IF(RecordExists(newdisplayimage))
+        backendfolder->CreateFile([name := "tabbarimage", type := 12, data := newdisplayimage.data]);
 
       OBJECT loginbackground := backendfolder->OpenByName("loginbackground");
       IF(ObjectExists(loginbackground))

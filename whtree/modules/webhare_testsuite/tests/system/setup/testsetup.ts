@@ -151,9 +151,17 @@ test.runTests(
       await test.load(webroot + 'portal1/?lang=en&transport=' + test.getTestArgument(0));
       await testwrd.runLogin('jantje@example.com', 'xecret2');
 
-      test.eq('jantje@example.com', (await test.waitForElement('#dashboard-user-name')).textContent);
+      test.eq('jantje@example.com', await test.waitForUserDisplayName());
+      test.assert(!test.qR('#t-usermenu img').dataset.toddimg?.includes("tollium:users/managers"), "jantje isn't opened as another user");
+      test.assert(!test.qR('#t-usermenu').classList.contains("t-usermenu--impersonated"));
       test.assert(getAppInStartMenuByName('Publisher'), "should be able to see the publisher");
-      test.assert(test.canClick('#dashboard-logout'));
+      test.assert(test.canClick('#t-usermenu'));
+      //jantje has no name, so his login is shown as his name and not repeated below it
+      test.click('#t-usermenu');
+      test.eq('jantje@example.com', (await test.waitForElement('.t-usermenu__username')).textContent);
+      test.assert(!test.qS('.t-usermenu__userlogin'));
+      test.assert(!test.qS('.t-usermenu__openinfo'));
+      await test.pressKey('Escape');
     },
     {
       name: "login as pietje",
@@ -163,12 +171,19 @@ test.runTests(
       }
     },
     async function () {
-      test.assert(test.qS('#dashboard-user-name'), 'where is the portal? (looking for pietje)');
-      test.eq('Pietje', test.qR('#dashboard-user-name').textContent);
+      test.assert(test.qS('#t-usermenu:not([hidden])'), 'where is the portal? (looking for pietje)');
+      test.eq('Pietje', await test.waitForUserDisplayName());
+      test.eq(/tollium:users\/managers/, test.qR('#t-usermenu img').dataset.toddimg, "the avatar should show we're opened as another user");
+      test.assert(test.qR('#t-usermenu').classList.contains("t-usermenu--impersonated"), "the avatar should be red when opened as another user");
       test.assert(!getAppInStartMenuByName('Publisher'), "shouldn't be able to see the publisher. openas failed?");
 
+      test.click('#t-usermenu');
+      test.eq('pietje@example.com', (await test.waitForElement('.t-usermenu__userlogin')).textContent);
+      test.eq(/Pietje/, test.qR('.t-usermenu__openinfo').textContent, "the user menu should say we're opened as another user");
+      await test.pressKey('Escape');
+
       //click personal settings, mostly to check impersonation really worked
-      test.click("#dashboard-user");
+      await test.runUserMenuItem("personalsettings");
       await test.wait(() => test.qSA('.t-apptab').length >= 2);
       await test.waitForUI();
       await test.wait(() => test.compByName('fullname'));

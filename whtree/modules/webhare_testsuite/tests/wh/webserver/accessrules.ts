@@ -26,7 +26,7 @@ test.runTests(
       //protected portal login
       await testwrd.runLogin("test-portal2@example.com", "secret");
       //check login result
-      test.eq("test portal2", (await test.waitForElement("#dashboard-user-name")).textContent);
+      test.eq("test portal2", await test.waitForUserDisplayName());
     },
 
     {
@@ -47,7 +47,7 @@ test.runTests(
       await testwrd.runLogin("test-portal2@example.com", "secret");
       await test.waitForUI();
       //check login result
-      test.eq("test portal2", (await test.waitForElement("#dashboard-user-name")).textContent);
+      test.eq("test portal2", await test.waitForUserDisplayName());
     },
 
     {

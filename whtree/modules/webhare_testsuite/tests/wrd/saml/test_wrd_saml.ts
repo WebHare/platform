@@ -117,7 +117,7 @@ test.runTests(
 
       // test logged in into portal-sp with idp account
       test.eq(/portal-sp/, test.getWin().location.href);
-      test.eq("idpaccount@allow2fa.test.webhare.net", test.qS("#dashboard-user-name").textContent);
+      test.eq("idpaccount@allow2fa.test.webhare.net", await test.waitForUserDisplayName());
 
       // Logout must be allowed, and then logout
       await test.runTolliumLogout();
