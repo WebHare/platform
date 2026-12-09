@@ -41,13 +41,23 @@ export const defaultWRDAuthLoginSettings: WRDAuthLoginSettings = {
 export const defaultAccessTokenExpiry = 7 * 86400 * 1000; // 7 days
 
 export type WRDDynamicRegistrationSettings = {
-  /** Is dynamic registration currently enabled */
+  /** Is dynamic registration currently enabled for any client. MCP clients can also register when it's disabled (see mcp) */
   enabled: boolean;
+  /** Registration of MCP clients, which is available for every schema that has MCP servers */
+  mcp?: {
+    /** Let MCP clients register themselves. Defaults to true */
+    enabled?: boolean;
+    /** Redirect URIs (URLPatterns) MCP clients may register in addition to those in mod::platform/data/facts/mcp-clients.yml */
+    extraRedirectURIs?: string[];
+  };
 };
 
 export type WRDDynamicClientRegistration = {
   request: Record<string, unknown>;
   clientIp: string;
+  /** Registered as an MCP client while the schema's dynamic registration was disabled. It can only get tokens for the
+      schema's MCP servers */
+  mcpOnly?: true;
   registrationAccessTokenHash?: string;
 };
 

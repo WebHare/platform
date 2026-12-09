@@ -1,0 +1,152 @@
+# Redirect URIs of the MCP clients that may register themselves with the identity provider of a WRD schema offering MCP
+# servers, even when the schema's own dynamic client registration is disabled. Use the API in platform/js/mcp/clients.ts
+# instead of reading this file directly.
+#
+# Every redirect URI is a URLPattern (https://developer.mozilla.org/en-US/docs/Web/API/URL_Pattern_API). An unspecified
+# search component matches any query string, so 'https://example.com/callback' also matches '...callback?state=1'.
+# Redirect URIs with a username, password or fragment are always refused, and so are schemes other than http and https
+# (eg Cursor's cursor://anysphere.cursor-mcp/oauth/callback).
+#
+# Only list callbacks the vendor itself controls: whoever receives the redirect receives the authorization code. The
+# hosted clients are taken from https://github.com/koala73/worldmonitor/blob/main/api/oauth/_redirect-uri.js (commit
+# 0e98fceabb3b, 2026-12-04) and its docs/mcp-overview.mdx, which links each vendor's documentation or client metadata.
+
+mcpClients:
+  # Native clients (eg Claude Code, Codex, Cursor, VS Code, Gemini CLI, goose, Zed, Kiro, MCP Inspector) listen on a
+  # loopback address with a port that changes per session. RFC 8252 section 7.3 requires accepting any port.
+  # RFC 8252 section 8.3 advises against 'localhost', but Claude Code uses it.
+  - name: Local application
+    redirectURIs:
+      - "http://127.0.0.1:*/*"
+      - "http://[\\:\\:1]:*/*"
+      - "http://localhost:*/*"
+
+  - name: Claude
+    redirectURIs:
+      - https://claude.ai/api/mcp/auth_callback
+      - https://claude.com/api/mcp/auth_callback
+
+  - name: ChatGPT
+    redirectURIs:
+      - https://chatgpt.com/connector_platform_oauth_redirect
+
+  # VS Code for the Web. vscode.dev/redirect relays the code to the target in 'state', but only to vscode:// and
+  # vscode-insiders://, loopback addresses and Microsoft's own *.vscode.dev and github.dev hosts (checked 2026-12-08).
+  # VS Code desktop uses loopback.
+  - name: Visual Studio Code
+    redirectURIs:
+      - https://vscode.dev/redirect
+      - https://insiders.vscode.dev/redirect
+
+  # Cursor's hosted agents and bot (Grok Bot uses these too). Cursor desktop uses loopback.
+  - name: Cursor
+    redirectURIs:
+      - https://www.cursor.com/agents/mcp/oauth/callback
+      - https://www.cursor.com/bot/mcp/oauth/callback
+
+  - name: Grok
+    redirectURIs:
+      - https://grok.com/connectors-oauth-exchange-code/
+      - https://console.x.ai/connectors-oauth-exchange-code/
+
+  # Gemini Connected Apps and custom apps: Google generates a path per app or user under /r/ or /a/
+  # (https://developers.google.com/connected-apps/mcp/oauth)
+  - name: Gemini
+    redirectURIs:
+      - https://oauth-redirect.googleusercontent.com/r/*
+      - https://oauth-redirect.googleusercontent.com/a/*
+
+  - name: Gemini Enterprise
+    redirectURIs:
+      - https://vertexaisearch.cloud.google.com/oauth-redirect
+
+  - name: Google Antigravity
+    redirectURIs:
+      - https://antigravity.google/oauth-callback
+
+  - name: Microsoft 365 Copilot
+    redirectURIs:
+      - https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect
+
+  - name: Perplexity
+    redirectURIs:
+      - https://www.perplexity.ai/rest/connections/oauth_callback
+      - https://enterprise.perplexity.ai/rest/connections/oauth_callback
+
+  - name: Mistral Le Chat
+    redirectURIs:
+      - https://callback.mistral.ai/v1/integrations_auth/oauth2_callback
+
+  - name: Meta Muse
+    redirectURIs:
+      - https://agent.meta.ai/api/hatch/oauth/callback
+
+  - name: Devin
+    redirectURIs:
+      - https://api.devin.ai/mcp/oauth/callback
+
+  - name: Amp
+    redirectURIs:
+      - https://ampcode.com/auth/mcp/callback
+
+  - name: Factory
+    redirectURIs:
+      - https://app.factory.ai/mcp/oauth/callback
+      - https://app.eu.factory.ai/mcp/oauth/callback
+
+  - name: Conductor
+    redirectURIs:
+      - https://api.conductor.build/oauth/callback
+
+  - name: Replit
+    redirectURIs:
+      - https://replit.com/connectors/oauth/callback
+
+  - name: Lovable
+    redirectURIs:
+      - https://api.lovable.dev/workspaces/connectors/mcp/oauth/callback
+
+  - name: Vercel Connect
+    redirectURIs:
+      - https://connect.vercel.com/callback
+
+  - name: Notion
+    redirectURIs:
+      - https://www.notion.so/workflows/mcp/oauth/callback
+      - https://app.notion.com/workflows/mcp/oauth/callback
+
+  - name: Linear
+    redirectURIs:
+      - https://linear.app/connect/mcp/callback
+
+  - name: Dust
+    redirectURIs:
+      - https://dust.tt/oauth/mcp/finalize
+      - https://eu.dust.tt/oauth/mcp/finalize
+
+  - name: Make
+    redirectURIs:
+      - https://www.make.com/oauth/cb/mcp
+
+  - name: Skydive
+    redirectURIs:
+      - https://www.skydive.com/api/v1/external-oauth/callback
+
+  - name: Postman
+    redirectURIs:
+      - https://oauth.pstmn.io/v1/callback
+      - https://oauth.pstmn.io/v1/browser-callback
+
+  - name: Glama
+    redirectURIs:
+      - https://glama.ai/api/app/mcp/oauth/callback
+      - https://glama.ai/mcp/inspector/oauth/callback
+
+  - name: MCPJam
+    redirectURIs:
+      - https://app.mcpjam.com/oauth/callback
+      - https://score.mcpjam.com/oauth/callback
+
+  - name: Manufact Cloud
+    redirectURIs:
+      - https://manufact.com/inspector/oauth/callback

@@ -1,4 +1,5 @@
 import { HTTPErrorCode, type WebHareRouter, type WebRequest, type WebResponse, createJSONResponse, createWebResponse } from "@webhare/router";
+import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
 import { getApplyTesterForObject } from "@webhare/whfs/src/applytester";
 //TOOD make this a public export somewhere? but should it include wrdOrg and wrdPerson though
 import { wrd, type WRDSchemaLike } from "@webhare/wrd";
@@ -72,7 +73,7 @@ async function buildMetadata(req: WebRequest, type: "oauth" | "openid", location
     issuer,
     authorization_endpoint: oidc_baseurl + "authorize",
     token_endpoint: oidc_baseurl + "token",
-    ...settings.dynamicRegistration?.enabled === true ? { registration_endpoint: oidc_baseurl + "register" } : {},
+    ...settings.dynamicRegistration?.enabled === true || (await getMCPRegistrationSettings(wrdSchemaTag)).acceptsMCPClients ? { registration_endpoint: oidc_baseurl + "register" } : {},
     token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic"],
     code_challenge_methods_supported: ["S256"],
     grant_types_supported: ["authorization_code"],
