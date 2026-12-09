@@ -1,5 +1,5 @@
-/* Types for implementing the MCP tools that modules offer through MCP servers (mcpTools in moduledefinition.yml), and a
-   client to call MCP servers using the Streamable HTTP transport */
+/* Types for implementing the MCP tools that modules offer through MCP servers (mcpTools in moduledefinition.yml), a
+   client to call MCP servers using the Streamable HTTP transport, and in-process access to the servers modules declare */
 
 // This gets TypeScript to refer to us by our @webhare/... name in auto imports:
 declare module "@webhare/mcp" {
@@ -47,3 +47,5 @@ export type MCPToolOutput<Handler extends (...args: never[]) => unknown> =
 
 export { createMCPClient, MCPProtocolError, MCPHTTPError, defaultProtocolVersion } from "./client";
 export type { MCPClient, MCPClientOptions, MCPToolDefinition, MCPToolAnnotations, MCPImplementation, MCPInitializeResult } from "./client";
+export { openMCPServer, MCPServerOpenError } from "@mod-platform/js/mcp/local";
+export type { MCPServerConnection, MCPServerOpenErrorCode, OpenMCPServerOptions } from "@mod-platform/js/mcp/local";

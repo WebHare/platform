@@ -17,7 +17,14 @@ export function getMCPServerForPath(pathname: string): MCPServerDescriptor | nul
   const match = pathname.match(/^\/\.wh\/mcp\/([a-z0-9_]+)\/([a-z_][a-z0-9_]*)$/);
   if (!match)
     return null;
-  return getExtractedConfig("mcp").servers?.find(server => server.name === `${match[1]}:${match[2]}`) ?? null;
+  return getMCPServerDeclaration(`${match[1]}:${match[2]}`);
+}
+
+/** Find a declared MCP server by name
+    @param server - Fully qualified name of the server, eg mymodule:portal
+    @returns The server's declaration, or null if no such server is declared */
+export function getMCPServerDeclaration(server: string): MCPServerDescriptor | null {
+  return getExtractedConfig("mcp").servers?.find(declaration => declaration.name === server) ?? null;
 }
 
 /** Get the URL of an MCP server, which is also its OAuth2 resource identifier (RFC 8707) and the audience of its tokens
