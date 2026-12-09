@@ -1,9 +1,10 @@
 import { getCookieBasedUser } from "@webhare/auth/src/authfrontend";
 import { getAuthSettings } from "@webhare/auth/src/support";
-import type { PagePluginRequest, PagePluginInit, PagePluginFunction } from "@webhare/router";
+import { createRedirectResponse, type PagePluginRequest, type PagePluginInit, type PagePluginFunction, type WebResponse } from "@webhare/router";
 import type { CPageRequest } from "@webhare/router/src/siterequest";
 import { getWRDPlugindata } from "@webhare/whfs/src/applytester";
 import { wrd, type WRDSchemaLike } from "@webhare/wrd";
+import { checkLoginRequired, type LoginRequirement } from "@mod-platform/js/auth/requirelogin";
 
 /** The API of the wrdauth page plugin, returned by `getPlugin("platform:wrdauth")` after `initializePlugins()`.
  * Except for getLogoutLink and getWittyData, its methods look at the current visitor and can only be used when
@@ -72,6 +73,37 @@ class WRDAuthPluginAPI {
   async getClaims() {
     this.state ||= await this.getDynamicState();
     return this.state.user?.claims || [];
+  }
+
+  /** Check whether the page can be shown to the visitor or the visitor needs to log in first. The page must be dynamic.
+   * Use requireUser unless you need to handle the login redirect yourself.
+   * @returns The id of the logged in user (`userId`), or where to send the visitor to log in (`navigateTo`)
+   */
+  async checkUser(): Promise<LoginRequirement> {
+    if (!this.req.webRequest)
+      throw new Error(`checkUser can only be used on dynamic pages`);
+    if (!this.req.targetSite.webRoot)
+      throw new Error(`checkUser requires the site to be published`);
+
+    this.state ||= await this.getDynamicState();
+    if (!this.state.wrdSchema)
+      throw new Error(`checkUser requires a WRD schema in the wrdauth settings`);
+
+    return await checkLoginRequired(this.req.webRequest.url, await this.getUser(), this.state.settings, this.req.targetSite.webRoot);
+  }
+
+  /** Require a logged in user, sending the visitor to the login page if needed. The page must be dynamic.
+   * @returns The id of the logged in user, or a response (a redirect to the login page) that the page must return
+   * @example
+   * ```ts
+   * const user = await auth.requireUser();
+   * if (typeof user !== "number")
+   *   return user;
+   * ```
+   */
+  async requireUser(): Promise<number | WebResponse> {
+    const result = await this.checkUser();
+    return "userId" in result ? result.userId : createRedirectResponse(result.navigateTo);
   }
 
   /** Get a link that logs out the visitor and returns to the current page.
