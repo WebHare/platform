@@ -147,6 +147,25 @@ async function testYMLTitles() {
   test.eq([":Literal feature", "publisher:features.translated", ":publisher:untitled"], extract.webFeatures.map(feature => feature.title));
 }
 
+async function testSiteProfilesWithoutPath() {
+  //a siteprofile without a path must be skipped, not end up as an empty name that breaks siteprofile compilation
+  const context = new GenerateContext([
+    {
+      name: "webhare_testsuite",
+      resourceBase: "mod::webhare_testsuite/",
+      modXml: parseDocAsXML(`<module xmlns="http://www.webhare.net/xmlns/system/moduledefinition"><publisher><siteprofile datafile="old.siteprl.xml" /><siteprofile path="data/xml.siteprl.xml" /></publisher></module>`, "text/xml"),
+      modYml: {
+        module: "webhare_testsuite",
+        baseResourcePath: "mod::webhare_testsuite/",
+        siteProfiles: [{ path: "" }, { path: "data/yml.siteprl.yml" }]
+      }
+    }
+  ], false);
+
+  const extract: WebDesignsExtract = JSON.parse(await generateWebDesigns(context));
+  test.eq(["mod::webhare_testsuite/data/xml.siteprl.xml", "mod::webhare_testsuite/data/yml.siteprl.yml"], extract.siteProfiles);
+}
+
 async function testModuleServices() {
   const modules = ["platform", "webhare_testsuite_service_a", "webhare_testsuite_service_b"];
   let apiReads = 0;
@@ -229,6 +248,7 @@ test.runTests([
   testModuleDependencies,
   testModuleServices,
   testYMLTitles,
+  testSiteProfilesWithoutPath,
   testApplicability,
   testApplicabilityXML
 ]);

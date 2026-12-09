@@ -460,6 +460,7 @@ $defs:
       properties:
         path:
           type: string
+          minLength: 1
           description: "Path to the site profile"
         ifWebHare:
           description: "Restrict site profile to specific installations or versions"
