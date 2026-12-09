@@ -33,6 +33,8 @@ export async function prepareWRDAuthTest(mailpart: string, options?: {
 
   return {
     formurl: testdata.url,
+    /** Id of the WRD entity for user pietje */
+    pietjeId: testdata.pietjeid as number,
     starturl,
     mailsuffix
   };
