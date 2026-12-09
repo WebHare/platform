@@ -178,7 +178,7 @@ wh assetpack compile --foreground "platform:*"
 
 if wh getmoduledir webhare_testsuite > /dev/null 2>&1; then # update webhare_testsuite packages if the module is present (devcontainer or local checkout)
   logWithTime "Update webhare_testsuite packages"
-  wh fixmodules --nocompile
+  wh fixmodules --nocompile || echo "Warning: 'wh fixmodules' failed, run it manually to update the webhare_testsuite packages" >&2
 fi
 
 logWithTime "Final checks"
