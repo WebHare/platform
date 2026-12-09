@@ -54,8 +54,6 @@ export default class UserMenu {
     this.node.title = description;
     this.node.dataset.userdisplayname = settings.userdisplayname; // for tests, see waitForUserDisplayName
     this.node.setAttribute("aria-label", `${getTid("tollium:shell.usermenu.title")}: ${description}`);
-    // The application tabs need to make room for the avatar
-    this.shell.applicationbar?._resize();
   }
 
   private getEntries(): UserMenuEntry[] {

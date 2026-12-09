@@ -155,9 +155,10 @@ header div.navlevel nav li a.selected
   /* In the application tabs, left of the user menu (avatar), see shell.css */
   .t-apptabs > &
   {
-    position: absolute;
-    right: 40px;
-    top: 4px; /* centered in the 36px high application tabs */
+    position: static;
+    flex: none;
+    align-self: center; /* centered in the 36px high application tabs */
+    margin-right: 4px;
     line-height: 0; /* don't take the line height of the application tabs */
   }
 
@@ -172,8 +173,8 @@ header div.navlevel nav li a.selected
   }
 }
 
-/* Make room for the feedback trigger between the logo and the user menu. The server name needs no room: ApplicationBar
-   already ends it left of the feedback trigger */
+/* Make room for the feedback trigger between the logo and the user menu. The server name needs no room: it ends at the
+   right of the dynamic application tabs, which end left of the feedback trigger */
 body:has(.wh-tollium__feedback):has(.t-usermenu:not([hidden])) .t-apptabs
 {
   background-position: right 84px top 50%;

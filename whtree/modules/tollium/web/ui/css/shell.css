@@ -71,26 +71,34 @@ img:not([src])
   right: 8px;
   top: 0;
   white-space: nowrap;
+  /* The fixed tabs, the feedback trigger and the user menu take the room they need, the dynamic tabs get the rest. So
+     the dynamic tabs can't run under the user menu, whenever its size or that of the bar changes */
+  display: flex;
   background-position: right 48px top 50%; /* left of the user menu */
   background-size: contain;
   background-repeat: no-repeat;
 }
 .t-apptabs__fixed
 {
-  display: inline-block;
+  flex: none;
   height:36px;
 }
 .t-apptabs__dynamic
 {
-  display: inline-block;
+  flex: 1 1 0;
+  min-width: 0; /* allow it to be narrower than its tabs */
   height:36px;
-  position: absolute;
+  position: relative;
 }
 .t-apptabs__content
 {
-  display: inline-block;
   height: 36px;
   overflow: hidden;
+}
+/* When the tabs don't fit, make room for the navigation tab (and the right scroll button left of it) */
+.t-apptabs--overflow .t-apptabs__content
+{
+  margin-right: 40px; /* the width of .t-apptabs__navtab */
 }
 .t-apptabs__optionaltext
 {
@@ -159,9 +167,8 @@ img:not([src])
 /* The user's avatar at the right end of the application tabs, opens the user menu */
 .t-usermenu
 {
-  position: absolute;
-  top: 0;
-  right: 0;
+  flex: none;
+  order: 1; /* right of the feedback trigger, which is added later */
   width: 36px;
   height: 36px;
   padding: 0;
