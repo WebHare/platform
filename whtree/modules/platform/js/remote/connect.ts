@@ -302,8 +302,11 @@ export async function registerAtRemoteWebHare(serverUrl: string, options?: {
   using lock = await lockMutex("platform:peer-registration-" + createHash("sha256").update(userSchema.tag + "\t" + serviceRoot).digest("hex"));
   void (lock);
 
+  /* Only reuse our own peer registrations. A regular login provider for the same remote (eg. an SSO entry whose client was set up
+     by the remote's admin) must keep its client: replacing that with a dynamic registration would break logins through it */
   const existing = await userSchema.query("wrdauthServer")
     .where("metadataUrl", "in", metadataUrls)
+    .where("isPeer", "=", true)
     .select(["wrdId", "wrdTag", "wrdTitle", "clientId", "registrationAccessToken", "registrationClientUri"])
     .execute();
   const existingServer = existing[0];

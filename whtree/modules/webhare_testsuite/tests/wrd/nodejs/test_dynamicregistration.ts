@@ -256,9 +256,23 @@ async function testRegisterAtRemoteWebHare() {
   const testsite = await test.getTestSiteJS();
   const userSchema = wrd<WRDSchemaLike["system:usermgmt"]>("webhare_testsuite:testschema");
   const priorApplications = await userSchema.query("wrdauthApplication").select("wrdId").execute();
+
+  //a regular login provider for the same remote (eg. an SSO client configured by hand) must not be taken over by the peer registration
+  const loginServerFields = {
+    wrdTitle: "Employee login",
+    metadataUrl: testsite.webRoot + ".well-known/oauth-authorization-server",
+    clientId: "manually-configured-client",
+    additionalScopes: "openid email"
+  };
+  const loginServer = await runInWork(() => userSchema.insert("wrdauthServer", loginServerFields));
+
   const connectedServer = await registerAtRemoteWebHare(testsite.webRoot, { wrdSchema: userSchema });
   test.assert(connectedServer.status === "connected");
   const storedServer = await userSchema.getFields("wrdauthServer", connectedServer.server, ["wrdTag", "isIdp", "isPeer", "clientId"]);
+
+  test.assert(connectedServer.server !== loginServer, "A login provider that isn't a peer must not be reused for a peer registration");
+  test.eq({ ...loginServerFields, isPeer: false, registrationAccessToken: "" },
+    await userSchema.getFields("wrdauthServer", loginServer, ["wrdTitle", "metadataUrl", "clientId", "additionalScopes", "isPeer", "registrationAccessToken"]));
 
   test.eq(true, connectedServer.registrationCreated);
   test.eq(false, storedServer.isIdp, "A server we want to push modules to shouldn't become an identity provider for us");
