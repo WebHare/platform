@@ -8,7 +8,7 @@ import { matchMCPRedirectURI } from "@mod-platform/js/mcp/clients";
 import { getSchemaSettings, wrd, type WRDSchema, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
 import { listSites, openFileOrFolder, openFolder } from "@webhare/whfs";
 import { decompressUUID, hashClientSecret, IdentityProvider, listTokens, type AuthTokenOptions } from "@webhare/auth/src/identity";
-import { closeServerSession, createServerSession, encryptForThisServer, getServerSession, importJSObject, logDebug, updateServerSession } from "@webhare/services";
+import { closeServerSession, createServerSession, getServerSession, importJSObject, logDebug, updateServerSession } from "@webhare/services";
 import { registerOAuthApplication } from "@webhare/auth/src/oauth2";
 import type { AuthCustomizer, JWTPayload } from "@webhare/auth/src/customizer";
 import { getCookieBasedUser } from "@webhare/auth/src/authfrontend";
@@ -19,7 +19,7 @@ import type { OAuth2PromptFlag } from "@webhare/auth/src/oauth2-client";
 import { litty } from "@webhare/litty";
 import { permissionRequestPage } from "./authpages.litty";
 import { debugFlags } from "@webhare/env";
-import { resolveLoginPage } from "./requirelogin";
+import { createLoginControlToken, resolveLoginPage } from "./requirelogin";
 
 type OIDCCallerInfo = {
   state: string | null;
@@ -43,17 +43,6 @@ declare module "@webhare/services" {
       user?: number;
     };
   }
-  interface ServerEncryptionScopes {
-    "wrd:authplugin.logincontroltoken": {
-      afterlogin: string;
-      /** Expected logintypes, eg 'wrdauth' or 'external' */
-      logintypes: string[];
-      ruleid: number;
-      returnto: string;
-      validuntil: Date;
-      prompt: OAuth2PromptFlag;
-    };
-  }
 }
 
 const validCodeChallengeMethods = ["plain", "S256"] as const;
@@ -63,7 +52,6 @@ const supportedTokenEndpointAuthMethods: TokenEndpointAuthMethodsSupported[] = [
     RFC 7591 section 3.2.1 allows us to replace requested metadata, so we register these as confidential clients instead. Clients
     (such as MCP clients) are expected to use the client_secret and token_endpoint_auth_method from the registration response */
 const requestableTokenEndpointAuthMethods: TokenEndpointAuthMethodsSupported[] = [...supportedTokenEndpointAuthMethods, "none"];
-const logincontrolValidMsecs = 60 * 60 * 1000; // login control token is valid for 1 hour
 const openIdTokenExpiry = 60 * 60 * 1000; // openid id_token is valid for 1 hour
 
 const builtinScopes = ["openid", "profile", "email"];
@@ -351,21 +339,12 @@ export async function startAuthorizeFlow<T extends SchemaTypeDefinition>(provide
 
   //Sets up a WRD Auth request that will return the user after logging in locally to the openid /return/ endpoint in openIdRouter
   const currentRedirectURI = `${getOpenIdBase(provider.wrdschema)}return?tok=${returnInfo}`;
-  const loginControl = { //see __GenerateAccessRuleLoginControlToken. TODO merge into idpstate ?
-    afterlogin: "siteredirect",
-    logintypes: ["wrdauth"],
-    ruleid: 0,
-    returnto: currentRedirectURI,
-    prompt,
-    validuntil: new Date(Date.now() + logincontrolValidMsecs)
-  };
-
-  const loginToken = encryptForThisServer("wrd:authplugin.logincontroltoken", loginControl); //TODO merge into the idpstate session? but HS won't understand it without further changes
+  const loginToken = createLoginControlToken(currentRedirectURI, prompt); //TODO merge into the idpstate session? but HS won't understand it without further changes
   const target = new URL(loginPage);
   target.searchParams.set("wrdauth_logincontrol", loginToken);
 
   if (debugFlags.openid)
-    logDebug("platform:openid-server", { step: "startAuthorizeFlow-done", target: target.toString(), loginControl, returnInfo });
+    logDebug("platform:openid-server", { step: "startAuthorizeFlow-done", target: target.toString(), returnTo: currentRedirectURI, prompt, returnInfo });
 
   return createRedirectResponse(target.toString());
 }
