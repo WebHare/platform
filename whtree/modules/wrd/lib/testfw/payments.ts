@@ -7,7 +7,7 @@ Click the specified approval button if the testframework browser is already on t
 import { connectSharedPuppeteer, type Puppeteer } from "@webhare/deps";
 
 export async function pushWRDTestPaymentButton(payurl: string, approvetype: string, { cardissuer = "", cardnumber = "" } = {}) {
-  await using context = await connectSharedPuppeteer();
+  await using context = await connectSharedPuppeteer({ reducedMotion: true });
   const page = await context.newPage();
   await page.goto(payurl, { waitUntil: "networkidle2" });
 

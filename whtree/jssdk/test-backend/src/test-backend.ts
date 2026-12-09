@@ -401,16 +401,6 @@ export async function deleteTestModule(name: string) {
   console.log(`Completed deleting module ${name}`);
 }
 
-async function emulateReducedMotion(target: Puppeteer.Target) {
-  const page = await target.page(); //null for non-page targets such as workers
-  try {
-    await page?.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
-  } catch (e) {
-    if (!page?.isClosed()) //ignore pages that closed before we got to them
-      throw e;
-  }
-}
-
 /** Open the Puppeteer browser for this test, launching it on first use
  * @param options - Options
  *   - reducedMotion - Emulate 'prefers-reduced-motion: reduce' in all pages, so animations and view transitions don't
@@ -423,14 +413,8 @@ export async function openTestPuppeteer({ reducedMotion = true } = {}): Promise<
     throw new Error(`The test Puppeteer browser is already running with reducedMotion: ${puppeteerReducedMotion}`);
 
   if (!puppeteer) {
-    puppeteer = await launchPuppeteer({ headless });
+    puppeteer = await launchPuppeteer({ headless, reducedMotion });
     puppeteerReducedMotion = reducedMotion;
-    if (reducedMotion) {
-      //covers pages in new browser contexts and popups too
-      puppeteer.on("targetcreated", (target: Puppeteer.Target) => void emulateReducedMotion(target));
-      for (const target of puppeteer.targets())
-        await emulateReducedMotion(target);
-    }
     addTestFinalizer({
       onCatch: async () => dumpTestPuppeteer(),
       onDone: async () => {
