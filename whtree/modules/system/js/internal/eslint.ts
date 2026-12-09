@@ -1,4 +1,5 @@
-import { ESLint } from "eslint";
+import { ESLint, type Linter } from "eslint";
+import * as tsParser from "@typescript-eslint/parser";
 import { buildRelaxedConfig, buildStrictConfig } from "@webhare/eslint-config";
 import { backendConfig, parseResourcePath, toFSPath } from "@webhare/services";
 import { whconstant_builtinmodules } from "./webhareconstants";
@@ -6,6 +7,29 @@ import { appendToArray } from "@webhare/std";
 import { readFileSync } from "node:fs";
 import type { ValidationMessageWithType } from "@mod-platform/js/devsupport/validation";
 import { storeDiskFile } from "@webhare/system-tools";
+import { getSharedTSProgram } from "@mod-platform/js/devsupport/sharedprograms";
+import type ts from "typescript";
+
+const typescriptFiles = ['**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts'];
+
+function getDiskPath(resourcepath: string) {
+  return resourcepath.startsWith('direct::') ? resourcepath.substring(8) : toFSPath(resourcepath);
+}
+
+/** Create a typescript-eslint parser that gets type information from an existing program instead of the project service.
+    Only parses that ask for the project service get the program: eslint-plugin-import also uses this parser for the
+    files a file imports, and removes projectService for those. Those files may not be in the program (eg when imported
+    through a node_modules/@webhare symlink) and passing the program would make their parse fail. */
+function createSharedProgramParser(program: ts.Program): Linter.Parser {
+  return {
+    meta: { name: "webhare-shared-program-parser" },
+    parseForESLint(code: string, parserOptions?: tsParser.ParserOptions) {
+      if (parserOptions?.projectService)
+        parserOptions = { ...parserOptions, projectService: false, programs: [program] };
+      return tsParser.parseForESLint(code, parserOptions);
+    }
+  } as Linter.Parser;
+}
 
 export type ESLintResult = {
   messages: ValidationMessageWithType[];
@@ -55,11 +79,30 @@ export async function handleLintingCommand(resources: Array<{
       warnIgnored: true
     };
 
-    const eslint = new ESLint(eslintoptions);
+    let eslint: ESLint | undefined;
+
+    /* If checkUsingTSC already built a program for this project, lint with that program instead of letting
+       typescript-eslint's project service build another one. The program's source files come from disk, so we can
+       only use it when linting unmodified disk files without fixes (fixing reparses the changed text) */
+    const sharedProgram = options?.fix ? null : await getSharedTSProgram(project);
+    let eslintWithSharedProgram: ESLint | undefined;
+    const getESLintForSharedProgram = (program: ts.Program) => eslintWithSharedProgram ??= new ESLint({
+      ...eslintoptions,
+      overrideConfig: [
+        ...config, {
+          name: "WebHare checkmodule shared TypeScript program",
+          files: typescriptFiles,
+          languageOptions: { parser: createSharedProgramParser(program) }
+        }
+      ]
+    });
+
     for (const entry of entries) {
-      const diskpath = entry.resourcepath.startsWith('direct::') ? entry.resourcepath.substring(8) : toFSPath(entry.resourcepath);
+      const diskpath = getDiskPath(entry.resourcepath);
       const diskdata = typeof entry.contents === "string" ? undefined : readFileSync(diskpath, 'utf8');
-      const entryResults = await eslint.lintText(entry.contents ?? diskdata ?? "", { filePath: diskpath });
+      const useSharedProgram = sharedProgram && diskdata !== undefined && sharedProgram.getSourceFile(diskpath)?.text === diskdata;
+      const linter = useSharedProgram ? getESLintForSharedProgram(sharedProgram) : (eslint ??= new ESLint(eslintoptions));
+      const entryResults = await linter.lintText(entry.contents ?? diskdata ?? "", { filePath: diskpath });
       if (entryResults.length) {
         if (typeof entryResults[0].output === "string") {
           retval.fixes.push({ resourcename: entry.resourcepath, output: entryResults[0].output });

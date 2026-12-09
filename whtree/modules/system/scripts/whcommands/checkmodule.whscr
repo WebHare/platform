@@ -1,5 +1,6 @@
 <?wh (*WASMENGINE*)
 
+LOADLIB "wh::async.whlib";
 LOADLIB "wh::files.whlib";
 LOADLIB "wh::ipc.whlib";
 LOADLIB "wh::os.whlib";
@@ -92,12 +93,18 @@ ELSE
   }
 }
 
-OBJECT ARRAY promises;
+/* Every group of modules is checked in its own job. The core modules (and jssdk) share a TypeScript project, and checking
+   them in one job lets TSC and ESLint build that project's program only once. Building it per core module in parallel jobs
+   took several GBs per job */
+RECORD ARRAY coregroup;
+INTEGER coregroupidx := -1;
+RECORD ARRAY groups; //cell checks: the modules to check in that job
 BOOLEAN core_typescript_checked;
 FOREVERY(STRING modname FROM checklist)
 {
+  BOOLEAN iscore := modname IN whconstant_builtinmodules OR modname = "jssdk";
   BOOLEAN checktypescript := TRUE;
-  IF (modname IN whconstant_builtinmodules OR modname = "jssdk")
+  IF (iscore)
   {
     /* Only check typescript for the first of the core modules, typescript check of a core
        module will check all core modules at once
@@ -105,9 +112,6 @@ FOREVERY(STRING modname FROM checklist)
     checktypescript := NOT core_typescript_checked;
     core_typescript_checked := TRUE;
   }
-
-  IF (NOT args.silent)
-    Print(`Checking module ${modname}...${args.nowarnings ? " (no warnings)" : ""}${args.hidehints ? " (hide hints)" : ""}${args.nochecktypescript ? " (no typescript checking)" : ""}${args.onlytids ? " (only tids)":""}\n`);
 
   RECORD settings :=
          CELL[ printissues := TRUE
@@ -122,11 +126,38 @@ FOREVERY(STRING modname FROM checklist)
               , args.fix
               ];
 
-  OBJECT promise;
-  IF(Length(checklist) > 1) //run in parallel
-    promise := AsyncCallFunctionFromJob("mod::system/lib/internal/modules/checkmodule.whlib#CheckModule", modname, settings);
+  RECORD check := CELL
+      [ modulename := modname
+      , options := settings
+      , header := args.silent ? "" : `Checking module ${modname}...${args.nowarnings ? " (no warnings)" : ""}${args.hidehints ? " (hide hints)" : ""}${args.nochecktypescript ? " (no typescript checking)" : ""}${args.onlytids ? " (only tids)":""}\n`
+      ];
+
+  IF (iscore)
+  {
+    IF (coregroupidx = -1) //reserve the position of the core group in the list
+    {
+      coregroupidx := Length(groups);
+      INSERT [ checks := RECORD[] ] INTO groups AT END;
+    }
+    INSERT check INTO coregroup AT END;
+  }
   ELSE
-    promise := CreateResolvedPromise(MakeFunctionPtr("mod::system/lib/internal/modules/checkmodule.whlib#CheckModule")(modname, settings));
+    INSERT [ checks := [ check ] ] INTO groups AT END;
+}
+IF (coregroupidx != -1)
+  groups[coregroupidx].checks := coregroup;
+
+// Every job builds TypeScript programs that can take GBs, so limit the number of jobs running at the same time
+OBJECT serializer := MakeCallSerializer([ maxconcurrent := args."sync" ? 1 : 3 ]);
+
+OBJECT ARRAY promises;
+FOREVERY(RECORD grp FROM groups)
+{
+  OBJECT promise;
+  IF(Length(groups) > 1) //run in parallel
+    promise := serializer->Call(PTR AsyncCallFunctionFromJob("mod::system/lib/internal/modules/checkmodule.whlib#CheckModules", grp.checks));
+  ELSE
+    promise := CreateResolvedPromise(MakeFunctionPtr("mod::system/lib/internal/modules/checkmodule.whlib#CheckModules")(grp.checks));
 
   INSERT promise INTO promises AT END;
 

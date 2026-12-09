@@ -231,7 +231,7 @@ OBJECTTYPE CheckerObject <
 
         /* When checking non-core modules (as 'platform' requires special handling to not ignore the other modules/jssdk) ignore TS errors outside that module. They're not
            in the scope of the current check and may even point to errors in eg storage/system/generated which you probably can't fix anywway */
-        IF(modname NOT IN whconstant_builtinmodules AND issue.resourcename NOT LIKE `mod::${modname}/*`)
+        IF(modname NOT IN whconstant_builtinmodules AND modname != "jssdk" AND issue.resourcename NOT LIKE `mod::${modname}/*`)
           CONTINUE;
 
         //Exclusions are relative to the module root, so we need to compare with the module local part (TODO and perhaps we should be dropping anything outside the current module path given the filtering we had to do inside TSC ?)
@@ -263,4 +263,30 @@ PUBLIC RECORD ARRAY FUNCTION CheckModule(STRING modulename, RECORD options DEFAU
   checker->Check(modulename,options);
 
   RETURN checker->GetIssues();
+}
+
+/** Check multiple modules in this job, one after the other
+    @param tocheck Modules to check
+    @cell(string) tocheck.modulename Module to check
+    @cell(record) tocheck.options Options for CheckModule
+    @cell(string) tocheck.header Text to print before checking the module (if not empty)
+    @return Issues found in all modules
+*/
+PUBLIC RECORD ARRAY FUNCTION CheckModules(RECORD ARRAY tocheck) {
+  /* The TypeScript check builds a program for the whole tsconfig project (for the core modules: all of them), and
+     ESLint needs one for the same project. Let ESLint reuse the TSC program for all modules we check here. ESLint
+     can't use it when fixing, so don't keep it around then */
+  IF(NOT RecordExists(SELECT FROM tocheck WHERE options.fix))
+    CallJS("mod::platform/js/devsupport/sharedprograms.ts#startSharingTSPrograms");
+  TRY {
+    RECORD ARRAY issues;
+    FOREVERY(RECORD check FROM tocheck) {
+      IF(check.header != "")
+        Print(check.header);
+      issues := issues CONCAT CheckModule(check.modulename, check.options);
+    }
+    RETURN issues;
+  } FINALLY {
+    CallJS("mod::platform/js/devsupport/sharedprograms.ts#stopSharingTSPrograms");
+  }
 }
