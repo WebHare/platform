@@ -72,6 +72,22 @@ test.runTests([
     test.assert(!test.qR('#js_isloggedin').checked);
   },
 
+  "requireUser sends the user to the login page and back",
+  async function () {
+    const requireLoginURL = setupdata.starturl + "?requirelogin=1";
+    await test.load(requireLoginURL);
+    test.eq(/\/portal1\/\?wrdauth_logincontrol=/, test.getWin().location.href, "Expected to be sent to the login page");
+
+    await testwrd.runLogin('pietje-js@beta.webhare.net', 'secret$');
+    test.eq(requireLoginURL, test.getWin().location.href, "Expected to return to the page without the login flow variables");
+    test.assert(test.qR('#isloggedin').checked);
+    test.eq(String(setupdata.pietjeId), test.qR('#requireduserid').textContent, "requireUser should return the id of the logged in user");
+    test.eq(String(setupdata.pietjeId), test.qR('#userid').textContent);
+
+    test.click(test.qSA('button').filter(button => button.textContent === 'JS Logout')[0]);
+    await test.waitForLoad();
+  },
+
   "test nav-less login",
   async function () {
     const goto = new URL(setupdata.starturl);
