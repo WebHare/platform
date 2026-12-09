@@ -1245,10 +1245,6 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
       @return The Loggedin user object */
   PUBLIC OBJECT FUNCTION RequireLoggedInUser()
   {
-    STRING url := GetClientRequestURL();
-    IF(this->__GetWRDAuthIntegration()->securecookie AND url LIKE "http:*")
-      Redirect("https:" || Substring(url,5));
-
     OBJECT user := this->GetCurrentWebhareUser();
     IF(NOT ObjectExists(user))
       this->__RedirectToLogin();
