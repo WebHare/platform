@@ -18,22 +18,38 @@ export function joinURL(baseurl: string, path: string) {
   return baseurl + (path.startsWith("/") ? path : "/" + path);
 }
 
-/** Resolve the loginPage setting of a wrdauth configuration to an absolute URL
- * @param loginPage - The loginPage setting, eg `currentsite::/login/` or `site::<sitename>/login/`
- * @param siteWebRoot - Webroot of the site the wrdauth configuration applies to, used for `currentsite::`
+/** Resolve the loginPage setting of a wrdauth configuration to an absolute URL. Follows the rules of the HareScript
+ * wrdauth plugin (ParseRelativePath and __RedirectToLogin):
+ * - `currentsite::<path>`: path inside the current site, a trailing slash is added
+ * - `site::<sitename>/<path>`: path inside another site
+ * - `/<path>`: path on the server hosting the current site
+ * @param loginPage - The loginPage setting
+ * @param siteWebRoot - Webroot of the site the wrdauth configuration applies to
  * @returns Absolute URL of the login page
  */
 export async function resolveLoginPage(loginPage: string, siteWebRoot: string): Promise<string> {
-  if (loginPage.startsWith("currentsite::")) // this might be the only remaining user in TS on currentsite:: and it's not really a resource path
-    return joinURL(siteWebRoot, loginPage.substring(13));
+  if (!loginPage)
+    throw new Error(`No loginPage configured`);
 
-  const targeted = loginPage.match(/^site::([^/]+)\/(.+)$/);
-  if (!targeted)
-    throw new Error(`Invalid loginPage '${loginPage}'`);
+  if (loginPage.startsWith("currentsite::")) {
+    const url = joinURL(siteWebRoot, loginPage.substring(13));
+    return url.endsWith("/") ? url : url + "/";
+  }
 
-  const site = await openSite(targeted[1]);
-  if (!site.webRoot)
-    throw new Error(`loginPage '${loginPage}' is not on a published website`);
+  if (loginPage.startsWith("site::")) {
+    const targeted = loginPage.match(/^site::([^/]+)\/(.*)$/);
+    if (!targeted)
+      throw new Error(`Invalid loginPage '${loginPage}'`);
 
-  return joinURL(site.webRoot, targeted[2]);
+    const site = await openSite(targeted[1]);
+    if (!site.webRoot)
+      throw new Error(`loginPage '${loginPage}' is not on a published website`);
+
+    return joinURL(site.webRoot, targeted[2]);
+  }
+
+  if (loginPage.startsWith("/"))
+    return new URL(loginPage, siteWebRoot).href;
+
+  throw new Error(`Invalid loginPage '${loginPage}'`);
 }
