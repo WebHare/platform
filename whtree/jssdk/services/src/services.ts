@@ -35,7 +35,7 @@ export { getSignatureForThisServer, validateSignatureForThisServer, encryptForTh
 export { prepareMail } from "./mail";
 export { applyConfiguration } from "./applyconfig";
 export { fetchResource } from "./fetchresource";
-export { createServerSession, getServerSession, closeServerSession, updateServerSession, createUploadSession, getUploadedFile } from "./sessions";
+export { createServerSession, getServerSession, closeServerSession, updateServerSession, createUploadSession, getUploadedFile, type UploadSessionOptions, type UploadDebugFailure } from "./sessions";
 export { loadWittyResource } from "./witty.ts";
 export { importJSFunction, importJSObject, JSLibraryImporter, signalOnImportChange, signalOnResourceChange, type ImportedJSLibrary as ImportedJSLibrary } from "./resourcetools.ts";
 
@@ -104,6 +104,8 @@ export interface SessionScopes {
   "platform:uploadsession": {
     manifest: UploadManifest;
     chunkSize: number;
+    /** Simulated failures (normalized, -1 = any file/offset, times 0 = always) */
+    debugFailures?: Array<{ file: number; chunkOffset: number; status: number; times: number }>;
   };
 }
 

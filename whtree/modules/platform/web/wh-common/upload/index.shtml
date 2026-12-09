@@ -5,6 +5,7 @@ LOADLIB "wh::files.whlib";
 LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/webserver.whlib";
+LOADLIB "mod::system/lib/webserver/whdebug.whlib";
 
 
 /* We receive uploads for /.wh/common/upload/
@@ -33,4 +34,26 @@ IF(Length(body) > expectsize)
 
 STRING targetdir := GetModuleStorageRoot("platform") || "uploads/" || sessionid || "/";
 CreateDiskDirectoryRecursive(targetdir, FALSE);
+
+/* Simulate failing chunk uploads for testing. Rules come from the debugFailures option to createUploadSession
+   and from the upload-fail and upload-flaky debug flags (eg. set through the wh-debug cookie) */
+RECORD ARRAY debugfailures := CellExists(sess, "debugfailures") ? sess.debugfailures : RECORD[];
+IF(IsWHDebugOptionSet("upload-fail")) //the second chunk of every file keeps failing
+  INSERT [ file := -1, chunkoffset := chunksize, status := 503, times := 0 ] INTO debugfailures AT END;
+IF(IsWHDebugOptionSet("upload-flaky")) //every chunk fails once
+  INSERT [ file := -1, chunkoffset := -1, status := 503, times := 1 ] INTO debugfailures AT END;
+
+FOREVERY(RECORD rule FROM debugfailures) {
+  IF((rule.file != -1 AND rule.file != file) OR (rule.chunkoffset != -1 AND rule.chunkoffset != offset_))
+    CONTINUE;
+
+  IF(rule.times > 0) { //count the failures we simulated for this chunk, and stop failing after rule.times
+    STRING counterfile := targetdir || "debugfail-" || file || "-" || offset_ || "-" || #rule || ".count";
+    INTEGER failedsofar := ToInteger(BlobToString(GetDiskResource(counterfile, [ allowmissing := TRUE ])), 0);
+    IF(failedsofar >= rule.times)
+      CONTINUE;
+    StoreDiskFile(counterfile, StringToBlob(ToString(failedsofar + 1)), [ overwrite := TRUE ]);
+  }
+  AbortWithHTTPError(rule.status, "Simulated upload failure");
+}
 StoreDiskFile(targetdir || "file-" || file || "-" || offset_ || ".dat", body, [ overwrite := TRUE]);
