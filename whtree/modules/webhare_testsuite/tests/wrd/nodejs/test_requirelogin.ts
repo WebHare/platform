@@ -1,5 +1,27 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
-import { resolveLoginPage } from "@mod-platform/js/auth/requirelogin";
+import { checkLoginRequired, resolveLoginPage, type LoginRequirement } from "@mod-platform/js/auth/requirelogin";
+import { getApplyTesterForObject, type WRDAuthPluginSettings } from "@webhare/whfs/src/applytester";
+import { decryptForThisServer, toResourcePath } from "@webhare/services";
+import { openFolder } from "@webhare/whfs";
+import { loadlib } from "@webhare/harescript";
+
+let settings: WRDAuthPluginSettings;
+let webRoot: string;
+
+async function setup() {
+  await test.resetWTS({
+    users: {
+      sysop: { grantRights: ["system:sysop"] },
+    },
+    wrdSchema: "webhare_testsuite:testschema", //the schema used by the wrdauth settings of the JS test site
+    schemaDefinitionResource: toResourcePath(__dirname + "/data/usermgmt_oidc.wrdschema.xml")
+  });
+
+  const testsite = await test.getTestSiteJS();
+  webRoot = testsite.webRoot;
+  settings = await (await getApplyTesterForObject(await openFolder(testsite.id))).getWRDAuth();
+  test.eqPartial({ wrdSchema: "webhare_testsuite:testschema", loginPage: "currentsite::/portal1/" }, settings);
+}
 
 // Resolving the loginPage setting follows the HareScript wrdauth plugin's rules
 async function testResolveLoginPage() {
@@ -35,4 +57,82 @@ async function testResolveLoginPage() {
   await test.throws(/Invalid loginPage/, resolveLoginPage("https://www.example.net/login/", testsite.webRoot));
 }
 
-test.runTests([testResolveLoginPage]);
+function getRedirect(result: LoginRequirement): string {
+  test.assert("navigateTo" in result, "Expected a navigation");
+  test.assert(result.navigateTo.type === "redirect");
+  return result.navigateTo.url;
+}
+
+/** Create a wrdauth_proof as the login flow does after a login. The proof expires after validMsecs */
+async function createLoginProof(entityId: number, validMsecs: number): Promise<string> {
+  const pluginHelpers = loadlib("mod::wrd/lib/internal/auth/pluginhelpers.whlib");
+  const proof = { type: "wrdauth", entityid: entityId, until: new Date(Date.now() + validMsecs) };
+  return await pluginHelpers.EncryptWRDAuthData(await pluginHelpers.GetWRDAuthConfig(settings.wrdSchema), proof, "") as string;
+}
+
+// checkLoginRequired sends users without a login to the login page, and cleans up after the login
+async function testCheckLoginRequired() {
+  const pageURL = webRoot + "testpages/requirelogin/?x=1";
+  const sysopId = test.getUser("sysop").wrdId;
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without a user, the user is sent to the login page through gologin
+  const goLogin = new URL(getRedirect(await checkLoginRequired(pageURL + "&wrdauth_returned=", null, settings, webRoot)));
+  test.eq(new URL(webRoot).origin + "/.wrd/auth/gologin", goLogin.origin + goLogin.pathname);
+
+  const loginPage = new URL(goLogin.searchParams.get("url")!);
+  test.eq(webRoot + "portal1/", loginPage.origin + loginPage.pathname);
+  const loginControl = decryptForThisServer("wrd:authplugin.logincontroltoken", loginPage.searchParams.get("wrdauth_logincontrol")!);
+  test.eqPartial({
+    afterlogin: "siteredirect",
+    logintypes: ["wrdauth"],
+    ruleid: 0,
+    returnto: pageURL,
+    prompt: ""
+  }, loginControl);
+  test.assert(loginControl.validuntil > new Date);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Returning from the login page without a user is an error, as we would loop
+  await test.throws(/still no credentials available.*webharelogin-wrdauthjs/, checkLoginRequired(pageURL + "&wrdauth_returned=1", null, settings, webRoot));
+  //gologin sends a proof if the login page saw a login. If we don't, eg. because the account is disabled, we would loop
+  const freshProof = await createLoginProof(sysopId, 60_000);
+  await test.throws(/still no credentials available/, checkLoginRequired(pageURL + "&wrdauth_proof=" + encodeURIComponent(freshProof), null, settings, webRoot));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A proof left in the URL (eg. in a bookmark) has expired, so the user logs in again and returns without it
+  for (const proof of [await createLoginProof(sysopId, -60_000), "abc"]) {
+    const proofLogin = new URL(new URL(getRedirect(await checkLoginRequired(pageURL + "&wrdauth_proof=" + encodeURIComponent(proof), null, settings, webRoot))).searchParams.get("url")!);
+    test.eq(pageURL, decryptForThisServer("wrd:authplugin.logincontroltoken", proofLogin.searchParams.get("wrdauth_logincontrol")!).returnto);
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The rest of the URL is left as it is
+  const rawURL = webRoot + "testpages/requirelogin/?q=a%20b&flag&path=a/b";
+  const rawLogin = new URL(new URL(getRedirect(await checkLoginRequired(rawURL, null, settings, webRoot))).searchParams.get("url")!);
+  test.eq(rawURL, decryptForThisServer("wrd:authplugin.logincontroltoken", rawLogin.searchParams.get("wrdauth_logincontrol")!).returnto);
+  //also when login flow variables are removed from it
+  const rawProofLogin = new URL(new URL(getRedirect(await checkLoginRequired(webRoot + "testpages/requirelogin/?q=a%20b&flag&wrdauth_returned=&path=a/b&wrdauth_proof=abc", null, settings, webRoot))).searchParams.get("url")!);
+  test.eq(rawURL, decryptForThisServer("wrd:authplugin.logincontroltoken", rawProofLogin.searchParams.get("wrdauth_logincontrol")!).returnto);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without a site we can't find the login page
+  await test.throws(/must be in a published site/, checkLoginRequired(pageURL, null, settings, ""));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: With a user, we get the user
+  test.eq({ userId: sysopId }, await checkLoginRequired(pageURL, sysopId, settings, webRoot));
+  //a logged in user doesn't need the login page, so the site isn't needed either
+  test.eq({ userId: sysopId }, await checkLoginRequired(pageURL, sysopId, settings, ""));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: After returning from the login page, the login flow variables are removed from the URL
+  test.eq(pageURL, getRedirect(await checkLoginRequired(pageURL + "&wrdauth_returned=1", sysopId, settings, webRoot)));
+  test.eq(pageURL, getRedirect(await checkLoginRequired(pageURL + "&wrdauth_proof=abc&wrdauth_returned=1", sysopId, settings, webRoot)));
+}
+
+test.runTests([
+  setup,
+  testResolveLoginPage,
+  testCheckLoginRequired
+]);
