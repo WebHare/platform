@@ -4,6 +4,7 @@ import { getApplyTesterForObject, type WRDAuthPluginSettings } from "@webhare/wh
 import { decryptForThisServer, toResourcePath } from "@webhare/services";
 import { openFolder } from "@webhare/whfs";
 import { loadlib } from "@webhare/harescript";
+import { toSnakeCase } from "@webhare/std";
 
 let settings: WRDAuthPluginSettings;
 let webRoot: string;
@@ -131,8 +132,40 @@ async function testCheckLoginRequired() {
   test.eq(pageURL, getRedirect(await checkLoginRequired(pageURL + "&wrdauth_proof=abc&wrdauth_returned=1", sysopId, settings, webRoot)));
 }
 
+/** Call the HareScript entry point the way RequireLoggedInUser does, with CallJS */
+async function callFromHareScript(url: string, userId: number) {
+  //__WRDAuthPluginSettings_HS() passes the plugin settings with snake_case names, plus these two
+  const settingsHS = { ...toSnakeCase(settings), reported_cookie_name: "", secure_request: url.startsWith("https:") };
+  return await loadlib("wh::javascript.whlib").CallJS("mod::platform/js/auth/harescript.ts#requireLoggedInUser", settingsHS, url, userId, webRoot) as { userid?: number; navigateto?: { type: string; url: string } };
+}
+
+// The HareScript entry point uses the login state HareScript passes, and gives HareScript the same results as checkLoginRequired
+async function testHareScriptEntryPoint() {
+  const pageURL = webRoot + "testpages/requirelogin/?x=1";
+  const sysopId = test.getUser("sysop").wrdId;
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without a user, HareScript gets the navigation to the login page
+  const toLogin = await callFromHareScript(pageURL, 0);
+  test.eq("redirect", toLogin.navigateto?.type);
+  test.eq(/\/\.wrd\/auth\/gologin\?url=/, toLogin.navigateto?.url);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Returning without a user throws in HareScript too
+  await test.throws(/still no credentials available/, callFromHareScript(pageURL + "&wrdauth_returned=1", 0));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The user HareScript passes is used, there's no login cookie in this request
+  test.eq({ userid: sysopId }, await callFromHareScript(pageURL, sysopId));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Login flow variables are removed
+  test.eq({ navigateto: { type: "redirect", url: pageURL } }, await callFromHareScript(pageURL + "&wrdauth_proof=abc", sysopId));
+}
+
 test.runTests([
   setup,
   testResolveLoginPage,
-  testCheckLoginRequired
+  testCheckLoginRequired,
+  testHareScriptEntryPoint
 ]);

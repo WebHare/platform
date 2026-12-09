@@ -16,6 +16,7 @@ import { tagToJS } from "@webhare/wrd/src/wrdsupport";
 import { parseTyped, toSnakeCase } from "@webhare/std";
 import type { PublicAuthData } from "@webhare/frontend/src/auth";
 import { runInWork } from "@webhare/whdb";
+import { checkLoginRequired, type LoginRequirement } from "./requirelogin";
 
 export type HSHeaders = Array<{ field: string; value: string; always_add: boolean }>;
 
@@ -333,4 +334,15 @@ export async function createOAuth2AuthorizeRequest(wrdschema: string, provider: 
 
 export async function handleOAuth2AuthorizeRequestLanding(clientscope: string, oauth2session: string) {
   return await handleOAuth2AuthorizeLanding(clientscope, oauth2session);
+}
+
+/** Implements RequireLoggedInUser of the HareScript wrdauth plugin
+ * @param settings - Settings of the wrdauth plugin (__WRDAuthPluginSettings_HS)
+ * @param url - URL of the current request (GetClientRequestURL)
+ * @param userId - The logged in user according to the plugin (GetLoggedinEntity), 0 if none
+ * @param siteWebRoot - Webroot of the site of the current page
+ * @returns The id of the logged in user, or where to send the user first
+ */
+export async function requireLoggedInUser(settings: WRDAuthPluginSettings_HS, url: string, userId: number, siteWebRoot: string): Promise<LoginRequirement> {
+  return await checkLoginRequired(url, userId || null, importWRDAuthSettings(settings), siteWebRoot);
 }
