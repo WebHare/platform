@@ -725,7 +725,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (!this.undonode)
       return;
 
-    const elt = parseInt(this.undonode.innerHTML);
+    //The undo node contains a '0' followed by a character for every undo item up to the current undo position
+    const elt = this.undonode.textContent.length - 1;
     if (elt === this.undopos)
       return;
 
@@ -1117,8 +1118,24 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     const undonode = this.undonode ?? throwError("Recording an undo item requires an undo node");
     undonode.focus();
 
-    this.undoselectitf?.selectRange(Range.fromNodeInner(undonode));
-    undonode.ownerDocument.execCommand("InsertHTML", false, String(this.undopos));
+    /* Append a character instead of replacing the contents: Firefox doesn't redo the insert of a replacement once the
+       focus has left the undo node, and would empty it instead. (insertText isn't used as Chrome may merge
+       consecutive text insertions into a single undo step) */
+    const end = new domlevel.Locator(undonode, "end");
+    this.undoselectitf?.selectRange(new Range(end, end));
+    undonode.ownerDocument.execCommand("InsertHTML", false, ".");
+
+    /* The insert fails if the undo node can't get the focus (eg. in Chrome while a Tollium dialog is closing). Then append
+       the missing characters ourselves, so the length of the undo node still matches the undo position. The browser
+       then has one undo step less than we have undo items, so the oldest undo item can't be undone anymore */
+    const missing = this.undopos + 1 - undonode.textContent.length;
+    if (missing > 0)
+      undonode.append(".".repeat(missing));
+    else if (missing < 0) {
+      //The undo node is corrupt, so the undo stack no longer matches the browser undo history
+      console.error(`[rte] Undo node '${undonode.textContent}' is ahead of undo position ${this.undopos}, resetting the undo stack`);
+      this.resetUndoStack();
+    }
 
     this.getBody().focus();
     this.selectRange(item.postselection ?? throwError("Undo item is not finished yet"));
@@ -1164,6 +1181,13 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   }
 
   changeUndoPosition(newpos: number) {
+    if (newpos < 0 || newpos > this.undostack.length) {
+      //The undo node is corrupt (eg. emptied by the browser), so the undo stack no longer matches the browser undo history
+      console.error(`[rte] Undo position ${newpos} is outside the undo stack (${this.undostack.length} items), resetting the undo stack`);
+      this.resetUndoStack();
+      return;
+    }
+
     let nothrow = false;
     try {
       while (newpos < this.undopos) {
@@ -1177,10 +1201,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       this.undopos = newpos;
       nothrow = true;
     } finally {
-      if (!nothrow) {
-        this.undostack = [];
-        this.undopos = 0;
-      }
+      if (!nothrow) //also resets the undo node, so its length matches the undo position again
+        this.resetUndoStack();
     }
   }
 

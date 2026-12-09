@@ -328,15 +328,24 @@ export async function paste(rte: StructuredEditor, props: {
 } | DataTransfer) {
   const target = domfocus.getCurrentlyFocusedElement()!;
 
-  if (props instanceof DataTransfer) {
+  if (!("typesdata" in props)) { //a DataTransfer, possibly from the test frame's realm so we can't use instanceof
     const evt = new target.ownerDocument.defaultView!.ClipboardEvent("paste", {
       bubbles: true,
       cancelable: true,
       clipboardData: props,
     });
+    if (evt.clipboardData === props)
+      return target.dispatchEvent(evt);
 
-    const dodefault = target.dispatchEvent(evt);
-    return dodefault;
+    /* Firefox ignores a DataTransfer passed to the ClipboardEvent constructor and gives the event its own, empty one,
+       so pass its data through the emulated clipboard instead */
+    const transfer = props;
+    return paste(rte, {
+      typesdata: Object.fromEntries(transfer.types.filter(type => type !== "Files").map(type => [type, transfer.getData(type)])),
+      types: [...transfer.types],
+      files: [...transfer.files],
+      items: [...transfer.items]
+    });
   } else {
     /* event spec: https://w3c.github.io/clipboard-apis/#clipboard-event-interfaces
        only firefox is said to implement clipboard currently so we'll create a plain event */
@@ -360,16 +369,14 @@ export async function paste(rte: StructuredEditor, props: {
 export function copy(rte: StructuredEditor) {
   const target = domfocus.getCurrentlyFocusedElement()!;
 
-  const clipboardData = new DataTransfer();
-
-  // 3. Dispatch the synthetic copy event for your event listeners
+  /* Dispatch a synthetic copy event for the RTE's copy handler. Firefox ignores the DataTransfer passed to the
+     ClipboardEvent constructor and gives the event its own, empty one, so fill and return the event's clipboardData */
   const copyEvent = new target.ownerDocument.defaultView!.ClipboardEvent("copy", {
     bubbles: true,
     cancelable: true,
-    clipboardData,
+    clipboardData: new DataTransfer(),
   });
-
-  // Just set some data to the clipboardData object, for example:
+  const clipboardData = copyEvent.clipboardData!;
   clipboardData.setData("text/plain", target.innerText);
   target.dispatchEvent(copyEvent);
   return clipboardData;
