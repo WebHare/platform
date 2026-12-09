@@ -215,7 +215,9 @@ function createContainer(settings: ContainerSettings, podmanName = containerPref
     "-v", `${buildRootVolume}:/opt/whbuildroot`,
     ...(settings.privileged ? ["--privileged"] : []),
     settings.image,
-    "sleep", "infinity",
+    // Not a plain 'sleep infinity': as pid 1 bash reaps orphaned child processes (no zombies), and the trap makes
+    // 'podman stop' end the container right away, as pid 1 ignores TERM without a handler
+    "bash", "-c", "trap 'exit 0' TERM INT; sleep infinity & wait",
   ]);
 }
 
