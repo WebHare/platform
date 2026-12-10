@@ -191,6 +191,12 @@ class HSJob extends OutputObjectBase {
   arguments = new Array<string>;
   output: HSJobOutput | undefined;
   groupId: string;
+  /// Set if the worker died (crashed or exited) before the job finished
+  workerError: Error | undefined;
+  /// Set if the worker is gone, also when that happened after the job finished. Calls into it would never return.
+  private workerGone = false;
+  /// Set when the job finished normally (waitDone resolved)
+  private finished = false;
 
   constructor(
     vm: HareScriptVM,
@@ -204,69 +210,83 @@ class HSJob extends OutputObjectBase {
     this.worker = worker;
     this.jobobj = jobobj;
     this.groupId = groupId;
+    // If the worker dies, waitDone will never resolve. Mark the job as done so the parent doesn't wait forever
+    worker.on("error", error => this.onWorkerError(error));
   }
-  async start() {
+  private onWorkerError(error: Error) {
+    if (this.closed)
+      return;
+    this.workerGone = true;
+    if (this.finished)
+      return; // a worker exiting after the job has finished isn't a crash
+    this.workerError = error;
+    this.jobIsDone();
+    // Close the link if it wasn't handed out to a HareScript IPCLink yet. If it was, it closes because the worker's ports went away
+    this.linkinparent?.close();
+    this.linkinparent = undefined;
+  }
+  /** Throw if calls into the worker can't be made (they'd never return if the worker is gone) */
+  private checkUsable() {
     if (this.closed)
       throw new Error(`The job has already been closed`);
+    if (this.workerGone)
+      throw new Error(`The job's worker has died${this.workerError ? `: ${this.workerError.message}` : ""}`);
+  }
+  async start() {
+    this.checkUsable();
     this.setReadSignalled(false);
     await this.jobobj.start();
     this.isRunning = true;
-    // Wait for the job is done. When using implicit lifetimes, don't let the process alive for that
-    this.jobobj.waitDone.callWithOptions({ ref: !this.vm.implicitLifetime }).then(() => this.jobIsDone()).catch(e => void (false));
+    // Wait for the job is done. When using implicit lifetimes, don't let the process alive for that.
+    // If the worker goes away, waitDone is rejected (and we ignore that here): onWorkerError marks the job as done then
+    this.jobobj.waitDone.callWithOptions({ ref: !this.vm.implicitLifetime }).then(() => { this.finished = true; this.jobIsDone(); }).catch(e => void (false));
   }
   private jobIsDone() {
     this.setReadSignalled(true);
     this.isRunning = false;
   }
   async setArguments(args: string[]) {
-    if (this.closed)
-      throw new Error(`The job has already been closed`);
+    this.checkUsable();
     await this.jobobj.setArguments(args);
   }
   async getAuthenticationRecord() {
-    if (this.closed)
-      throw new Error(`The job has already been closed`);
+    this.checkUsable();
     return this.jobobj.getAuthenticationRecord();
   }
   async setAuthenticationRecord(authrec: unknown) {
-    if (this.closed)
-      throw new Error(`The job has already been closed`);
+    this.checkUsable();
     await this.jobobj.setAuthenticationRecord(authrec);
   }
   async getExternalSessionData() {
-    if (this.closed)
-      throw new Error(`The job has already been closed`);
+    this.checkUsable();
     return this.jobobj.getExternalSessionData();
   }
   async setExternalSessionData(newdata: string) {
-    if (this.closed)
-      throw new Error(`The job has already been closed`);
+    this.checkUsable();
     await this.jobobj.setExternalSessionData(newdata);
   }
   async getEnvironment() {
-    if (this.closed)
-      throw new Error(`The job has already been closed`);
+    this.checkUsable();
     return this.jobobj.getEnvironment();
   }
   async setEnvironment(newdata: Array<{ name: string; value: string }>) {
-    if (this.closed)
-      throw new Error(`The job has already been closed`);
+    this.checkUsable();
     await this.jobobj.setEnvironment(newdata);
   }
   async terminate(silent: boolean) {
     if (this.closed)
       throw new Error(`The job has already been closed`);
+    if (this.workerGone)
+      return; // worker is already gone, calling into it would never return
     await this.jobobj.terminate(silent);
   }
   async captureOutput(endpoint: IPCEndPoint) {
-    if (this.closed)
-      throw new Error(`The job has already been closed`);
+    this.checkUsable();
     const encoded = endpoint.encodeForTransfer();
     await this.jobobj.captureOutput.callWithTransferList(encoded.transferList, encoded.encoded);
   }
   async getLoadedLibrariesInfo() {
-    if (this.closed)
-      throw new Error(`The job has already been closed`);
+    this.checkUsable();
     const res = await this.jobobj.getLoadedLibrariesInfo();
     if (res && res.errors)
       res.errors = getTypedArray(HareScriptType.RecordArray, res.errors);
@@ -277,7 +297,16 @@ class HSJob extends OutputObjectBase {
   async getExitCode() {
     if (this.closed)
       throw new Error(`The job has already been closed`);
+    if (this.workerError)
+      return -1; // worker died, no exit code available (and calling into it would never return). hsvm_processmgr also uses -1 for errors
     return await this.jobobj.getExitCode();
+  }
+  async getErrors() {
+    if (this.closed)
+      throw new Error(`The job has already been closed`);
+    if (this.workerError)
+      return [{ iserror: true, iswarning: false, istrace: false, filename: "", line: 0, col: 0, code: -1, param1: "", param2: "", func: "", message: `Job worker died: ${this.workerError.message}` }];
+    return await this.jobobj.getErrors();
   }
 
   release() {
@@ -289,8 +318,10 @@ class HSJob extends OutputObjectBase {
     if (this.closed)
       return;
 
-    this.jobobj.terminate().catch(e => 0);
-    this.jobobj.close();
+    if (!this.workerGone) { // calling into a dead worker never returns
+      this.jobobj.terminate().catch(e => 0);
+      this.jobobj.close();
+    }
     this.worker.close();
     this.linkinparent?.close();
     this.linkinparent = undefined;
@@ -1037,7 +1068,7 @@ export function registerBaseFunctions(wasmmodule: WASMModule) {
     if (!job)
       throw new Error(`No such job with id ${var_jobid.getInteger()}`);
 
-    await job.jobobj.terminate();
+    await job.terminate(true); // silent, as HareScriptJob.terminate defaults to
   });
 
   wasmmodule.registerAsyncExternalMacro("__HS_DELETEJOB:::I", async (vm, var_jobid) => {
@@ -1122,7 +1153,7 @@ export function registerBaseFunctions(wasmmodule: WASMModule) {
     const job = ipcContext(vm).jobs.get(var_jobid.getInteger());
     if (!job)
       throw new Error(`No such job with id ${var_jobid.getInteger()}`);
-    id_set.setJSValue(getTypedArray(HareScriptType.RecordArray, await job.jobobj.getErrors()));
+    id_set.setJSValue(getTypedArray(HareScriptType.RecordArray, await job.getErrors()));
   });
 
   wasmmodule.registerAsyncExternalFunction("__HS_GETJOBENVIRONMENT::RA:I", async (vm, id_set, var_jobid) => {

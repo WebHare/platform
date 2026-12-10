@@ -1,0 +1,6 @@
+﻿<?wh
+
+LOADLIB "wh::javascript.whlib";
+
+// Kills its own worker thread (not through HareScript, so no exit handling runs in the job)
+CallJS("mod::webhare_testsuite/tests/baselibs/hsengine/testdata_jobs_killworker.ts#killWorker");
