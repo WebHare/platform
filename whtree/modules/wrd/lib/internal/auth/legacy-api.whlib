@@ -15,7 +15,6 @@ LOADLIB "mod::system/lib/internal/typecoder.whlib";
 LOADLIB "mod::wrd/lib/database.whlib";
 LOADLIB "mod::wrd/lib/internal/auth/support.whlib";
 LOADLIB "mod::wrd/lib/internal/auth/pluginhelpers.whlib";
-LOADLIB "mod::wrd/lib/internal/wrdsettings.whlib";
 
 CONSTANT INTEGER cookie_version := 2;
 CONSTANT INTEGER max_totp_attempts := 6;
@@ -361,10 +360,9 @@ PUBLIC STATIC OBJECTTYPE WRDAuth <
       @param options
       @cell options.path Path to encode in external cookie (optional)
       @cell(datetime) options.setcreationdate Enforce this cookie creation date
-      @return Encoded cookies, or default record if cookie is already expired
-      @cell return.session Session cookie
-      @cell return.persistent Persistent cookie
-      @cell return.external External cookie
+      @return Encoded cookies, or default record if cookie is already expired. Session and persistent cookies are
+          created by prepareLoginCookies in TypeScript
+      @cell return.external External cookie (only for cookietype_external)
   */
   PUBLIC RECORD FUNCTION __CreateLoginCookies(INTEGER userid, INTEGER cookietype, BOOLEAN impersonation, RECORD options DEFAULTSTO DEFAULT RECORD)
   {
@@ -401,8 +399,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuth <
     IF(options.setcreationdate != DEFAULT DATETIME AND now >= cookies.expires) //if the expiry time isn't ridiculously short (because that's probably someone testing) then do not create cookies that expire immediately
       RETURN DEFAULT RECORD; //the cookie has already expired
 
-    STRING ARRAY fieldnames := ["WRD_GUID", this->wrdschema->accountpasswordtag ];
-    RECORD fields := this->wrdschema->accounttype->GetEntityFields(userid, fieldnames, [ historymode := "now" ]);
+    RECORD fields := this->wrdschema->accounttype->GetEntityFields(userid, ["WRD_GUID"], [ historymode := "now" ]);
     IF(NOT RecordExists(fields))
       THROW NEW Exception("Invalid account #" || userid);
 
@@ -415,38 +412,16 @@ PUBLIC STATIC OBJECTTYPE WRDAuth <
     IF(cookietype != 0)
       INSERT CELL t := cookietype INTO cookiedata;
 
-    IF (cookietype = cookietype_persistent)
-    {
-      VARIANT authdata := GetCell(fields, this->wrdschema->accountpasswordtag);
-      STRING passwordhash := NOT this->wrdschema->accountpasswordisauthsettings
-          ? STRING(authdata)
-          : RecordExists(authdata) AND RecordExists(authdata.passwords)
-              ? authdata.passwords[END-1].passwordhash
-              : "";
-
-      //FIXME shouldn't we still hash the password someway, even though encrypted? .. and FIXME shouldn't any password change invalidate your cookies (but how to safely deal with changes during a session?)
-      INSERT CELL p := passwordhash INTO cookiedata;
-    }
-
-    IF (cookietype = cookietype_external)
-    {
-      RECORD copy := cookiedata;
-      IF (options.path != "")
-        INSERT CELL pa := options.path INTO copy;
-      cookies.external := this->EncryptData(copy, "external");
-    }
-    ELSE
-    {
-      cookies.logincookie := this->EncryptData(cookiedata, "session");
-      cookies.logincookielifetime := cookietype = cookietype_persistent ? (expirytime + 999) / 1000 : 0i64;
-    }
+    IF (options.path != "")
+      INSERT CELL pa := options.path INTO cookiedata;
+    cookies.external := EncryptForWRDSchema(this->wrdauthconfig, "wrd:authplugin.logincookie.external", cookiedata);
 
     RETURN cookies;
   }
 
   /** Decodes and validates cookie data
       @param cookie
-      @param type Type of cookie, one of "session", "external", "persistent"
+      @param type Type of cookie, must be "external" (session and persistent cookies are handled in TypeScript)
       @return User data (DEFAULT RECORD if decoding/validating failed)
       @cell return.userid User (existence has been checked)
       @cell return.creationdate
@@ -454,31 +429,19 @@ PUBLIC STATIC OBJECTTYPE WRDAuth <
   */
   PUBLIC RECORD FUNCTION __ParseCookie(STRING cookie, STRING type)
   {
-    IF (type NOT IN [ "session", "persistent", "external" ])
+    IF (type != "external")
       THROW NEW Exception("Illegal cookie type '" || type || "'");
 
-    RECORD data := this->DecryptData(cookie, type);
+    RECORD data := DecryptForWRDSchema(this->wrdauthconfig, "wrd:authplugin.logincookie.external", cookie);
     IF(NOT Recordexists(data) OR data.v != 2)
       RETURN DEFAULT RECORD;
 
-    STRING ARRAY fieldnames := ["WRD_GUID", this->wrdschema->accountpasswordtag ];
-    RECORD fields := this->wrdschema->accounttype->GetEntityFields(data.user, fieldnames, [ historymode := "now" ]);
+    RECORD fields := this->wrdschema->accounttype->GetEntityFields(data.user, ["WRD_GUID"], [ historymode := "now" ]);
     IF(NOT RecordExists(fields))
       RETURN DEFAULT RECORD;
 
     IF(fields.wrd_guid != data.wg)
       RETURN DEFAULT RECORD;
-    IF(type = "persistent")
-    {
-      VARIANT authdata := GetCell(fields, this->wrdschema->accountpasswordtag);
-      STRING passwordhash := NOT this->wrdschema->accountpasswordisauthsettings
-          ? STRING(authdata)
-          : RecordExists(authdata) AND RecordExists(authdata.passwords)
-              ? authdata.passwords[END-1].passwordhash
-              : "";
-      IF (data.p != passwordhash)
-        RETURN DEFAULT RECORD;
-    }
 
     RECORD cookiedata := [ userid := data.user
                          , creationdate := data.cs
@@ -496,40 +459,6 @@ PUBLIC STATIC OBJECTTYPE WRDAuth <
   // Public API
   //
 
-
-  /** Encrypts and signes data with the domain secret
-      @param indata Data to encrypt
-      @param type Type of data (also needed for decryption)
-      @return Encoded and encrypted data
-  */
-  STRING FUNCTION EncryptData(RECORD indata, STRING type DEFAULTSTO "")
-  {
-    IF(NOT RecordExists(indata))
-      THROW NEW Exception("Trying to encrypt a default record");
-
-    STRING ds := GetWRDSetting(this->wrdschema, "domain_secret");
-    IF(ds = "") // all should have a domainsecret now, otherwise you're using wrdauth without applying its schemadef
-      THROW NEW Exception(`wrd:auth.domainsecret has not been set`);
-
-    STRING encrypteddata := EncryptAndSignData(EncodeHSON(indata), "SHA-1,BLOWFISH+CBC,8", ds || type);
-    RETURN encrypteddata;
-  }
-
-  /** Decodes previously encrypted data
-      @param encrypteddata Encrypted data
-      @param type Type of data (must match type used in EncryptData)
-      @return Decrypted data (DEFAULT RECORD if decryption or validation failed)
-  */
-  RECORD FUNCTION DecryptData(STRING encrypteddata, STRING type DEFAULTSTO "")
-  {
-    STRING data;
-    STRING ds := GetWRDSetting(this->wrdschema, "domain_secret");
-    IF(ds = "") // all should have a domainsecret now, otherwise you're using wrdauth without applying its schemadef
-      THROW NEW Exception(`wrd:auth.domainsecret has not been set`);
-
-    data  := DecryptSignedData(encrypteddata, "SHA-1,BLOWFISH+CBC,8", ds || type);
-    RETURN data != "" ? DecodeHSON(data) : DEFAULT RECORD;
-  }
 
   /** Looks up a user based on the login name. The user must have a non-default password.
       @param login Login name

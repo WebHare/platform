@@ -400,6 +400,18 @@ MACRO TestRequireExternalLoggedinUser()
   TestEq(loginrequiringurl, testfw->browser->url, "Should be redirected back to the original location, but now we should see things here");
   TestEq("sysop@beta.webhare.net", DecodeJSONBlob(testfw->browser->content).login);
 
+  //The external login cookie contains '<sessionid> <data>', with the data encrypted with the WRD schema's domain secret
+  STRING e_cookiename := SELECT AS STRING name FROM testfw->browser->GetAllCookies() WHERE name LIKE 'webharelogin*_e';
+  STRING e_cookievalue := Tokenize(testfw->browser->GetCookie(e_cookiename), ' ')[1];
+  STRING domainsecret := GetWRDAuthConfig(GetTestsuiteWRDauthPlugin()->wrdschema->tag).domainsecret;
+  RECORD e_cookiedata := DecryptForThisServer("wrd:authplugin.logincookie.external", e_cookievalue, [ secret := domainsecret ]);
+  TestEq(FALSE, CellExists(e_cookiedata, "w"));
+  OBJECT authintegration := GetTestsuiteWRDauthPlugin()->__GetWRDAuthIntegration();
+  TestEq(testfw->GetUserWRDId("sysop"), authintegration->__ParseCookie(e_cookievalue, "external").userid);
+  //A cookie encrypted with another key is rejected
+  TestEq(DEFAULT RECORD, authintegration->__ParseCookie(EncryptForThisServer("wrd:authplugin.logincookie.external", e_cookiedata), "external"));
+  TestEq(DEFAULT RECORD, authintegration->__ParseCookie(EncryptForThisServer("wrd:authplugin.logincookie.external", e_cookiedata, [ secret := GenerateUFS128BitId() ]), "external"));
+
   InvalidateExternalLoginSessions();
 
   TestEq(TRUE, testfw->browser->GotoWebPage(loginrequiringurl)); //should still work
