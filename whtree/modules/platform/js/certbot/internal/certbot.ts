@@ -7,6 +7,7 @@ import {
   type DnsTxtRecord,
   type HttpResource,
 } from "@mod-platform/js/certbot/vendor/acme/src/mod";
+import type { KeyPairAlgorithm } from "@mod-platform/js/certbot/vendor/acme/src/utils/crypto";
 import { loadlib } from "@webhare/harescript";
 import { logError } from "@webhare/services";
 import { pick, regExpFromWildcards } from "@webhare/std";
@@ -81,7 +82,7 @@ type RequestACMECertificateOptions = {
   /** Key pair to use for logging in, if not given, a new account is created */
   keyPair?: CryptoKeyPair;
   /** The key pair algorithm to use signing the certificate, defaults to "ec" */
-  keyPairAlgorithm?: "ec" | "rsa" | "rsa-4096";
+  keyPairAlgorithm?: KeyPairAlgorithm;
   /** If both kid and hmacKey are set, use these for external account binding */
   kid?: string;
   /** Base64url encoded HMAC key */
@@ -102,6 +103,13 @@ type RequestACMECertificateOptions = {
   /** Log debug messages to console */
   debug?: boolean;
 };
+
+/** Get the key pair algorithm to use for a certificate
+    @param configured - The key pair algorithm configured for the certificate provider, empty for the default ('rsa-3072')
+    @returns The key pair algorithm to use */
+export function getCertificateKeyPairAlgorithm(configured: KeyPairAlgorithm | "" | null): KeyPairAlgorithm {
+  return configured || "rsa-3072";
+}
 
 /** Request a certificate for one or more domains
     @param directory - The ACME directory url to use
