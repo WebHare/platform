@@ -14,10 +14,12 @@ LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/internal/cluster/logging.whlib";
 LOADLIB "mod::system/lib/logging.whlib";
+LOADLIB "mod::system/lib/services.whlib";
 LOADLIB "mod::tollium/lib/testframework.whlib";
 LOADLIB "mod::wrd/lib/auth.whlib";
 LOADLIB "mod::wrd/lib/database.whlib";
 LOADLIB "mod::wrd/lib/dialogs.whlib";
+LOADLIB "mod::wrd/lib/internal/auth/pluginhelpers.whlib";
 
 LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::webhare_testsuite/lib/system/tests.whlib";
@@ -466,6 +468,17 @@ MACRO TestCrossDomainLogin() {
       , browsertriplet := "mac-chrome-01"
       ]);
 
+  //The proof is encrypted with the WRD schema's domain secret, so other servers sharing the schema can accept it. A proof encrypted with another key is rejected
+  STRING domainsecret := GetWRDAuthConfig(testfw->GetWRDSchema()->tag).domainsecret;
+  STRING proof := GetVariableFromURL(rec.result.submitinstruction.url, "wrdauth_proof");
+  TestEq(DEFAULT RECORD, DecryptForThisServer("wrd:authplugin.loginproof", proof, [ fallback := DEFAULT RECORD ]));
+  RECORD proofdata := DecryptForThisServer("wrd:authplugin.loginproof", proof, [ secret := domainsecret ]);
+  TestEq(FALSE, CellExists(proofdata, "w"));
+  STRING serverkeyproof := EncryptForThisServer("wrd:authplugin.loginproof", proofdata);
+  TestEq(FALSE, testfw->browser->GotoWebPage(UpdateURLVariables(accessrulelogin, [ wrdauth_proof := serverkeyproof ])));
+  TestEq(500, testfw->browser->GetHTTPStatusCode());
+  TestEq(0, Length(SELECT FROM testfw->browser->GetAllCookies() WHERE name LIKE 'webharelogin*_e'));
+
   TestEq(TRUE, testfw->browser->ExecuteSubmitInstruction(rec.result.submitinstruction), "Execute the submitinstruction");
   TestEq(accessrulelogin, testfw->browser->url, "Should be redirected back to the original location, but now we should see things");
   TestEqLike("*WebHare testsuite /web/tests/ root*", BlobToString(testfw->browser->content));
@@ -677,6 +690,47 @@ MACRO TestPasswordReset() {
       ]);
 }
 
+MACRO TestVerificationLinks() {
+  OBJECT schemaobj := testfw->GetWRDSchema();
+  STRING portalurl := OpenTestsuiteSite()->OpenByPath("portal1-domainless")->url;
+  OBJECT plugin := GetWRDAuthPlugin(portalurl);
+
+  testfw->BeginWork();
+  INTEGER userid := schemaobj->^wrd_person->CreateEntity(
+      [ wrd_contact_email := "verificationlinks@beta.webhare.net"
+      , whuser_unit := testfw->testunit
+      , wrdauth_account_status := [ status := "active" ]
+      ])->id;
+  testfw->CommitWork();
+
+  RECORD link := plugin->CreateVerificationLink(portalurl, userid, [ secret := [ newemail := "verified@beta.webhare.net" ] ]);
+  STRING ed := GetVariableFromURL(link.verifiedlink, "_ed");
+  TestEq(FALSE, plugin->ProcessVerificationLink(ed, "WRONG").success);
+  TestEqMembers([ success := TRUE, entityid := userid, secret := [ newemail := "verified@beta.webhare.net" ] ], plugin->ProcessVerificationLink(ed, link.verifier), "*");
+
+  // STORY: Links are encrypted with the schema's domain secret, so other servers sharing the schema can process them. A link encrypted with another key is rejected
+  STRING domainsecret := GetWRDAuthConfig(schemaobj->tag).domainsecret;
+  RECORD data := DecryptForThisServer("wrd:authplugin.verificationlink", ed, [ secret := domainsecret ]);
+  TestEq(FALSE, CellExists(data, "w"));
+  TestEqMembers([ success := TRUE, entityid := userid ], plugin->ProcessVerificationLink(EncryptForThisServer("wrd:authplugin.verificationlink", data, [ secret := domainsecret ]), link.verifier), "*");
+  TestEq(FALSE, plugin->ProcessVerificationLink(EncryptForThisServer("wrd:authplugin.verificationlink", data), link.verifier).success);
+  TestEq(FALSE, plugin->ProcessVerificationLink(EncryptForThisServer("wrd:authplugin.verificationlink", data, [ secret := GenerateUFS128BitId() ]), link.verifier).success);
+
+  // STORY: Links sent before WebHare 6.2 used Blowfish with the schema's domain secret. FIXME remove after WebHare 6.2
+  STRING legacy := EncryptAndSignData(EncodeHSON(data), "SHA-1,BLOWFISH+CBC,8", domainsecret);
+  TestEqMembers([ success := TRUE, entityid := userid ], plugin->ProcessVerificationLink(legacy, link.verifier), "*");
+  STRING legacywrongkey := EncryptAndSignData(EncodeHSON(data), "SHA-1,BLOWFISH+CBC,8", domainsecret || "x");
+  TestEq(FALSE, plugin->ProcessVerificationLink(legacywrongkey, link.verifier).success);
+
+  // STORY: Second factor setup links
+  RECORD setup := plugin->GenerateSetupSecondFactorLink(portalurl, userid);
+  STRING sr := GetVariableFromURL(setup.setuplink, "_sr");
+  TestEqMembers([ success := TRUE, entityid := userid, challenge := setup.challenge ], plugin->ProcessSetupSecondFactorLink(sr), "*");
+  RECORD setupdata := DecryptForThisServer("wrd:authplugin.setupsecondfactorlink", sr, [ secret := domainsecret ]);
+  TestEq(FALSE, CellExists(setupdata, "w"));
+  TestEqMembers([ success := FALSE, expired := TRUE ], plugin->ProcessSetupSecondFactorLink("invalid"), "*");
+  TestEq(FALSE, plugin->ProcessSetupSecondFactorLink(EncryptForThisServer("wrd:authplugin.setupsecondfactorlink", setupdata)).success);
+}
 
 Runtestframework( [ PTR PrepareServer
                   , PTR CreateMyTestSchema
@@ -688,6 +742,7 @@ Runtestframework( [ PTR PrepareServer
                   , PTR TestAuditDialog
                   , PTR TestLoginDenied
                   , PTR TestPasswordReset
+                  , PTR TestVerificationLinks
                   ], [ testusers := [[ login := "sysop", grantrights := ["system:sysop"] ]
                                     ]
                      ]);
