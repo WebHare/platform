@@ -1,7 +1,7 @@
 import UploadDialogController from './dialogs/uploadcontroller';
 import ImgeditDialogController, { type ImageSettings, type RefPoint } from './dialogs/imgeditcontroller';
 import type { ToddCompBase } from './componentbase';
-import { MultiFileUploader, requestFiles, type UploadInstructions, type UploadRequestOptions } from '@webhare/upload';
+import { MultiFileUploader, UploadError, requestFiles, type UploadInstructions, type UploadRequestOptions } from '@webhare/upload';
 import type { CurrentDragData } from './dragdrop';
 import { isTruthy, throwError } from '@webhare/std';
 import { flagUIBusy } from '@webhare/dompack';
@@ -39,22 +39,36 @@ async function uploadFilesWithPath(component: ToddCompBase, files: ItemWithFullp
 }
 
 async function runUpload(component: ToddCompBase, uploader: MultiFileUploader, uploadedcallback: TolliumUploadedCallback) {
-  const response = await component.asyncRequest<UploadInstructions>("canUpload", uploader.manifest);
   const aborter = new AbortController;
   const uploadcontroller = new UploadDialogController(component.owner, aborter);
   using lock = component.owner.lockScreen();
   void lock;
 
-  try {
-    const result = await uploader.upload(response, { onProgress: uploadcontroller.onProgress, signal: aborter.signal });
-    uploadcontroller.gotEnd({ success: true }); //disables cancel button until we have a chance to fully dismiss the dialog
-    uploadcontroller.close();
-    uploadedcallback(result.map(i => ({ type: "file", filename: i.name, filetoken: i.token })), () => { });
-  } catch (e) {
-    console.error("upload exception", e);
-    //TODO uploadcontroller.gotEnd({ success: false });  - and give the user a chance to see it? how to trigger?
+  let instructions: UploadInstructions | null = null;
+  for (; ;) {
+    try {
+      instructions ??= await component.asyncRequest<UploadInstructions>("canUpload", uploader.manifest);
+      //uploading with the same instructions again resumes the upload, skipping chunks that were already accepted
+      const result = await uploader.upload(instructions, { onProgress: uploadcontroller.onProgress, onRetry: uploadcontroller.onRetry, signal: aborter.signal });
+      uploadcontroller.gotEnd();
+      uploadcontroller.close();
+      uploadedcallback(result.map(i => ({ type: "file", filename: i.name, filetoken: i.token })), () => { });
+      return;
+    } catch (e) {
+      if (aborter.signal.aborted) { //cancelled by the user, no need to tell them
+        uploadedcallback([], () => uploadcontroller.close());
+        return;
+      }
 
-    uploadedcallback([], () => uploadcontroller.close());
+      console.error("upload exception", e);
+      if (e instanceof UploadError && e.status === 410) //the upload session has expired, so we'll need to start over
+        instructions = null;
+
+      if (!await uploadcontroller.askRetry(e)) {
+        uploadedcallback([], () => { });
+        return;
+      }
+    }
   }
 }
 
@@ -113,7 +127,12 @@ export async function handleImageUpload(component: ToddCompBase, file: File | { 
       filename: string;
       filetoken: string;
     }>, uploadcallback: () => void) => {
-      // Only called when a file is actually uploaded
+      if (!files.length) { //upload failed (the user has been told) or was cancelled
+        uploadcallback();
+        done.editcallback();
+        return;
+      }
+
       const extradata = {
         imageeditor: {
           // source_fsobject: parseInt(file.source_fsobject) || 0, //FIXME where to preserve this? what is the source? why do we even have this number on the client side?

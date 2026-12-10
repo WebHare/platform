@@ -1,10 +1,20 @@
 import "../../common.lang.json";
 import * as dompack from "dompack";
 import { getTid } from "@webhare/gettid";
-import type { UploadProgressStatus } from "@webhare/upload";
+import { UploadError, type UploadProgressStatus, type UploadRetryStatus } from "@webhare/upload";
 import type { ObjFrame } from "@mod-tollium/webdesigns/webinterface/components/frame/frame";
 import type ObjProgress from "@mod-tollium/webdesigns/webinterface/components/progress/progress";
 
+
+/** Whether an upload failed because the connection or the server failed, rather than eg. an invalid request */
+function isConnectionError(error: unknown): boolean {
+  return error instanceof UploadError && error.retryable;
+}
+
+/** Whether retrying the upload can succeed. 410 means the upload session expired, a retry starts a new one */
+function canRetryUpload(error: unknown): boolean {
+  return isConnectionError(error) || (error instanceof UploadError && error.status === 410);
+}
 
 /** Displaying a progress dialog during a \@webhare/frontend uploader
     @param screen - Owner screen
@@ -12,6 +22,8 @@ import type ObjProgress from "@mod-tollium/webdesigns/webinterface/components/pr
 export default class UploadDialogController {
   started = false;
   lastProgress?: UploadProgressStatus;
+  /** Set while we're waiting to retry a failed chunk */
+  retrying: UploadRetryStatus | null = null;
   aborter;
   screen: ObjFrame;
   dialog?: ObjFrame;
@@ -27,6 +39,9 @@ export default class UploadDialogController {
   }
 
   onProgress = (progress: UploadProgressStatus) => {
+    //a progress event with partial bytes means the next attempt is sending data again. the reset to 0 we get just before onRetry is not one
+    if (this.retrying && progress.uploadedBytes > (this.lastProgress?.uploadedBytes ?? 0))
+      this.retrying = null;
     this.lastProgress = progress;
     if (!this.started) {
       this.started = true;
@@ -53,6 +68,11 @@ export default class UploadDialogController {
     };
   }
 
+  onRetry = (status: UploadRetryStatus) => {
+    this.retrying = status;
+    this.gotProgress();
+  };
+
   /// Calculate the progress texts to show
   computeTexts() {
     const state = { uploaded: this.lastProgress?.uploadedBytes || 0, size: this.lastProgress?.totalBytes || 0, speed: this.lastProgress?.uploadSpeed || 0 };
@@ -63,7 +83,8 @@ export default class UploadDialogController {
     {
       progress: 100 * state.uploaded / state.size,
       sizes: size_stuff.values[0].txt + ' / ' + size_stuff.values[1].txt + ' ' + size_stuff.postfix,
-      speed: state.speed ? speed_stuff.values[0].txt + ' ' + speed_stuff.postfix + '/s' : getTid('tollium:shell.upload.progress.calculating')
+      speed: this.retrying ? getTid('tollium:shell.upload.progress.retrying', this.retrying.attempt + 1, this.retrying.maxAttempts)
+        : state.speed ? speed_stuff.values[0].txt + ' ' + speed_stuff.postfix + '/s' : getTid('tollium:shell.upload.progress.calculating')
     };
     return retval;
   }
@@ -122,54 +143,75 @@ export default class UploadDialogController {
     }
   }
 
-  gotEnd(detail: { success: boolean }) {
-    if (this.dialog) {
-      // Disable cancel for visual feedback
-      this.dialog.getComponent('cancelbutton')!.setEnabled(false);
-    }
-
-    if (!detail.success) {
-      //TODO can't we use simplescreen.es here?
-      this.done = true;
-
-      const errormessagedialog = this.screen.displayapp!.createScreen(
-        {
-          frame: { bodynode: 'root', specials: ['closeaction'], title: getTid('tollium:shell.upload.messages.errortitle') },
-          root: {
-            type: 'panel', lines: [
-              { layout: "block", items: [{ item: "body" }] },
-              { layout: "block", items: [{ item: "footer" }] }
-            ]
-          },
-          body: {
-            type: 'panel',
-            lines: [{ items: [{ item: "text" }], layout: 'left' }],
-            spacers: { top: true, bottom: true, left: true, right: true }
-          },
-          footer: {
-            type: 'panel',
-            lines: [{ items: [{ item: "closebutton" }], layout: 'right' }],
-            spacers: { top: true, bottom: true, left: true, right: true },
-            isfooter: true,
-            width: '1pr'
-          },
-          text: { type: 'text', value: getTid('tollium:shell.upload.messages.unknownerror') },
-          closeaction: { type: 'action', hashandler: true, unmasked_events: ['execute'] }, //ADDME can we lose the hashandler requirement? perhaps even unmasked_events ?
-          closebutton: { type: 'button', title: getTid('~close'), action: 'closeaction' }
-        });
-
-      errormessagedialog.setMessageHandler("closeaction", "execute", this.gotErrorDialogClose.bind(this, errormessagedialog));
-      errormessagedialog.setMessageHandler("frame", "close", this.gotErrorDialogClose.bind(this, errormessagedialog));
-    }
+  /** Report the successful end of the upload */
+  gotEnd() {
+    // Disable cancel for visual feedback until we have a chance to fully dismiss the dialog
+    this.dialog?.getComponent('cancelbutton')!.setEnabled(false);
   }
 
-  gotErrorDialogClose(errordialog: ObjFrame, data: unknown, callback: () => void) {
-    // Unbusy for this handler
-    callback();
+  /** Tell the user the upload failed and, if retrying can help, let them choose whether to retry it (eg. after fixing their internet connection)
+      @param error - The error that stopped the upload
+      @returns True if the user wants to retry, false if they cancelled or closed the error. The progress dialog is then closed too
+  */
+  askRetry(error: unknown): Promise<boolean> {
+    //TODO can't we use simplescreen.es here?
+    this.done = true;
+    this.dialog?.getComponent('cancelbutton')!.setEnabled(false);
+    //the upload itself is no longer busy. note that callers (eg. upload actions) may keep the UI flagged busy until they get the result
+    this.busylock?.release();
+    this.busylock = undefined;
 
-    // Close the error dialog, then the progress dialog
-    errordialog.terminateScreen();
-    this.close();
+    const canRetry = canRetryUpload(error);
+    const errormessagedialog = this.screen.displayapp!.createScreen(
+      {
+        frame: { bodynode: 'root', specials: ['retryaction', 'cancelaction'], title: getTid('tollium:shell.upload.messages.errortitle'), defaultbutton: canRetry ? 'retrybutton' : 'cancelbutton' },
+        root: {
+          type: 'panel', lines: [
+            { layout: "block", items: [{ item: "body" }] },
+            { layout: "block", items: [{ item: "footer" }] }
+          ]
+        },
+        body: {
+          type: 'panel',
+          lines: [{ items: [{ item: "text" }], layout: 'left' }],
+          spacers: { top: true, bottom: true, left: true, right: true },
+          width: '75x',
+          minwidth: '35x'
+        },
+        footer: {
+          type: 'panel',
+          lines: [{ items: canRetry ? [{ item: "retrybutton" }, { item: "cancelbutton" }] : [{ item: "cancelbutton" }], layout: 'right' }],
+          spacers: { top: true, bottom: true, left: true, right: true },
+          isfooter: true,
+          width: '1pr'
+        },
+        text: { type: 'text', value: getTid(isConnectionError(error) ? 'tollium:shell.upload.messages.connectionfailed' : 'tollium:shell.upload.messages.unknownerror'), wordwrap: true, width: '1pr' },
+        retryaction: { type: 'action', hashandler: true, unmasked_events: ['execute'] }, //ADDME can we lose the hashandler requirement? perhaps even unmasked_events ?
+        cancelaction: { type: 'action', hashandler: true, unmasked_events: ['execute'] },
+        retrybutton: { type: 'button', title: getTid('tollium:shell.upload.messages.retry'), action: 'retryaction' },
+        cancelbutton: { type: 'button', title: getTid(canRetry ? '~cancel' : '~close'), action: 'cancelaction' }
+      });
+
+    const choice = Promise.withResolvers<boolean>();
+    const onChoice = (retry: boolean, data: unknown, callback: () => void) => {
+      // Unbusy for this handler
+      callback();
+      errormessagedialog.terminateScreen();
+
+      if (retry) { //back to the progress dialog
+        this.done = false;
+        this.retrying = null;
+        this.busylock = dompack.flagUIBusy();
+        this.dialog?.getComponent('cancelbutton')!.setEnabled(true);
+      } else {
+        this.close();
+      }
+      choice.resolve(retry);
+    };
+    errormessagedialog.setMessageHandler("retryaction", "execute", onChoice.bind(null, true));
+    errormessagedialog.setMessageHandler("cancelaction", "execute", onChoice.bind(null, false));
+    errormessagedialog.setMessageHandler("frame", "close", onChoice.bind(null, false));
+    return choice.promise;
   }
 
   wantAbort(data: unknown, callback: () => void) {

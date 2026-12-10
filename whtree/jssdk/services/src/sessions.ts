@@ -100,6 +100,18 @@ export async function closeServerSession(sessionId: string) {
     onFinishWork({ onCommit: () => fs.rm(getStorageFolderForSession(sessionId), { recursive: true }).then(() => { }, () => { }) });
 }
 
+/** A rule to simulate failing chunk uploads */
+export interface UploadDebugFailure {
+  /** Index of the file whose chunks should fail. Defaults to all files */
+  file?: number;
+  /** Offset of the chunk that should fail. Defaults to all chunks */
+  offset?: number;
+  /** HTTP status to fail with (400-599, except 401 and 407). Defaults to 503 */
+  status?: number;
+  /** Number of times a matching chunk fails before it's accepted. 0 (the default) fails it every time */
+  times?: number;
+}
+
 export interface UploadSessionOptions {
   chunkSize?: number;
   expires?: WaitPeriod;
@@ -107,6 +119,8 @@ export interface UploadSessionOptions {
   baseURL?: string;
   /** @deprecated Use baseURL */
   baseUrl?: string;
+  /** Simulate failing chunk uploads. For testing how clients deal with upload errors */
+  debugFailures?: UploadDebugFailure[];
 }
 
 /** Create an upload session
@@ -115,10 +129,20 @@ export interface UploadSessionOptions {
  * @param options.chunkSize - Chunk size for the upload. This should generally be in the megabyte range
  * @param options.expires - Upload session expiry
  * @param options.baseURL - Base URL for the upload URL. If not set, the upload URL will be relative
+ * @param options.debugFailures - Simulate failing chunk uploads, for testing
 */
-export async function createUploadSession(manifest: UploadManifest, { chunkSize = DefaultChunkSize, expires = DefaultUploadExpiry, baseURL, baseUrl }: UploadSessionOptions = {}): Promise<UploadInstructions> {
+export async function createUploadSession(manifest: UploadManifest, { chunkSize = DefaultChunkSize, expires = DefaultUploadExpiry, baseURL, baseUrl, debugFailures }: UploadSessionOptions = {}): Promise<UploadInstructions> {
   baseURL ||= baseUrl;
-  const sessid = await createServerSession("platform:uploadsession", { manifest, chunkSize }, { expires });
+  const sessionData: SessionScopes["platform:uploadsession"] = { manifest, chunkSize };
+  if (debugFailures?.length)
+    sessionData.debugFailures = debugFailures.map(rule => {
+      const status = rule.status ?? 503;
+      if (status < 400 || status > 599 || status === 401 || status === 407) //401 and 407 require an authentication header
+        throw new Error(`Invalid status ${status} for a simulated upload failure, must be 400-599 and not 401 or 407`);
+      return { file: rule.file ?? -1, chunkOffset: rule.offset ?? -1, status, times: rule.times ?? 0 };
+    });
+
+  const sessid = await createServerSession("platform:uploadsession", sessionData, { expires });
   const relUrl = "/.wh/common/upload/?session=" + sessid;
   return {
     baseURL: baseURL ? new URL(relUrl, baseURL).toString() : relUrl,

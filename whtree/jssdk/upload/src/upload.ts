@@ -32,9 +32,150 @@ export interface UploadProgressStatus {
   uploadSpeed: number;
 }
 
+/** Information about a chunk upload that failed and will be retried */
+export interface UploadRetryStatus {
+  /** Index of the file in the manifest */
+  file: number;
+  /** Name of the file */
+  fileName: string;
+  /** Offset of the failed chunk in the file */
+  offset: number;
+  /** The attempt that failed (1 = the first attempt) */
+  attempt: number;
+  /** Maximum number of attempts per chunk */
+  maxAttempts: number;
+  /** Milliseconds we'll wait before the next attempt */
+  delay: number;
+  /** The error that caused the retry */
+  error: UploadError;
+}
+
+export interface UploadRetryOptions {
+  /** Maximum number of attempts per chunk, including the first one. Defaults to 5 */
+  maxAttempts?: number;
+  /** Delay in milliseconds before the first retry. The delay doubles with every retry. Defaults to 500 */
+  initialDelay?: number;
+  /** Maximum delay in milliseconds between retries. Defaults to 10000. A Retry-After header from the server can make the wait longer, up to 60 seconds */
+  maxDelay?: number;
+}
+
 export interface UploadOptions {
   onProgress?: (progress: UploadProgressStatus) => void;
   signal?: AbortSignal;
+  /** Retry settings for failed chunks. Network errors and 408, 429 and 5xx responses are retried */
+  retry?: UploadRetryOptions;
+  /** Invoked when a chunk failed and will be retried */
+  onRetry?: (status: UploadRetryStatus) => void;
+}
+
+/** Error thrown when an upload fails */
+export class UploadError extends Error {
+  /** HTTP status of the failed chunk upload, 0 if there was no response (eg a network error) */
+  readonly status: number;
+  /** Whether the failure is temporary and the chunk can be retried */
+  readonly retryable: boolean;
+  /** Suggested delay in milliseconds before retrying (from a Retry-After header) */
+  readonly retryAfter: number | null;
+
+  constructor(message: string, options: { status: number; retryable: boolean; retryAfter?: number | null; cause?: unknown }) {
+    super(message, { cause: options.cause });
+    this.name = "UploadError";
+    this.status = options.status;
+    this.retryable = options.retryable;
+    this.retryAfter = options.retryAfter ?? null;
+  }
+}
+
+const abortMessage = "Upload has been aborted";
+
+function isRetryableStatus(status: number) {
+  return status === 0 || status === 408 || status === 429 || status >= 500;
+}
+
+/** Parse a Retry-After header (seconds or an HTTP date) to milliseconds */
+function parseRetryAfter(header: string | null): number | null {
+  if (!header)
+    return null;
+  if (/^\d+$/.test(header.trim()))
+    return parseInt(header) * 1000;
+  const date = Date.parse(header);
+  return isNaN(date) ? null : Math.max(0, date - Date.now());
+}
+
+function sleepUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted)
+      return reject(new Error(abortMessage));
+
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error(abortMessage));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Send a single chunk. Throws an UploadError if the server didn't accept it */
+async function sendChunk(url: string, data: Blob, signal: AbortSignal | undefined, onPartialProgress: (loaded: number) => void): Promise<void> {
+  if (signal?.aborted)
+    throw new Error(abortMessage);
+
+  if (globalThis.XMLHttpRequest) { //let's hope by the time browsers drop XMLHttpRequest, fetch finally has proper progress
+    const defer = Promise.withResolvers<void>();
+    const xmlhttp = new globalThis.XMLHttpRequest;
+    xmlhttp.overrideMimeType("application/octet-stream");
+    xmlhttp.upload.addEventListener('progress', ev => onPartialProgress(ev.loaded));
+    xmlhttp.addEventListener('abort', () => defer.reject(new Error(abortMessage)));
+    xmlhttp.addEventListener('error', () => defer.reject(new UploadError(`Network error uploading to '${url}'`, { status: 0, retryable: true })));
+    xmlhttp.addEventListener('load', () => { //invoked when we got a response, which may still be an HTTP error
+      if (xmlhttp.status >= 200 && xmlhttp.status < 300)
+        defer.resolve();
+      else
+        defer.reject(new UploadError(`Upload to '${url}' failed with HTTP status ${xmlhttp.status}`, {
+          status: xmlhttp.status,
+          retryable: isRetryableStatus(xmlhttp.status),
+          retryAfter: parseRetryAfter(xmlhttp.getResponseHeader("Retry-After"))
+        }));
+    });
+    xmlhttp.open("POST", url, true);
+    xmlhttp.send(data);
+
+    const doAbort = () => xmlhttp.abort();
+    signal?.addEventListener("abort", doAbort);
+    try {
+      await defer.promise;
+    } finally {
+      signal?.removeEventListener("abort", doAbort);
+    }
+  } else { //fallback to fetch(). needed on Node, but it'll break progress reporting
+    if (!URL.canParse(url, globalThis.location?.href)) //eg. a relative baseURL outside a browser. fetch() would throw a TypeError that looks like a network error
+      throw new Error(`Invalid upload URL '${url}', pass a baseURL to createUploadSession to upload from outside a browser`);
+
+    let uploadresult;
+    try {
+      uploadresult = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: data, // At some point... .stream().pipeThrough(progressTrackingStream) - but see the comment in upload() why it won't work yet
+        signal
+      });
+    } catch (e) {
+      if (signal?.aborted)
+        throw new Error(abortMessage);
+      throw new UploadError(`Network error uploading to '${url}'`, { status: 0, retryable: true, cause: e });
+    }
+
+    if (!uploadresult.ok)
+      throw new UploadError(`Upload to '${url}' failed with HTTP status ${uploadresult.status}`, {
+        status: uploadresult.status,
+        retryable: isRetryableStatus(uploadresult.status),
+        retryAfter: parseRetryAfter(uploadresult.headers.get("Retry-After"))
+      });
+  }
 }
 
 export interface UploadResult {
@@ -76,6 +217,8 @@ async function convertToRealBlob(data: Blob): Promise<Blob> { return new Blob([a
 export class MultiFileUploader implements UploaderBase {
   readonly #files: Array<{ name: string; size: number; type: string; data: Blob }>;
   readonly manifest: UploadManifest;
+  /** Chunks the server has accepted, as `sessionId#file#offset`, so a new upload() call for the same session can resume */
+  readonly #acceptedChunks = new Set<string>();
 
   constructor(files: Array<File | Blob | ResourceDescriptorCompatible>, signal?: AbortSignal) {
     if (!files.length)
@@ -98,9 +241,43 @@ export class MultiFileUploader implements UploaderBase {
     };
   }
 
+  async #sendChunkWithRetries(file: number, offset: number, url: string, data: Blob, options: UploadOptions | undefined, fireProgressEvent: (partialbytes: number) => void) {
+    const maxAttempts = Math.max(1, options?.retry?.maxAttempts ?? 5);
+    const initialDelay = options?.retry?.initialDelay ?? 500;
+    const maxDelay = options?.retry?.maxDelay ?? 10_000;
+
+    for (let attempt = 1; ; ++attempt) {
+      try {
+        await sendChunk(url, data, options?.signal, fireProgressEvent);
+        return;
+      } catch (e) {
+        if (!(e instanceof UploadError)) //aborted
+          throw e;
+
+        const fileName = this.manifest.files[file].name;
+        if (!e.retryable || attempt >= maxAttempts)
+          throw new UploadError(`Uploading '${fileName}' failed at offset ${offset}${attempt > 1 ? ` after ${attempt} attempts` : ""}: ${e.message}`, { status: e.status, retryable: e.retryable, cause: e });
+
+        //Exponential backoff with some jitter so clients that failed at the same time don't all come back at the same time
+        const backoff = Math.min(maxDelay, initialDelay * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5));
+        const delay = Math.round(e.retryAfter !== null ? Math.min(Math.max(e.retryAfter, backoff), 60_000) : backoff);
+        fireProgressEvent(0); //forget the partial progress of the failed attempt
+        options?.onRetry?.({ file, fileName, offset, attempt, maxAttempts, delay, error: e });
+        await sleepUnlessAborted(delay, options?.signal);
+      }
+    }
+  }
+
+  /** Upload the files
+   * @param instructions - Upload instructions, as returned by the server's createUploadSession
+   * @param options - Upload options
+   * @returns The uploaded files
+   * @throws UploadError if the upload failed. Calling upload() again with the same instructions resumes the upload:
+   *   chunks the server already accepted aren't sent again
+   */
   async upload(instructions: UploadInstructions, options?: UploadOptions): Promise<UploadResult[]> {
     const outfiles: UploadResult[] = [];
-    let uploadedBytes = 0, uploadedFiles = 0;
+    let uploadedBytes = 0, uploadedFiles = 0, resumedBytes = 0;
     const totalBytes = this.#files.reduce((acc, file) => acc + file.size, 0);
     const totalFiles = this.#files.length;
     const start = Date.now();
@@ -108,13 +285,23 @@ export class MultiFileUploader implements UploaderBase {
     function fireProgressEvent(partialbytes: number) {
       const curUploaded = uploadedBytes + partialbytes;
       const timeElapsed = Date.now() - start;
-      options?.onProgress?.({ uploadedBytes: curUploaded, totalBytes, uploadedFiles, totalFiles, uploadSpeed: timeElapsed ? curUploaded / (timeElapsed / 1000) : 0 });
+      const sentNow = curUploaded - resumedBytes; //don't count the chunks a previous upload() sent in the speed
+      options?.onProgress?.({ uploadedBytes: curUploaded, totalBytes, uploadedFiles, totalFiles, uploadSpeed: timeElapsed ? sentNow / (timeElapsed / 1000) : 0 });
     }
 
     fireProgressEvent(0);
 
     for (const [idx, file] of this.#files.entries()) {
       for (let offset = 0; offset < file.size; offset += instructions.chunkSize) {
+        const chunkKey = `${instructions.sessionId}#${idx}#${offset}`;
+        if (this.#acceptedChunks.has(chunkKey)) { //resuming an upload, the server already has this chunk
+          const chunkSize = Math.min(instructions.chunkSize, file.size - offset);
+          uploadedBytes += chunkSize;
+          resumedBytes += chunkSize;
+          fireProgressEvent(0);
+          continue;
+        }
+
         let data = file.data.slice(offset, offset + instructions.chunkSize);
         // Data needs to be a real Blob for XMLHttpRequest to work
         if (!isRealBlob(data))
@@ -141,37 +328,8 @@ export class MultiFileUploader implements UploaderBase {
           },
         });
            */
-        if (options?.signal?.aborted)
-          throw new Error("Upload has been aborted");
-
-        if (globalThis.XMLHttpRequest) { //let's hope by the time browsers drop XMLHttpRequest, fetch finally has proper progress
-          const defer = Promise.withResolvers<void>();
-          const xmlhttp = new globalThis.XMLHttpRequest;
-          xmlhttp.overrideMimeType("application/octet-stream");
-          xmlhttp.upload.addEventListener('progress', ev => fireProgressEvent(ev.loaded));
-          xmlhttp.addEventListener('abort', (ev: ProgressEvent<XMLHttpRequestEventTarget>) => defer.reject(new Error("Upload has been aborted")));
-          xmlhttp.addEventListener('error', (ev: ProgressEvent<XMLHttpRequestEventTarget>) => defer.reject(new Error("Error")));
-          xmlhttp.addEventListener('load', () => defer.resolve()); //invoked on success
-          xmlhttp.addEventListener('loadend', (ev: ProgressEvent<XMLHttpRequestEventTarget>) => { //invoked after either abort/error/load
-          });
-          xmlhttp.open("POST", uploadurl, true);
-          xmlhttp.send(data);
-
-          const doAbort = () => xmlhttp.abort();
-          options?.signal?.addEventListener("abort", doAbort);
-          await defer.promise;
-          options?.signal?.removeEventListener("abort", doAbort);
-        } else { //fallback to fetch(). needed on Node, but it'll break progress reporting
-          const uploadresult = await fetch(uploadurl, {
-            method: "POST",
-            headers: { "Content-Type": "application/octet-stream" },
-            body: data // At some point... .stream().pipeThrough(progressTrackingStream) - but see above why it won't work yet
-          });
-
-          if (!uploadresult.ok)
-            throw new Error(`Upload failed`);
-        }
-
+        await this.#sendChunkWithRetries(idx, offset, uploadurl, data, options, fireProgressEvent);
+        this.#acceptedChunks.add(chunkKey);
         uploadedBytes += data.size;
       }
 

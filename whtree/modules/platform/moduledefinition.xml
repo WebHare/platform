@@ -150,6 +150,8 @@
     <debugflag name="conloc" description="Prefix console output with file and line number" />
     <debugflag name="etr" description="Enable full error tracing for ALL webserver clients" />
     <debugflag name="openapi" description="Log openAPI request data to the debug log" />
+    <debugflag name="upload-fail" description="Simulate failing uploads: the second chunk of every uploaded file fails with HTTP 503" />
+    <debugflag name="upload-flaky" description="Simulate an unreliable connection: every uploaded chunk fails once with HTTP 503" />
     <debugflag name="async" description="Activate various async tools (enforce awaits, track openWork calls)" />
     <debugflag name="jsprofile" description="Generate some profiling data for JavaScript ran by node" />
     <debugflag name="retainers" description="Add stacktraces to common retaining JS objects (Timeout, Promise)" />

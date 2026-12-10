@@ -682,12 +682,15 @@
     </textgroup>
     <textgroup gid="upload">   <!-- shell.upload -->
       <textgroup gid="messages">   <!-- shell.upload.messages -->
+        <text tid="connectionfailed">Het uploaden is mislukt omdat de verbinding met de server verbroken is. Controleer uw internetverbinding en klik op Opnieuw proberen om verder te gaan met uploaden.</text>
         <text tid="errortitle">Fout bij uploaden</text>
+        <text tid="retry">Opnieuw proberen</text>
         <text tid="unknownerror">Er is een fout opgetreden tijdens het uploaden. Probeer het alstublieft opnieuw.</text>
       </textgroup>
       <textgroup gid="progress">   <!-- shell.upload.progress -->
         <text tid="calculating">Berekenen...</text>
         <text tid="progress">Voortgang</text>
+        <text tid="retrying">Verbindingsprobleem, opnieuw proberen (poging <param p="1"/> van <param p="2"/>)...</text>
         <text tid="size">Grootte</text>
         <text tid="speed">Snelheid</text>
         <text tid="title">Uploaden</text>

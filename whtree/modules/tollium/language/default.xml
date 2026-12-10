@@ -702,12 +702,15 @@
     </textgroup>
     <textgroup gid="upload">   <!-- shell.upload -->
       <textgroup gid="messages">   <!-- shell.upload.messages -->
+        <text tid="connectionfailed">The upload failed because the connection to the server was lost. Check your internet connection and click Retry to continue the upload.</text>
         <text tid="errortitle">An error occurred</text>
+        <text tid="retry">Retry</text>
         <text tid="unknownerror">Something went wrong during uploading. Please try again.</text>
       </textgroup>
       <textgroup gid="progress">   <!-- shell.upload.progress -->
         <text tid="calculating">Calculating...</text>
         <text tid="progress">Progress</text>
+        <text tid="retrying">Connection problem, retrying (attempt <param p="1"/> of <param p="2"/>)...</text>
         <text tid="size">Size</text>
         <text tid="speed">Speed</text>
         <text tid="title">Uploading</text>
