@@ -83,6 +83,25 @@ const runData = run({
 
 Set `hidden: true` on a subcommand to keep it executable while excluding it from top-level help output and subcommand autocompletion.
 
+Use `aliases` to keep old names of a subcommand working after renaming it. Aliases are never shown in help output or
+autocompletion, and the subcommand's main() is invoked as if it was called by its real name (eg. `cmd` contains the
+real name):
+
+```typescript
+runCli({
+  subCommands: {
+    "bump-hsts": {
+      aliases: ["bumphsts"], // 'bumphsts' was the name used before
+      description: "Bump the HSTS max-age",
+      main() { /* ... */ }
+    }
+  }
+});
+```
+
+Use `deprecatedAliases` instead of `aliases` if the old name should no longer be used. These also work, but print a
+warning to stderr telling the user to switch to the real name.
+
 ### Header
 Each command using `@webhare/cli` that will not trigger side effects outside its
 call to `run()` (ie nothing happens until run() is invoked) should mark itself

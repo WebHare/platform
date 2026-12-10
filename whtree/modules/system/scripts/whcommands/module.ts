@@ -49,12 +49,6 @@ async function installModule(pathOrUrl: string): Promise<void> {
     console.log("There were warnings:\n" + installResult.warnings.join("\n"));
 }
 
-const argv = process.argv.slice(2).map(arg => {
-  if (arg === "del" || arg === "delete")
-    return "rm";
-  return arg;
-});
-
 runCli({
   description: "Manage modules",
   subCommands: {
@@ -82,6 +76,7 @@ runCli({
       }
     },
     rm: {
+      aliases: ["del", "delete"],
       description: "Delete a module",
       arguments: [
         { name: "<modulename>", description: "Module to delete" },
@@ -91,4 +86,4 @@ runCli({
       }
     }
   }
-}, { argv });
+});

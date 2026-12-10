@@ -21,15 +21,6 @@ const assetPackOption = {
   }
 };
 
-const argv = process.argv.slice(2).map(arg => {
-  if (arg === "recompile") {
-    //TODO once live_api has switched to wh compile, we can drop this hidden alias
-    console.warn("You should switch to 'wh assetpack compile' in WH5.7+");
-    return "compile";
-  }
-  return arg;
-});
-
 const runData = runCli({
   flags: {
     quiet: { default: false, description: "Don't report anything that's not an error" },
@@ -68,6 +59,8 @@ const runData = runCli({
       }
     },
     compile: {
+      //TODO once live_api has switched to wh compile, we can drop the 'recompile' alias
+      deprecatedAliases: ["recompile"],
       description: "Compile an asset pack. Use '*' to compile all",
       arguments: [{ name: "<assetpacks...>", description: "Asset packs to recompile", type: assetPackOption }],
       flags: {
@@ -155,7 +148,7 @@ const runData = runCli({
       }
     },
   }
-}, { argv });
+});
 
 function waitForEvent<Mask extends keyof BackendEvents>(eventmask: Mask): Promise<void> {
   const defer = Promise.withResolvers<void>();
