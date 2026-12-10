@@ -1937,6 +1937,8 @@
         <text tid="exporttitle">SEO report for <param p="1"/></text>
         <text tid="isinheritedfrom">Is set from <param p="1"/></text>
         <text tid="isset">Is set</text>
+        <text tid="published">Published</text>
+        <text tid="translation">Translation (<param p="1"/>)</text>
       </textgroup>
       <textgroup gid="syncedfolders">   <!-- tolliumapps.filemanager.syncedfolders -->
         <text tid="editfolder">Synchronized folder</text>

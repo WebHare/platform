@@ -38,6 +38,6 @@ PUBLIC BOOLEAN FUNCTION RunReportDialog(OBJECT opener, STRING reportname, RECORD
       RETURN FALSE;
   }
 
-  RECORD reportdata := CallJS([ camelcase := TRUE ], "mod::platform/js/reports/reports.ts#generateReport", reportname, params, settings, CELL[ lang_code := GetTidLanguage() ]);
+  RECORD reportdata := CallJS([ camelcase := TRUE ], "mod::platform/js/reports/reports.ts#generateReport", reportname, params, settings, CELL[ lang_code := GetTidLanguage(), user_id := opener->contexts->user->entityid ]);
   RETURN RunColumnFileExportDialog(opener, reportdata);
 }

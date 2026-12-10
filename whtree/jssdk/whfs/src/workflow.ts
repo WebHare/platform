@@ -23,6 +23,11 @@ class WorkFlowManager {
     return await whfsType(ns).set(id, data, { ifReadOnly: "update" });
   }
 
+  /** Update the title, description or keywords of the draft */
+  async updateMetadata(updates: { title?: string; description?: string; keywords?: string }): Promise<void> {
+    await this.hsMgr.updateMetadata(updates);
+  }
+
   async save(options?: {
     finalize: boolean;
   }): Promise<void> {
