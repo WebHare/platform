@@ -66,7 +66,7 @@ export async function renderAuthTestPage(request: ContentPageRequest): Promise<W
       <legend>WRD Auth witty status</legend>
       isloggedin: <input disabled id="isloggedin" type="checkbox" ${isLoggedIn ? "checked" : ""}>
         userid: <span id="userid">${userId || ""}</span>
-        loginname: <span id="loginname">${await authPlugin.getLogin() || ""}</span>
+        loginname: <span id="loginname">${await authPlugin.getLoginName() || ""}</span>
       <br>
       logoutlink: <input readonly id="logoutlink" value="${authPlugin.getLogoutLink() || ""}" style="width:300px" autocomplete="off"><button id="logout" type="button">Logout</button><br/>
       allclaims: <input readonly id="allclaims" value="${JSON.stringify(allClaims)}"><br>
