@@ -285,6 +285,7 @@
         <option rowkey="" tid=".algorithms.default" />
         <option rowkey="ec" />
         <option rowkey="rsa" />
+        <option rowkey="rsa-3072" />
         <option rowkey="rsa-4096" />
       </select>
       <textedit composition="entity" cellname="acme_challenge_handler" />

@@ -2,7 +2,7 @@ import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { wrd } from "@webhare/wrd";
 import { ACMEChallengeHandlerBase, type ACMEChallengeHandlerFactory } from "@mod-platform/js/certbot/acmechallengehandler";
 import { acme, testCertificate } from "@mod-platform/js/certbot/certbot";
-import { doRequestACMECertificate, getCertifiableHostNames, getProviderForDomains } from "@mod-platform/js/certbot/internal/certbot";
+import { doRequestACMECertificate, getCertifiableHostNames, getCertificateKeyPairAlgorithm, getProviderForDomains } from "@mod-platform/js/certbot/internal/certbot";
 import { listStoredKeyPairs, openStoredKeyPair } from "@mod-platform/js/webserver/keymgmt";
 import { loadlib } from "@webhare/harescript";
 import {
@@ -242,6 +242,8 @@ export async function requestACMECertificate(taskdata: CertificateRequestData, d
       errorData: provider.issuerDomain,
     };
 
+  const keyPairAlgorithm = getCertificateKeyPairAlgorithm(provider.keyPairAlgorithm);
+
   let keyPair: CryptoKeyPair | undefined = undefined;
   if (provider.accountPrivatekey)
     keyPair = await acme.CryptoKeyUtils.importKeyPairFromPemPrivateKey(await provider.accountPrivatekey.file.text());
@@ -298,6 +300,7 @@ export async function requestACMECertificate(taskdata: CertificateRequestData, d
       directory,
       domains: requestDomains,
       provider: provider.issuerDomain,
+      keyPairAlgorithm,
       // For wildcard certificates, use dns-01, otherwise use http-01 challenges
       dnsChallenge: wildcard,
       httpChallenge: !wildcard,
@@ -306,7 +309,7 @@ export async function requestACMECertificate(taskdata: CertificateRequestData, d
     result = await doRequestACMECertificate(directory, requestDomains, {
       emails: provider.email ? [provider.email] : undefined,
       keyPair,
-      keyPairAlgorithm: provider.keyPairAlgorithm ?? "rsa",
+      keyPairAlgorithm,
       kid: provider.eabKid ? provider.eabKid : undefined,
       hmacKey: provider.eabHmackey ? provider.eabHmackey : undefined,
       updateDnsRecords: wildcard ? updateDnsRecords.bind(null, provider.acmeChallengeHandler, debug) : undefined,

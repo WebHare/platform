@@ -1777,9 +1777,10 @@
         <text tid="showadvancedsettings">Geavanceerde instellingen tonen</text>
         <text tid="skip_connectivity_check">Verbinding met host niet controleren</text>
         <textgroup gid="algorithms">   <!-- tolliumapps.webservers.managecertificateproviders.algorithms -->
-          <text tid="default">Standaard (RSA, 2048-bits)</text>
+          <text tid="default">Standaard (RSA, 3072-bits)</text>
           <text tid="ec">EC</text>
           <text tid="rsa">RSA, 2048-bits</text>
+          <text tid="rsa-3072">RSA, 3072-bits</text>
           <text tid="rsa-4096">RSA, 4096-bits</text>
         </textgroup>
         <textgroup gid="messages">   <!-- tolliumapps.webservers.managecertificateproviders.messages -->

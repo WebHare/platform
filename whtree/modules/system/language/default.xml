@@ -1968,9 +1968,10 @@
         <text tid="showadvancedsettings">Show advanced settings</text>
         <text tid="skip_connectivity_check">Don't check host connectivity</text>
         <textgroup gid="algorithms">   <!-- tolliumapps.webservers.managecertificateproviders.algorithms -->
-          <text tid="default">Default (RSA, 2048 bit)</text>
+          <text tid="default">Default (RSA, 3072 bit)</text>
           <text tid="ec">EC</text>
           <text tid="rsa">RSA, 2048 bit</text>
+          <text tid="rsa-3072">RSA, 3072 bit</text>
           <text tid="rsa-4096">RSA, 4096 bit</text>
         </textgroup>
         <textgroup gid="messages">   <!-- tolliumapps.webservers.managecertificateproviders.messages -->
