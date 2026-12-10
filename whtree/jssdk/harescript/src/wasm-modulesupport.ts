@@ -2,6 +2,7 @@ import type { HSVM, HSVM_VariableId, WASMModuleInterface, Ptr, StringPtr } from 
 import * as path from "node:path";
 import * as fs from "node:fs";
 import { backendConfig } from "@webhare/services/src/config.ts";
+import { getTempDir } from "@webhare/services/src/tempdir.ts";
 import { HSVMVar } from "./wasm-hsvmvar";
 import type { HareScriptVM } from "./wasm-hsvm";
 import { debugFlags } from "@webhare/env";
@@ -164,7 +165,7 @@ export class WASMModule extends WASMModuleBase {
   }
 
   getTempDir() {
-    return process.env.WEBHARE_TEMP || (path.join(backendConfig.dataRoot, "tmp/"));
+    return getTempDir();
   }
 
   getWHResourceDir() {

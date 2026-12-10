@@ -1,7 +1,7 @@
 import type { TypedRestRequest } from "@mod-platform/generated/openapi/platform/api";
 import type { AuthorizedWRDAPIUser, HTTPErrorCode, HTTPSuccessCode, OpenAPIResponse, OpenAPIResponseType } from "@webhare/openapi-service";
 import { getAuthorizationInterface } from "@webhare/auth";
-import { listInstances, lookupURL, openFileOrFolder, WHFSError, whfsType, type WHFSObject } from "@webhare/whfs";
+import { listInstances, listSites, lookupURL, openFileOrFolder, openSite, WHFSError, whfsType, type WHFSObject } from "@webhare/whfs";
 import { getVirtualObjectData } from "@webhare/whfs/src/export";
 import { runInWork } from "@webhare/whdb";
 import { getType } from "@webhare/whfs/src/describe";
@@ -58,6 +58,12 @@ export async function exportWHSFObject(targetObj: WHFSObject, instances: string,
     ...(targetObj.link ? { link: targetObj.link } : {})
   };
 
+  const site = targetObj.parentSite && targetObj.sitePath ? await openSite(targetObj.parentSite, { allowMissing: true }) : null;
+  if (site) {
+    result.siteName = site.name;
+    result.sitePath = targetObj.sitePath!;
+  }
+
   if (instances) {
     result.instances = await getInstances(targetObj, exportOptions);
   }
@@ -72,14 +78,21 @@ export async function getWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUser, 
     const targetObj = await resolvePath(req);
     const result = await exportWHSFObject(targetObj, req.params.instances || '', { export: true, exportFile: exportFileAsFetch });
     if (targetObj.isFolder && req.params.children === true) {
-      result.children = (await targetObj.list(["modified", "type", "link"])).map(item => ({
-        name: item.name,
-        whfsPath: targetObj.whfsPath + item.name + (item.isFolder ? "/" : ""),
-        modified: item.modified.toString(),
-        type: item.type,
-        ...item.isFolder ? { isFolder: true } : {},
-        ...(item.link ? { link: item.link } : {})
-      }));
+      const items = await targetObj.list(["modified", "type", "link", "parentSite", "sitePath"]);
+      //Children of a folder outside a site may be the roots of different sites, so look up each child's site
+      const siteNames = items.some(item => item.parentSite) ? new Map((await listSites()).map(site => [site.id, site.name])) : null;
+      result.children = items.map(item => {
+        const siteName = item.parentSite && item.sitePath ? siteNames?.get(item.parentSite) : undefined;
+        return {
+          name: item.name,
+          whfsPath: targetObj.whfsPath + item.name + (item.isFolder ? "/" : ""),
+          modified: item.modified.toString(),
+          type: item.type,
+          ...item.isFolder ? { isFolder: true } : {},
+          ...(item.link ? { link: item.link } : {}),
+          ...(siteName ? { siteName, sitePath: item.sitePath } : {})
+        };
+      });
     }
     return req.createJSONResponse(200, result);
   } catch (e) {

@@ -3,6 +3,7 @@ import type { TypedRestRequest } from "../../generated/openapi/platform/api";
 
 import { wrd, type AnySchemaType } from "@webhare/wrd";
 import { getAuthorizationInterface } from "@webhare/auth";
+import { getSharedApplicabilityInfo } from "@mod-system/js/internal/generation/shared";
 
 export async function verifyUser(req: OpenAPIRequest): Promise<OpenAPIAuthorization<AuthorizedWRDAPIUser>> {
   const basecheck = await verifyWRDAPIUser(req);
@@ -30,7 +31,8 @@ export async function getMeta(req: TypedRestRequest<AuthorizedWRDAPIUser, "get /
     user: {
       guid: user.wrdGuid,
       email: user.wrdContactEmail
-    }
+    },
+    applicability: getSharedApplicabilityInfo()
   });
 }
 

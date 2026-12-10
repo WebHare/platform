@@ -16,6 +16,7 @@ export { BackendServiceConnection } from "./ipc/ipc-base.ts";
 export { runBackendService, type BackendServiceController, type BackendServiceOptions, type ServiceClientFactoryFunction, type ServiceControllerFactoryFunction, type WebHareService } from "./ipc/backendservicerunner.ts";
 export { backendConfig, getServerRoles, hasServerRole } from "./config";
 export type { WebHareBackendConfiguration } from "./config";
+export { getTempDir } from "./tempdir";
 export { broadcast, subscribe, subscribeToEventStream, signalOnEvent } from "./backendevents";
 export type { BackendEvent, BackendEventSubscription } from "./backendevents";
 
