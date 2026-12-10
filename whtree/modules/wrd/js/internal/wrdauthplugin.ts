@@ -5,6 +5,10 @@ import type { CPageRequest } from "@webhare/router/src/siterequest";
 import { getWRDPlugindata } from "@webhare/whfs/src/applytester";
 import { wrd, type WRDSchemaLike } from "@webhare/wrd";
 
+/** The API of the wrdauth page plugin, returned by `getPlugin("platform:wrdauth")` after `initializePlugins()`.
+ * Except for getLogoutLink and getWittyData, its methods look at the current visitor and can only be used when
+ * rendering a dynamic page.
+ */
 class WRDAuthPluginAPI {
   private state: Awaited<ReturnType<typeof WRDAuthPluginAPI.prototype.getDynamicState>> | null = null;
   private req: PagePluginRequest;
@@ -29,17 +33,27 @@ class WRDAuthPluginAPI {
     };
   }
 
+  /** Check whether the visitor is logged in.
+   * @returns True if the request carries a valid login cookie for the site's wrdauth settings
+   */
   async isLoggedIn(): Promise<boolean> {
     this.state ||= await this.getDynamicState();
     return this.state.user !== null;
   }
 
+  /** Get the logged in user.
+   * @returns The id of the logged in WRD entity, or null if the visitor isn't logged in
+   */
   async getUser(): Promise<number | null> {
     this.state ||= await this.getDynamicState();
     return this.state.user?.user || null;
   }
 
-  async getLogin(): Promise<string | null> {
+  /** Get the login name of the logged in user.
+   * @returns The value of the schema's login attribute (eg. the email address) for the logged in user, or null if the
+   *   visitor isn't logged in or the schema has no auth settings
+   */
+  async getLoginName(): Promise<string | null> {
     this.state ||= await this.getDynamicState();
     if (this.state.user && this.state.wrdSchema) {
       const authsettings = await getAuthSettings(this.state.wrdSchema);
@@ -52,17 +66,26 @@ class WRDAuthPluginAPI {
     return null;
   }
 
+  /** Get the claims of the logged in user's access token.
+   * @returns The decoded payload of the access token, or an empty array if the visitor isn't logged in
+   */
   async getClaims() {
     this.state ||= await this.getDynamicState();
     return this.state.user?.claims || [];
   }
 
+  /** Get a link that logs out the visitor and returns to the current page.
+   * @returns A root-relative URL to the logout handler (/.wh/auth/logout)
+   */
   getLogoutLink() {
     const baseurl = this.req.webRequest?.url ?? this.req.targetObject?.link ?? this.req.targetSite.webRoot;
     const pathname = new URL(baseurl).pathname;
     return "/.wh/auth/logout?pathname=" + encodeURIComponent(pathname.substring(1));
   }
 
+  /** Get the data the plugin offers to (Witty) page templates.
+   * @returns The plugin's template data, currently only `logoutLink` (see getLogoutLink)
+   */
   async getWittyData() {
     return {
       // RETURN [ isloggedin := this->HasFailed() ? FALSE : this->IsLoggedin()
