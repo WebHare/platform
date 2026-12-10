@@ -1086,6 +1086,41 @@ async function testErrorCollector() {
   }
 }
 
+async function testAllSettledOrThrow() {
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without rejections, the resolved values are returned in order, typed like Promise.all
+  {
+    const result = await std.allSettledOrThrow([Promise.resolve(1), "two", std.sleep(1).then(() => true)]);
+    test.typeAssert<test.Equals<[number, string, boolean], typeof result>>();
+    test.eq([1, "two", true], result);
+    const promises: Array<Promise<number>> = [Promise.resolve(1), Promise.resolve(2)];
+    const arrayResult = await std.allSettledOrThrow(promises);
+    test.typeAssert<test.Equals<number[], typeof arrayResult>>();
+    test.eq([1, 2], arrayResult);
+    test.eq([], await std.allSettledOrThrow([]));
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A single rejection is rethrown as-is, but only after all other promises have settled
+  {
+    const failure = new Error("single failure");
+    let slowFinished = false;
+    const slow = std.sleep(20).then(() => { slowFinished = true; });
+    await test.throws(error => error === failure, std.allSettledOrThrow([Promise.reject(failure), slow]));
+    test.assert(slowFinished, "allSettledOrThrow should wait for all promises before throwing");
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Multiple rejections are thrown as an AggregateError, in the order of the promises
+  {
+    const failures = [new Error("failure A"), new Error("failure B")];
+    const later = std.sleep(10).then(() => { throw failures[0]; });
+    await test.throws(error => error instanceof AggregateError && error.message === "Comparison failed"
+      && error.errors.length === 2 && error.errors[0] === failures[0] && error.errors[1] === failures[1],
+      std.allSettledOrThrow([later, Promise.resolve(1), Promise.reject(failures[1])], "Comparison failed"));
+  }
+}
+
 async function testMutex() {
   const m = new std.LocalMutex();
   const l1 = await m.lock();
@@ -1331,6 +1366,7 @@ test.runTests([
   "Promises",
   testPromises,
   testErrorCollector,
+  testAllSettledOrThrow,
   "Mutex",
   testMutex,
   "BigInt",
