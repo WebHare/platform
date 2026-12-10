@@ -404,7 +404,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
 
   /** Generates a submitinstruction to execute with a proof that a user is logged in (via wrdauth or via external users of access rule)
       @param logincontrol Login control data @includecelldef #__DecryptLoginControlToken.return
-      @param type Proof type ("wrdauth", "wrdauth-nocookies", "external")
+      @param type Proof type ("wrdauth", "external")
       @param data Proof data for external login
       @cell data.username User name
       @return Redirect submit instruction to return url with login proof attached
@@ -414,7 +414,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
     RECORD proof;
     SWITCH (type)
     {
-      CASE "wrdauth", "wrdauth-nocookies"
+      CASE "wrdauth"
       {
         proof :=
             [ type := "wrdauth"
@@ -1156,7 +1156,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
                                    , passive := FALSE
                                    , action := "redirect"
                                    , prompt := ""
-                                   ], options, [ enums := [ action := ["redirect","postmessage","proofredirect" ]] ]);
+                                   ], options, [ enums := [ action := ["redirect","postmessage" ]] ]);
 
     IF(type="oidc") {
       IF(options.passive AND options.prompt = "")
