@@ -67,6 +67,7 @@ export interface ResetOptions {
 const users: Record<string, TestUserDetails> = {};
 
 let puppeteer: Puppeteer.Browser | undefined;
+let puppeteerReducedMotion = true;
 
 export function getRandomTestModuleName() {
   return `${tempModuleNamePrefix}${Math.floor(Math.random() * 90000 + 10000)}`;
@@ -400,10 +401,20 @@ export async function deleteTestModule(name: string) {
   console.log(`Completed deleting module ${name}`);
 }
 
-export async function openTestPuppeteer(): Promise<Puppeteer.Browser & AsyncDisposable> {
+/** Open the Puppeteer browser for this test, launching it on first use
+ * @param options - Options
+ *   - reducedMotion - Emulate 'prefers-reduced-motion: reduce' in all pages, so animations and view transitions don't
+ *     swallow clicks or delay the page. Default: true. The browser is shared by the whole test, so calling this again
+ *     with a different value throws.
+ */
+export async function openTestPuppeteer({ reducedMotion = true } = {}): Promise<Puppeteer.Browser & AsyncDisposable> {
   const headless = !debugFlags["test-showbrowser"] && !debugFlags["test-keepbrowser"];
+  if (puppeteer && puppeteerReducedMotion !== reducedMotion)
+    throw new Error(`The test Puppeteer browser is already running with reducedMotion: ${puppeteerReducedMotion}`);
+
   if (!puppeteer) {
-    puppeteer = await launchPuppeteer({ headless });
+    puppeteer = await launchPuppeteer({ headless, reducedMotion });
+    puppeteerReducedMotion = reducedMotion;
     addTestFinalizer({
       onCatch: async () => dumpTestPuppeteer(),
       onDone: async () => {
