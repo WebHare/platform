@@ -11,3 +11,7 @@ HareScript. Before, only completely transparent black images got `transparent`.
 Newly scanned images may get a different dominant color than before. Images that are already stored keep their scan
 data. If a test compares dominant colors, update its expected values. The colors can still differ slightly from native
 HareScript (eg. `#F0F1EB` instead of `#EFF0EB`), because libvips shrinks images a bit differently.
+
+`ResourceDescriptor.import()` and `setData` now check the `dominantColor` of a resource: it must be `#RRGGBB`,
+`transparent` or empty. Other values used to be stored as is, and now throw. The `dominantColor` setter now also accepts
+`transparent`.

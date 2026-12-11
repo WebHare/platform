@@ -82,7 +82,7 @@ export type ResizedImage = {
   width: number;
   /** Post-resize height in pixels */
   height: number;
-  /** Dominant color as `#RRGGBB` hex code */
+  /** Dominant color as `#RRGGBB` hex code, `transparent` if the image is (nearly) completely transparent, null if not known */
   dominantColor: string | null;
   /** Object position as `x% y%` (eg 25.0000% 50.0000%) */
   objectPosition: string | null;
@@ -184,7 +184,7 @@ interface ResourceBaseMetadata {
   height: number | null;
   ///Reference point if set, default record otherwise
   refPoint: { x: number; y: number } | null;
-  ///Image's dominant color as a `#RRGGBB` code, null if the image is transparent or not an image. Only extracted if the extractdominantcolor option is enabled
+  ///Image's dominant color as a `#RRGGBB` code, `transparent` if the image is (nearly) completely transparent, null if not known or not an image. Only extracted if the getDominantColor option is enabled
   dominantColor: string | null;
   ///UFS encoded SHA-256 hash of the file. Only calculated if the generatehash option is enabled
   hash: string | null;
@@ -244,6 +244,21 @@ export type ResourceSource = Partial<ResourceSourceMetadata> & {
 };
 
 export type ResourceMetadataInit = Partial<ResourceMetadata> & Pick<ResourceMetadata, "mediaType">;
+
+/** Check and normalize a dominant color
+    @param color - The color to check
+    @param createError - Creates the error to throw if the color is invalid
+    @returns The color as `#RRGGBB` (uppercased) or `transparent`, null if empty
+*/
+function normalizeDominantColor(color: string | null | undefined, createError: (message: string) => Error): string | null {
+  if (!color)
+    return null;
+  if (color === "transparent")
+    return color;
+  if (/^#[0-9A-F]{6}$/i.test(color))
+    return color.toUpperCase();
+  throw createError(`Invalid color format '${color}', expected 6-digit hex color or 'transparent'`);
+}
 
 export const mimeToExt: Record<string, string> = {
   "image/tiff": ".tif",
@@ -1285,10 +1300,12 @@ export class ResourceDescriptor implements ResourceMetadata {
       (options?.sourceIsHareScript && (resource as unknown as { data: ResourceSource["file"] }).data) ??
       throwError(new SetDataError("Resource must have a 'file' property containing a file reference"));
 
+    const dominantColor = normalizeDominantColor(resource.dominantColor, message => new SetDataError(message, { path: ["dominantColor"] }));
     const blob = await ResourceDescriptor.importBlob(file, options);
     const importData: ResourceMetadataInit = {
       ...resource,
       sourceFile: typeof resource.sourceFile === "string" ? await unmapExternalWHFSRef(resource.sourceFile, options) : resource.sourceFile,
+      dominantColor,
       mediaType: resource.mediaType || "application/octet-stream"
     };
     return new ResourceDescriptor(blob, importData);
@@ -1324,7 +1341,7 @@ export class ResourceDescriptor implements ResourceMetadata {
     return this.metadata.dominantColor ?? null;
   }
   set dominantColor(color: string | null) {
-    this.metadata.dominantColor = color ? color.match(/^#[0-9A-F]{6}$/i) ? color.toUpperCase() : throwError("Invalid color format, expected 6-digit hex color") : null;
+    this.metadata.dominantColor = normalizeDominantColor(color, message => new Error(message));
   }
   get hash() {
     return this.metadata.hash ?? null;

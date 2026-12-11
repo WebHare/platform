@@ -345,6 +345,14 @@ async function testResourceDescriptors() {
     test.eq(expImported.getMetadata(), expImported2.getMetadata());
     test.eq("#AAAAAA", expImported2.dominantColor);
     test.eq({ x: 1, y: 1 }, expImported2.refPoint);
+
+    //import() checks the dominant color the same way as the dominantColor setter
+    await test.throws(/Invalid color format '#AAA'/, () => services.ResourceDescriptor.import({ ...exp, dominantColor: "#AAA" }));
+    await test.throws(/Invalid color format 'red'/, () => services.ResourceDescriptor.import({ ...exp, dominantColor: "red" }));
+    test.eq("#AABBCC", (await services.ResourceDescriptor.import({ ...exp, dominantColor: "#aabbcc" })).dominantColor);
+    test.eq("transparent", (await services.ResourceDescriptor.import({ ...exp, dominantColor: "transparent" })).dominantColor);
+    test.eq(null, (await services.ResourceDescriptor.import({ ...exp, dominantColor: "" })).dominantColor);
+    test.eq(null, (await services.ResourceDescriptor.import({ ...exp, dominantColor: null })).dominantColor);
   }
 
   {
@@ -460,6 +468,13 @@ async function testGIFs() {
     dominantColor: "transparent",
     extension: '.gif'
   }, parsedgif.getMetadata());
+
+  //A scanned 'transparent' can be copied to another descriptor, and survives an export
+  const copiedgif = await services.ResourceDescriptor.from(dummygif);
+  test.eq(null, copiedgif.dominantColor);
+  copiedgif.dominantColor = parsedgif.dominantColor;
+  test.eq("transparent", copiedgif.dominantColor);
+  test.eq("transparent", (await services.ResourceDescriptor.import(await copiedgif.export())).dominantColor);
 
   const brokengif = Buffer.from("47494638396101000100800000ffffffffffff21f90401000000002c0000", "hex");
   const brokenparsedgif = await services.ResourceDescriptor.from(brokengif, { getHash: true, getDominantColor: true });
