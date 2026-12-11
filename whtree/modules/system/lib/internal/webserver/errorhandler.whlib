@@ -8,6 +8,7 @@ LOADLIB "mod::system/lib/services.whlib";
 LOADLIB "mod::system/lib/webserver.whlib";
 LOADLIB "mod::system/lib/webserver/errors.whlib";
 LOADLIB "mod::system/lib/internal/remoting/transports.whlib";
+LOADLIB "mod::system/lib/internal/cache/imgcache.whlib";
 LOADLIB "mod::tollium/lib/gettid.whlib";
 
 LOADLIB "mod::publisher/lib/publisher.whlib";
@@ -156,6 +157,12 @@ PUBLIC MACRO GenerateHTTPErrorPage(INTEGER errorcode, RECORD harescriptinfo)
   }
 
   RECORD urlinfo := LookupPublisherURL(url, [ ifpublished := TRUE ]); //Do not use urlinfo.file if it's not published to avoid leaking data about it
+  IF(urlinfo.site = 0 AND (unpacked.urlpath LIKE ".uc/*" OR unpacked.urlpath LIKE ".wh/ea/uc/*")) {
+    /* A unified cache URL to a file outside any site (eg. in /webhare-private/) resolves to that file. Its error page
+       should come from the site hosting the URL, so look up the URL without the token */
+    STRING uctoken := GetUCTokenFromURL(url);
+    urlinfo := LookupPublisherURL(Left(url, Length(url) - Length(uctoken)), [ ifpublished := TRUE ]);
+  }
 
   IF(errorcode = 404 AND GetRequestMethod()="GET")
   {

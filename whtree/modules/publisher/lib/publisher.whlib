@@ -14,6 +14,7 @@ LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
 LOADLIB "mod::system/lib/internal/whfs/base.whlib";
 LOADLIB "mod::system/lib/internal/whfs/contenttypes.whlib";
+LOADLIB "mod::system/lib/internal/whfs/base.whlib";
 LOADLIB "mod::system/lib/internal/whfs/support.whlib";
 LOADLIB "mod::system/lib/internal/cache/imgcache.whlib";
 
@@ -467,6 +468,8 @@ PUBLIC RECORD FUNCTION LookupPublisherURL(STRING url, RECORD options DEFAULTSTO 
 
   IF(up.urlpath LIKE ".uc/*" OR up.urlpath LIKE ".wh/ea/uc/*")
   {
+    /* Don't filter on fs_objects.isactive: that's FALSE for everything in /webhare-private/, which also holds the
+       files of WRD schemas and other private data that unified cache URLs point to. Only skip recycled and historic objects */
     TRY
     {
       RECORD src := GetCachedDataSourceMetadataFromURL(url);
@@ -478,14 +481,14 @@ PUBLIC RECORD FUNCTION LookupPublisherURL(STRING url, RECORD options DEFAULTSTO 
                     WHERE fs_settings.id = src.id
                           AND fs_settings.fs_instance = fs_instances.id
                           AND fs_instances.fs_object = fs_objects.id
-                          AND fs_objects.isactive;
+                          AND NOT IsRecycleOrHistoryWHFSPath(fs_objects.whfspath);
       }
       ELSE IF(RecordExists(src) AND src.type = 1)
       {
         objinfo := SELECT fs_objects.id, fs_objects.isfolder, fs_objects.parent, fs_objects.parentsite
                      FROM system.fs_objects
                     WHERE fs_objects.id=src.id
-                          AND fs_objects.isactive;
+                          AND NOT IsRecycleOrHistoryWHFSPath(fs_objects.whfspath);
 
       }
       IF(RecordExists(objinfo))

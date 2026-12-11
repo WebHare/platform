@@ -280,7 +280,8 @@ PUBLIC OBJECTTYPE IntExtLink EXTEND TolliumFragmentBase <
       {
         //fill from external
         RECORD match := LookupPublisherURL(this->external->value);
-        INTEGER matchid := match.file ?? match.folder;
+        //Objects outside any site (eg. unified cache URLs to files in /webhare-private/) have no URL to link to
+        INTEGER matchid := match.site != 0 ? match.file ?? match.folder : 0;
 
         IF(matchid != 0)
         {
