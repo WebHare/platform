@@ -97,6 +97,13 @@ TestEq(43, CallJS("./data/calls.ts#testSync43"));
 TestEq(52, CallJS("./data/calls2.ts#testAsync52"));
 TestEq(53, CallJS("./data/calls2.ts#testSync53"));
 
+IF(NOT IsWasm()) { //Values the JS side can't decode must fail the call, not take down platform:nodeservices. (WASM converts these in-process)
+  TestThrowsLike("*Cannot decode OBJECT*", PTR CallJS("./data/calls.ts#echo", [ o := DEFAULT OBJECT ]));
+  TestEq(43, CallJS("./data/calls.ts#testSync43"));
+  TestThrowsLike("*Cannot decode FUNCTIONPTR*", PTR CallJS("./data/calls.ts#echo", [ p := DEFAULT FUNCTION PTR ]));
+  TestEq(43, CallJS("./data/calls.ts#testSync43"));
+}
+
 UpdateAuditContext(
   CELL[ remoteip := "67.43.156.0"
       , browsertriplet := "ios-safari-11"
