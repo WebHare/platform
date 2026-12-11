@@ -194,7 +194,7 @@ MACRO WrappedTest()
   OBJECT img := testfolderobj->CreateFile([ name := "goudvis.png", wrapped := goudvisfile ]);
   RECORD wrapped := img->GetWrapped();
   TestEq(FALSE, RecordExists(wrapped.refpoint));
-  TestEq(IsWasm() ? "#080808" : "#020000", wrapped.dominantcolor);
+  TestEq("#020000", wrapped.dominantcolor);
 
   wrapped.refpoint := [ x := 5, y := 5 ];
   DELETE CELL hash, data FROM wrapped;

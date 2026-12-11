@@ -5,6 +5,7 @@ import { getSharpResizeOptions } from "@mod-platform/js/cache/imgcache";
 import { createQRCode, createdResizedSharpImage, resizeImage } from "@webhare/graphics";
 import { ResourceDescriptor } from "@webhare/services";
 import { createSharpImageFromBlob } from "@webhare/services/src/descriptor";
+import { getKMeansPalette } from "@webhare/services/src/kmeans-palette";
 import * as test from "@webhare/test-backend";
 
 test.runTests([
@@ -211,9 +212,36 @@ test.runTests([
     await test.throws(/BMP image of 60000x60000 pixels exceeds the maximum/, () => createSharpImageFromBlob(new Blob([makeBMPHeader(60000, 60000)])));
     await test.throws(/Invalid BMP dimensions 0x10/, () => createSharpImageFromBlob(new Blob([makeBMPHeader(0, 10)])));
 
-    //Large images are shrunk before looking for their dominant color
+    //Large images get a dominant color too, as they are shrunk to 100x100 pixels first
     const sixMegapixels = await (await createSharpImage({ create: { width: 3000, height: 2000, channels: 3, background: "#00ff00" } })).jpeg().toBuffer();
     test.eqPartial({ width: 3000, height: 2000, mediaType: "image/jpeg", dominantColor: /^#[0-9A-F]{2}F[0-9A-F]/ }, (await ResourceDescriptor.from(sixMegapixels, { getDominantColor: true })).getMetadata());
+  },
+
+  "Dominant color",
+  async function () {
+    //The color clusters are sorted by their number of pixels. The green pixels are too transparent to count
+    const pixels = new Uint8Array(100 * 4);
+    for (let i = 0; i < 100; ++i)
+      pixels.set(i < 30 ? [0, 0, 200, 255] : i < 90 ? [250, 0, 0, 255] : [0, 255, 0, 10], i * 4);
+    const options = { clusterCount: 6, minimumAlpha: 50, maxIterations: 10, initialPoint: 0.5 };
+    test.eq([{ r: 250, g: 0, b: 0 }, { r: 0, g: 0, b: 200 }], getKMeansPalette(pixels, options));
+    //A cluster's color is the average of its pixels (rounded down)
+    test.eq([{ r: 166, g: 0, b: 66 }], getKMeansPalette(pixels, { ...options, clusterCount: 1 }));
+    test.eq([], getKMeansPalette(pixels, { ...options, minimumAlpha: 256 }));
+    test.throws(/maxIterations/, () => getKMeansPalette(pixels, { ...options, maxIterations: 0 }));
+    test.throws(/initialPoint/, () => getKMeansPalette(pixels, { ...options, initialPoint: -0.1 }));
+    test.throws(/initialPoint/, () => getKMeansPalette(pixels, { ...options, initialPoint: 1 }));
+
+    //Images that are (nearly) all transparent
+    const transparent = await (await createSharpImage({ create: { width: 20, height: 20, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.1 } } })).png().toBuffer();
+    test.eqPartial({ dominantColor: "transparent" }, (await ResourceDescriptor.from(transparent, { getDominantColor: true })).getMetadata());
+
+    //Grayscale images. A gray below 50 would be seen as transparent if the pixels weren't converted to RGBA
+    const gray = await (await createSharpImage({ create: { width: 20, height: 20, channels: 3, background: "#202020" } })).toColourspace("b-w").png().toBuffer();
+    test.eqPartial({ dominantColor: "#202020" }, (await ResourceDescriptor.from(gray, { getDominantColor: true })).getMetadata());
+
+    //The same color HareScript's Drawlib (__DRAWLIB_V2_GETKMEANSQUANTIZEDPALETTE) finds
+    test.eqPartial({ dominantColor: "#020000" }, (await ResourceDescriptor.fromResource("mod::system/web/tests/goudvis.png", { getDominantColor: true })).getMetadata());
   }
 ]);
 

@@ -165,7 +165,7 @@ async function testCalls() {
     rotation: 0,
     mirrored: false,
     refpoint: null,
-    dominantcolor: '#080808',
+    dominantcolor: '#020000',
     hash: 'aO16Z_3lvnP2CfebK-8DUPpm-1Va6ppSF0RtPPctxUY',
     extension: '.png',
     __blobsource: '',
