@@ -1,7 +1,7 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { createFirstPartyToken, type JWTPayload } from "@webhare/auth";
 import { createCodeVerifier, decompressUUID, IdentityProvider } from "@webhare/auth/src/identity";
-import { createMCPClient, openMCPServer, type MCPHTTPError, type MCPProtocolError, type MCPServerOpenError, type MCPToolOutput } from "@webhare/mcp";
+import { createMCPClient, describeMCPServer, openMCPServer, type MCPHTTPError, type MCPProtocolError, type MCPServerOpenError, type MCPToolOutput } from "@webhare/mcp";
 import type { whoami } from "@mod-webhare_testsuite/js/mcp-tools";
 import { HTTPSuccessCode } from "@webhare/router";
 import { IncomingWebRequest } from "@webhare/router/src/request";
@@ -14,12 +14,14 @@ import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 import { matchMCPRedirectURI } from "@mod-platform/js/mcp/clients";
 import { getMCPServerForPath, getMCPServersForSchema, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
 import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
+import { getMCPServerPropertiesForHS, getMCPServerTreeForHS, getMCPToolSchemasForHS, getMCPToolTemplate, getMCPToolTestInfoForHS, runMCPToolForHS } from "@mod-platform/js/mcp/dashboard";
 import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
 import { getAuthSettings } from "@webhare/auth/src/settings";
-import { getMCPServerInstructions } from "@mod-platform/js/mcp/tools";
+import { getMCPServerInstructions, getTools } from "@mod-platform/js/mcp/tools";
 import { collectMCPInstructions } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 import { spawnSync } from "node:child_process";
+import YAML from "yaml";
 
 const mcpClientCallback = "http://127.0.0.1:33418/callback";
 /** The client registered by testDynamicRegistration */
@@ -139,6 +141,87 @@ async function testLocalServer() {
   const platformServer = await openMCPServer("platform:webhare", { user: backendUser });
   test.eq(primarySchema, platformServer.wrdSchema);
   await test.throws(new RegExp(`is not an entity of WRD schema '${primarySchema}'`), openMCPServer("platform:webhare", { user: sysop.wrdId }));
+}
+
+async function testDashboardPanel() {
+  //The 'MCP Tools' dashboard panel offers the WRD schemas of servers with tools, defaulting to the primary user schema
+  const { schemas, primary } = await getMCPToolSchemasForHS();
+  test.assert(schemas.includes("webhare_testsuite:testschema"));
+  //Only modules add tools to platform:webhare, and a bare installation (eg. CI) has none. Other installed modules may
+  //also offer tools on the primary user schema, so we only check that platform:webhare's tools get it offered
+  if (getTools("platform:webhare").length)
+    test.assert(schemas.includes(primary), "The primary user schema is offered when platform:webhare has tools");
+
+  //It lists the schema's servers with their tools under the names clients see
+  const testtree = await getMCPServerTreeForHS("webhare_testsuite:testschema");
+  const testserver = testtree.find(row => row.name === "webhare_testsuite:testserver") ?? throwError("testserver not listed");
+  test.eqPartial({ source: "", istool: false }, testserver);
+  test.eq(["fail", "greet", "whoami"], testserver.subnodes.map(row => row.name).filter(name => ["whoami", "greet", "fail"].includes(name)));
+  test.eqPartial({ rowkey: "webhare_testsuite:testserver/greet", server: "webhare_testsuite:testserver", source: "webhare_testsuite", readonly: true, istool: true }, testserver.subnodes.find(row => row.name === "greet"));
+  test.assert(!testtree.some(row => row.name === "platform:webhare"), "platform:webhare's users are in another schema");
+  test.assert((await getMCPServerTreeForHS(primary)).some(row => row.name === "platform:webhare"));
+
+  //describeMCPServer gives the URL a server is offered at, on the host of its schema's identity provider
+  const { mcpUrl } = await getMCPURLs();
+  test.eq({ title: "WebHare testsuite", wrdSchema: "webhare_testsuite:testschema", primaryUserSchema: false, url: mcpUrl }, await describeMCPServer("webhare_testsuite:testserver"));
+  test.eqPartial({ wrdSchema: primary, primaryUserSchema: true }, await describeMCPServer("platform:webhare"));
+  test.eq("unknown-server", (await test.throws(/No MCP server named 'webhare_testsuite:nosuchserver' has been declared/, describeMCPServer("webhare_testsuite:nosuchserver")) as MCPServerOpenError).code);
+
+  //The properties dialog shows the URL the server is offered at
+  test.eq({
+    title: "WebHare testsuite",
+    wrdschema: "webhare_testsuite:testschema",
+    primaryuserschema: false,
+    url: mcpUrl,
+    claudecommand: `claude mcp add --scope user --transport http webhare_testsuite-testserver ${mcpUrl}`
+  }, await getMCPServerPropertiesForHS("webhare_testsuite:testserver"));
+  await test.throws(/No MCP server named 'webhare_testsuite:nosuchserver' has been declared/, getMCPServerPropertiesForHS("webhare_testsuite:nosuchserver"));
+
+  //The test dialog offers a template that passes the tool's validation once the required values are filled in
+  const greetInfo = await getMCPToolTestInfoForHS("webhare_testsuite:testserver", "greet");
+  test.eqPartial({ title: "Greet", wrdschema: "webhare_testsuite:testschema", needsconfirm: false }, greetInfo);
+  test.eq({ name: "" }, YAML.parse(greetInfo.template));
+  test.eq(/# Name of the person to greet\nname: "" {2}# required, string/, greetInfo.template);
+  test.eqPartial({ required: ["name"] }, YAML.parse(greetInfo.inputschema));
+  test.eqPartial({ needsconfirm: true, template: "# This tool takes no arguments\n" }, await getMCPToolTestInfoForHS("webhare_testsuite:testserver", "fail"));
+  await test.throws(/doesn't offer a tool named 'nosuchtool'/, getMCPToolTestInfoForHS("webhare_testsuite:testserver", "nosuchtool"));
+
+  //Optional properties are commented out, values that YAML would wrap stay on one line, and required objects always get a value
+  const template = getMCPToolTemplate({
+    type: "object",
+    properties: {
+      longdefault: { type: "string", default: "x".repeat(100) + " " + "y".repeat(100) },
+      listdefault: { type: "array", items: { type: "string" }, default: ["a".repeat(30), "b".repeat(30), "c".repeat(30)] },
+      count: { type: "integer", minimum: 1 },
+      kind: { enum: ["first", "second"] },
+      options: { type: "object", properties: { verbose: { type: "boolean" } } },
+      target: { type: "object", properties: { id: { type: "integer" }, label: { type: "string" } }, required: ["id"] },
+      choice: { anyOf: [{ type: "string" }, { type: "integer" }] }
+    },
+    required: ["longdefault", "kind", "options", "target"]
+  });
+  test.eq({ longdefault: "x".repeat(100) + " " + "y".repeat(100), kind: "first", options: {}, target: { id: 0 } }, YAML.parse(template));
+  test.eq(/^# count: 1 {2}# optional, integer$/m, template);
+  test.eq(/^# listdefault: \["a+","b+","c+"\] {2}# optional, array of string$/m, template);
+  test.eq(/^kind: "first" {2}# required, one of: "first", "second"$/m, template);
+  test.eq(/^# choice: null {2}# optional, see input schema$/m, template);
+  //Properties are separated by an empty line, but nested objects start right below their key
+  test.eq(/^longdefault: .*\n\n# listdefault: /m, template);
+  test.eq(/^target: {2}# required, object\n {2}id: 0 /m, template);
+  test.assert(!template.startsWith("\n"));
+
+  //Run tools as a user of the server's schema
+  const sysop = test.getUser("sysop");
+  //greet's text isn't the JSON of its structuredContent, so that is shown too
+  test.eq(/^isError: false.*\n\ncontent\[0\]:\nHello, Arnold!\n\nstructuredContent:\ngreeting: Hello, Arnold!\n$/, await runMCPToolForHS("webhare_testsuite:testserver", "greet", "name: Arnold", sysop.wrdId));
+  //whoami returns its structuredContent as JSON text, so it's only shown once
+  test.eq(/^isError: false.*\n\ncontent\[0\]:\n\{\n.*"login": /s, await runMCPToolForHS("webhare_testsuite:testserver", "whoami", "", sysop.wrdId));
+  test.assert(!(await runMCPToolForHS("webhare_testsuite:testserver", "whoami", "", sysop.wrdId)).includes("structuredContent:"));
+  test.eq(/^isError: true.*\n\ncontent\[0\]:\nInvalid arguments for tool 'greet'/, await runMCPToolForHS("webhare_testsuite:testserver", "greet", greetInfo.template, sysop.wrdId));
+  test.eq(/^isError: true.*failed with an internal error\n\nThe exception has been logged/s, await runMCPToolForHS("webhare_testsuite:testserver", "fail", "", sysop.wrdId));
+  test.eq(/^Invalid YAML in the parameters:/, await runMCPToolForHS("webhare_testsuite:testserver", "greet", "name: [", sysop.wrdId));
+  test.eq("The parameters must be an object (a YAML mapping)", await runMCPToolForHS("webhare_testsuite:testserver", "greet", "- Arnold", sysop.wrdId));
+  test.eq(/^Calling the tool failed.*\nUser #2147483647 is not an entity of WRD schema 'webhare_testsuite:testschema'/, await runMCPToolForHS("webhare_testsuite:testserver", "whoami", "", 2147483647));
 }
 
 async function testMCPRegistrationSettings() {
@@ -836,6 +919,7 @@ test.runTests([
   testServerPaths,
   testPlatformServer,
   testLocalServer,
+  testDashboardPanel,
   testMCPRegistrationSettings,
   testMCPClientRegistration,
   testDynamicRegistration, //enables dynamic registration, which the MCP server requires

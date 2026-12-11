@@ -2,13 +2,47 @@
    a chatbot offering them to a model) without going through the HTTP endpoint and OAuth2 */
 
 import { describeEntity, wrd } from "@webhare/wrd";
-import type { WRDAuthAccountStatus } from "@webhare/auth";
+import { getOpenIDIssuer, type WRDAuthAccountStatus } from "@webhare/auth";
 import { getAuthSettings } from "@webhare/auth/src/support";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import type { MCPToolDefinition, MCPToolResult } from "@webhare/mcp";
 import { MCPProtocolError } from "@webhare/mcp/src/client";
-import { getMCPServerDeclaration, getMCPServerWRDSchema } from "./servers";
+import { getMCPServerDeclaration, getMCPServerURL, getMCPServerWRDSchema } from "./servers";
 import { callTool, describeTool, getMCPServerInstructions, getTools, JSONRPCErrors, prepareToolCall } from "./tools";
+
+/** Description of a declared MCP server, as returned by {@link describeMCPServer} */
+export type MCPServerDescription = {
+  /** Title of the server */
+  title: string;
+  /** WRD schema whose users sign in to the server */
+  wrdSchema: string;
+  /** Whether wrdSchema is the primary user management schema because the server was declared with primaryUserSchema */
+  primaryUserSchema: boolean;
+  /** URL clients connect to, or null if no site hosts an identity provider for wrdSchema, so the server isn't offered
+      over HTTP */
+  url: string | null;
+};
+
+/** Describe a declared MCP server
+    @param server - Name of the server, eg mymodule:portal
+    @returns The server's title, WRD schema and URL
+    @throws MCPServerOpenError with code unknown-server if no MCP server with this name has been declared */
+export async function describeMCPServer(server: string): Promise<MCPServerDescription> {
+  const declaration = getMCPServerDeclaration(server);
+  if (!declaration)
+    throw new MCPServerOpenError("unknown-server", `No MCP server named '${server}' has been declared`);
+
+  //For a server with primaryUserSchema, this is the primary user management schema at the time of the call
+  const wrdSchema = await getMCPServerWRDSchema(declaration);
+  //The server is offered on the origin of its schema's identity provider, so it has no URL without one
+  const issuer = await getOpenIDIssuer(wrdSchema);
+  return {
+    title: declaration.title,
+    wrdSchema,
+    primaryUserSchema: declaration.wrdSchema === null,
+    url: issuer ? getMCPServerURL(server, issuer) : null
+  };
+}
 
 /** Reason {@link openMCPServer} refused to open a server:
     - unknown-server: no MCP server with this name has been declared

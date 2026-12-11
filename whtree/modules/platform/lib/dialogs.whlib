@@ -41,3 +41,21 @@ PUBLIC BOOLEAN FUNCTION RunReportDialog(OBJECT opener, STRING reportname, RECORD
   RECORD reportdata := CallJS([ camelcase := TRUE ], "mod::platform/js/reports/reports.ts#generateReport", reportname, params, settings, CELL[ lang_code := GetTidLanguage(), user_id := opener->contexts->user->entityid ]);
   RETURN RunColumnFileExportDialog(opener, reportdata);
 }
+
+/** Open the dialog to debug (test) an MCP tool: it runs the tool as a chosen user and shows the result. Only for sysops,
+    as it runs tools as another user
+    @param opener Screen to open the dialog from
+    @param server Full module:server name of the MCP server offering the tool
+    @param tool Name of the tool as the server offers it to clients
+    @cell(string) options.parameters Arguments to start with, as YAML (or JSON). Defaults to a template based on the tool's
+        input schema
+    @cell(integer) options.runas User to run the tool as, an entity in the server's WRD schema. Defaults to the current user
+        if that's a user of the server's schema */
+PUBLIC MACRO RunMCPToolDebugDialog(OBJECT opener, STRING server, STRING tool, RECORD options DEFAULTSTO DEFAULT RECORD) {
+  options := ValidateOptions(CELL[ parameters := "", runas := 0 ], options);
+  IF(NOT opener->tolliumuser->HasRight("system:sysop")) {
+    opener->RunSimpleScreen("error", GetTid("platform:tolliumapps.dashboard.mcptools.nodebugright"));
+    RETURN;
+  }
+  opener->RunScreen("mod::platform/tolliumapps/dashboard/mcptools.xml#testtool", CELL[ server, tool, options.parameters, options.runas ]);
+}

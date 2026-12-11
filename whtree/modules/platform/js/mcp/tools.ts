@@ -65,6 +65,12 @@ export function describeTool({ name, tool }: OfferedTool): MCPToolDefinition {
   };
 }
 
+/** Get the text of the tool error that {@link callTool} returns when a tool throws
+    @param name - Name of the tool as the server offers it to clients */
+export function getInternalToolErrorText(name: string): string {
+  return `Tool '${name}' failed with an internal error`;
+}
+
 /** Invoke a tool. Arguments that don't match the tool's inputSchema are reported to the client as a tool error (as the MCP
     spec recommends, so the client's model can correct its call) and the handler isn't called.
     An exception (including an invalid inputSchema) is logged and reported to the client as a tool error (rather than a
@@ -80,6 +86,6 @@ export async function callTool({ name, tool }: OfferedTool, args: Record<string,
     return await handler(args, context);
   } catch (e) {
     logError(e as Error, { info: { mcpTool: tool.name, mcpServer: context.server, wrdSchema: context.wrdSchema } });
-    return { content: [{ type: "text", text: `Tool '${name}' failed with an internal error` }], isError: true };
+    return { content: [{ type: "text", text: getInternalToolErrorText(name) }], isError: true };
   }
 }
