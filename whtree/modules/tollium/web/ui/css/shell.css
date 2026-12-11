@@ -192,13 +192,13 @@ img:not([src])
   padding: 4px;
   box-sizing: border-box;
   border-radius: 50%;
-  background-color: rgba(255, 255, 255, .15);
+  background-color: #2773b7; /* the blue of the map markers */
 }
 .t-usermenu:hover .t-usermenu__avatar
 , .t-usermenu:focus-visible .t-usermenu__avatar
 , .t-usermenu[aria-expanded="true"] .t-usermenu__avatar
 {
-  background-color: rgba(255, 255, 255, .3);
+  background-color: #308fe2;
 }
 /* Opened as another user: a red avatar (the red of the map markers), so it's clear you aren't working as yourself */
 .t-usermenu--impersonated .t-usermenu__avatar
