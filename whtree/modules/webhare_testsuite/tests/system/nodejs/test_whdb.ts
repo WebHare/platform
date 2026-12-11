@@ -1,6 +1,6 @@
 import { WebHareBlob, ResourceDescriptor, lockMutex, hasMutex, subscribeToEventStream, writeRegistryKey } from "@webhare/services";
 import * as test from "@webhare/test";
-import { sleep } from "@webhare/std";
+import { isPromise, sleep } from "@webhare/std";
 import { defaultDateTime, maxDateTime } from "@webhare/hscompat";
 import { db, beginWork, commitWork, rollbackWork, onFinishWork, broadcastOnCommit, isWorkOpen, uploadBlob, query, nextVal, nextVals, isSameUploadedBlob, runInWork, runInSeparateWork } from "@webhare/whdb";
 import type { WebHareTestsuiteDB } from "wh:db/webhare_testsuite";
@@ -754,6 +754,43 @@ async function testClosedConnectionHandling() {
   await worker2.callRemote("@mod-webhare_testsuite/tests/system/nodejs/data/context-tests.ts#testQueryInNewContext");
 }
 
+async function testDeferredConnectionHandling() {
+  // STORY: Closing a connection that is still being opened waits for it and closes it
+  {
+    const context = new CodeContext("test_whdb: close while connecting");
+    const conn = context.run(() => getConnection()) as WHDBConnectionImpl;
+    const opening = context.run(() => conn.waitConnected());
+    test.assert(isPromise(opening), "Connection should still be opening");
+    await context.close();
+    test.eq(true, conn.connected, "close() should have waited for the connection to be opened");
+    test.eq(undefined, conn.client, "close() should have closed the new connection");
+    await opening; // this waiter was registered before close(), so it still gets the connection, which is closed now
+  }
+
+  // STORY: Closing doesn't wait indefinitely for a connection that takes too long to open, but closes it once opened
+  {
+    const context = new CodeContext("test_whdb: close while connecting slowly");
+    const conn = context.run(() => getConnection()) as WHDBConnectionImpl;
+    // A stalling connection attempt (eg. PostgreSQL being unreachable or stalling during startup) is hard to provoke,
+    // so simulate one that we finish ourselves
+    const opened = Promise.withResolvers<void>();
+    let closed = false;
+    const fakeClient = { close: async () => { closed = true; } } as unknown as NonNullable<WHDBConnectionImpl["client"]>;
+    conn.clientPromise = (async () => {
+      await opened.promise;
+      conn.connected = true;
+      conn.client = fakeClient;
+      return fakeClient;
+    })();
+    conn.closeConnectWaitMs = 50;
+    await context.close();
+    test.eq(false, conn.connected, "close() should have stopped waiting for the connection");
+    opened.resolve();
+    await test.wait(() => closed, "The connection should be closed once it has been opened");
+    test.eq(undefined, conn.client);
+  }
+}
+
 async function testSeparatePrimaryLeak() {
   //there was a bug with works not releaseing their connections
   const startConns = await getNumConnections();
@@ -1019,6 +1056,7 @@ test.runTests([
   testPreparedStatementsAcrossVMs,
   testHSCommitHandlers, //moving this higher triggers races around commit handlers and VM shutdowns
   testClosedConnectionHandling,
+  testDeferredConnectionHandling,
   testSeparatePrimaryLeak,
   testFailingCommitHandler,
   testDeadlockDetection,

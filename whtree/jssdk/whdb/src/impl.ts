@@ -320,6 +320,8 @@ export class WHDBConnectionImpl implements WHDBConnection {
   lastopen?: Error;
   client?: WHDBClientInterface;
   clientPromise?: Promise<WHDBClientInterface>;
+  /** How long close() waits for a connection that's still being opened, before leaving it to be closed once opened */
+  closeConnectWaitMs = 5000;
 
   constructor() {
     this.pool = new WHDBPostgresPool(this);
@@ -512,15 +514,33 @@ export class WHDBConnectionImpl implements WHDBConnection {
   }
 
   async close() {
-    if (this.client)
-      await this.client.close();
-    else if (this.clientPromise) {
-      void this.clientPromise.then(async client => {
-        this.client = undefined;
-        await client.close();
+    // If we're still connecting, wait for it so we can close the new connection. A connection failure is reported to
+    // whoever is waiting for the connection, so ignore it here
+    if (!this.connected && this.clientPromise) {
+      const settled = this.clientPromise.then(() => true, () => true);
+      // Connecting has no time limit of its own (eg. when PostgreSQL stalls during startup), so don't let that hold up
+      // closing. If it takes too long, close the connection once it has been opened
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<false>(resolve => {
+        timer = setTimeout(() => resolve(false), this.closeConnectWaitMs);
+        timer.unref();
       });
+      const done = await Promise.race([settled, timeout]);
+      clearTimeout(timer);
+      if (!done) {
+        void settled.then(() => this.closeClient()).catch(e => console.error("Failed to close a connection that finished opening after close()", e));
+        return;
+      }
     }
+
+    await this.closeClient();
+  }
+
+  private async closeClient() {
+    // Take the client before closing it, so concurrent close() calls don't close it twice
+    const client = this.client;
     this.client = undefined;
+    await client?.close();
   }
 
   async __getConfiguration() {
