@@ -51,6 +51,13 @@ export async function renderAuthTestPage(request: ContentPageRequest): Promise<W
   if (!authPlugin)
     throw new Error(`renderAuthTestPage didn't see a wrdauth plugin`);
 
+  let requiredUserId: number | null = null;
+  if (request.webRequest && new URL(request.webRequest.url).searchParams.get("requirelogin")) {
+    const user = await authPlugin.requireUser();
+    if (typeof user !== "number")
+      return user;
+    requiredUserId = user;
+  }
 
   const isLoggedIn = await authPlugin.isLoggedIn() || false;
   const allClaims = await authPlugin.getClaims();
@@ -66,7 +73,8 @@ export async function renderAuthTestPage(request: ContentPageRequest): Promise<W
       <legend>WRD Auth witty status</legend>
       isloggedin: <input disabled id="isloggedin" type="checkbox" ${isLoggedIn ? "checked" : ""}>
         userid: <span id="userid">${userId || ""}</span>
-        loginname: <span id="loginname">${await authPlugin.getLogin() || ""}</span>
+        requireduserid: <span id="requireduserid">${requiredUserId || ""}</span>
+        loginname: <span id="loginname">${await authPlugin.getLoginName() || ""}</span>
       <br>
       logoutlink: <input readonly id="logoutlink" value="${authPlugin.getLogoutLink() || ""}" style="width:300px" autocomplete="off"><button id="logout" type="button">Logout</button><br/>
       allclaims: <input readonly id="allclaims" value="${JSON.stringify(allClaims)}"><br>

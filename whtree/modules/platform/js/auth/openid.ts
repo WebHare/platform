@@ -6,9 +6,9 @@ import { canMCPClientsRegister, getMCPRegistrationSettings } from "@mod-platform
 import { matchMCPRedirectURI } from "@mod-platform/js/mcp/clients";
 //TOOD make this a public export somewhere? but should it include wrdOrg and wrdPerson though
 import { getSchemaSettings, wrd, type WRDSchema, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
-import { listSites, openFileOrFolder, openFolder, openSite } from "@webhare/whfs";
+import { listSites, openFileOrFolder, openFolder } from "@webhare/whfs";
 import { decompressUUID, hashClientSecret, IdentityProvider, listTokens, type AuthTokenOptions } from "@webhare/auth/src/identity";
-import { closeServerSession, createServerSession, encryptForThisServer, getServerSession, importJSObject, logDebug, updateServerSession } from "@webhare/services";
+import { closeServerSession, createServerSession, getServerSession, importJSObject, logDebug, updateServerSession } from "@webhare/services";
 import { registerOAuthApplication } from "@webhare/auth/src/oauth2";
 import type { AuthCustomizer, JWTPayload } from "@webhare/auth/src/customizer";
 import { getCookieBasedUser } from "@webhare/auth/src/authfrontend";
@@ -19,6 +19,7 @@ import type { OAuth2PromptFlag } from "@webhare/auth/src/oauth2-client";
 import { litty } from "@webhare/litty";
 import { permissionRequestPage } from "./authpages.litty";
 import { debugFlags } from "@webhare/env";
+import { createLoginControlToken, resolveLoginPage } from "./requirelogin";
 
 type OIDCCallerInfo = {
   state: string | null;
@@ -42,17 +43,6 @@ declare module "@webhare/services" {
       user?: number;
     };
   }
-  interface ServerEncryptionScopes {
-    "wrd:authplugin.logincontroltoken": {
-      afterlogin: string;
-      /** Expected logintypes, eg 'wrdauth' or 'external' */
-      logintypes: string[];
-      ruleid: number;
-      returnto: string;
-      validuntil: Date;
-      prompt: OAuth2PromptFlag;
-    };
-  }
 }
 
 const validCodeChallengeMethods = ["plain", "S256"] as const;
@@ -62,7 +52,6 @@ const supportedTokenEndpointAuthMethods: TokenEndpointAuthMethodsSupported[] = [
     RFC 7591 section 3.2.1 allows us to replace requested metadata, so we register these as confidential clients instead. Clients
     (such as MCP clients) are expected to use the client_secret and token_endpoint_auth_method from the registration response */
 const requestableTokenEndpointAuthMethods: TokenEndpointAuthMethodsSupported[] = [...supportedTokenEndpointAuthMethods, "none"];
-const logincontrolValidMsecs = 60 * 60 * 1000; // login control token is valid for 1 hour
 const openIdTokenExpiry = 60 * 60 * 1000; // openid id_token is valid for 1 hour
 
 const builtinScopes = ["openid", "profile", "email"];
@@ -118,24 +107,6 @@ function normalizeResource(resource: string): string | null {
   }
 }
 
-/** Joins a path to a URL, eliminating any double slash (similar to NodeJS path.join)
- * @param baseurl - URL to join to
- * @param path - Path to join. May not contain '.' or '..' segments in the path
- * @returns Joined URL, with a single slash between both parts
-*/
-export function joinURL(baseurl: string, path: string) {
-  const pathtoks = path.match(/([^?#]*)(.*)/)!; //this will always return something
-  if (pathtoks[1].match(/(\/\/)|:/))
-    throw new Error(`Invalid path to merge with: ${path}`);
-  //look for any . or .. path segments
-  if (("/" + path + "/").match(/\/\.\.?\//))
-    throw new Error(`Invalid path to merge with: ${path}`);
-
-  if (baseurl.endsWith("/"))
-    baseurl = baseurl.substring(0, baseurl.length - 1);
-  return baseurl + (path.startsWith("/") ? path : "/" + path);
-}
-
 async function findLoginPageForSchema(schema: string) {
   const sites = (await listSites(["webFeatures", "webRoot"])).filter((site) => site.webFeatures?.includes("platform:identityprovider"));
   const candidates = [];
@@ -157,18 +128,10 @@ async function findLoginPageForSchema(schema: string) {
   if (!loginPage)
     throw new Error(`Site ${candidates[0].name} hosting identity provider for schema ${schema} has no loginPage`);
 
-  if (loginPage.startsWith("currentsite::")) // this might be the only remaining user in TS on currentsite:: and it's not really a resource path
-    loginPage = joinURL(candidates[0].webRoot, loginPage.substring(13));
-  else {
-    const targeted = loginPage.match(/^site::([^/]+)\/(.+)$/);
-    if (!targeted)
-      throw new Error(`Site ${candidates[0].name} hosting identity provider for schema ${schema} has invalid loginPage ${loginPage}`);
-
-    const site = await openSite(targeted[1]);
-    if (!site.webRoot)
-      throw new Error(`Site ${candidates[0].name} hosting identity provider for schema ${schema} loginpage ${loginPage} is not on a published website`);
-
-    loginPage = joinURL(site.webRoot, targeted[2]);
+  try {
+    loginPage = await resolveLoginPage(loginPage, candidates[0].webRoot);
+  } catch (e) {
+    throw new Error(`Site ${candidates[0].name} hosting identity provider for schema ${schema}: ${(e as Error).message}`, { cause: e });
   }
   return {
     loginPage,
@@ -376,21 +339,12 @@ export async function startAuthorizeFlow<T extends SchemaTypeDefinition>(provide
 
   //Sets up a WRD Auth request that will return the user after logging in locally to the openid /return/ endpoint in openIdRouter
   const currentRedirectURI = `${getOpenIdBase(provider.wrdschema)}return?tok=${returnInfo}`;
-  const loginControl = { //see __GenerateAccessRuleLoginControlToken. TODO merge into idpstate ?
-    afterlogin: "siteredirect",
-    logintypes: ["wrdauth"],
-    ruleid: 0,
-    returnto: currentRedirectURI,
-    prompt,
-    validuntil: new Date(Date.now() + logincontrolValidMsecs)
-  };
-
-  const loginToken = encryptForThisServer("wrd:authplugin.logincontroltoken", loginControl); //TODO merge into the idpstate session? but HS won't understand it without further changes
+  const loginToken = createLoginControlToken(currentRedirectURI, prompt); //TODO merge into the idpstate session? but HS won't understand it without further changes
   const target = new URL(loginPage);
   target.searchParams.set("wrdauth_logincontrol", loginToken);
 
   if (debugFlags.openid)
-    logDebug("platform:openid-server", { step: "startAuthorizeFlow-done", target: target.toString(), loginControl, returnInfo });
+    logDebug("platform:openid-server", { step: "startAuthorizeFlow-done", target: target.toString(), returnTo: currentRedirectURI, prompt, returnInfo });
 
   return createRedirectResponse(target.toString());
 }

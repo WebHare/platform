@@ -15,7 +15,7 @@ import { AuthenticationSettings, createSchema, updateSchemaSettings, wrd, type W
 import { defaultWRDAuthLoginSettings } from "@webhare/auth/src/support";
 import { handleOAuth2AuthorizeLanding, OAuth2Client } from "@webhare/auth/src/oauth2-client";
 import { generateRandomId } from "@webhare/std";
-import { joinURL } from "@mod-platform/js/auth/openid";
+import { joinURL } from "@mod-platform/js/auth/requirelogin";
 import { openTestPuppeteer, RequestRecorder, runWebHareLoginFlow } from "@mod-webhare_testsuite/js/wts-backend";
 
 const callbackUrl = "http://localhost:3000/cb";

@@ -1243,16 +1243,17 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
 
   /** @short Verify that the user is logged in, letting him login if he isn't yet
       @return The Loggedin user object */
-  PUBLIC OBJECT FUNCTION RequireLoggedInUser()
-  {
-    STRING url := GetClientRequestURL();
-    IF(this->__GetWRDAuthIntegration()->securecookie AND url LIKE "http:*")
-      Redirect("https:" || Substring(url,5));
+  PUBLIC OBJECT FUNCTION RequireLoggedInUser() {
+    STRING sitewebroot := ObjectExists(this->pvt_webcontext->targetsite) ? this->pvt_webcontext->targetsite->webroot : "";
+    //A logged in entity may still have no usable user (eg. a disabled account), which counts as not logged in
+    INTEGER entityid := this->GetLoggedinEntity();
+    OBJECT user := entityid != 0 ? this->userapi->GetTolliumUserFromEntityId(entityid) : DEFAULT OBJECT;
+    //__loginpage may have been changed at runtime (eg. to pick a language-specific login page)
+    RECORD settings := CELL[ ...this->__WRDAuthPluginSettings_HS(), login_page := this->__loginpage ];
+    RECORD result := CallJS("mod::platform/js/auth/harescript.ts#requireLoggedInUser", settings, GetClientRequestURL(), ObjectExists(user) ? entityid : 0, sitewebroot);
+    IF(CellExists(result, "navigateto"))
+      ExecuteSubmitInstruction(result.navigateto); //terminates the request
 
-    OBJECT user := this->GetCurrentWebhareUser();
-    IF(NOT ObjectExists(user))
-      this->__RedirectToLogin();
-    this->__RemoveAuthReturnedIfNeeded();
     RETURN user;
   }
 
