@@ -886,7 +886,7 @@ PUBLIC OBJECT FUNCTION GetAuthPluginIDP(OBJECT wrdauthplugin)
     @param redirectto Redirect to this URL after login
     @cell(boolean) options.forcelogin Set tot
     @cell(boolean) options.passive Whether to do a passive login (don't show login ui if not logged in)
-    @cell options.action 'redirect' / 'postmessage' / 'proofredirect'
+    @cell options.action 'redirect' / 'postmessage'
     @return @includecelldef #EncodeSAMLDocument.return
     @cell return.requestid Request ID
 */
@@ -967,14 +967,6 @@ PUBLIC RECORD FUNCTION GenerateSAMLLoginRequest(OBJECT wrdauthplugin, STRING sp_
     {
       relaystate :=
           [ t := "p"
-          , id := request_id
-          ];
-    }
-    CASE "proofredirect"
-    {
-      relaystate :=
-          [ t := "e"
-          , u := redirectto
           , id := request_id
           ];
     }
