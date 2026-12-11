@@ -21,7 +21,7 @@ import { getMCPServerInstructions, getTools } from "@mod-platform/js/mcp/tools";
 import { collectMCPInstructions } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 import { spawnSync } from "node:child_process";
-import YAML from "yaml";
+import { YAML } from "@webhare/deps";
 
 const mcpClientCallback = "http://127.0.0.1:33418/callback";
 /** The client registered by testDynamicRegistration */
