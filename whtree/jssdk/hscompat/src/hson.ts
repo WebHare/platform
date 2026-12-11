@@ -1325,7 +1325,7 @@ export function getHareScriptResourceDescriptor(value: ResourceDescriptor) {
     rotation: 0,
     mirrored: false,
     refpoint: value.refPoint || null,
-    dominantcolor: value.dominantColor || 'transparent',
+    dominantcolor: value.dominantColor || '', //HareScript uses '' when the dominant color isn't known
     filename: value.fileName,
     data: value.file,
     source_fsobject: value.sourceFile || 0,

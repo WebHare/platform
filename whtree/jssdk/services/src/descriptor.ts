@@ -9,6 +9,7 @@ import { createSharpImage, type Sharp, type SharpMetadata } from "@webhare/deps"
 import type { HSVMVar } from "@webhare/harescript/src/wasm-hsvmvar";
 import { backendConfig, getFullConfigFile } from "@mod-system/js/internal/configuration";
 import { decodeBMP } from "./bmp-to-raw";
+import { getKMeansPalette } from "./kmeans-palette";
 import { db } from "@webhare/whdb";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { selectFSFullPath, selectFSHighestParent, selectFSWHFSPath } from "@webhare/whdb/src/functions";
@@ -41,10 +42,6 @@ const MaxImageScanSize = 50 * 1024 * 1024; //Size above which we don't trust ima
    which it already checks when reading the image header */
 const MaxNonSequentialImagePixels = 50_000_000;
 const NonSequentialImageFormats = ["webp", "gif", "heif"];
-/* sharp's stats() keeps the whole image in memory, so we shrink larger images before looking for their dominant color.
-   Smaller images aren't shrunk, so their dominant color stays exactly the same */
-const MaxDominantColorScanPixels = 4_000_000;
-const DominantColorScanSize = 2000;
 const BlobLinkValidity = 86400_000; //one day
 
 export const PackMethods = {
@@ -85,7 +82,7 @@ export type ResizedImage = {
   width: number;
   /** Post-resize height in pixels */
   height: number;
-  /** Dominant color as `#RRGGBB` hex code */
+  /** Dominant color as `#RRGGBB` hex code, `transparent` if the image is (nearly) completely transparent, null if not known */
   dominantColor: string | null;
   /** Object position as `x% y%` (eg 25.0000% 50.0000%) */
   objectPosition: string | null;
@@ -187,7 +184,7 @@ interface ResourceBaseMetadata {
   height: number | null;
   ///Reference point if set, default record otherwise
   refPoint: { x: number; y: number } | null;
-  ///Image's dominant color as a `#RRGGBB` code, null if the image is transparent or not an image. Only extracted if the extractdominantcolor option is enabled
+  ///Image's dominant color as a `#RRGGBB` code, `transparent` if the image is (nearly) completely transparent, null if not known or not an image. Only extracted if the getDominantColor option is enabled
   dominantColor: string | null;
   ///UFS encoded SHA-256 hash of the file. Only calculated if the generatehash option is enabled
   hash: string | null;
@@ -247,6 +244,21 @@ export type ResourceSource = Partial<ResourceSourceMetadata> & {
 };
 
 export type ResourceMetadataInit = Partial<ResourceMetadata> & Pick<ResourceMetadata, "mediaType">;
+
+/** Check and normalize a dominant color
+    @param color - The color to check
+    @param createError - Creates the error to throw if the color is invalid
+    @returns The color as `#RRGGBB` (uppercased) or `transparent`, null if empty
+*/
+function normalizeDominantColor(color: string | null | undefined, createError: (message: string) => Error): string | null {
+  if (!color)
+    return null;
+  if (color === "transparent")
+    return color;
+  if (/^#[0-9A-F]{6}$/i.test(color))
+    return color.toUpperCase();
+  throw createError(`Invalid color format '${color}', expected 6-digit hex color or 'transparent'`);
+}
 
 export const mimeToExt: Record<string, string> = {
   "image/tiff": ".tif",
@@ -513,36 +525,32 @@ export async function createSharpImageFromBlob(image: Blob | string, options?: {
   return img;
 }
 
-/** Get the statistics (eg. dominant color) of an image, shrinking a large image first so we don't keep all its pixels in memory */
-async function getImageStats(img: Sharp, metadata: SharpMetadata) {
-  if ((metadata.width ?? 0) * (metadata.height ?? 0) <= MaxDominantColorScanPixels)
-    return await img.stats();
-
-  const { data, info } = await img.resize(DominantColorScanSize, DominantColorScanSize, { fit: "inside" }).raw().toBuffer({ resolveWithObject: true });
-  return await (await createSharpImage(data, { raw: { width: info.width, height: info.height, channels: info.channels } })).stats();
+/** Find the dominant color of an image the way HareScript does: stretch it to 100x100 pixels and take the largest of 6 color clusters
+    @returns The color as #RRGGBB, or 'transparent' if (nearly) all pixels are transparent
+*/
+async function findDominantColor(img: Sharp): Promise<string> {
+  //toColourspace("srgb") and ensureAlpha() give us 8-bit RGBA pixels
+  const { data } = await img.resize(100, 100, { fit: "fill" }).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const palette = getKMeansPalette(data, {
+    clusterCount: 6,
+    minimumAlpha: 50, //ignore pixels with an alpha below 20%, as these are hardly visible
+    maxIterations: 10, //enough to find the dominant color
+    initialPoint: 0.5
+  });
+  return palette.length ? colorToHex(palette[0]) : "transparent";
 }
 
 export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean): Promise<Partial<ResourceMetadata>> {
   if (image.size >= MaxImageScanSize)
     return {}; //too large to scan
 
-  /* FIXME The actual dominant colors picked by sharp are not impressive compared to what Drawlib currently finds. See also
-     - https://github.com/lovell/sharp/issues/3273 (dark gray images being picked)
-
-     We may still be able to tune .. or perhaps we should try to resize like harescript did ...
-
-     https://lokeshdhakar.com/projects/color-thief/ may otherwse be an alternative
-
-     For now we just want *a* color to get WASM to work
-     */
-
-  let metadata, stats;
+  let metadata, dominantColor;
   try {
     const img = await openSharpImageFromBlob(image);
     metadata = await img.metadata();
     //Still report the dimensions of an image that's too expensive to decode, but don't decode it to find its dominant color
     if (getDominantColor && !getImageDimensionsError(metadata))
-      stats = await getImageStats(img, metadata);
+      dominantColor = await findDominantColor(img);
   } catch (e) {
     if ((e as Error).message.match?.(/Something went wrong installing the "sharp" module/))
       throw e; //rethrow installation issues
@@ -551,8 +559,6 @@ export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean
     return {}; //assuming it was't an image
   }
 
-  const istransparent = stats && stats?.channels.length >= 4 && (stats.channels[0].sum + stats.channels[1].sum + stats.channels[2].sum + stats.channels[3].sum) === 0;
-
   const rotation = metadata.orientation ? ([0, 0, 180, 180, 270, 270, 90, 90] as const)[metadata.orientation - 1] ?? 0 : 0;
   const isrotated = [90, 270].includes(rotation!); //looks like sharp doesn't flip width/height, so we have to do it ourselves
   const mediaType = metadata.format === 'raw' ? 'image/x-bmp' : (metadata.format ? MapBitmapImageTypes[metadata.format] : undefined) || DefaultMediaType;
@@ -560,7 +566,7 @@ export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean
   return {
     width: metadata[isrotated ? "height" : "width"] || null,
     height: metadata[isrotated ? "width" : "height"] || null,
-    dominantColor: istransparent ? "transparent" : stats?.dominant ? colorToHex(stats.dominant) : null,
+    dominantColor: dominantColor ?? null,
     mediaType,
     extension: getExtensionForMediaType(mediaType)
   };
@@ -1294,10 +1300,12 @@ export class ResourceDescriptor implements ResourceMetadata {
       (options?.sourceIsHareScript && (resource as unknown as { data: ResourceSource["file"] }).data) ??
       throwError(new SetDataError("Resource must have a 'file' property containing a file reference"));
 
+    const dominantColor = normalizeDominantColor(resource.dominantColor, message => new SetDataError(message, { path: ["dominantColor"] }));
     const blob = await ResourceDescriptor.importBlob(file, options);
     const importData: ResourceMetadataInit = {
       ...resource,
       sourceFile: typeof resource.sourceFile === "string" ? await unmapExternalWHFSRef(resource.sourceFile, options) : resource.sourceFile,
+      dominantColor,
       mediaType: resource.mediaType || "application/octet-stream"
     };
     return new ResourceDescriptor(blob, importData);
@@ -1333,7 +1341,7 @@ export class ResourceDescriptor implements ResourceMetadata {
     return this.metadata.dominantColor ?? null;
   }
   set dominantColor(color: string | null) {
-    this.metadata.dominantColor = color ? color.match(/^#[0-9A-F]{6}$/i) ? color.toUpperCase() : throwError("Invalid color format, expected 6-digit hex color") : null;
+    this.metadata.dominantColor = normalizeDominantColor(color, message => new Error(message));
   }
   get hash() {
     return this.metadata.hash ?? null;
