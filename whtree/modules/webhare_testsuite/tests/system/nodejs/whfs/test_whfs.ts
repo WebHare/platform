@@ -112,7 +112,7 @@ async function testWHFS() {
   test.eq(1024, imgfile.data.width);
   test.eq(768, imgfile.data.height);
   test.eq(null, imgfile.data.refPoint);
-  test.eq("#E8E8E8", imgfile.data.dominantColor, "Was #EFF0EB with HareScript reset.whscr");
+  test.eq("#F0F1EB", imgfile.data.dominantColor, "Was #EFF0EB with native HareScript reset.whscr, which shrinks images a bit differently");
   test.eq("imgeditfile.jpeg", imgfile.data.fileName);
 
   // Get the sha256 of the file

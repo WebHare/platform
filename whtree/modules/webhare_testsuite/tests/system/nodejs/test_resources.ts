@@ -326,7 +326,7 @@ async function testResourceDescriptors() {
       width: 640,
       height: 480,
       extension: ".bmp",
-      dominantColor: "#080808",
+      dominantColor: "#000001",
     }, homersbrain.getMetadata());
 
     const exp = await homersbrain.export();
@@ -366,7 +366,7 @@ async function testResourceDescriptors() {
       hash: null,
       width: 385, //implied by getDmoinantColor
       height: 236,
-      dominantColor: "#080808"
+      dominantColor: "#020000"
     }, fish.getMetadata());
   }
 

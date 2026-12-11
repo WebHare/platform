@@ -9,6 +9,7 @@ import { createSharpImage, type Sharp, type SharpMetadata } from "@webhare/deps"
 import type { HSVMVar } from "@webhare/harescript/src/wasm-hsvmvar";
 import { backendConfig, getFullConfigFile } from "@mod-system/js/internal/configuration";
 import { decodeBMP } from "./bmp-to-raw";
+import { getKMeansPalette } from "./kmeans-palette";
 import { db } from "@webhare/whdb";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { selectFSFullPath, selectFSHighestParent, selectFSWHFSPath } from "@webhare/whdb/src/functions";
@@ -41,10 +42,6 @@ const MaxImageScanSize = 50 * 1024 * 1024; //Size above which we don't trust ima
    which it already checks when reading the image header */
 const MaxNonSequentialImagePixels = 50_000_000;
 const NonSequentialImageFormats = ["webp", "gif", "heif"];
-/* sharp's stats() keeps the whole image in memory, so we shrink larger images before looking for their dominant color.
-   Smaller images aren't shrunk, so their dominant color stays exactly the same */
-const MaxDominantColorScanPixels = 4_000_000;
-const DominantColorScanSize = 2000;
 const BlobLinkValidity = 86400_000; //one day
 
 export const PackMethods = {
@@ -513,36 +510,32 @@ export async function createSharpImageFromBlob(image: Blob | string, options?: {
   return img;
 }
 
-/** Get the statistics (eg. dominant color) of an image, shrinking a large image first so we don't keep all its pixels in memory */
-async function getImageStats(img: Sharp, metadata: SharpMetadata) {
-  if ((metadata.width ?? 0) * (metadata.height ?? 0) <= MaxDominantColorScanPixels)
-    return await img.stats();
-
-  const { data, info } = await img.resize(DominantColorScanSize, DominantColorScanSize, { fit: "inside" }).raw().toBuffer({ resolveWithObject: true });
-  return await (await createSharpImage(data, { raw: { width: info.width, height: info.height, channels: info.channels } })).stats();
+/** Find the dominant color of an image the way HareScript does: stretch it to 100x100 pixels and take the largest of 6 color clusters
+    @returns The color as #RRGGBB, or 'transparent' if (nearly) all pixels are transparent
+*/
+async function findDominantColor(img: Sharp): Promise<string> {
+  //toColourspace("srgb") and ensureAlpha() give us 8-bit RGBA pixels
+  const { data } = await img.resize(100, 100, { fit: "fill" }).toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const palette = getKMeansPalette(data, {
+    clusterCount: 6,
+    minimumAlpha: 50, //ignore pixels with an alpha below 20%, as these are hardly visible
+    maxIterations: 10, //enough to find the dominant color
+    initialPoint: 0.5
+  });
+  return palette.length ? colorToHex(palette[0]) : "transparent";
 }
 
 export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean): Promise<Partial<ResourceMetadata>> {
   if (image.size >= MaxImageScanSize)
     return {}; //too large to scan
 
-  /* FIXME The actual dominant colors picked by sharp are not impressive compared to what Drawlib currently finds. See also
-     - https://github.com/lovell/sharp/issues/3273 (dark gray images being picked)
-
-     We may still be able to tune .. or perhaps we should try to resize like harescript did ...
-
-     https://lokeshdhakar.com/projects/color-thief/ may otherwse be an alternative
-
-     For now we just want *a* color to get WASM to work
-     */
-
-  let metadata, stats;
+  let metadata, dominantColor;
   try {
     const img = await openSharpImageFromBlob(image);
     metadata = await img.metadata();
     //Still report the dimensions of an image that's too expensive to decode, but don't decode it to find its dominant color
     if (getDominantColor && !getImageDimensionsError(metadata))
-      stats = await getImageStats(img, metadata);
+      dominantColor = await findDominantColor(img);
   } catch (e) {
     if ((e as Error).message.match?.(/Something went wrong installing the "sharp" module/))
       throw e; //rethrow installation issues
@@ -551,8 +544,6 @@ export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean
     return {}; //assuming it was't an image
   }
 
-  const istransparent = stats && stats?.channels.length >= 4 && (stats.channels[0].sum + stats.channels[1].sum + stats.channels[2].sum + stats.channels[3].sum) === 0;
-
   const rotation = metadata.orientation ? ([0, 0, 180, 180, 270, 270, 90, 90] as const)[metadata.orientation - 1] ?? 0 : 0;
   const isrotated = [90, 270].includes(rotation!); //looks like sharp doesn't flip width/height, so we have to do it ourselves
   const mediaType = metadata.format === 'raw' ? 'image/x-bmp' : (metadata.format ? MapBitmapImageTypes[metadata.format] : undefined) || DefaultMediaType;
@@ -560,7 +551,7 @@ export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean
   return {
     width: metadata[isrotated ? "height" : "width"] || null,
     height: metadata[isrotated ? "width" : "height"] || null,
-    dominantColor: istransparent ? "transparent" : stats?.dominant ? colorToHex(stats.dominant) : null,
+    dominantColor: dominantColor ?? null,
     mediaType,
     extension: getExtensionForMediaType(mediaType)
   };
