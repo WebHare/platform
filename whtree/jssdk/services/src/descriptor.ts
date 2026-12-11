@@ -1285,6 +1285,13 @@ export class ResourceDescriptor implements ResourceMetadata {
   get hash() {
     return this.metadata.hash ?? null;
   }
+  /** Get the hash of the file, calculating it (by reading the file) if it's missing. A calculated hash is kept in this
+   * descriptor, so the file is read at most once.
+   * @returns The UFS encoded SHA-256 hash of the file
+   */
+  async ensureHash(): Promise<string> {
+    return this.metadata.hash ??= await hashStream(await this._resource.getStream());
+  }
   get fileName() {
     return this.metadata.fileName ?? null;
   }

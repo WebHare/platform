@@ -15,6 +15,7 @@ import { scheduleTask, scheduleTimedTask } from "@webhare/tasks";
 
 export { getSchemaSettings, updateSchemaSettings } from "./settings";
 export { importIntoWRDSchema } from "./import";
+export type { WRDImportOptions } from "./schema";
 export { WRDLegacySchema as WRDSchema, type WRDAttributeType, type WRDMetaType, type AnyWRDSchema };
 export type { WRDInsertable, WRDUpdatable, WRDSchemaTypeOf, WRDSchemaType, WRDWritableSchema, WRDWritableType };
 

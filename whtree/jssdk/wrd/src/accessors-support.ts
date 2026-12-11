@@ -1,14 +1,39 @@
-import { compare, type ComparableType, type MaybePromise } from "@webhare/std";
+import { compare, isDate, isMoney, isTemporalInstant, isTemporalPlainDate, isTemporalPlainDateTime, isTemporalPlainTime, isTemporalZonedDateTime, stringify, type ComparableType, type MaybePromise } from "@webhare/std";
 import { baseAttrCells, type AllowedFilterConditions } from "./types";
 import type { AttrRec, EntityPartialRec, EntitySettingsRec, EntitySettingsWHFSLinkRec } from "./db";
 import type { AnyWRDType } from "./schema";
 import type { SelectQueryBuilder } from "kysely";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import type { AwaitableEncodedValue, EncodedSetting } from "./accessors";
-import type { ExportOptions } from "@webhare/services/src/descriptor";
+import type { ExportOptions, ImportOptions } from "@webhare/services/src/descriptor";
 import type { ValueQueryChecker } from "./checker";
 import { WebHareBlob } from "@webhare/services/src/webhareblob";
 import { uploadBlob } from "@webhare/whdb/src/impl";
+
+/** Can stringify (with `typed: true`) fully represent this value? True for plain objects and arrays and for the types
+ * it encodes itself. Class instances that keep their data in private fields stringify to the same string for any value */
+function isStringifiable(value: unknown): boolean {
+  if (typeof value !== "object" || value === null)
+    return true;
+  if (Array.isArray(value))
+    return value.every(isStringifiable);
+  if (isDate(value) || isMoney(value) || isTemporalInstant(value) || isTemporalPlainDate(value) || isTemporalPlainDateTime(value) || isTemporalPlainTime(value) || isTemporalZonedDateTime(value))
+    return true;
+  const proto = Object.getPrototypeOf(value);
+  return (proto === Object.prototype || proto === null) && Object.values(value).every(isStringifiable);
+}
+
+/** Compare two values by their serialization. Values that can't be serialized faithfully (class instances that keep
+ * their data private) are considered different, so a caller that skips a write for equal values never skips a change */
+export function isSameValue(lhs: unknown, rhs: unknown): boolean {
+  if (lhs === rhs)
+    return true;
+  if (typeof lhs !== "object" || typeof rhs !== "object" || lhs === null || rhs === null)
+    return false;
+  if (!isStringifiable(lhs) || !isStringifiable(rhs))
+    return false;
+  return stringify(lhs, { stable: true, typed: true }) === stringify(rhs, { stable: true, typed: true });
+}
 
 /** Response type for addToQuery. Null to signal the added condition is always false
  * @typeParam O - Kysely selection map for wrd.entities (third parameter for `SelectQueryBuilder<PlatformDB, "wrd.entities", O>`)
@@ -142,7 +167,7 @@ export abstract class WRDAttributeValueBase<In, Default, Out extends Default, Ex
 
   /** Preprocess (load) exportable values to be importable
    */
-  importValue(value: ExportOut | In): MaybePromise<In> {
+  importValue(value: ExportOut | In, importOptions?: ImportOptions): MaybePromise<In> {
     return value as unknown as In;
   }
 
@@ -150,6 +175,14 @@ export abstract class WRDAttributeValueBase<In, Default, Out extends Default, Ex
    */
   exportValue(value: Out, exportOptions?: ExportOptions): ExportOut | Promise<ExportOut> {
     return value as unknown as ExportOut;
+  }
+
+  /** Compare two values and return whether they're equal. The values must be values as returned by importValue or
+   * read from the database: this function doesn't import them, so eg. a domain value must be an id, not a GUID.
+   * Returns a promise only for types that can only be compared asynchronously.
+   */
+  isEqualValue(lhs: In | Out, rhs: In | Out): MaybePromise<boolean> {
+    return isSameValue(lhs, rhs);
   }
 
   /** Check the contents of a value used to insert or update a value

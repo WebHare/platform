@@ -42,6 +42,22 @@ export type CustomExtensions = {
         testRTD: typeof WRDAttributeTypeId.RichTextDocument;
       };
     }>;
+    testExtArray: WRDAttr<typeof WRDAttributeTypeId.Array, {
+      members: {
+        testFile: typeof WRDAttributeTypeId.File;
+        testImage: typeof WRDAttributeTypeId.Image;
+        testRTD: typeof WRDAttributeTypeId.RichTextDocument;
+        testLink: typeof WRDAttributeTypeId.WHFSRef;
+        testIntExtLink: typeof WRDAttributeTypeId.IntExtLink;
+        testInstance: typeof WRDAttributeTypeId.Instance;
+        testInner: WRDAttr<typeof WRDAttributeTypeId.Array, {
+          members: {
+            testFile: typeof WRDAttributeTypeId.File;
+            testLink: typeof WRDAttributeTypeId.WHFSRef;
+          };
+        }>;
+      };
+    }>;
     testMoney: typeof WRDAttributeTypeId.Money;//", { title: "Money attribute" });
     testInteger: typeof WRDAttributeTypeId.Integer;//", { title: "Integer attribute" });
     testBoolean: typeof WRDAttributeTypeId.Boolean;//", { title: "Boolean attribute" });
@@ -125,6 +141,22 @@ export type CustomExtensionsModern = {
         testMultiple: typeof WRDAttributeTypeId.DomainArray;
         testEmail: typeof WRDAttributeTypeId.Email;
         testRTD: typeof WRDAttributeTypeId.RichTextDocument;
+      };
+    }>;
+    testExtArray: WRDAttr<typeof WRDAttributeTypeId.Array, {
+      members: {
+        testFile: typeof WRDAttributeTypeId.File;
+        testImage: typeof WRDAttributeTypeId.Image;
+        testRTD: typeof WRDAttributeTypeId.RichTextDocument;
+        testLink: typeof WRDAttributeTypeId.WHFSRef;
+        testIntExtLink: typeof WRDAttributeTypeId.IntExtLink;
+        testInstance: typeof WRDAttributeTypeId.Instance;
+        testInner: WRDAttr<typeof WRDAttributeTypeId.Array, {
+          members: {
+            testFile: typeof WRDAttributeTypeId.File;
+            testLink: typeof WRDAttributeTypeId.WHFSRef;
+          };
+        }>;
       };
     }>;
     testMoney: typeof WRDAttributeTypeId.Money;//", { title: "Money attribute" });
@@ -335,6 +367,18 @@ async function setupTheWRDTestSchema(schemaobj: WRDSchemaType, options: { delete
   await persontype.createAttribute("testArray.testMultiple", { attributeType: "domainArray", title: "Array multiple domain attribute", domain: "testDomain_1" });
   await persontype.createAttribute("testArray.testEmail", { attributeType: "email", title: "Array email attribute" });
   await persontype.createAttribute("testArray.testRTD", { attributeType: "richTextDocument", title: "Array RTD attribute" });
+
+  // Array with the attribute types that take import/export options, including a nested array
+  await persontype.createAttribute("testExtArray", { attributeType: "array", title: "Array with options-aware members" });
+  await persontype.createAttribute("testExtArray.testFile", { attributeType: "file", title: "Array file attribute" });
+  await persontype.createAttribute("testExtArray.testImage", { attributeType: "image", title: "Array image attribute" });
+  await persontype.createAttribute("testExtArray.testRTD", { attributeType: "richTextDocument", title: "Array RTD attribute" });
+  await persontype.createAttribute("testExtArray.testLink", { attributeType: "whfsRef", title: "Array whfs link attribute" });
+  await persontype.createAttribute("testExtArray.testIntExtLink", { attributeType: "intExtLink", title: "Array internal/external link attribute" });
+  await persontype.createAttribute("testExtArray.testInstance", { attributeType: "instance", title: "Array instance attribute" });
+  await persontype.createAttribute("testExtArray.testInner", { attributeType: "array", title: "Nested array attribute" });
+  await persontype.createAttribute("testExtArray.testInner.testFile", { attributeType: "file", title: "Nested array file attribute" });
+  await persontype.createAttribute("testExtArray.testInner.testLink", { attributeType: "whfsRef", title: "Nested array whfs link attribute" });
 
   /*
   BLOB testimage_blob:= GetWebHareResource("mod::system/web/tests/goudvis.png");

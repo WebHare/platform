@@ -6,8 +6,8 @@ import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { recordLowerBound, recordUpperBound } from "@webhare/hscompat/src/algorithms";
 import { isLike } from "@webhare/hscompat/src/strings";
 import type { AddressValue } from "@webhare/address";
-import { Money, omit, isValidEmail, toCLocaleUppercase, regExpFromWildcards, stringify, parseTyped, isValidUUID, throwError, isTruthy, stdTypeOf, mapMaybePromise, maybePromiseAll } from "@webhare/std";
-import { addMissingScanData, decodeEmbeddedScanData, decodeScanData, exportIntExtLink, importIntExtLink, mapExternalWHFSRef, ResourceDescriptor, unmapExternalWHFSRef, type ExportedResource, type ExportOptions, type ImportOptions } from "@webhare/services/src/descriptor";
+import { Money, omit, isValidEmail, toCLocaleUppercase, regExpFromWildcards, stringify, parseTyped, isValidUUID, throwError, isTruthy, stdTypeOf, mapMaybePromise, maybePromiseAll, allSettledOrThrow } from "@webhare/std";
+import { addMissingScanData, decodeEmbeddedScanData, decodeScanData, exportIntExtLink, hashStream, importIntExtLink, mapExternalWHFSRef, ResourceDescriptor, unmapExternalWHFSRef, type ExportedResource, type ExportOptions, type ImportOptions } from "@webhare/services/src/descriptor";
 import { encodeHSON, decodeHSON } from "@webhare/hscompat";
 import type { IPCMarshallableData, IPCMarshallableRecord } from "@webhare/hscompat/src/hson";
 import { decodeWRDGuid, encodeWRDGuid, isValidWRDTag } from "./wrdsupport";
@@ -25,7 +25,7 @@ import { getPaymentPrivateData, makePaymentProviderValueFromEntitySetting, makeP
 import { buildRTDFromCompoundDocument, exportRTDAsCompoundDocument } from "@webhare/hscompat/src/richdocument";
 import type { ExportedIntExtLink } from "@webhare/services/src/intextlink";
 import { CompoundDocument } from "@webhare/services/src/compound-document";
-import { cmp, getAttrBaseCells, WRDAttributeValueBase, type AddToQueryResponse } from "./accessors-support";
+import { cmp, getAttrBaseCells, isSameValue, WRDAttributeValueBase, type AddToQueryResponse } from "./accessors-support";
 import { WRDDBBaseCreationLimitDateValue, WRDDBBaseDateValue, WRDDBBaseModificationDateValue, WRDDBDateTimeValue, WRDDBDateValue, WRDDBTimeValue } from "./accessors-datetimes";
 
 /// Returns `null` if Required might be false
@@ -1220,6 +1220,12 @@ class WRDDBDomainArrayValue extends WRDAttributeValueBase<number[], number[], nu
     return value as number[];
   }
 
+  /** The values are stored sorted and without duplicates, so their order and duplicates don't matter */
+  isEqualValue(lhs: number[], rhs: number[]): boolean {
+    const [sortedLhs, sortedRhs] = [lhs, rhs].map(value => [...new Set(value)].toSorted((a, b) => a - b));
+    return sortedLhs.length === sortedRhs.length && sortedLhs.every((value, idx) => value === sortedRhs[idx]);
+  }
+
   async exportValue(value: number[]): Promise<string[]> {
     if (!value.length)
       return [];
@@ -1410,6 +1416,11 @@ class WRDDBEnumArrayValue<Options extends { allowedValues: string }> extends WRD
   WRDDBEnumArrayConditions<Options>> {
   getDefaultValue(): Array<GetEnumArrayAllowedValues<Options>> { return []; }
   isSet(value: string[]) { return Boolean(value?.length); }
+
+  /** The values are stored sorted, so their order doesn't matter */
+  isEqualValue(lhs: string[], rhs: string[]): boolean {
+    return isSameValue(lhs.toSorted(), rhs.toSorted());
+  }
   checkFilter(cv: WRDDBEnumArrayConditions<Options>) {
     const allowedvalues = prepAllowedValues(this.attr.allowedvalues);
     const testList = cv.condition === "contains" ? [cv.value] : cv.value;
@@ -1691,14 +1702,40 @@ class WRDDBArrayValue<Members extends Record<string, SimpleWRDAttributeType | WR
     })) as unknown as Array<WRDInsertable<Members>>;
   }
 
-  async importValue(value: Array<WRDInsertable<Members>>): Promise<Array<WRDInsertable<Members>>> {
+  /** Compare row by row, using the members' isEqualValue. A member that's missing from a row equals its default value */
+  isEqualValue(lhs: Array<WRDInsertable<Members>>, rhs: Array<WRDInsertable<Members>>): MaybePromise<boolean> {
+    if (lhs.length !== rhs.length)
+      return false;
+
+    let isEqual = true;
+    const pending = new Array<Promise<boolean>>;
+    compare: for (const [idx, lhsRow] of lhs.entries()) {
+      const rhsRow = rhs[idx];
+      for (const field of this.fields) {
+        const lhsValue = lhsRow[field.name as keyof typeof lhsRow] ?? field.accessor.getDefaultValue();
+        const rhsValue = rhsRow[field.name as keyof typeof rhsRow] ?? field.accessor.getDefaultValue();
+        const result = field.accessor.isEqualValue(lhsValue, rhsValue);
+        if (isPromise(result))
+          pending.push(result);
+        else if (!result) {
+          isEqual = false;
+          break compare;
+        }
+      }
+    }
+
+    //also on an early-out, wait for the started comparisons: nothing may still be running when we return (and the caller commits or rolls back)
+    return pending.length ? allSettledOrThrow(pending).then(resolved => isEqual && resolved.every(Boolean)) : isEqual;
+  }
+
+  async importValue(value: Array<WRDInsertable<Members>>, importOptions?: ImportOptions): Promise<Array<WRDInsertable<Members>>> {
     const out: Array<WRDInsertable<Members>> = [];
     for (const row of value as Array<WRDInsertable<Members> & { [wrdSettingId]?: number }>) {
       const outrow: WRDInsertable<Members> = { [wrdSettingId]: row[wrdSettingId] } as unknown as WRDInsertable<Members>;
       for (const field of this.fields) {
         if (field.name in row) {
           let val = row[field.name as keyof typeof row];
-          val = await field.accessor.importValue(val);
+          val = await field.accessor.importValue(val, importOptions);
           outrow[field.name as keyof typeof outrow] = val as typeof outrow[keyof typeof outrow];
         }
       }
@@ -1841,6 +1878,10 @@ class WRDDBPaymentProviderValue<Required extends boolean> extends WRDAttributeUn
     return value;
   }
 
+  isEqualValue(lhs: PaymentProviderValue | NullIfNotRequired<Required>, rhs: PaymentProviderValue | NullIfNotRequired<Required>): boolean {
+    return isSameValue(this.exportValue(lhs), this.exportValue(rhs));
+  }
+
   exportValue(value: PaymentProviderValue | NullIfNotRequired<Required>, exportOptions?: ExportOptions): PaymentProviderValueExport | NullIfNotRequired<Required> {
     return value && {
       __opaquePaymentValueExport: {
@@ -1927,6 +1968,10 @@ class WRDDBPaymentValue<Required extends boolean> extends WRDAttributeUncomparab
     })();
   }
 
+  isEqualValue(lhs: PaymentValue | NullIfNotRequired<Required>, rhs: PaymentValue | NullIfNotRequired<Required>): MaybePromise<boolean> {
+    return mapMaybePromise(maybePromiseAll([this.exportValue(lhs), this.exportValue(rhs)]), ([lhsExport, rhsExport]) => isSameValue(lhsExport, rhsExport));
+  }
+
   exportValue(value: PaymentValue | NullIfNotRequired<Required>, exportOptions?: ExportOptions): MaybePromise<PaymentValueExport | NullIfNotRequired<Required>> {
     if (!value)
       return value;
@@ -1980,13 +2025,13 @@ class WHDBResourceAttributeBase<Required extends boolean> extends WRDAttributeUn
     };
   }
 
-  importValue(value: ResourceSource | NullIfNotRequired<Required>): Promise<ResourceDescriptor | NullIfNotRequired<Required>> | ResourceDescriptor | NullIfNotRequired<Required> {
+  importValue(value: ResourceSource | NullIfNotRequired<Required>, importOptions?: ImportOptions): Promise<ResourceDescriptor | NullIfNotRequired<Required>> | ResourceDescriptor | NullIfNotRequired<Required> {
     if (value && (("data" in value && value.data instanceof Buffer) || ("file" in value && value.file instanceof Buffer)))
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- we're letting validateInput complain about this as it has more metadata. somewhere after WH5.8 if noone has hit it that check and this can perhaps go away
       return value as any;
 
     if (value && !isResourceDescriptor(value)) { //looks like an ExportedResource?
-      return ResourceDescriptor.import(value);
+      return ResourceDescriptor.import(value, importOptions);
     }
     return value;
   }
@@ -1996,11 +2041,37 @@ class WHDBResourceAttributeBase<Required extends boolean> extends WRDAttributeUn
   async exportValue(value: ResourceDescriptor | NullIfNotRequired<Required>, exportOptions?: ExportOptions): Promise<ExportedResource | NullIfNotRequired<Required>> {
     return value?.export(exportOptions) ?? null as unknown as ExportedResource;
   }
+
+  /** Compare by content and metadata. A stored resource also has a database location, so they can't be compared by
+   * serializing them. The new value is compared as it would be stored: with the hash, media type and image
+   * metadata that storing it adds. This reads the new value's file if its hash is unknown or equal to the stored hash. */
+  async isEqualValue(lhs: ResourceDescriptor | NullIfNotRequired<Required>, rhs: ResourceDescriptor | NullIfNotRequired<Required>): Promise<boolean> {
+    if (!lhs || !rhs)
+      return lhs === rhs;
+    if (!isResourceDescriptor(rhs)) //importValue passes invalid sources (eg. a raw Buffer) on for validateInput to reject
+      return false;
+    await rhs.ensureHash(); //record the hash in the descriptor, so it isn't calculated again when the value is stored
+    if (lhs.hash && rhs.hash && lhs.hash !== rhs.hash)
+      return false; //no need to scan the new file
+    const rhsStored = { ...decodeScanData(await addMissingScanData(rhs)), sourceFile: rhs.sourceFile };
+    return isSameValue(lhs.getMetadata(), rhsStored);
+  }
 }
 
 class WRDDBFileValue<Required extends boolean> extends WHDBResourceAttributeBase<Required> { }
 
 class WRDDBImageValue<Required extends boolean> extends WHDBResourceAttributeBase<Required> { }
+
+/** Export options to compare values by their exports: files are replaced by their hash, so they don't have to be read */
+const compareExportOptions: ExportOptions = {
+  async exportFile(file, info) {
+    return { fetch: `hash:${info.hash ?? await hashStream(await file.getStream())}`, size: file.size };
+  }
+};
+
+async function compareExports(lhs: MaybePromise<unknown>, rhs: MaybePromise<unknown>): Promise<boolean> {
+  return isSameValue(await lhs, await rhs);
+}
 
 class WRDDBRichDocumentValue extends WRDAttributeUncomparableValueBase<RichTextDocument | null, RichTextDocument | null, RichTextDocument | null, RTDExport | null> {
   getDefaultValue(): RichTextDocument | null {
@@ -2080,6 +2151,12 @@ class WRDDBRichDocumentValue extends WRDAttributeUncomparableValueBase<RichTextD
   exportValue(value: RichTextDocument | null, exportOptions?: ExportOptions): Promise<RTDExport> | null {
     return value?.blocks.length ? value.export(exportOptions) : null;
   }
+
+  isEqualValue(lhs: RichTextDocument | null, rhs: RichTextDocument | null): MaybePromise<boolean> {
+    if (!lhs?.blocks.length || !rhs?.blocks.length)
+      return !lhs?.blocks.length && !rhs?.blocks.length;
+    return compareExports(this.exportValue(lhs, compareExportOptions), this.exportValue(rhs, compareExportOptions));
+  }
 }
 
 class WRDDBInstanceValue extends WRDAttributeUncomparableValueBase<Instance | InstanceSource | null, Instance | null, Instance | null, ExportedInstance | null> {
@@ -2117,9 +2194,9 @@ class WRDDBInstanceValue extends WRDAttributeUncomparableValueBase<Instance | In
     };
   }
 
-  importValue(value: Instance | InstanceSource | null): MaybePromise<Instance | null> {
+  importValue(value: Instance | InstanceSource | null, importOptions?: ImportOptions): MaybePromise<Instance | null> {
     if (value && !isInstance(value)) { //looks like InstanceSource?
-      return buildInstance(value);
+      return buildInstance(value, importOptions);
     }
 
     return value;
@@ -2127,6 +2204,12 @@ class WRDDBInstanceValue extends WRDAttributeUncomparableValueBase<Instance | In
 
   async exportValue(value: Instance | null, exportOptions?: ExportOptions): Promise<ExportedInstance | null> {
     return await value?.export(exportOptions) ?? null;
+  }
+
+  isEqualValue(lhs: Instance | null, rhs: Instance | null): MaybePromise<boolean> {
+    if (!lhs || !rhs)
+      return lhs === rhs;
+    return compareExports(this.exportValue(lhs, compareExportOptions), this.exportValue(rhs, compareExportOptions));
   }
 }
 
@@ -2213,6 +2296,12 @@ class WRDDBWHFSIntextlinkValue extends WRDAttributeUncomparableValueBase<IntExtL
   importValue(value: IntExtLink | ExportedIntExtLink | null, importOptions?: ImportOptions): MaybePromise<IntExtLink | null> {
     return importIntExtLink(value, importOptions);
   }
+
+  isEqualValue(lhs: IntExtLink | null, rhs: IntExtLink | null): boolean {
+    if (!lhs || !rhs)
+      return lhs === rhs;
+    return IntExtLink.isEqual(lhs, rhs);
+  }
 }
 
 type WRDDBInteger64Conditions = {
@@ -2287,6 +2376,10 @@ class WRDDBInteger64Value extends WRDAttributeValueBase<bigint | number | string
 
   encodeValue(value: bigint): EncodedValue {
     return value ? { settings: { rawdata: String(value), attribute: this.attr.id } } : {};
+  }
+
+  isEqualValue(lhs: bigint | number | string, rhs: bigint | number | string): boolean {
+    return BigInt(lhs) === BigInt(rhs);
   }
 
   exportValue(value: bigint): string {
@@ -2368,6 +2461,10 @@ class WRDDBMoneyValue extends WRDAttributeValueBase<Money | string, Money, Money
     return value ? { settings: { rawdata: String(value), attribute: this.attr.id } } : {};
   }
 
+  isEqualValue(lhs: Money | string, rhs: Money | string): boolean {
+    return Money.cmp(lhs, rhs) === 0;
+  }
+
   exportValue(value: Money): string {
     return value.toString();
   }
@@ -2412,6 +2509,10 @@ class WRDDBPasswordValue extends WRDAttributeUncomparableValueBase<
 
   importValue(value: AuthenticationSettings | ExportedAuthenticationSettings | null): AuthenticationSettings | null {
     return importAuthenticationSettings(value);
+  }
+
+  isEqualValue(lhs: AuthenticationSettings | null, rhs: AuthenticationSettings | null): boolean {
+    return isSameValue(this.exportValue(lhs), this.exportValue(rhs));
   }
 
   exportValue(value: AuthenticationSettings | null): ExportedAuthenticationSettings | null {
@@ -2490,6 +2591,10 @@ class WRDDBAuthenticationSettingsValue extends WRDAttributeUncomparableValueBase
 
   importValue(value: AuthenticationSettings | ExportedAuthenticationSettings | null): AuthenticationSettings | null {
     return importAuthenticationSettings(value);
+  }
+
+  isEqualValue(lhs: AuthenticationSettings | null, rhs: AuthenticationSettings | null): boolean {
+    return isSameValue(this.exportValue(lhs), this.exportValue(rhs));
   }
 
   exportValue(value: AuthenticationSettings | null): ExportedAuthenticationSettings | null {

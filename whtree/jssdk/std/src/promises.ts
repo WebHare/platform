@@ -156,6 +156,30 @@ export function createConcurrencyLimiter(jobs: number): ConcurrencyLimiterFuncti
   };
 }
 
+/** Wait for all promises to settle and return their values, like `Promise.all()`. Unlike `Promise.all()`, this doesn't
+ * reject as soon as one of the promises rejects but waits for the others too, so nothing is still running when it throws.
+ * A single rejection is rethrown as-is, multiple rejections are thrown as an AggregateError (in the order of the promises)
+ * @param values - Promises (or plain values) to wait for
+ * @param message - Message for the AggregateError. Not used if only one promise rejects
+ * @returns The resolved values, in the same order as the promises
+ * @example
+ * ```
+ * const [user, settings] = await allSettledOrThrow([getUser(), getSettings()]);
+ * ```
+ */
+export async function allSettledOrThrow<T extends readonly unknown[] | []>(values: T, message = "Multiple errors occurred"): Promise<{ -readonly [K in keyof T]: Awaited<T[K]> }> {
+  const settled: Array<PromiseSettledResult<unknown>> = await Promise.allSettled(values as readonly unknown[]);
+  const errors: unknown[] = [];
+  for (const result of settled)
+    if (result.status === "rejected")
+      errors.push(result.reason);
+  if (errors.length === 1)
+    throw errors[0];
+  if (errors.length > 1)
+    throw new AggregateError(errors, message);
+  return settled.map(result => (result as PromiseFulfilledResult<unknown>).value) as { -readonly [K in keyof T]: Awaited<T[K]> };
+}
+
 //TODO abandon the name 'serialize' for now so it's free and safe to use once JS Decorators land (so we can use @serialize there)
 /** @deprecated Use wrapSerialized instead */
 export function serialize<RetVal>(fn: (...args: unknown[]) => Promise<RetVal>, context: unknown) {

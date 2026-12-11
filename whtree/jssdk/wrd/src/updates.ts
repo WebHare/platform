@@ -17,13 +17,13 @@ import { wrdSettingsGuid } from "./settings";
 import { ValueQueryChecker } from "./checker";
 import { runSimpleWRDQuery } from "./queries";
 import { prepareAnyForDatabase } from "@webhare/whdb/src/formats";
-import { hashStream } from "@webhare/services/src/descriptor";
+import { hashStream, type ImportOptions } from "@webhare/services/src/descriptor";
 import { SettingsStorer } from "./entitysettings";
 import { isDate } from "node:util/types";
 import { getTypedArray, HareScriptType } from "@webhare/hscompat/src/hson";
 import { encodeWRDGuid } from "./wrdsupport";
 
-type __InternalUpdEntityOptions = {
+type __InternalUpdEntityOptions = ImportOptions & {
   temp?: boolean;
   importMode?: boolean;
   whfsmapper?: never;
@@ -74,7 +74,8 @@ async function doSplitEntityData<
   typeRec: TypeRec,
   fieldsData: WRDInsertable<S[T]> & WRDInsertable<WRDTypeBaseSettings>,
   checker: ValueQueryChecker,
-  runningPromises: Array<Promise<unknown>>
+  runningPromises: Array<Promise<unknown>>,
+  importOptions: ImportOptions
 ): Promise<SplitData> {
 
   //ADDME: Beter samenwerken met de __final_attrs array, daar staat veel info waardoor we special cases weg kunnen halen
@@ -108,7 +109,7 @@ async function doSplitEntityData<
         throw new Error(`Trying to set attribute ${JSON.stringify(attr.tag)}, which is readonly`);
 
       const accessor = getAccessor(type, attr, typeRec.parentAttrMap);
-      toSet = accessor.importValue(toSet);
+      toSet = accessor.importValue(toSet, importOptions);
       if (isPromise(toSet))
         toSet = await toSet;
 
@@ -655,7 +656,7 @@ export async function __internalUpdEntity<S extends SchemaTypeDefinition, T exte
 
     const checker = new ValueQueryChecker(type.schema, type.tag, entityId || null, options.temp || false, options.importMode || false);
 
-    const splitData = await doSplitEntityData(type, schemadata, typeRec, entityData, checker, runningPromises);
+    const splitData = await doSplitEntityData(type, schemadata, typeRec, entityData, checker, runningPromises, options);
     if (splitData?.entity.guid) {
       // Find other entity with the same GUID (in the same schema)
       const otherEntity = await db<PlatformDB>()
