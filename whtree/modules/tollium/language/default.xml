@@ -577,6 +577,7 @@
       <text tid="getvalueas-hson">HSON</text>
       <text tid="getvalueas-json">JSON</text>
       <text tid="getvalueas-none">None</text>
+      <text tid="getvalueas-yaml">YAML</text>
       <text tid="line">Line</text>
       <text tid="openindebugger">Debug</text>
       <text tid="openineditor">Open in editor</text>
