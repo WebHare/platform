@@ -1,8 +1,10 @@
 ﻿<?wh
 //This is a port of basetest.whscr to moduledesigns
 LOADLIB "wh::internet/urls.whlib";
+LOADLIB "wh::crypto.whlib";
 LOADLIB "wh::files.whlib";
 LOADLIB "wh::xml/dom.whlib";
+LOADLIB "mod::system/lib/cache.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
 
@@ -210,6 +212,30 @@ MACRO TestCaptureSubPaths()
   TestEQ("with_subpath", testfw->browser->document->GetElementById("subpath")->textcontent); //ensure we matched the INNER file
 }
 
+MACRO TestUnifiedCacheErrorPage() {
+  /* A failing unified cache URL to a file outside any site should still get the error page of the site hosting the URL.
+     This test moves the test site to the root of another webserver, so keep it last */
+  RECORD rootport := testfw->CreateWebserverPort([ outputserver := TRUE ]); //listens on its own port, so we get the site at the root of a webserver
+  testfw->BeginWork();
+  testfw->GetTestSite()->SetPrimaryOutput(rootport.webserverid, '/');
+  OBJECT privatefile := OpenWHFSPrivateFolder("webhare_testsuite")->EnsureFolder([ name := "errorpagetest" ])->EnsureFile([ name := "private.txt" ]);
+  privatefile->UpdateMetadata([ data := StringToBlob("version " || GenerateUFS128BitId()) ]); //unique contents so no earlier run has cached the URL
+  STRING ucurl := GetCachedFSFileURL(testfw->GetTestSite()->webroot, privatefile->id);
+  privatefile->UpdateMetadata([ data := DEFAULT BLOB ]); //makes ucurl fail
+  testfw->CommitWork();
+  testfw->RefreshWebserverConfig();
+  WaitForPublishCompletion(testfw->GetTestSite()->id, [ accepterrors := TRUE ]);
+
+  TestEq(0, LookupPublisherURL(ucurl).site); //make sure we're testing a URL that resolves to the private file
+  TestEq(privatefile->id, LookupPublisherURL(ucurl).file);
+
+  testfw->browser->GotoWebPage(ucurl);
+  TestEq(404, testfw->browser->GetHTTPStatusCode());
+  OBJECT contentdiv := testfw->browser->document->GetElementById("content");
+  TestEq(TRUE, ObjectExists(contentdiv), "Expected the site's error page for " || ucurl);
+  TestEqLike("*The requested page could not be found*", contentdiv->innerxml);
+}
+
 RunTestframework([ PTR TestTestSite
                  , PTR PrepareTestModuleWebDesignWebsite("webhare_testsuite:basetest", [istemplate := FALSE, witherrors := TRUE])
                  , PTR Prepare
@@ -217,4 +243,5 @@ RunTestframework([ PTR TestTestSite
                  , PTR TestDynPage
                  , PTR TestErrorPages
                  , PTR TestCaptureSubPaths
+                 , PTR TestUnifiedCacheErrorPage
                  ], [ profile := TRUE ]);
