@@ -436,6 +436,10 @@ MACRO Main()
       RECORD res := LookupPublisherURL(tolookup);
       IF(res.folder=0)
         TerminateScriptWithError(`Did not find url: ${tolookup}`);
+      IF(res.site = 0) { //eg. a unified cache URL to a file in /webhare-private/
+        STRING objpath := SELECT AS STRING fs_objects.whfspath FROM system.fs_objects WHERE id = (res.file ?? res.folder);
+        TerminateScriptWithError(`URL refers to '${objpath}' (#${res.file ?? res.folder}), which is not in a site and has no output path`);
+      }
 
       RECORD site := SELECT * FROM system.sites WHERE id = res.site;
       STRING outputpath := GetWebserverOutputFolder(site.outputweb);

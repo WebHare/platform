@@ -250,6 +250,34 @@ MACRO LookupTest()
 
   TestEq(testfile->id, lookupresult.file, "Looking up testdata.arraytest[1].blobcell.link");
 
+  //Unified cache URLs to files in /webhare-private/ should resolve to that file, not to the site hosting the URL
+  OBJECT privatefolder := OpenWHFSPrivateFolder("webhare_testsuite")->EnsureFolder([ name := "lookuptest" ]);
+  OBJECT privatefile := privatefolder->EnsureFile([ name := "private.txt", data := StringToBlob("private") ]);
+  lookupresult := LookupPublisherURL(GetCachedFSFileURL(root->url, privatefile->id));
+  TestEq(lookuptest.webservers[0].id, lookupresult.webserver);
+  TestEq(0, lookupresult.site);
+  TestEq(privatefolder->id, lookupresult.folder);
+  TestEq(privatefile->id, lookupresult.file);
+  TestEq(privatefile->id, lookupresult.__directfile);
+
+  privatefile->SetInstanceData("http://www.webhare.net/xmlns/beta/test", [ arraytest := [[ blobcell := WrapBlob(StringToBlob("1"), "1.txt") ]] ]);
+  testdata := privatefile->GetInstanceData("http://www.webhare.net/xmlns/beta/test");
+  lookupresult := LookupPublisherURL(GetCachedFSSettingFileURL(root->url, testdata.arraytest[0].blobcell.settingid));
+  TestEq(0, lookupresult.site);
+  TestEq(privatefolder->id, lookupresult.folder);
+  TestEq(privatefile->id, lookupresult.file, "Looking up a setting of a file in /webhare-private/");
+
+  //But not to recycled files, those fall back to the site hosting the URL
+  STRING recycledfileurl := GetCachedFSFileURL(root->url, privatefile->id);
+  STRING recycledsettingurl := GetCachedFSSettingFileURL(root->url, testdata.arraytest[0].blobcell.settingid);
+  privatefolder->RecycleSelf();
+  lookupresult := LookupPublisherURL(recycledfileurl);
+  TestEq(root->parentsite, lookupresult.site);
+  TestEq(0, lookupresult.__directfile);
+  lookupresult := LookupPublisherURL(recycledsettingurl);
+  TestEq(root->parentsite, lookupresult.site);
+  TestEq(0, lookupresult.__directfile);
+
   //Regression
   lookupresult := LookupPublisherURL(ResolveToAbsoluteURL(testfile->url, "/tollium_todd/download/iJTSMjXoVvWNNXrggqeq3g/"));
   TestEq(testfile->parentsite, lookupresult.site);
