@@ -242,11 +242,31 @@ export class WHDBPgClient implements WHDBClientInterface, PoolClient {
 
   passthroughQuery(query: Buffer | AsyncIterable<Buffer>, callback: PGPassthroughQueryCallback): void {
     const lock = this.reftracker.getLock("postgresql passthrough query");
-    this.pgclient.passthroughQuery(query, (data: Buffer | Error | null) => {
-      callback(data);
-      if (!data || isError(data))
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
         lock.release();
-    });
+      }
+    };
+    try {
+      this.pgclient.passthroughQuery(query, (data: Buffer | Error | null) => {
+        try {
+          callback(data);
+        } catch (e) {
+          // A throwing callback is unregistered by postgrease, so this is the last call we'll get
+          release();
+          throw e;
+        }
+        if (!data || isError(data))
+          release();
+      });
+    } catch (e) {
+      // The query wasn't scheduled (eg. the connection is closed), or the callback threw while being told about a write
+      // error (then it already released the lock, but release() ignores a second call)
+      release();
+      throw e;
+    }
   }
 
   release() {

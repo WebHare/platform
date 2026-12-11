@@ -197,6 +197,31 @@ async function testConn() {
     }, res);
   }
 
+  // STORY: a query that can't be encoded while waiting for an earlier query to be written rejects its own promise
+  {
+    // An async iterable passthrough query keeps later queries waiting until it has been written
+    const passthrough = runPassthroughQuery(makeItr(Buffer.from("50000000100073656c6563742031000000420000000e0000000000000001000144000000065000450000000900000000005300000004", "hex")));
+    await test.throws(/Invalid int2 value/, pgclient.query(`SELECT $1 AS val`, [bindParam(true, "int2")]));
+    test.assert(Buffer.isBuffer(await passthrough));
+    test.eq([{ two: 2 }], (await pgclient.query(`SELECT 1 + 1 as two`, [])).rows);
+  }
+
+  // STORY: a throwing callback terminates the connection, but is not invoked again
+  {
+    const queryPackets = Buffer.from("50000000100073656c6563742031000000420000000e0000000000000001000144000000065000450000000900000000005300000004", "hex");
+    const calls: Array<Buffer | Error | null> = [];
+    pgclient.passthroughQuery(queryPackets, data => {
+      calls.push(data);
+      throw new Error("Passthrough callback failure");
+    });
+
+    // Wait for the connection to be terminated. That notifies all pending queries synchronously, so any redelivery
+    // has happened by now. (We can't probe with a new query: it would be scheduled if the connection was still open)
+    await test.wait(() => Boolean(pgclient["closeError"]));
+    test.eq(1, calls.length);
+    test.assert(Buffer.isBuffer(calls[0]));
+  }
+
   await pgclient.close();
 }
 
