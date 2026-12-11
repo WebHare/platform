@@ -1,3 +1,10 @@
+## Breaking changes
+
+### `ResourceDescriptor.import()` checks `dominantColor`
+`ResourceDescriptor.import()` and `setData` now check the `dominantColor` of a resource: it must be `#RRGGBB`,
+`transparent` or empty. Other values used to be stored as is, and now throw a `SetDataError`. The `dominantColor`
+setter now also accepts `transparent`.
+
 ## Graphics
 
 ### Dominant colors are found the way native HareScript did
