@@ -38,7 +38,7 @@ class BmpDecoder {
   maskBlue = 0;
   mask0 = 0;
 
-  constructor(buffer: Buffer, is_with_alpha?: boolean) {
+  constructor(buffer: Buffer, is_with_alpha?: boolean, maxPixels?: number) {
     this.pos = 0;
     this.buffer = buffer;
     this.is_with_alpha = Boolean(is_with_alpha);
@@ -99,6 +99,12 @@ class BmpDecoder {
       this.bottom_up = false;
     }
 
+
+    //Check the dimensions from the header before allocating the decoded image, so a small file can't make us allocate gigabytes
+    if (!this.width || !this.height)
+      throw new Error(`Invalid BMP dimensions ${this.width}x${this.height}`);
+    if (maxPixels !== undefined && this.width * this.height > maxPixels)
+      throw new Error(`BMP image of ${this.width}x${this.height} pixels exceeds the maximum of ${maxPixels} pixels`);
 
     const bitn = "bit" + this.bitPP;
     const len = this.width * this.height * 4;
@@ -538,6 +544,10 @@ function fromAGBR(bitmap: BmpDecoder) {
 }
 
 
-export function decodeBMP(bmpData: Buffer) {
-  return fromAGBR(new BmpDecoder(bmpData));
+/** Decode a BMP image
+    @param bmpData - BMP file data
+    @param options - maxPixels: Refuse images with more pixels than this, based on their header
+*/
+export function decodeBMP(bmpData: Buffer, options?: { maxPixels?: number }) {
+  return fromAGBR(new BmpDecoder(bmpData, false, options?.maxPixels));
 }

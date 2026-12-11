@@ -24,10 +24,30 @@ import type { Sharp } from "sharp";
 
 let sharppromise: Promise<typeof sharp> | undefined = undefined;
 
+/* The libvips loaders for the image formats we support. We process images from untrusted sources, so we block all other loaders
+   (eg. SVG and the VIPS format, which libvips hasn't tested for security), see https://www.libvips.org/API/current/developer-checklist.html
+   Raw pixel data (eg. our decoded BMPs) doesn't use a loader. */
+const allowedLoaders = [
+  "VipsForeignLoadJpeg",
+  "VipsForeignLoadPng",
+  "VipsForeignLoadNsgif",
+  "VipsForeignLoadWebp",
+  "VipsForeignLoadHeif", //AVIF
+  "VipsForeignLoadTiff"
+];
+
+async function importSharp(): Promise<typeof sharp> {
+  const lib = (await import("sharp")).default;
+  /* Blocking applies to the whole process, also when sharp is first loaded in a worker thread. (VIPS_BLOCK_UNTRUSTED wouldn't: libvips
+     only reads it when it initializes, and a worker thread's process.env doesn't change the process environment) */
+  lib.block({ operation: ["VipsForeignLoad"] });
+  lib.unblock({ operation: allowedLoaders });
+  return lib;
+}
+
 /** Load Sharp  */
 export async function loadSharp(): Promise<typeof sharp> {
-  if (!sharppromise)
-    sharppromise = import("sharp").then(mod => mod.default);
+  sharppromise ??= importSharp();
   return await sharppromise;
 }
 
@@ -45,6 +65,7 @@ export async function createSharpImage(...args: unknown[]): Promise<Sharp> {
 
 export type {
   Sharp,
+  Metadata as SharpMetadata,
   Color as SharpColor,
   Region as SharpRegion,
   ResizeOptions as SharpResizeOptions,
