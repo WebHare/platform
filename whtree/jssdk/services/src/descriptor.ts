@@ -5,7 +5,7 @@ import * as crypto from "node:crypto";
 import { WebHareBlob } from "./webhareblob";
 import { basename, extname } from "node:path";
 import { isAbsoluteResource, toFSPath } from "./resources";
-import { createSharpImage } from "@webhare/deps";
+import { createSharpImage, type Sharp, type SharpMetadata } from "@webhare/deps";
 import type { HSVMVar } from "@webhare/harescript/src/wasm-hsvmvar";
 import { backendConfig, getFullConfigFile } from "@mod-system/js/internal/configuration";
 import { decodeBMP } from "./bmp-to-raw";
@@ -35,6 +35,16 @@ declare module "@webhare/services" {
 
 
 const MaxImageScanSize = 50 * 1024 * 1024; //Size above which we don't trust images. Now 50MB starting with WH5.9.2/WH6.0
+/* Progressive JPEGs, interlaced PNGs and WebP, GIF and HEIF/AVIF images can't be decoded sequentially, so libvips keeps the whole
+   image in memory while decoding it (a 3 KB AVIF file of 16000x16000 pixels takes 3.5 GB). So does our own BMP decoder. Limit these to 50 megapixels (eg. 8660x5773)
+   so a small file can't make us allocate gigabytes. Other images are limited by sharp's limitInputPixels (default 0x3FFF * 0x3FFF pixels),
+   which it already checks when reading the image header */
+const MaxNonSequentialImagePixels = 50_000_000;
+const NonSequentialImageFormats = ["webp", "gif", "heif"];
+/* sharp's stats() keeps the whole image in memory, so we shrink larger images before looking for their dominant color.
+   Smaller images aren't shrunk, so their dominant color stays exactly the same */
+const MaxDominantColorScanPixels = 4_000_000;
+const DominantColorScanSize = 2000;
 const BlobLinkValidity = 86400_000; //one day
 
 export const PackMethods = {
@@ -436,39 +446,80 @@ export function importIntExtLink(value: IntExtLink | null | ExportedIntExtLink, 
   return unmapExternalWHFSRef(value.internalLink, options).then(id => id ? new IntExtLink(id, { append: value.append }) : null);
 }
 
-export async function createRawBufferFromBMP(image: Blob | string) {
+export async function createRawBufferFromBMP(image: Blob | string, options?: { maxPixels?: number }) {
   if (typeof image === "string") { //a disk path
     const header = new Uint8Array(2);
     const fd = await open(image, 'r');
     await fd.read(header, 0, 2, 0);
     await fd.close();
     if (header[0] === 0x42 && header[1] === 0x4D) //'B' 'M' - Bitmap
-      return decodeBMP(await readFile(image));
+      return decodeBMP(await readFile(image), options);
   } else {
     const data = await image.arrayBuffer();
     const header = new Uint8Array(data.slice(0, 2));
     if (header[0] === 0x42 && header[1] === 0x4D) //'B' 'M' - Bitmap
-      return decodeBMP(Buffer.from(data)); //TODO avoid copy?
+      return decodeBMP(Buffer.from(data), options); //TODO avoid copy?
   }
   return null;
 }
 
-export async function createSharpImageFromBlob(image: Blob | string, options?: { unsafe?: boolean; mediaType?: string }) {
+/** Explain why an image is too expensive to decode, based on the header (which libvips reads without decoding the image)
+    @returns An error message, or null if the image can be processed
+*/
+function getImageDimensionsError(metadata: SharpMetadata): string | null {
+  const width = metadata.width ?? 0, height = metadata.height ?? 0;
+  if (width * height > MaxNonSequentialImagePixels) {
+    if (metadata.isProgressive)
+      return `Progressive or interlaced image of ${width}x${height} pixels exceeds the maximum of ${MaxNonSequentialImagePixels} pixels for such images`;
+    if (metadata.format && NonSequentialImageFormats.includes(metadata.format))
+      return `Image of format '${metadata.format}' and ${width}x${height} pixels exceeds the maximum of ${MaxNonSequentialImagePixels} pixels for this format`;
+  }
+  return null;
+}
+
+async function openSharpImageFromBlob(image: Blob | string, options?: { unsafe?: boolean; mediaType?: string }) {
   if (!options?.unsafe) { //validate input size
     const fileSize = typeof image === "string" ? (await stat(image)).size : image.size;
-    if (fileSize >= MaxImageScanSize && !options?.unsafe)
-      throw new Error(`Image size of ${fileSize} bytes exceeds maximum imsage size ${MaxImageScanSize} bytes.`);
+    if (fileSize >= MaxImageScanSize)
+      throw new Error(`Image size of ${fileSize} bytes exceeds maximum image size ${MaxImageScanSize} bytes.`);
   }
 
   if ((!options?.mediaType?.startsWith("image/") || options?.mediaType === "image/x-bmp")) { //we only check for a BMP if the image type doesn't show it being pointless
-    const decodedBMP = await createRawBufferFromBMP(image);
+    //We decode BMPs ourselves, completely in memory, so they get the same limit as other non-sequential formats
+    const decodedBMP = await createRawBufferFromBMP(image, { maxPixels: options?.unsafe ? undefined : MaxNonSequentialImagePixels });
     if (decodedBMP)
-      return await createSharpImage(decodedBMP.data, { raw: { width: decodedBMP.width, height: decodedBMP.height, channels: 4 }, failOn: options?.unsafe ? "none" : "warning" });
+      return await createSharpImage(decodedBMP.data, { raw: { width: decodedBMP.width, height: decodedBMP.height, channels: 4 } });
   }
 
-  /* Ignore broken images eg https://github.com/lovell/sharp/issues/1578 - 'Set this flag to false if you'd rather apply a "best effort" to decode images, even if the data is corrupt or invalid. (optional, default true)'
-      as we will often be dealing with images from external sources where we generally can't go back and ask for new images, or sensibly deal/report this type of failure? */
-  return await createSharpImage(typeof image === "string" ? image : await image.bytes(), { failOn: options?.unsafe ? "none" : "warning" });
+  /* failOn "error" accepts decoder warnings (eg. the nonzero Ah/Al byte some cameras write in the SOS header of a baseline JPEG, https://github.com/lovell/sharp/issues/1578)
+     but still rejects truncated and undecodable images. libvips recommends this level combined with only enabling the loaders we need (see loadSharp)
+     and checking image dimensions before processing: https://github.com/libvips/libvips/issues/5378 and https://www.libvips.org/API/current/developer-checklist.html */
+  return await createSharpImage(typeof image === "string" ? image : await image.bytes(), { failOn: options?.unsafe ? "none" : "error" });
+}
+
+/** Open an image for processing
+    @param image - Image data or a disk path
+    @param options - unsafe: Skip size and sanity checks, and try to decode broken images too. Only use this for images from trusted sources.
+                     mediaType: Media type of the image, if known
+    @throws If the image is too large or too expensive to decode, or can't be decoded
+*/
+export async function createSharpImageFromBlob(image: Blob | string, options?: { unsafe?: boolean; mediaType?: string }) {
+  const img = await openSharpImageFromBlob(image, options);
+  if (!options?.unsafe) {
+    const error = getImageDimensionsError(await img.metadata());
+    if (error)
+      throw new Error(error);
+  }
+  return img;
+}
+
+/** Get the statistics (eg. dominant color) of an image, shrinking a large image first so we don't keep all its pixels in memory */
+async function getImageStats(img: Sharp, metadata: SharpMetadata) {
+  if ((metadata.width ?? 0) * (metadata.height ?? 0) <= MaxDominantColorScanPixels)
+    return await img.stats();
+
+  const { data, info } = await img.resize(DominantColorScanSize, DominantColorScanSize, { fit: "inside" }).raw().toBuffer({ resolveWithObject: true });
+  return await (await createSharpImage(data, { raw: { width: info.width, height: info.height, channels: info.channels } })).stats();
 }
 
 export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean): Promise<Partial<ResourceMetadata>> {
@@ -487,9 +538,11 @@ export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean
 
   let metadata, stats;
   try {
-    const img = await createSharpImageFromBlob(image);
+    const img = await openSharpImageFromBlob(image);
     metadata = await img.metadata();
-    stats = getDominantColor ? await img.stats() : undefined;
+    //Still report the dimensions of an image that's too expensive to decode, but don't decode it to find its dominant color
+    if (getDominantColor && !getImageDimensionsError(metadata))
+      stats = await getImageStats(img, metadata);
   } catch (e) {
     if ((e as Error).message.match?.(/Something went wrong installing the "sharp" module/))
       throw e; //rethrow installation issues

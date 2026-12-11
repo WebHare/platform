@@ -166,5 +166,90 @@ test.runTests([
     const refCode = (await getResource("mod::webhare_testsuite/tests/jssdk/services/data/qr.png")).file;
     const refSharp = await createSharpImageFromBlob(refCode);
     await compareSharpImages(refSharp, qrSharp);
+  },
+
+  "Untrusted image checks",
+  async function () {
+    const source = await createSharpImage({ create: { width: 64, height: 32, channels: 3, background: "#00ff00" } });
+    const baseline = await source.clone().jpeg().toBuffer();
+    const progressive = await source.clone().jpeg({ progressive: true }).toBuffer();
+
+    //Accepts decoder warnings: a baseline JPEG with a nonzero Ah/Al byte in its SOS header gives 'Invalid SOS parameters for sequential JPEG'
+    const invalidSOS = patchJpegSegment(baseline, 0xDA, segment => segment[segment[4] * 2 + 7] = 0x01);
+    const resized = await (await createSharpImageFromBlob(new Blob([invalidSOS]))).resize(32).toBuffer();
+    test.eqPartial({ width: 32, height: 16, format: "jpeg" }, await (await createSharpImage(resized)).metadata());
+
+    //Rejects truncated images
+    const truncated = baseline.subarray(0, baseline.length / 2);
+    await test.throws(/premature end of JPEG/, async () => (await createSharpImageFromBlob(new Blob([truncated]))).resize(32).toBuffer());
+
+    //Rejects formats we don't support, such as SVG (libvips hasn't tested its SVG loader for security)
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>`;
+    await test.throws(/unsupported image format/, () => createSharpImageFromBlob(new Blob([svg])));
+
+    //Rejects images with too many pixels, as found in their header (sharp's limitInputPixels)
+    const huge = patchJpegSegment(baseline, 0xC0, segment => setJpegFrameSize(segment, 20000, 20000));
+    await test.throws(/exceeds pixel limit/, () => createSharpImageFromBlob(new Blob([huge])));
+
+    //Progressive images are fully decoded in memory, so they have a lower limit
+    const largeProgressive = patchJpegSegment(progressive, 0xC2, segment => setJpegFrameSize(segment, 8000, 7000));
+    await test.throws(/Progressive or interlaced image of 8000x7000 pixels exceeds the maximum/, () => createSharpImageFromBlob(new Blob([largeProgressive])));
+    const largeBaseline = patchJpegSegment(baseline, 0xC0, segment => setJpegFrameSize(segment, 8000, 7000));
+    test.eqPartial({ width: 8000, height: 7000 }, await (await createSharpImageFromBlob(new Blob([largeBaseline]))).metadata());
+
+    //We still report the dimensions of images we won't process, but don't decode them to get their dominant color
+    test.eqPartial({ width: 8000, height: 7000, mediaType: "image/jpeg", dominantColor: null }, (await ResourceDescriptor.from(Buffer.from(largeProgressive), { getDominantColor: true })).getMetadata());
+    test.eqPartial({ width: 64, height: 32, mediaType: "image/jpeg", dominantColor: /^#/ }, (await ResourceDescriptor.from(Buffer.from(progressive), { getDominantColor: true })).getMetadata());
+
+    //WebP, GIF and HEIF/AVIF images are fully decoded in memory too
+    const largeWebP = (await getResource("mod::webhare_testsuite/tests/jssdk/services/data/large-8000x7000.webp")).file;
+    await test.throws(/format 'webp' and 8000x7000 pixels exceeds the maximum/, () => createSharpImageFromBlob(largeWebP));
+    test.eqPartial({ width: 8000, height: 7000, mediaType: "image/webp", dominantColor: null }, (await ResourceDescriptor.from(largeWebP, { getDominantColor: true })).getMetadata());
+
+    //We decode BMPs ourselves, and check their dimensions before allocating memory for them
+    test.eqPartial({ width: 2, height: 2, format: "raw" }, await (await createSharpImageFromBlob(new Blob([makeBMPHeader(2, 2), Buffer.alloc(16)]))).metadata());
+    await test.throws(/BMP image of 60000x60000 pixels exceeds the maximum/, () => createSharpImageFromBlob(new Blob([makeBMPHeader(60000, 60000)])));
+    await test.throws(/Invalid BMP dimensions 0x10/, () => createSharpImageFromBlob(new Blob([makeBMPHeader(0, 10)])));
+
+    //Large images are shrunk before looking for their dominant color
+    const sixMegapixels = await (await createSharpImage({ create: { width: 3000, height: 2000, channels: 3, background: "#00ff00" } })).jpeg().toBuffer();
+    test.eqPartial({ width: 3000, height: 2000, mediaType: "image/jpeg", dominantColor: /^#[0-9A-F]{2}F[0-9A-F]/ }, (await ResourceDescriptor.from(sixMegapixels, { getDominantColor: true })).getMetadata());
   }
 ]);
+
+/** Find the first JPEG segment with the specified marker and let the callback modify it (the segment starts at its 0xFF marker byte) */
+function patchJpegSegment(jpeg: Buffer, marker: number, patch: (segment: Buffer) => void): Buffer<ArrayBuffer> {
+  const result = Buffer.from(jpeg);
+  for (let pos = 2; pos < result.length;) { //skip SOI
+    if (result[pos] !== 0xFF)
+      throw new Error(`Expected a JPEG marker at offset ${pos}`);
+    const length = result.readUInt16BE(pos + 2);
+    if (result[pos + 1] === marker) {
+      patch(result.subarray(pos, pos + 2 + length));
+      return result;
+    }
+    if (result[pos + 1] === 0xDA)
+      break; //entropy coded data follows the SOS segment
+    pos += 2 + length;
+  }
+  throw new Error(`JPEG marker 0xFF${marker.toString(16).toUpperCase()} not found`);
+}
+
+/** Create the header of an uncompressed 24 bits BMP image (its pixel data should follow) */
+function makeBMPHeader(width: number, height: number): Buffer<ArrayBuffer> {
+  const header = Buffer.alloc(54);
+  header.write("BM", 0);
+  header.writeUInt32LE(54, 10); //offset of the pixel data
+  header.writeUInt32LE(40, 14); //BITMAPINFOHEADER size
+  header.writeUInt32LE(width, 18);
+  header.writeInt32LE(height, 22);
+  header.writeUInt16LE(1, 26); //planes
+  header.writeUInt16LE(24, 28); //bits per pixel
+  return header;
+}
+
+/** Set the dimensions in a JPEG SOFn segment */
+function setJpegFrameSize(segment: Buffer, width: number, height: number) {
+  segment.writeUInt16BE(height, 5);
+  segment.writeUInt16BE(width, 7);
+}
