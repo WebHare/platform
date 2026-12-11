@@ -37,6 +37,7 @@
             <option rowkey="none" selected="true" />
             <option rowkey="json" />
             <option rowkey="hson" />
+            <option rowkey="yaml" />
           </select>
           <textarea name="data" width="1pr" height="1pr" />
         </tab>
