@@ -281,6 +281,80 @@ async function testCLISubCommandParse() {
     }
   }, ["hidden-cmd"]));
 
+  // Aliases resolve to the real subcommand name
+  const aliasData = {
+    subCommands: {
+      "bump-hsts": {
+        aliases: ["bumphsts"],
+        flags: { a: { default: false } },
+        arguments: [{ name: "<f1>" }],
+      },
+      "other": {},
+    }
+  } as const;
+  test.eq({
+    cmd: ["bump-hsts"],
+    args: { f1: "x" },
+    opts: { a: true },
+    specifiedOpts: ["a"],
+    globalOpts: {},
+    specifiedGlobalOpts: [],
+  }, await parse(aliasData, ["bumphsts", "-a", "x"]));
+  test.eq({
+    cmd: ["bump-hsts"],
+    args: { f1: "x" },
+    opts: { a: false },
+    specifiedOpts: [],
+    globalOpts: {},
+    specifiedGlobalOpts: [],
+  }, await parse(aliasData, ["bump-hsts", "x"]));
+  await test.throws(/Unknown subcommand: "bumphst", did you mean "bump-hsts"/, () => parse(aliasData, ["bumphst", "x"]));
+  // Only the subcommand is resolved as an alias, not arguments that happen to match one
+  test.eq({ f1: "bumphsts" }, (await parse(aliasData, ["bumphsts", "bumphsts"])).args);
+
+  // An alias may not clash with another subcommand's name or alias
+  await test.throws(/Subcommand alias 'other' is used more than once, or clashes/, () => parse({ subCommands: { "bump-hsts": { aliases: ["other"] }, "other": {} } }, ["other"]));
+  await test.throws(/Subcommand alias 'old' is used more than once, or clashes/, () => parse({ subCommands: { a: { aliases: ["old"] }, b: { deprecatedAliases: ["old"] } } }, ["a"]));
+  await test.throws(/Subcommand alias 'old' is used more than once, or clashes/, () => parse({ subCommands: { a: { aliases: ["old", "old"] } } }, ["a"]));
+
+  // Deprecated aliases also resolve to the real subcommand name, but warn
+  {
+    let output = "";
+    using ref = addConsoleCallback((data) => output += data);
+    void ref;
+
+    const deprecatedAliasData = {
+      subCommands: {
+        sub: {
+          subCommands: {
+            compile: {
+              deprecatedAliases: ["recompile"],
+              arguments: [{ name: "<f1>" }],
+            },
+          }
+        }
+      }
+    } as const;
+    test.eq({
+      cmd: ["sub", "compile"],
+      args: { f1: "x" },
+      opts: {},
+      specifiedOpts: [],
+      globalOpts: {},
+      specifiedGlobalOpts: [],
+    }, await parse(deprecatedAliasData, ["sub", "recompile", "x"]));
+    test.eq(`Warning: subcommand 'sub recompile' is deprecated, use 'sub compile' instead\n`, output);
+
+    output = "";
+    await parse(deprecatedAliasData, ["sub", "compile", "x"]);
+    test.eq("", output);
+
+    // The warning includes the command name, if set
+    output = "";
+    await parse({ ...deprecatedAliasData, name: "wh tool" }, ["sub", "recompile", "x"]);
+    test.eq(`Warning: subcommand 'wh tool sub recompile' is deprecated, use 'wh tool sub compile' instead\n`, output);
+  }
+
   test.eq({
     cmd: ["cmd"],
     args: { f1: "a", f2: "b" },
@@ -1086,6 +1160,20 @@ async function testCLIAutoCompletion() {
   test.eq(["visible\n"], await runAutoComplete(hiddenCommandData, [""], { cwd }));
   test.eq([], await runAutoComplete(hiddenCommandData, ["h"], { cwd }));
 
+  const aliasCommandData: ParseData = {
+    subCommands: {
+      "bump-hsts": {
+        aliases: ["bumphsts"],
+        description: "Bump HSTS",
+        arguments: [{ name: "<file>", type: { parseValue: (arg: string) => arg, autoComplete: () => ["file1"] } }],
+      },
+    },
+  };
+
+  test.eq(["bump-hsts\n"], await runAutoComplete(aliasCommandData, ["bump"], { cwd }));
+  test.eq([], await runAutoComplete(aliasCommandData, ["bumph"], { cwd }));
+  test.eq(["file1\n"], await runAutoComplete(aliasCommandData, ["bumphsts", "f"], { cwd }));
+
   // Autocomplete subcommand options
   test.eq(["--1by1\n", "--format\n", "--output\n", "--verbose\n", "-f\n", "-o\n", "-v\n"], await runAutoComplete(mockData, ["convert", "-"], { cwd }));
   test.eq(["--1by1\n", "--format\n", "--output\n", "--verbose\n"], await runAutoComplete(mockData, ["convert", "--"], { cwd }));
@@ -1143,6 +1231,35 @@ function testCLIHelpHiddenSubcommands() {
 
   test.eq(`Subcommands:
   visible               Visible command
+`, output);
+
+  output = "";
+  printHelp({
+    subCommands: {
+      "bump-hsts": {
+        aliases: ["bumphsts"],
+        description: "Bump HSTS",
+      },
+    },
+  });
+  test.eq(`Subcommands:
+  bump-hsts             Bump HSTS
+`, output);
+
+  output = "";
+  printHelp({
+    subCommands: {
+      "bump-hsts": {
+        aliases: ["bumphsts"],
+        description: "Bump HSTS",
+        flags: { fast: { description: "Do it fast" } },
+      },
+    },
+  }, { command: ["bumphsts"] });
+  test.eq(`Subcommand: bump-hsts
+  Description: Bump HSTS
+  Options:
+    --fast                Do it fast
 `, output);
 }
 
