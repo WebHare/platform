@@ -1,0 +1,159 @@
+<?wh
+
+LOADLIB "wh::javascript.whlib";
+
+LOADLIB "mod::platform/lib/dialogs.whlib";
+LOADLIB "mod::system/lib/screenbase.whlib";
+LOADLIB "mod::tollium/lib/gettid.whlib";
+LOADLIB "mod::tollium/lib/screenbase.whlib";
+LOADLIB "mod::wrd/lib/api.whlib";
+
+
+/** Set up a user selector for the users of a WRD schema, prefilled with the current user if that's a user of the schema
+    @param runas - The <wrd:selectentity>
+    @param wrdschema - The schema
+    @param userapi - this->contexts->userapi of the screen
+    @param user - this->contexts->user of the screen */
+MACRO SetupRunAs(OBJECT runas, OBJECT wrdschema, OBJECT userapi, OBJECT user) {
+  runas->visible := ObjectExists(wrdschema) AND ObjectExists(wrdschema->accounttype);
+  IF (NOT runas->visible)
+    RETURN;
+
+  runas->domain := wrdschema->accounttype;
+  //Prefill with the current user if the server's users are the users of the schema we're logged in with
+  runas->value := ObjectExists(userapi) AND userapi->wrdschema->tag = wrdschema->tag ? user->entityid : 0;
+}
+
+PUBLIC STATIC OBJECTTYPE MCPTools EXTEND DashboardPanelBase <
+  /// Whether the panel has been loaded. There's no Init: the dashboard calls RefreshDashboardPanel right after opening it
+  BOOLEAN loaded;
+
+  UPDATE PUBLIC MACRO RefreshDashboardPanel() {
+    STRING current := ^wrdschema->value;
+    this->LoadSchemas();
+    IF (NOT this->loaded OR ^wrdschema->value != current) {
+      this->loaded := TRUE;
+      this->OnSchemaChange();
+    }
+    ELSE
+      this->LoadTools();
+  }
+
+  UPDATE PUBLIC INTEGER FUNCTION GetSuggestedRefreshFrequency() {
+    RETURN 0; //the servers and tools only change when the configuration is applied
+  }
+
+  /// Offer the WRD schemas of servers with tools, keeping the current selection or defaulting to the primary user schema
+  MACRO LoadSchemas() {
+    RECORD info := CallJS("mod::platform/js/mcp/dashboard.ts#getMCPToolSchemasForHS");
+    STRING current := ^wrdschema->value;
+    ^wrdschema->options := SELECT rowkey := tag
+                                , title := tag = info.primary ? `${tag} ${this->GetTid(".primaryuserschema")}` : tag
+                             FROM ToRecordArray(info.schemas, "tag");
+
+    STRING ARRAY preferred := [ current, info.primary ];
+    FOREVERY (STRING tag FROM preferred)
+      IF (tag != "" AND tag IN info.schemas) {
+        ^wrdschema->value := tag;
+        BREAK;
+      }
+  }
+
+  MACRO OnSchemaChange() {
+    SetupRunAs(^runas, ^wrdschema->value != "" ? OpenWRDSchema(^wrdschema->value) : DEFAULT OBJECT, this->contexts->userapi, this->contexts->user);
+    this->LoadTools();
+  }
+
+  RECORD ARRAY FUNCTION FormatRows(RECORD ARRAY rows) {
+    RETURN SELECT *
+                , readonly := readonly ? GetTid("~yes") : ""
+                , subnodes := this->FormatRows(subnodes)
+             FROM rows;
+  }
+
+  /// Show the selected schema's servers and tools
+  MACRO LoadTools() {
+    RECORD ARRAY servers := ^wrdschema->value = "" ? RECORD[] : this->FormatRows(CallJS("mod::platform/js/mcp/dashboard.ts#getMCPServerTreeForHS", ^wrdschema->value));
+    //The list ignores 'expanded' in new rows once it has had rows, so expand servers that weren't shown yet ourselves
+    STRING ARRAY shown := SELECT AS STRING ARRAY rowkey FROM ^tools->rows;
+    STRING ARRAY expanded := STRING[ ...^tools->expanded, ...(SELECT AS STRING ARRAY rowkey FROM servers WHERE rowkey NOT IN shown) ];
+    ^tools->rows := servers;
+    ^tools->expanded := expanded;
+  }
+
+  MACRO DoServerProperties() {
+    this->RunScreen("#serverproperties", CELL[ server := ^tools->selection.name ]);
+  }
+
+  MACRO DoTestTool() {
+    RunMCPToolDebugDialog(this, ^tools->selection.server, ^tools->selection.name, CELL[ runas := ^runas->visible ? ^runas->value : 0 ]);
+  }
+>;
+
+
+PUBLIC STATIC OBJECTTYPE ServerProperties EXTEND TolliumScreenBase <
+  MACRO Init(RECORD data) {
+    RECORD props := CallJS("mod::platform/js/mcp/dashboard.ts#getMCPServerPropertiesForHS", data.server);
+    this->frame->title := this->GetTid(".serverpropertiestitle", data.server);
+    ^servertitle->value := props.title;
+    ^wrdschema->value := props.wrdschema || (props.primaryuserschema ? ` ${this->GetTid(".primaryuserschema")}` : "");
+    ^url->value := props.url;
+    ^url->visible := props.url != "";
+    ^nourl->value := this->GetTid(".nourl", props.wrdschema);
+    ^nourl->visible := props.url = "";
+    ^claudecommand->value := props.claudecommand;
+    ^claudecommand->visible := props.claudecommand != "";
+  }
+>;
+
+
+PUBLIC STATIC OBJECTTYPE TestTool EXTEND TolliumScreenBase <
+  STRING server;
+  STRING tool;
+  RECORD info;
+  /// The arguments to start with, and to go back to with Reset
+  STRING parameters;
+
+  MACRO Init(RECORD data) {
+    this->server := data.server;
+    this->tool := data.tool;
+    this->info := CallJS("mod::platform/js/mcp/dashboard.ts#getMCPToolTestInfoForHS", this->server, this->tool);
+
+    this->frame->title := this->GetTid(".testtitle", this->tool, this->server);
+    ^toolname->value := this->tool || (this->info.title != "" ? ` (${this->info.title})` : "");
+    ^description->value := this->info.description;
+    ^description->visible := this->info.description != "";
+    this->parameters := data.parameters ?? this->info.template;
+    ^parameters->value := this->parameters;
+    ^inputschema->value := this->info.inputschema;
+
+    OBJECT wrdschema := OpenWRDSchema(this->info.wrdschema);
+    IF (NOT ObjectExists(wrdschema) OR NOT ObjectExists(wrdschema->accounttype)) {
+      //Without users to run the tool as it can't be tested
+      ^runas->visible := FALSE;
+      ^run->enabled := FALSE;
+      ^result->value := this->GetTid(ObjectExists(wrdschema) ? ".noaccounttype" : ".noschema", this->info.wrdschema);
+      RETURN;
+    }
+
+    SetupRunAs(^runas, wrdschema, this->contexts->userapi, this->contexts->user);
+    //Start with the user selected on the panel
+    IF (data.runas != 0)
+      ^runas->value := data.runas;
+  }
+
+  MACRO DoRun() {
+    IF (^runas->value = 0) {
+      this->RunSimpleScreen("error", this->GetTid(".selectuser"));
+      RETURN;
+    }
+    IF (this->info.needsconfirm AND this->RunSimpleScreen("confirm", this->GetTid(".confirmrun", this->tool)) != "yes")
+      RETURN;
+
+    ^result->value := CallJS("mod::platform/js/mcp/dashboard.ts#runMCPToolForHS", this->server, this->tool, ^parameters->value, ^runas->value);
+  }
+
+  MACRO DoReset() {
+    ^parameters->value := this->parameters;
+  }
+>;

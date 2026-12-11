@@ -17,6 +17,9 @@ Test/CI code must use the following test libraries/TypeScript imports and import
 - `@webhare/test-backend` - Test APIs specifically for backend/server-side code
 - `@mod-webhare_testsuite/js/wts-backend.ts` - Test APIs specifically for backend/server-side code living in the `webhare_testsuite` module
 
+Code in modules that aren't built in (ie. not in `whconstant_builtinmodules`), including `webhare_testsuite`, can't import the platform's npm dependencies directly (eg. `yaml`):
+`wh checkmodule` fails on them in CI. Use the re-exports in `@webhare/deps` instead, eg. `import { YAML } from "@webhare/deps"`.
+
 ## Skills
 Skills are kept in two places, depending on who needs them:
 - `.agents/skills/` (this repository) - skills that are only useful when developing the WebHare platform itself,

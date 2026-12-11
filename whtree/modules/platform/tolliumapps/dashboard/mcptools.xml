@@ -1,0 +1,117 @@
+<screens xmlns="http://www.webhare.net/xmlns/tollium/screens"
+         xmlns:wrd="http://www.webhare.net/xmlns/wrd/components"
+         gid="tolliumapps.dashboard.mcptools"
+         library="mcptools.whlib">
+
+  <screen name="mcptools" tid=".title">
+    <actions>
+      <action name="testtool" onexecute="dotesttool">
+        <enableon source="tools" min="1" max="1" checkflags="istool" />
+      </action>
+      <action name="serverproperties" tid="~properties" onexecute="doserverproperties">
+        <enableon source="tools" min="1" max="1" checkflags="!istool" />
+      </action>
+      <!-- Double-click tests a tool and shows the properties of a server -->
+      <action name="open" title="">
+        <enableon source="tools" min="1" max="1" checkflags="istool" onexecute="dotesttool" />
+        <enableon source="tools" min="1" max="1" checkflags="!istool" onexecute="doserverproperties" />
+      </action>
+    </actions>
+
+    <menus>
+      <menu name="toolmenu">
+        <item action="serverproperties" />
+        <item action="testtool" />
+      </menu>
+    </menus>
+
+    <body spacers="none">
+      <panel backgroundcolor="#f0f0f0" borders="bottom" spacers="left right">
+        <line>
+          <select name="wrdschema" type="pulldown" rowkeytype="string" onchange="onschemachange" tid=".wrdschema" />
+          <wrd:selectentity name="runas" type="dialog" tid=".runas" />
+        </line>
+      </panel>
+      <grid height="1pr">
+        <cell width="1pr">
+          <list name="tools"
+                height="1pr"
+                borders="right"
+                rowkeytype="string"
+                selectmode="single"
+                openaction="open"
+                selectcontextmenu="toolmenu"
+                flags="istool"
+                emptytid=".noservers">
+            <column name="name" type="text" width="2pr" tree="true" tid="~name" />
+            <column name="title" type="text" width="2pr" tid="~title" />
+            <column name="source" type="text" width="1pr" />
+            <column name="readonly" type="text" width="10x" />
+          </list>
+        </cell>
+        <cell spacers="top left right">
+          <button width="1pr" action="serverproperties" />
+          <button width="1pr" action="testtool" />
+        </cell>
+      </grid>
+    </body>
+  </screen>
+
+  <screen name="serverproperties" title="" footerbuttons="close" allowresize="true">
+    <actions>
+      <copyaction name="copyclaudecommand" source="claudecommand" title="" />
+    </actions>
+    <body>
+      <text name="servertitle" tid="~title" />
+      <text name="wrdschema" tid=".wrdschema" />
+      <url name="url" tid="~url" width="1pr" minwidth="90x" />
+      <text name="nourl" tid="~url" wordwrap="true" width="1pr" />
+      <textedit name="claudecommand" tid=".claudecommand" width="1pr" enabled="false">
+        <button action="copyclaudecommand" icon="tollium:actions/copy" />
+      </textedit>
+    </body>
+  </screen>
+
+  <screen name="testtool" width="160x" height="40x" allowresize="true">
+    <actions>
+      <action name="run" onexecute="dorun" />
+      <action name="reset" onexecute="doreset" />
+    </actions>
+    <body>
+      <text name="toolname" tid=".tool" />
+      <text name="description" tid="~description" wordwrap="true" width="1pr" />
+      <wrd:selectentity name="runas" type="dialog" tid=".runas" required="true" />
+      <panel spacers="top" height="1pr">
+        <split type="horizontal" height="1pr">
+          <part width="1pr" spacers="right">
+            <tabs width="1pr" height="1pr">
+              <tab tid=".parameters">
+                <codeedit name="parameters" type="text" width="1pr" height="1pr" />
+              </tab>
+              <tab tid=".inputschema">
+                <codeedit name="inputschema" type="text" width="1pr" height="1pr" enabled="false" />
+              </tab>
+            </tabs>
+            <line layout="right">
+              <button action="run" />
+              <button action="reset" />
+            </line>
+          </part>
+          <part width="1pr" spacers="left">
+            <tabs width="1pr" height="1pr">
+              <tab tid=".result">
+                <codeedit name="result" type="text" width="1pr" height="1pr" enabled="false" />
+              </tab>
+            </tabs>
+          </part>
+        </split>
+      </panel>
+    </body>
+    <footer>
+      <line layout="right">
+        <button tid="~close" tolliumresult="cancel" />
+      </line>
+    </footer>
+  </screen>
+
+</screens>

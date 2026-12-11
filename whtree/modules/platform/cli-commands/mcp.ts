@@ -2,6 +2,7 @@
 
 import { CLIRuntimeError, enumOption, runCli } from "@webhare/cli";
 import { getOpenIDIssuer } from "@webhare/auth";
+import { describeMCPServer } from "@webhare/mcp";
 import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { runInWork } from "@webhare/whdb";
 import { compressUUID } from "@webhare/auth/src/identity";
@@ -11,7 +12,7 @@ import type { MCPServerDescriptor } from "@mod-system/js/internal/generation/gen
 import { getAuthServerMetadataURL } from "@mod-platform/js/auth/openid";
 import { formatTable } from "@mod-platform/js/cli/output";
 import { getMCPServerInstructions } from "@mod-platform/js/mcp/tools";
-import { getMCPServersForSchema, getMCPServerURL, getMCPServerWRDSchema, mcpPathPrefix } from "@mod-platform/js/mcp/servers";
+import { getMCPServersForSchema, getMCPServerWRDSchema, mcpPathPrefix } from "@mod-platform/js/mcp/servers";
 import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
 import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 
@@ -29,16 +30,15 @@ function getServer(name: string): MCPServerDescriptor {
 /** Describe an MCP server: where it's offered and who can use it
     @param server - The server's declaration */
 async function describeServer(server: MCPServerDescriptor) {
-  const wrdSchema = await getMCPServerWRDSchema(server);
+  const { title, wrdSchema, primaryUserSchema, url } = await describeMCPServer(server.name);
   const schemaExists = await wrd<WRDSchemaLike["platform:basewrdschema"]>(wrdSchema).exists();
   const issuer = schemaExists ? await getOpenIDIssuer(wrdSchema) : null;
-  const url = issuer ? getMCPServerURL(server.name, issuer) : null;
   const registration = schemaExists ? await getMCPRegistrationSettings(wrdSchema) : null;
   return {
     name: server.name,
-    title: server.title,
+    title,
     wrdSchema,
-    primaryUserSchema: server.wrdSchema === null,
+    primaryUserSchema,
     schemaExists,
     issuer,
     url,

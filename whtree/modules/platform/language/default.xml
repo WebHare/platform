@@ -246,6 +246,34 @@
           <text tid="postgresql-unuseddb">An unused database appears to exist in <param p="1"/>. Delete it to save space</text>
         </textgroup>
       </textgroup>
+      <textgroup gid="groups">   <!-- tolliumapps.dashboard.groups -->
+        <text tid="ai">Artificial Intelligence</text>
+      </textgroup>
+      <textgroup gid="mcptools">   <!-- tolliumapps.dashboard.mcptools -->
+        <text tid="claudecommand">Add to Claude Code</text>
+        <text tid="confirmrun">'<param p="1"/>' is not marked as read-only and may change data. Run it anyway?</text>
+        <text tid="inputschema">Input schema</text>
+        <text tid="noaccounttype">WRD schema '<param p="1"/>' has no account type, so there are no users to run the tool as</text>
+        <text tid="nodebugright">Only users with the 'system:sysop' right can debug MCP tools, as it runs them as another user</text>
+        <text tid="noschema">WRD schema '<param p="1"/>' does not exist, so there are no users to run the tool as</text>
+        <text tid="noservers">No MCP servers offer any tools</text>
+        <text tid="nourl">None: no site hosts an identity provider for WRD schema '<param p="1"/>'</text>
+        <text tid="parameters">Parameters</text>
+        <text tid="primaryuserschema">(primary user management schema)</text>
+        <text tid="readonly">Read-only</text>
+        <text tid="reset">Reset</text>
+        <text tid="result">Result</text>
+        <text tid="run">Run</text>
+        <text tid="runas">Run as</text>
+        <text tid="selectuser">Select the user to run the tool as</text>
+        <text tid="serverpropertiestitle">Properties of '<param p="1"/>'</text>
+        <text tid="source">Source</text>
+        <text tid="testtitle">Test '<param p="1"/>' on '<param p="2"/>'</text>
+        <text tid="testtool">Test</text>
+        <text tid="title">MCP Tools</text>
+        <text tid="tool">Tool</text>
+        <text tid="wrdschema">WRD schema</text>
+      </textgroup>
     </textgroup>
     <textgroup gid="publisher">   <!-- tolliumapps.publisher -->
       <textgroup gid="common">   <!-- tolliumapps.publisher.common -->

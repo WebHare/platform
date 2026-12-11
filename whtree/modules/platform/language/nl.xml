@@ -234,6 +234,36 @@
         <text tid="shareapplicationlink">Applicatielink delen</text>
       </textgroup>
     </textgroup>
+    <textgroup gid="dashboard">   <!-- tolliumapps.dashboard -->
+      <textgroup gid="groups">   <!-- tolliumapps.dashboard.groups -->
+        <text tid="ai">Kunstmatige intelligentie</text>
+      </textgroup>
+      <textgroup gid="mcptools">   <!-- tolliumapps.dashboard.mcptools -->
+        <text tid="claudecommand">Toevoegen aan Claude Code</text>
+        <text tid="confirmrun">'<param p="1"/>' is niet gemarkeerd als alleen-lezen en kan gegevens wijzigen. Toch uitvoeren?</text>
+        <text tid="inputschema">Invoerschema</text>
+        <text tid="noaccounttype">WRD-schema '<param p="1"/>' heeft geen accounttype, dus er zijn geen gebruikers om de tool mee uit te voeren</text>
+        <text tid="nodebugright">Alleen gebruikers met het recht 'system:sysop' kunnen MCP-tools debuggen, omdat dat ze als een andere gebruiker uitvoert</text>
+        <text tid="noschema">WRD-schema '<param p="1"/>' bestaat niet, dus er zijn geen gebruikers om de tool mee uit te voeren</text>
+        <text tid="noservers">Er zijn geen MCP-servers die tools aanbieden</text>
+        <text tid="nourl">Geen: er is geen site met een identity provider voor WRD-schema '<param p="1"/>'</text>
+        <text tid="parameters">Parameters</text>
+        <text tid="primaryuserschema">(primair gebruikersbeheerschema)</text>
+        <text tid="readonly">Alleen-lezen</text>
+        <text tid="reset">Herstellen</text>
+        <text tid="result">Resultaat</text>
+        <text tid="run">Uitvoeren</text>
+        <text tid="runas">Uitvoeren als</text>
+        <text tid="selectuser">Selecteer de gebruiker namens wie de tool wordt uitgevoerd</text>
+        <text tid="serverpropertiestitle">Eigenschappen van '<param p="1"/>'</text>
+        <text tid="source">Bron</text>
+        <text tid="testtitle">'<param p="1"/>' testen op '<param p="2"/>'</text>
+        <text tid="testtool">Testen</text>
+        <text tid="title">MCP-tools</text>
+        <text tid="tool">Tool</text>
+        <text tid="wrdschema">WRD-schema</text>
+      </textgroup>
+    </textgroup>
     <textgroup gid="publisher">   <!-- tolliumapps.publisher -->
       <textgroup gid="common">   <!-- tolliumapps.publisher.common -->
         <text tid="newobject-name">Nieuw <param p="1"/></text>

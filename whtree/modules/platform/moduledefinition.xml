@@ -46,6 +46,16 @@
                  startmacro="tolliumapps/applicationlink/applicationlink.whlib#runApplicationLink">
       <accesscheck />
     </application>
+
+    <dashboardgroup name="ai" orderafter="system:ap" tid="tolliumapps.dashboard.groups.ai" />
+    <dashboardpanel name="mcptools"
+                    group="ai"
+                    screen="tolliumapps/dashboard/mcptools.xml#mcptools"
+                    tid="tolliumapps.dashboard.mcptools.title">
+      <accesscheck>
+        <requireright right="system:sysop" />
+      </accesscheck>
+    </dashboardpanel>
   </portal>
 
   <backend>

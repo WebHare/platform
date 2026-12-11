@@ -23,6 +23,17 @@ mcpServers:
   identity provider.
 
 `wh mcp list` lists the declared servers and `wh mcp describe <server>` shows a server's URL, tools and instructions.
+In code, `describeMCPServer` returns a server's title, WRD schema and URL:
+
+```ts
+import { describeMCPServer } from "@webhare/mcp";
+
+const { title, wrdSchema, primaryUserSchema, url } = await describeMCPServer("mymodule:portal");
+```
+
+`url` is `null` if no site hosts an identity provider for the schema, and `primaryUserSchema` tells whether the server
+follows the primary user management schema. It throws an `MCPServerOpenError` with code `unknown-server` if the server
+hasn't been declared.
 
 ## Client registration
 

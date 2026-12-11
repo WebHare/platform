@@ -47,5 +47,5 @@ export type MCPToolOutput<Handler extends (...args: never[]) => unknown> =
 
 export { createMCPClient, MCPProtocolError, MCPHTTPError, defaultProtocolVersion } from "./client";
 export type { MCPClient, MCPClientOptions, MCPToolDefinition, MCPToolAnnotations, MCPImplementation, MCPInitializeResult } from "./client";
-export { openMCPServer, MCPServerOpenError } from "@mod-platform/js/mcp/local";
-export type { MCPServerConnection, MCPServerOpenErrorCode, OpenMCPServerOptions } from "@mod-platform/js/mcp/local";
+export { openMCPServer, describeMCPServer, MCPServerOpenError } from "@mod-platform/js/mcp/local";
+export type { MCPServerConnection, MCPServerDescription, MCPServerOpenErrorCode, OpenMCPServerOptions } from "@mod-platform/js/mcp/local";
