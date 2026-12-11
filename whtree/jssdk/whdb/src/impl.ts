@@ -506,11 +506,26 @@ export class WHDBConnectionImpl implements WHDBConnection {
 
   passthroughQuery(query: Buffer | AsyncIterable<Buffer>, callback: PGPassthroughQueryCallback): void {
     const client = this.waitConnected();
-    if (!isPromise(client))
+    if (!isPromise(client)) {
       client.passthroughQuery(query, callback);
-    else void client.then(c => {
-      c.passthroughQuery(query, callback);
-    }, e => callback(e));
+      return;
+    }
+
+    // Still connecting. We can't throw to our caller anymore, so report failures through the callback
+    const toError = (e: unknown) => isError(e) ? e : new Error(String(e), { cause: e });
+    void client.then(c => {
+      let invoked = false;
+      try {
+        c.passthroughQuery(query, data => {
+          invoked = true;
+          callback(data);
+        });
+      } catch (e) {
+        if (invoked) // the exception came from the callback itself, don't invoke it again
+          throw e;
+        callback(toError(e));
+      }
+    }, e => callback(toError(e)));
   }
 
   async close() {

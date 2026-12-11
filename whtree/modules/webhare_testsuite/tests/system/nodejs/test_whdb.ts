@@ -1,6 +1,6 @@
 import { WebHareBlob, ResourceDescriptor, lockMutex, hasMutex, subscribeToEventStream, writeRegistryKey } from "@webhare/services";
 import * as test from "@webhare/test";
-import { isPromise, sleep } from "@webhare/std";
+import { isError, isPromise, sleep } from "@webhare/std";
 import { defaultDateTime, maxDateTime } from "@webhare/hscompat";
 import { db, beginWork, commitWork, rollbackWork, onFinishWork, broadcastOnCommit, isWorkOpen, uploadBlob, query, nextVal, nextVals, isSameUploadedBlob, runInWork, runInSeparateWork } from "@webhare/whdb";
 import type { WebHareTestsuiteDB } from "wh:db/webhare_testsuite";
@@ -11,7 +11,7 @@ import { CodeContext } from "@webhare/services/src/codecontexts";
 import { __getBlobDatabaseId } from "@webhare/whdb/src/blobs";
 import { WebHareMemoryBlob, WebHareNativeBlob } from "@webhare/services/src/webhareblob";
 import { AsyncWorker } from "@mod-system/js/internal/worker";
-import { workHasMutex, isDatabaseError, overrideValueType, getConnection, type WHDBConnectionImpl, type FinishHandler } from "@webhare/whdb/src/impl";
+import { workHasMutex, isDatabaseError, overrideValueType, getConnection, type WHDBConnection, type WHDBConnectionImpl, type FinishHandler } from "@webhare/whdb/src/impl";
 import { getCurrentPGVersion } from "@webhare/whdb/src/management";
 
 async function cleanup() {
@@ -754,7 +754,27 @@ async function testClosedConnectionHandling() {
   await worker2.callRemote("@mod-webhare_testsuite/tests/system/nodejs/data/context-tests.ts#testQueryInNewContext");
 }
 
+/** Runs a passthrough query, resolves with the response or the error reported to the callback */
+function runPassthroughQuery(conn: WHDBConnection, packets: Buffer) {
+  const result = Promise.withResolvers<Buffer | Error>();
+  const buffers: Buffer[] = [];
+  conn.passthroughQuery(packets, data => {
+    if (isError(data))
+      result.resolve(data);
+    else if (data)
+      buffers.push(data);
+    else
+      result.resolve(Buffer.concat(buffers));
+  });
+  return result.promise;
+}
+
 async function testDeferredConnectionHandling() {
+  // Parse, Bind, Describe, Execute and Sync for 'select 1'
+  const selectOne = Buffer.from("50000000100073656c6563742031000000420000000e0000000000000001000144000000065000450000000900000000005300000004", "hex");
+  // Only the Parse message, this query is rejected because it doesn't end with a Sync
+  const parseOnly = Buffer.from("50000000100073656c6563742031000000", "hex");
+
   // STORY: Closing a connection that is still being opened waits for it and closes it
   {
     const context = new CodeContext("test_whdb: close while connecting");
@@ -788,6 +808,70 @@ async function testDeferredConnectionHandling() {
     opened.resolve();
     await test.wait(() => closed, "The connection should be closed once it has been opened");
     test.eq(undefined, conn.client);
+  }
+
+  // STORY: A failing connection attempt is reported to a deferred passthrough query and doesn't break close()
+  {
+    const context = new CodeContext("test_whdb: failed connection attempt");
+    const conn = context.run(() => getConnection()) as WHDBConnectionImpl;
+    // A real connection failure (eg. PostgreSQL being unreachable or refusing the login) is hard to provoke, so
+    // simulate a connection attempt that fails
+    const failure = new Error("Simulated connection failure");
+    conn.clientPromise = Promise.reject(failure);
+    test.eq(failure, await runPassthroughQuery(conn, selectOne));
+    await context.close(); // this used to leave an unhandled rejection of the connection attempt
+    await sleep(1);
+  }
+
+  // STORY: A deferred passthrough query that fails to dispatch reports that through its callback
+  {
+    await using context = new CodeContext("test_whdb: deferred dispatch failure");
+    const conn = context.run(() => getConnection()) as WHDBConnectionImpl;
+    // Dispatching only fails on a closed connection (eg. one the server terminated right after it was opened), which a
+    // just-opened connection isn't. So fake the client to test that such a failure is reported through the callback,
+    // as we can't throw to the caller anymore
+    const failure = new Error("Simulated dispatch failure");
+    conn.waitConnected = async () => ({ passthroughQuery() { throw failure; } }) as unknown as Awaited<ReturnType<WHDBConnectionImpl["waitConnected"]>>;
+    test.eq(failure, await runPassthroughQuery(conn, selectOne));
+  }
+
+  // STORY: A deferred passthrough callback that throws isn't invoked again, and the connection keeps working
+  {
+    await using context = new CodeContext("test_whdb: throwing deferred callback");
+    const conn = context.run(() => getConnection()) as WHDBConnectionImpl;
+    const calls: Array<Buffer | Error | null> = [];
+    const callbackFailure = new Error("Simulated callback failure");
+
+    // postgrease reports the callback's exception as an unhandled rejection. Catch that one so it doesn't fail the test
+    const rejections: unknown[] = [];
+    const originalListeners = process.listeners("unhandledRejection");
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", (reason, promise) => {
+      if (reason === callbackFailure)
+        rejections.push(reason);
+      else if (originalListeners.length) //not ours, leave it to the original handlers
+        for (const listener of originalListeners)
+          listener(reason, promise);
+      else //no handlers, so crash like node would have done
+        process.nextTick(() => { throw reason; });
+    });
+    try {
+      test.assert(isPromise(context.run(() => conn.waitConnected())), "Connection should still be opening");
+      conn.passthroughQuery(parseOnly, data => {
+        calls.push(data);
+        throw callbackFailure;
+      });
+      await test.wait(() => rejections.length > 0);
+    } finally {
+      process.removeAllListeners("unhandledRejection");
+      for (const listener of originalListeners)
+        process.on("unhandledRejection", listener);
+    }
+    test.eq(1, calls.length);
+    test.eq(/must end with a Sync message/, (calls[0] as Error).message);
+    test.eq([callbackFailure], rejections);
+
+    test.assert(Buffer.isBuffer(await runPassthroughQuery(conn, selectOne)), "Connection should still work after the throwing callback");
   }
 }
 
