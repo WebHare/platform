@@ -142,6 +142,35 @@ MACRO TestIPCLinkGoneAfterCrash()
   CloseTest("TestJobs: IPCLinkGoneAfterCrash");
 }
 
+MACRO TestWorkerDies()
+{
+  OpenTest("TestJobs: WorkerDies");
+
+  // If the worker thread dies without the job finishing, the job must be seen as done (and not wait forever)
+  RECORD res := CreateJob("mod::webhare_testsuite/tests/baselibs/hsengine/testdata_jobs_killworker.whlib");
+  OBJECT job := res.job;
+  TestEq(DEFAULT RECORD ARRAY, res.errors);
+
+  job->Start();
+  TestEq(TRUE, job->Wait(AddTimeToDate(5000, GetCurrentDateTime())), "Job should have terminated in reasonable time");
+  TestEq(-1, job->GetConsoleExitCode());
+  TestEq("gone", job->ipclink->ReceiveMessage(AddTimeToDate(1000, GetCurrentDateTime())).status);
+
+  RECORD ARRAY errors := job->GetErrors();
+  IF (IsWasm())
+  {
+    TestEq(1, Length(errors));
+    TestEqLike("Job worker died: *", errors[0].message);
+  }
+  ELSE // the native engine reports its own messages
+  {
+    TestEq(TRUE, Length(errors) > 0);
+  }
+  job->Close();
+
+  CloseTest("TestJobs: WorkerDies");
+}
+
 MACRO TestOverrideExecuteLibrary()
 {
   OpenTest("TestJobs: OverrideExecuteLibrary");
@@ -265,6 +294,7 @@ MACRO TestErrorHandling()
 BaseTest();
 TestLoadlibError();
 TestIPCLinkGoneAfterCrash();
+TestWorkerDies();
 TestOverrideExecuteLibrary();
 TestInterrupt();
 WaitForPromise(TestAsyncIterator());
