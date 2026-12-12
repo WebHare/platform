@@ -24,14 +24,8 @@ class EventServerConnection extends InternetRequester {
     // Active?
     this.active = false;
 
-    // Broadcasting?
-    this.broadcasting = false;
-
     // Have response yet?
     this.have_response = false;
-
-    // Currently pending broadcasts
-    this.broadcasts = [];
 
     // timeout
     this.timeout = null;
@@ -95,16 +89,14 @@ class EventServerConnection extends InternetRequester {
     this.scheduleRequest();
   }
 
-  /// (Temporarily) suspend communication (broadcast may continue). Restart with start. Not tested.
+  /// (Temporarily) suspend communication. Restart with start. Not tested.
   suspend() {
     if (this.options.log)
       console.log('EventServer: Suspending');
 
     this.active = false;
-    if (!this.broadcasting) {
-      this.destroyConn();
-      this.stopCurrentRequest();
-    }
+    this.destroyConn();
+    this.stopCurrentRequest();
   }
 
   /// Stop communication (kills everyting)
@@ -119,30 +111,7 @@ class EventServerConnection extends InternetRequester {
       clearTimeout(this.timeout);
 
     this.active = false;
-    this.broadcasting = false;
     this.have_response = false;
-    this.broadcasts = [];
-  }
-
-  broadcastMessage(msg, group, token, options) {
-    if (!group)
-      throw new Error("No group set");
-    if (!token)
-      throw new Error("No valid write token set");
-
-    // Store all data in the options
-    options = {
-      maxretries: 2,
-      ...options,
-      msg: msg,
-      group: group,
-      token: token
-    };
-    ++options.maxretries;
-
-    this.broadcasts.push(options);
-
-    this.scheduleRequest();
   }
 
   /// Returns date of last response
@@ -188,13 +157,6 @@ class EventServerConnection extends InternetRequester {
     if (this.options.log)
       console.log('EventServer: scheduleRequest');
 
-    // If currently broadcasting, wait for it to finish
-    if (this.broadcasting) {
-      if (this.options.log)
-        console.log('EventServer: scheduleRequest aborting, already broadcasting');
-      return;
-    }
-
     if (!this.active) {
       if (this.options.log)
         console.log('EventServer: scheduleRequest aborting, not active');
@@ -202,73 +164,43 @@ class EventServerConnection extends InternetRequester {
       return;
     }
 
-    let broadcast = null;
-    if (this.broadcasts.length)
-      broadcast = this.broadcasts.shift();
-
-    this.restartRequest(broadcast);
+    this.restartRequest();
   }
 
-  restartRequest(broadcast) {
-    if (broadcast && --broadcast.maxretries)
-      broadcast = null;
-
+  restartRequest() {
     if (this.options.log)
-      console.log('EventServer: restartRequest', broadcast, this.active);
+      console.log('EventServer: restartRequest', this.active);
 
     this.stopCurrentRequest();
 
-    if (!broadcast && !this.active) {
+    if (!this.active) {
       if (this.options.log)
         console.log('EventServer: restartRequest aborting');
       return;
     }
 
+    // No need to schedule
+    if (this.groups.length === 0)
+      return;
 
-    let url = '';
-
-    if (broadcast) {
-      url = this.options.url;
-
-      url = this.addURLparam(url, 'postgroup', broadcast.group);
-      url = this.addURLparam(url, 'token', broadcast.token);
-      if (broadcast.tag && typeof broadcast.tag === "string")
-        url = this.addURLparam(url, 'tag', broadcast.tag);
-      if (broadcast.ttl && typeof broadcast.ttl === "number")
-        url = this.addURLparam(url, 'ttl', broadcast.ttl);
-
-      if (this.lasterrormessage)
-        url = this.addURLparam(url, 'lasterror', this.lasterrormessage);
-      this.have_response = false;
-    } else {
-      // No need to schedule
-      if (this.groups.length === 0)
-        return;
-
-      url = this.getGroupListenURL();
-      url = this.addURLparam(url, 'lasterror', this.lasterrormessage);
-    }
+    let url = this.getGroupListenURL();
+    url = this.addURLparam(url, 'lasterror', this.lasterrormessage);
 
     try {
-      this.currentbroadcast = broadcast;
-
       if (this.options.log)
-        console.log('Eventserver: do request:', broadcast ? 'post' : 'get', url);
+        console.log('Eventserver: do request:', url);
 
-      this.startXMLHTTPRequest(broadcast ? "post" : "get", url, broadcast ? broadcast.msg : null);
+      this.startXMLHTTPRequest("get", url, null);
       this.lastrequest = new Date();
 
       if (this.timeout)
         clearTimeout(this.timeout);
-      this.timeout = setTimeout(() => this.restartRequest(broadcast), (this.options.waitlength + 10) * 1000);
+      this.timeout = setTimeout(() => this.restartRequest(), (this.options.waitlength + 10) * 1000);
     } catch (e) {
       if (this.options.log)
         console.log('exception', e.message);
       return;
     }
-
-    if (broadcast)
-      this.broadcasting = true;
   }
 
   onLoadEnd(event) {
@@ -281,20 +213,17 @@ class EventServerConnection extends InternetRequester {
     if (event.success) {
       const decoded = event.responsejson;
 
-      // Update last response date (not when broadcasting, though)
-      if (!this.currentbroadcast)
-        this.lastresponse = new Date();
+      this.lastresponse = new Date();
 
       if (decoded)
         this.handleReceivedResponse(decoded);
       else
-        this.handleRequestError(this.currentbroadcast, { message: 'decodeerror' });
+        this.handleRequestError({ message: 'decodeerror' });
     } else
-      this.handleRequestError(this.currentbroadcast, event);
+      this.handleRequestError(event);
   }
 
   handleReceivedResponse(decoded) {
-    this.broadcasting = false;
     this.lasterrormessage = '';
 
     if (decoded) {
@@ -328,11 +257,10 @@ class EventServerConnection extends InternetRequester {
     this.scheduleRequest();
   }
 
-  handleRequestError(broadcastdata, event) {
+  handleRequestError(event) {
     if (this.options.log)
       console.log('EventServer: got error: ' + event.message);
 
-    this.broadcasting = false;
     this.lasterrormessage = event.message;
 
     if (this.timeout)
@@ -344,7 +272,7 @@ class EventServerConnection extends InternetRequester {
     if ((new Date() - this.lastrequest) >= 30 * 1000)
       timeout = 1;
 
-    this.timeout = setTimeout(() => this.restartRequest(broadcastdata), timeout);
+    this.timeout = setTimeout(() => this.restartRequest(), timeout);
   }
 }
 

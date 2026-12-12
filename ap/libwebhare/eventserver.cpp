@@ -479,7 +479,6 @@ void EventServer::HandleRequest(WebServer::Connection *webcon, std::string const
 {
         WebServer::Methods method = webcon->GetRequestParser().GetProtocolMethod();
         //DEBUGPRINT("** Handle request " << method << " " << webcon->GetRequestParser().GetReceivedUrl());
-        bool is_post = false;
         bool is_eventsource = false;
 
         std::string const &origin = webcon->GetRequestParser().GetHeaderValue("Origin");
@@ -490,22 +489,17 @@ void EventServer::HandleRequest(WebServer::Connection *webcon, std::string const
                 webcon->AddHeader("Access-Control-Expose-Headers", 29, "Date", 4, false);
         }
 
-        switch (method)
+        // Only listening is possible over HTTP. Messages can only be posted from the server, through the event
+        // passed to the EventServer constructor (eg. the 'wh:eventserver' broadcast)
+        std::string const *var_method = webcon->GetRequestParser().GetVariable("method");
+        if (method != WebServer::Methods::Get || (var_method && *var_method == "post"))
         {
-        case WebServer::Methods::Get:
-            {
-                    std::string const *var_method = webcon->GetRequestParser().GetVariable("method");
-                    is_post = var_method && *var_method == "post";
-
-                    std::string const *var_eventsource = webcon->GetRequestParser().GetVariable("eventsource");
-                    is_eventsource = var_eventsource && *var_eventsource == "1";
-            } break;
-        case WebServer::Methods::Post:
-            is_post = true; break;
-        default:
-            webcon->FailRequest(WebServer::StatusMethodNotAllowed, "Method now allowed");
-            return;
+                webcon->FailRequest(WebServer::StatusMethodNotAllowed, "Method not allowed");
+                return;
         }
+
+        std::string const *var_eventsource = webcon->GetRequestParser().GetVariable("eventsource");
+        is_eventsource = var_eventsource && *var_eventsource == "1";
 
         EventServerWebContext context(webcon->GetRequestKeeper());
         context->conn = webcon;
@@ -533,98 +527,6 @@ void EventServer::HandleRequest(WebServer::Connection *webcon, std::string const
                             webcon->FailRequest(WebServer::StatusBadRequest, "Unrecognized request");
                         return;
                 }
-        }
-
-        if (is_post)
-        {
-                std::string var_postgroup = webcon->GetRequestParser().GetVariableValue("postgroup");
-                std::string var_token = webcon->GetRequestParser().GetVariableValue("token");
-
-                uint64_t hashid = Blex::DecodeUnsignedNumber< uint64_t >(var_token.begin(), var_token.end(), 16).first;
-
-                char write_buf[9] = "WRIT5245";
-                char read_buf[9] = "READ1*32";
-                char *buf = is_post ? write_buf : read_buf;
-
-                for (unsigned i = 0, e = var_postgroup.size(); i != e; ++i)
-                    buf[i&7] ^= var_postgroup[i];
-
-                if (hashid != Blex::getu64msb(buf))
-                {
-                        //DEBUGPRINT("** Wanted hash " << std::hex << Blex::getu64msb(buf) << ", got " << hashid << std::dec);
-                        webcon->FailRequest(WebServer::StatusBadRequest, "Illegal hash");
-                        return;
-                }
-
-                Blex::DateTime now = Blex::DateTime::Now();
-
-                Message message;
-                message.id = 0;
-                message.expires = now + Blex::DateTime::Minutes(5);
-
-                std::string encoded_data;
-
-                std::string const *var_expires = webcon->GetRequestParser().GetVariable("expires");
-                if (var_expires)
-                {
-                        Blex::DateTime expires = Blex::DateTime::FromText(*var_expires);
-                        if (expires != Blex::DateTime::Invalid())
-                            message.expires = expires;
-                }
-                else
-                {
-                        std::string const *var_ttl = webcon->GetRequestParser().GetVariable("ttl");
-                        if (var_ttl)
-                        {
-                                unsigned ttl = Blex::DecodeUnsignedNumber< uint64_t >(var_ttl->begin(), var_ttl->end(), 10).first;
-                                Blex::DateTime expires = Blex::DateTime::Now() + Blex::DateTime::Msecs(ttl);
-                                message.expires = expires;
-                        }
-                }
-
-                std::string const *var_tag = webcon->GetRequestParser().GetVariable("tag");
-                if (var_tag)
-                    message.tag = *var_tag;
-
-                std::string rawdata;
-                if (method == WebServer::Methods::Post)
-                {
-                        uint64_t len = webcon->GetRequestParser().GetBodyBytesReceived();
-                        std::unique_ptr< Blex::RandomStream > stream(webcon->GetRequestParser().OpenBody());
-
-                        rawdata.resize(len);
-
-                        unsigned pos = 0;
-                        while (len)
-                        {
-                                std::size_t bytes_read = stream->Read(rawdata.data() + pos, len);
-                                if (bytes_read <= 0)
-                                {
-                                        webcon->FailRequest(WebServer::StatusInternalError, "Could not read POST body");
-                                        return;
-                                }
-                                pos += bytes_read;
-                                len -= bytes_read;
-                        }
-                }
-                else
-                {
-                        std::string const *var_data = webcon->GetRequestParser().GetVariable("data");
-                        if (var_data)
-                            rawdata = *var_data;
-                }
-
-//                Blex::ErrStream() << "Got valid POST, tag: '"<< message.tag << "', expires: " << Blex::AnyToString(message.expires);
-
-
-                Blex::EncodeJSON(rawdata.begin(), rawdata.end(), std::back_inserter(encoded_data));
-
-//                Blex::ErrStream() << "Distributing POST message, groupid:'" << var_postgroup << "', tag:'" << message.tag << "' data: "<< encoded_data;
-                DistributeMessage(message, var_postgroup, encoded_data, now);
-
-                std::vector< Message const * > messages;
-                SendMessages(webcon, messages, message.id, 0, false, false);
-                return;
         }
 
         std::string const *var_serverid = webcon->GetRequestParser().GetVariable("sid");
@@ -678,7 +580,7 @@ void EventServer::HandleRequest(WebServer::Connection *webcon, std::string const
         if (groupids.empty())
         {
                 //DEBUGPRINT("** No group ids found: '" << (var_groups ? *var_groups : "") << "'");
-                webcon->FailRequest(WebServer::StatusBadRequest, "Illegal hash");
+                webcon->FailRequest(WebServer::StatusBadRequest, "No groups specified");
                 return;
         }
 
