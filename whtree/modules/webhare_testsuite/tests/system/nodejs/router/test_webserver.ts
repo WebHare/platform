@@ -1,5 +1,7 @@
 import { createTrustedPortDispatcher, fetch } from "@webhare/test-backend";
 import { backendConfig, broadcast } from "@webhare/services";
+import { loadlib } from "@webhare/harescript";
+import { createClient } from "@webhare/jsonrpc-client";
 import { generateRandomId } from "@webhare/std";
 import * as test from "@webhare/test";
 import { isIP } from "node:net";
@@ -68,6 +70,22 @@ async function testEventServer() {
   const posturl = new URL(`?postgroup=${groupid}&token=${token.toString("hex")}`, eventsurl);
   test.eq(405, (await fetch(posturl, { method: "POST", body: "{}" })).status);
   test.eq(405, (await fetch(new URL(posturl.search + "&method=post&data=%7B%7D", eventsurl))).status);
+
+  //The group all backend shells listen to can't be derived from a public constant anymore
+  const broadcastall = await loadlib("mod::tollium/lib/internal/support.whlib").GetBroadcastAllTarget() as string;
+  test.assert(broadcastall.length >= 20);
+  test.assert(broadcastall !== "nYiNg5FT0YnfZtd-0W2I5DRCGVw", "GetBroadcastAllTarget still returns the hash of a fixed string");
+
+  //and the portal doesn't hand out any group before you've logged in
+  const testportal = await loadlib("mod::tollium/lib/internal/headlesscontroller.whlib").GetTestTolliumPortalURL() as string;
+  const portal = createClient<{
+    startPortal(options: object): Promise<{ isloggedin: boolean; settings: { eventgroups: string[] } }>;
+    getCurrentShellSettings(options: object): Promise<{ eventgroups: string[] }>;
+  }>(testportal);
+  const startresult = await portal.startPortal({});
+  test.eq(false, startresult.isloggedin);
+  test.eq([], startresult.settings.eventgroups);
+  test.eq([], (await portal.getCurrentShellSettings({})).eventgroups);
 }
 
 test.runTests([testRemoteIP, testTrustedPort, testEventServer]);

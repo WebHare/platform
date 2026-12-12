@@ -7,6 +7,7 @@ LOADLIB "wh::internal/transbase.whlib";
 LOADLIB "wh::ipc.whlib";
 
 LOADLIB "mod::system/lib/internal/resources.whlib";
+LOADLIB "mod::system/lib/internal/cluster/secrets.whlib";
 LOADLIB "mod::tollium/lib/gettid.whlib";
 
 PUBLIC RECORD __screenbuildinfo;
@@ -609,9 +610,11 @@ PUBLIC STRING FUNCTION GetModuleNameFromScreenPath(STRING screenpath)
   RETURN GetModuleNameFromResourcePath(GetResourceNameFromSCreenPath(screenpath));
 }
 
+/** Returns the eventserver group all backend sessions listen to
+    @long Derived from this server's secret, so only logged in users, who get it from the shell settings, can listen to it */
 PUBLIC STRING FUNCTION GetBroadcastAllTarget()
 {
-  RETURN EncodeUFS(GetSHA1Hash("broadcastall")); //FIXME add unique server id to prevent random users from triggering broacdcasts ? But this is pointless until we stop leaking that group through GetCurrentShellSettings
+  RETURN GetSignatureForThisServer("tollium:broadcastall", "");
 }
 
 /** @short Send a message to all sessions in this portal
