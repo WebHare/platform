@@ -34,7 +34,7 @@ fi
 [ -z "$TESTENV_CONTAINER1" ] && die "Where is my TESTENV_CONTAINER1 ?"
 
 "$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh waitfor poststartdone || die "WebHare isn't starting"
-"$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh users adduser "backup-reference-user@example.net" || die "Cannot create user backup-reference-user@example.net"
+"$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh user add "backup-reference-user@example.net" || die "Cannot create user backup-reference-user@example.net"
 "$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh preparebackup --verbose
 "$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" sv -w 60 stop webhare
 
@@ -44,7 +44,7 @@ fi
 # Verify that the WebHare is empty
 "$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" sv start webhare
 "$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh waitfor poststartdone || die "Emptied WebHare isn't starting"
-"$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh users getuser "backup-reference-user@example.net" && die "User backup-reference-user@example.net shouldn't exist clearing WebHare"
+"$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh user get "backup-reference-user@example.net" && die "User backup-reference-user@example.net shouldn't exist clearing WebHare"
 # wait up to 60 seconds - we especially need postgres to be down or it will race us and still write to /opt/whdata/posgresql during the restore
 "$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" sv -w 60 stop webhare
 
@@ -57,6 +57,6 @@ fi
 # Restart it
 "$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" sv start webhare
 "$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh waitfor poststartdone || die "Restored WebHare isn't starting"
-"$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh users getuser "backup-reference-user@example.net" || die "User backup-reference-user@example.net SHOULD exist after restore"
+"$CONTAINERENGINE" exec "$TESTENV_CONTAINER1" wh user get "backup-reference-user@example.net" || die "User backup-reference-user@example.net SHOULD exist after restore"
 
 # SUCCESS!

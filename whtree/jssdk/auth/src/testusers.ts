@@ -1,16 +1,13 @@
 /* Temporary test users for developers. Not exported through @webhare/auth (yet) */
 
-import { loadlib } from "@webhare/harescript/src/contextvm";
-import type { HSVMObject } from "@webhare/harescript/src/harescript";
 import { backendConfig, createServerSession, getServerSession } from "@webhare/services";
 import { throwError } from "@webhare/std";
 import { runInWork } from "@webhare/whdb";
-import { wrd, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
+import type { WRDSchemaLike, WRDSchemaType } from "@webhare/wrd";
 import { writeAuthAuditEvent } from "./audit";
 import { IdentityProvider, prepareLogin, type SetAuthCookies } from "./identity";
-import { getAuthSettings } from "./settings";
-import { getPrimaryUserSchemaTag, prepAuthForURL } from "./support";
-import { ensureAuthObject, getAuthorizationInterface } from "./userrights";
+import { prepAuthForURL } from "./support";
+import { openUserSchema, setupUserAuthorization, UserManagementError, type UserSchema } from "./users";
 
 declare module "@webhare/services" {
   interface SessionScopes {
@@ -36,8 +33,9 @@ export const testUserDomain = "beta.webhare.net";
 /** Prefix used by createTestUserLoginLink for URLs that should point to the local installation */
 const localInstallationPrefix = "https://my.webhare.dev/";
 
-/** Expected failures (bad user, role or link) that callers can report without a stack trace */
-export class TestUserError extends Error {
+/** Expected failures (bad user, role or link) that callers can report without a stack trace. Failures shared with
+    the user management library (eg. an unknown role) are reported as its UserManagementError, which this extends */
+export class TestUserError extends UserManagementError {
 }
 
 const firstNames = [
@@ -74,41 +72,11 @@ function pickRandom<T>(list: T[]): T {
   return list[Math.floor(Math.random() * list.length)];
 }
 
-async function openSchema(schema?: string): Promise<UserMgmtSchema> {
-  return wrd<WRDSchemaLike["system:usermgmt"]>(schema || await getPrimaryUserSchemaTag());
-}
-
-type AnyUserSchema = WRDSchemaType<WRDSchemaLike["*"]>;
-
-interface TestUserSchemaInfo {
-  /** Schema for the usermgmt types (units, roles) */
-  wrdSchema: UserMgmtSchema;
-  /** Untyped schema for the account type, as its login and email fields depend on the schema */
-  anySchema: AnyUserSchema;
-  loginAttribute: string;
-  emailAttribute: string | null;
-  /** Whether the schema has units. If so, test users are placed in the test users unit */
-  hasWhuserUnit: boolean;
-  /** Whether the account type has a wrdauthAccountStatus. If so, test users are made active */
-  hasAccountStatus: boolean;
-}
-
-async function getTestUserSchemaInfo(wrdSchema: UserMgmtSchema): Promise<TestUserSchemaInfo> {
-  const authsettings = await getAuthSettings(wrdSchema);
-  if (!authsettings)
-    throw new TestUserError(`WRD schema '${wrdSchema.tag}' is not configured for authentication`);
-  if (authsettings.accountType !== "wrdPerson")
-    throw new TestUserError(`WRD schema '${wrdSchema.tag}' uses '${authsettings.accountType}' for accounts, test users require 'wrdPerson'`);
-  if (!authsettings.loginAttribute)
-    throw new TestUserError(`WRD schema '${wrdSchema.tag}' has no login attribute`);
-  return {
-    wrdSchema,
-    anySchema: wrd<"*">(wrdSchema.tag),
-    loginAttribute: authsettings.loginAttribute,
-    emailAttribute: authsettings.emailAttribute,
-    hasWhuserUnit: authsettings.hasWhuserUnit,
-    hasAccountStatus: authsettings.hasAccountStatus
-  };
+async function getTestUserSchema(schema?: string): Promise<UserSchema> {
+  const userSchema = await openUserSchema(schema);
+  if (userSchema.accountType !== "wrdPerson")
+    throw new TestUserError(`WRD schema '${userSchema.wrdSchema.tag}' uses '${userSchema.accountType}' for accounts, test users require 'wrdPerson'`);
+  return userSchema;
 }
 
 /** Ensure the unit holding all test users exists. Requires open work
@@ -119,7 +87,7 @@ export async function ensureTestUsersUnit(wrdSchema: UserMgmtSchema): Promise<nu
   return unitId;
 }
 
-async function getNextTestUserNumber(info: TestUserSchemaInfo): Promise<number> {
+async function getNextTestUserNumber(info: UserSchema): Promise<number> {
   //Include closed users so we never reuse a login that's still retained
   const existing = await info.anySchema.query("wrdPerson").
     where(info.loginAttribute, "like", `test*@${testUserDomain}`).
@@ -136,53 +104,12 @@ async function getNextTestUserNumber(info: TestUserSchemaInfo): Promise<number> 
   return highest + 1;
 }
 
-async function grantRightsAndRoles(wrdSchema: UserMgmtSchema, userId: number, rights: string[], roles: string[]) {
-  //Look up the roles first so we can fail before granting anything
-  const roleIds: number[] = [];
-  for (const role of roles) {
-    const matches = new Set([
-      ...await wrdSchema.query("whuserRole").where("wrdTag", "=", role).select("wrdId").execute(),
-      ...await wrdSchema.query("whuserRole").where("wrdTitle", "=", role).select("wrdId").execute()
-    ]);
-    if (matches.size === 0)
-      throw new TestUserError(`No role with tag or title '${role}' in schema '${wrdSchema.tag}'`);
-    if (matches.size > 1)
-      throw new TestUserError(`Multiple roles match '${role}' in schema '${wrdSchema.tag}'`);
-    roleIds.push([...matches][0]);
-  }
-
-  await ensureAuthObject(getAuthorizationInterface(userId));
-
-  /* There's no TS API to grant rights and roles yet, so we use the HareScript APIs. We grant as the override user
-     (which is created at startup and always has system:sysop) as granting roles requires system:manageroles */
-  const hsWRDSchema = await loadlib("mod::wrd/lib/api.whlib").openWRDSchema(wrdSchema.tag);
-  const userApi = await loadlib("mod::wrd/lib/auth.whlib").GetWRDAuthUserAPI(hsWRDSchema);
-  const grantor = await loadlib("mod::system/lib/internal/backend/users.whlib").EnsureCreatedMagicSysop("<overrideuser>");
-
-  /* We created the user and its unit through the raw WRD API, which doesn't build the authorization objects the
-     usermgmt UI needs. Sync them (both the user and its unit) so eg. New User/New Role stay enabled on the unit */
-  await userApi.SyncUserAfterUpdate(userId);
-
-  const grantee = await userApi.GetUser(userId);
-  const comment = "Granted by createTestUser";
-
-  for (const right of rights)
-    await grantor.UpdateGrant("grant", right, 0, grantee, { comment });
-
-  for (const roleId of roleIds) {
-    const roleAuthObjectId = await (await userApi.GetRole(roleId) as HSVMObject).$get<number>("authobjectid");
-    if (!roleAuthObjectId)
-      throw new Error(`Role #${roleId} has no corresponding authobject`);
-    await grantor.UpdateRoleGrant("grant", roleAuthObjectId, grantee, { comment });
-  }
-}
-
 /** Create a temporary test user. The user is closed when a login started now would expire (by default: the next day)
  * @param options - Schema, rights and roles for the new user
  * @returns The new user
  */
 export async function createTestUser(options?: CreateTestUserOptions): Promise<TestUser> {
-  const info = await getTestUserSchemaInfo(await openSchema(options?.schema));
+  const info = await getTestUserSchema(options?.schema);
   const { wrdSchema } = info;
   /* Rights and roles are managed through units, so a schema without units (eg. one only used for website logins)
      can't grant them. Test users are used to verify changes, so where we can, always give access to the debugging options */
@@ -211,7 +138,7 @@ export async function createTestUser(options?: CreateTestUserOptions): Promise<T
     });
 
     if (info.hasWhuserUnit)
-      await grantRightsAndRoles(wrdSchema, wrdId, rights, roles);
+      await setupUserAuthorization(info, wrdId, { rights, roles, comment: "Granted by createTestUser" });
 
     await writeAuthAuditEvent(wrdSchema, {
       type: "platform:testuser-created",
@@ -232,7 +159,7 @@ export async function createTestUser(options?: CreateTestUserOptions): Promise<T
  * @throws If the user doesn't exist or isn't a test user
  */
 export async function findTestUser(spec: string, options?: { schema?: string }): Promise<TestUser> {
-  const info = await getTestUserSchemaInfo(await openSchema(options?.schema));
+  const info = await getTestUserSchema(options?.schema);
   const { wrdSchema } = info;
 
   const [matchField, matchValue]: [string, string | number] =
@@ -268,7 +195,7 @@ export async function findTestUser(spec: string, options?: { schema?: string }):
  * @returns The login link and its expiry, which matches the user's expiry
  */
 export async function createTestUserLoginLink(user: string | number, link: string, options?: { schema?: string }): Promise<{ loginLink: string; expires: Temporal.Instant }> {
-  const wrdSchema = await openSchema(options?.schema);
+  const { wrdSchema } = await getTestUserSchema(options?.schema);
   const testUser = await findTestUser(String(user), { schema: wrdSchema.tag });
 
   if (link.startsWith(localInstallationPrefix)) {
