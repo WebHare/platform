@@ -1,5 +1,6 @@
 <?wh
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::xml/dom.whlib";
 LOADLIB "wh::internet/urls.whlib";
 LOADLIB "mod::system/lib/cache.whlib";
@@ -24,6 +25,33 @@ MACRO PrepIt()
 OBJECT FUNCTION Rte()
 {
   RETURN TT("doceditor")->contents->rte;
+}
+
+/** Upload an image the way the RTE does in the browser, and trade it for the URL to show it with
+    @param data Image data
+    @param filename Name of the image on the user's computer, empty for a pasted image
+    @param mimetype Type the browser declares for the image
+    @return Image cache URL of the image */
+STRING ASYNC FUNCTION UploadImage(BLOB data, STRING filename, STRING mimetype DEFAULTSTO "image/jpeg") {
+  RECORD instructions := AWAIT Rte()->OnRequestRequestImageUpload([ manifest := [ files := [[ name := "upload", size := Length64(data), type := mimetype ]] ] ]);
+  TestEq(TRUE, instructions.session_id != "");
+  RETURN AWAIT TradeInUpload(UploadData(data, mimetype), filename);
+}
+
+/** Upload data without asking the RTE first, like a visitor could do through any other upload session
+    @param data Data to upload
+    @param mimetype Type the browser declares for the data
+    @return Token of the upload */
+STRING FUNCTION UploadData(BLOB data, STRING mimetype) {
+  RETURN CallJS("@mod-tollium/js/internal/tolliumcalls.ts#mockUpload", [[ filename := "upload", data := data, mimetype := mimetype ]])[0].token;
+}
+
+/** Trade an upload in for the URL to show the image with
+    @param token Token of the upload
+    @param filename Name of the image on the user's computer
+    @return Image cache URL of the image */
+STRING ASYNC FUNCTION TradeInUpload(STRING token, STRING filename) {
+  RETURN (AWAIT Rte()->OnRequestGetUploadedImageURL([ token := token, filename := filename ])).url;
 }
 
 OBJECT ASYNC FUNCTION CreateDoc()
@@ -139,9 +167,8 @@ OBJECT ASYNC FUNCTION CreateDoc()
   Rte()->readonly := FALSE;
 
   //An image uploaded by the editor in the browser keeps the name it was uploaded with, as a slug
-  STRING uploaddataurl := "data:image/jpeg;base64," || EncodeBase64(BlobToString(inputimg, -1));
-  STRING namedurl := testfw->browser->CallJSONRPC("/wh_services/publisher/forms", "GetUploadedFileFinalURL", uploaddataurl, "My Kikker.jpg");
-  STRING unnamedurl := testfw->browser->CallJSONRPC("/wh_services/publisher/forms", "GetUploadedFileFinalURL", uploaddataurl); //eg. a pasted image, or a browser still running the previous version
+  STRING namedurl := AWAIT UploadImage(inputimg, "My Kikker.jpg");
+  STRING unnamedurl := AWAIT UploadImage(inputimg, ""); //eg. a pasted image
   //A pasted image can arrive as a data: URL. It has no name either
   STRING pasteddataurl := "data:image/png;base64," || EncodeBase64(BlobToString(GetWebhareResource("mod::system/web/tests/goudvis.png"), -1));
   Rte()->TolliumWeb_FormUpdate('<html><body><p class="normal"><img src="' || EncodeValue(namedurl) || '"/> <img src="' || EncodeValue(unnamedurl) || '"/> <img src="' || EncodeValue(pasteddataurl) || '"/></p></body></html>');
@@ -157,10 +184,34 @@ OBJECT ASYNC FUNCTION CreateDoc()
   STRING texturl := testfw->browser->CallJSONRPC("/wh_services/publisher/forms", "GetUploadedFileFinalURL", "data:text/plain;base64," || EncodeBase64(BlobToString(textdata, -1)), "x.html");
   TestEq(WrapBlob(textdata, "").mimetype, GetWrappedSourceFromURL(texturl).mimetype);
 
+  //Only images are accepted, whatever the browser claims they are. No SVG: it can contain scripts
+  AWAIT TestThrowsLikeAsync("*not a supported image*", PTR UploadImage(StringToBlob("<html><script>alert(1)</script></html>"), "x.png", "image/png"));
+  BLOB svgdata := StringToBlob('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  AWAIT TestThrowsLikeAsync("*not a supported image*", PTR UploadImage(svgdata, "x.png", "image/png"));
+  AWAIT TestThrowsLikeAsync("*Unsupported image type 'image/svg+xml'*", PTR UploadImage(svgdata, "x.svg", "image/svg+xml"));
+
+  //One image of a limited size per upload
+  AWAIT TestThrowsLikeAsync("*Invalid image size*", PTR Rte()->OnRequestRequestImageUpload([ manifest := [ files := [[ name := "big.jpg", size := 100 * 1024 * 1024, type := "image/jpeg" ]] ] ]));
+  AWAIT TestThrowsLikeAsync("*Expected one image*", PTR Rte()->OnRequestRequestImageUpload([ manifest := [ files := [[ name := "a.jpg", size := 1000, type := "image/jpeg" ], [ name := "b.jpg", size := 1000, type := "image/jpeg" ]] ] ]));
+
+  //Those checks only spare the visitor a pointless upload, as other upload sessions don't check anything. So we check the
+  //data again when the upload is traded in
+  AWAIT TestThrowsLikeAsync("*too large*", PTR TradeInUpload(UploadData(StringToBlob(RepeatText("x", 20 * 1024 * 1024 + 1)), "image/jpeg"), "big.jpg"));
+
+  //A token can only be traded in once
+  STRING oncetoken := UploadData(inputimg, "image/jpeg");
+  TestEqLike("/.wh/ea/uc/*", AWAIT TradeInUpload(oncetoken, "once.jpg"));
+  AWAIT TestThrowsLikeAsync("*No file found*", PTR TradeInUpload(oncetoken, "once.jpg"));
+
+  //A readonly RTE doesn't accept images
+  Rte()->readonly := TRUE;
+  AWAIT TestThrowsLikeAsync("*readonly*", PTR UploadImage(inputimg, "x.jpg"));
+  Rte()->readonly := FALSE;
+
   //The name of an upload is whatever the file was called on the uploader's computer. We store a slug of at most 100 characters
-  STRING oddnameurl := testfw->browser->CallJSONRPC("/wh_services/publisher/forms", "GetUploadedFileFinalURL", uploaddataurl, 'C:\\Fotos\\What "is" this? (Final) é.JPEG');
-  STRING longnameurl := testfw->browser->CallJSONRPC("/wh_services/publisher/forms", "GetUploadedFileFinalURL", uploaddataurl, RepeatText("long name ", 20) || ".jpg");
-  STRING unusablenameurl := testfw->browser->CallJSONRPC("/wh_services/publisher/forms", "GetUploadedFileFinalURL", uploaddataurl, "+++.jpg");
+  STRING oddnameurl := AWAIT UploadImage(inputimg, 'C:\\Fotos\\What "is" this? (Final) é.JPEG');
+  STRING longnameurl := AWAIT UploadImage(inputimg, RepeatText("long name ", 20) || ".jpg");
+  STRING unusablenameurl := AWAIT UploadImage(inputimg, "+++.jpg");
   Rte()->TolliumWeb_FormUpdate('<html><body><p class="normal"><img src="' || EncodeValue(oddnameurl) || '"/> <img src="' || EncodeValue(longnameurl) || '"/> <img src="' || EncodeValue(unusablenameurl) || '"/></p></body></html>');
   uploaded := Rte()->value.embedded;
   TestEq(3, Length(uploaded));

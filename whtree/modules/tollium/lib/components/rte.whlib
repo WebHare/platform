@@ -18,6 +18,7 @@ LOADLIB "mod::system/lib/internal/mail/mergefields.whlib";
 LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
 
 LOADLIB "mod::publisher/lib/internal/tollium-helpers.whlib";
+LOADLIB "mod::publisher/lib/internal/rtd/imageupload.whlib";
 LOADLIB "mod::publisher/lib/internal/rtd/service.whlib";
 LOADLIB "mod::publisher/lib/internal/siteprofiles/structuredef.whlib";
 
@@ -746,6 +747,39 @@ PUBLIC OBJECTTYPE RTEBase EXTEND TolliumComponentBase <
   PUBLIC ASYNC FUNCTION OnRequestRenderEmbeddedObjects(RECORD data) {
     data := EnforceStructure(CELL[ instancerefs := STRING[] ], data);
     RETURN CELL[ widgets := this->editable->RenderEmbeddedObjects(data.instancerefs) ];
+  }
+
+  MACRO VerifyCanAddImages() {
+    IF(NOT this->enabled OR this->readonly)
+      THROW NEW TolliumException(this, "Images can't be added to a disabled or readonly RTE");
+
+    //A structured RTE only accepts images if one of its block styles allows them, like an RTD field in a form
+    RECORD structure := this->GetWHRTEStructure();
+    IF(RecordExists(structure) AND NOT RecordExists(SELECT FROM structure.blockstyles WHERE "img" IN textstyles))
+      THROW NEW TolliumException(this, "This RTE's structure doesn't allow images");
+  }
+
+  /** Request permission to upload an image pasted or dropped into the RTE, or selected with its image button
+      @param data Request
+      @cell data.manifest Manifest of the upload, from the \@webhare/upload uploader
+      @return Upload instructions for the uploader */
+  PUBLIC ASYNC FUNCTION OnRequestRequestImageUpload(RECORD data) {
+    this->VerifyCanAddImages();
+    RECORD instructions := RequestRTDImageUpload(data.manifest);
+    INSERT instructions.session_id INTO this->contexts->controller->__uploadsessions AT END;
+    RETURN instructions;
+  }
+
+  /** Store an uploaded image and get the URL to show it in the RTE
+      @param data Request
+      @cell data.token Token of the uploaded file, from the uploader
+      @cell data.filename Name of the image on the uploader's computer. Empty for a pasted image
+      @return Result
+      @cell return.url Image cache URL of the image */
+  PUBLIC ASYNC FUNCTION OnRequestGetUploadedImageURL(RECORD data) {
+    this->VerifyCanAddImages();
+    data := EnforceStructure(CELL[ token := "", filename := "" ], data);
+    RETURN CELL[ url := GetUploadedRTDImageURL(data.token, data.filename) ];
   }
 
   RECORD FUNCTION HandlePropertiesRequest2(RECORD data)
