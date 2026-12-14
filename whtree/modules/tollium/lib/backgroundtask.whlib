@@ -39,7 +39,8 @@ PUBLIC OBJECTTYPE TolliumBackgroundTask
   /// Status update frequency limiter (defaults to 100ms to limit status updates to 10 per sec)
   PUBLIC INTEGER status_freq_limit;
 
-  /// Current status
+  /** Current status, shown by the progress dialog (CreateProgressDialog): a record with `status` (the text to show),
+      optionally `progress` (0 to 100) and optionally `details` (a string with a second line of text, eg. for numbers) */
   PUBLIC PROPERTY status(pvt_status, SetStatus);
 
   /// Current result
