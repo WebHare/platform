@@ -156,6 +156,7 @@ async function findGroupObjects(groups: Iterable<string> | null): Promise<Map<st
         eb("system.fs_objects.parent", "is", null),
         eb("system.fs_objects.parent", "not in", eb.selectFrom("system.fs_objects as snapshotfolders").select("snapshotfolders.id").where("snapshotfolders.parent", "=", whconstant_whfsid_whfs_snapshots))
       ])))
+    .orderBy("system.fs_instances.fs_object") //keep the members of a group (and the issues reporting them) in a stable order
     .execute();
 
   const result = new Map<string, number[]>();
