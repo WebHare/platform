@@ -399,6 +399,14 @@ export async function ensureAuthObject(auth: AuthorizationInterface): Promise<nu
   return authObj.id;
 }
 
+/** Get the id of the primary authobject of a user without creating it
+ * @returns The authobject's id, or null if the user has none
+ */
+export async function __getAuthObjectId(auth: AuthorizationInterface): Promise<number | null> {
+  const authObj = await ((auth as WRDEntityAuthorization)["getPrimaryAuthObject"](false));
+  return authObj?.id ?? null;
+}
+
 /** Create the authorization interface for a given user entity to check/modify rights and roles
  * @param entityId - The ID of the user entity to create the interface for
 */

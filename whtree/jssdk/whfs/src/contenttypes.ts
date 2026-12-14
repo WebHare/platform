@@ -120,6 +120,9 @@ interface InstanceSetOptions extends ImportOptions {
   ///How to handle readonly fsobjects. fail (the default), skip or actually update
   ifReadOnly?: "fail" | "skip" | "update";
   isVisibleEdit?: boolean;
+  /** @internal Mark the instance as part of the draft/autosave workflow, so it's kept (and applied on finalization)
+      even if all its members are unset. Only valid for objects in readonly spaces (snapshots) */
+  workflow?: boolean;
 }
 
 class RecursiveSetter {
@@ -400,6 +403,8 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
         throw new Error(`Attempting to update instance data on recycled or historic object #${id} `);
       return;
     }
+    if (options?.workflow && !isHistoricWHFSSpace(objinfo?.whfsPath))
+      throw new Error(`The workflow option can only be used when updating objects in readonly spaces`);
 
 
     //TODO bulk insert once we've prepared all settings
@@ -412,15 +417,18 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
     // Only write when an instance
     const needInstance = Boolean(setter.toinsert.length);
 
-    if (!needInstance) {
+    if (!needInstance && !options?.workflow) {
       if (instanceId) // remove existing settings
         await setter.apply(instanceId);
 
-      // Delete the instance if it has no settings anymore
+      // Delete the instance if it has no settings anymore (workflow instances are kept, an empty one records that its data was cleared)
       if (!(await db<PlatformDB>().selectFrom("system.fs_settings").where("fs_instance", "=", instanceId).select("id").limit(1).executeTakeFirst()))
-        await db<PlatformDB>().deleteFrom("system.fs_instances").where("id", "=", instanceId).execute();
+        await db<PlatformDB>().deleteFrom("system.fs_instances").where("id", "=", instanceId).where("workflow", "=", false).execute();
     } else {
-      instanceId ??= (await db<PlatformDB>().insertInto("system.fs_instances").values({ fs_type: this.descr.id, fs_object: id, workflow: false }).returning("id").executeTakeFirstOrThrow()).id;
+      if (!instanceId)
+        instanceId = (await db<PlatformDB>().insertInto("system.fs_instances").values({ fs_type: this.descr.id, fs_object: id, workflow: options?.workflow ?? false }).returning("id").executeTakeFirstOrThrow()).id;
+      else if (options?.workflow)
+        await db<PlatformDB>().updateTable("system.fs_instances").set({ workflow: true }).where("id", "=", instanceId).where("workflow", "=", false).execute();
       await setter.apply(instanceId);
     }
 
