@@ -288,6 +288,52 @@ class Work implements WorkObject {
   }
 }
 
+/** The transaction owner that shares its transaction with us, eg. the HareScript code that invoked CallJS */
+export interface SharedTransactionHost {
+  /** Name of the host, used in error messages */
+  name: string;
+  /** Whether the host had work open when it shared its transaction */
+  workOpen: boolean;
+  /** Ask the host to broadcast an event when it commits its work */
+  broadcastOnCommit(event: string, data?: BackendEventData): void;
+}
+
+/** Work opened by the host of a shared transaction. Only the host can commit or roll it back */
+class SharedWork extends Work {
+  host: SharedTransactionHost;
+
+  constructor(conn: WHDBConnectionImpl, host: SharedTransactionHost) {
+    super(conn);
+    this.host = host;
+  }
+
+  async commit(): Promise<void> {
+    throw new Error(`Work was opened by ${this.host.name} and can only be committed there`);
+  }
+
+  async rollback(): Promise<void> {
+    throw new Error(`Work was opened by ${this.host.name} and can only be rolled back there`);
+  }
+
+  onFinish<T extends FinishHandler>(): T {
+    throw new Error(`Finish handlers are not supported in work shared with ${this.host.name}`);
+  }
+
+  broadcastOnCommit(event: string, data?: BackendEventData): void {
+    if (!this.open)
+      throw new Error(`Work is already closed`);
+    this.host.broadcastOnCommit(event, data);
+  }
+
+  async tryLockMutex(): Promise<boolean> {
+    throw new Error(`Mutexes can't be locked in work shared with ${this.host.name}`);
+  }
+
+  async [Symbol.asyncDispose]() {
+    // The host owns this work
+  }
+}
+
 class WHDBPostgresPool implements PostgresPool {
   conn: WHDBConnectionImpl;
   options = {};
@@ -320,11 +366,20 @@ export class WHDBConnectionImpl implements WHDBConnection {
   lastopen?: Error;
   client?: WHDBClientInterface;
   clientPromise?: Promise<WHDBClientInterface>;
+  /** Host of the transaction if this connection uses a transaction shared with us */
+  sharedHost?: SharedTransactionHost;
 
-  constructor() {
+  constructor(shared?: { client: WHDBClientInterface; host: SharedTransactionHost }) {
     this.pool = new WHDBPostgresPool(this);
     this.connected = false;
     this._db = this.buildKyselyClient();
+    if (shared) {
+      this.client = shared.client;
+      this.connected = true;
+      this.sharedHost = shared.host;
+      if (shared.host.workOpen)
+        this.openwork = new SharedWork(this, shared.host);
+    }
   }
 
   buildKyselyClient() {
@@ -429,6 +484,9 @@ export class WHDBConnectionImpl implements WHDBConnection {
         throw new Error(`Invalid snapshot ID format`);
     }
 
+    if (this.sharedHost)
+      throw new Error(`Cannot begin work in a transaction shared with ${this.sharedHost.name}${this.sharedHost.workOpen ? "" : ", open work there before sharing the transaction"}`);
+
     await this.waitConnected();
 
     let mutexes: Mutex[] | undefined = [];
@@ -512,6 +570,10 @@ export class WHDBConnectionImpl implements WHDBConnection {
   }
 
   async close() {
+    if (this.sharedHost && this.openwork) { //we're no longer part of the host's work
+      this.openwork.open = false;
+      this.openwork = undefined;
+    }
     if (this.client)
       await this.client.close();
     else if (this.clientPromise) {
@@ -550,6 +612,20 @@ export function getConnection(): WHDBConnection {
 
     return await conn.close();
   });
+}
+
+/** Use a transaction shared by another owner (eg. HareScript invoking CallJS) as the database connection of the
+ *  current code context. The connection is not closed or rolled back when the code context closes, the host remains
+ *  responsible for its transaction. Close the returned connection when the host stops sharing its transaction.
+ *  @param client - Database client that runs its queries in the shared transaction
+ *  @param host - The owner of the transaction
+ */
+export function __useSharedTransaction(client: WHDBClientInterface, host: SharedTransactionHost): WHDBConnectionImpl {
+  if (getScopedResource(connsymbol))
+    throw new Error(`The database connection of this code context has already been set up`);
+  const conn = new WHDBConnectionImpl({ client, host });
+  setScopedResource(connsymbol, conn);
+  return conn;
 }
 
 /** Stash the current work object, opening a new connection (with potential new work) */

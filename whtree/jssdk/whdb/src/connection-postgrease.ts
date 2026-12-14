@@ -16,7 +16,8 @@ import { RefTracker } from '@mod-system/js/internal/whmanager/refs';
 import { WebHareBlob } from '@webhare/services/src/webhareblob';
 import { __getBlobDatabaseId } from './blobs';
 import { isError } from '@webhare/std';
-import type { PGConnectionOptions } from '@webhare/postgrease/src/connection';
+import { connectOverTransport, type PGConnectionOptions } from '@webhare/postgrease/src/connection';
+import type { PGMessageTransport } from '@webhare/postgrease/src/socket';
 import { getCodeContext } from '@webhare/services/src/codecontexts';
 import { logDebug } from '@webhare/services/src/logwriter';
 import { buildLogInfoPrefix, decodePostgreSQLWHLogInfo } from './loginfo';
@@ -283,6 +284,16 @@ export async function createConnection(options?: WHDBPgClientOptions): Promise<W
   if (!options?.raw)
     await configureWHDBClient(client);
   return new WHDBPgClient(client, uploadTracker, options);
+}
+
+/** Create a connection that runs its queries in a transaction owned by another process
+ * @param transport - Function that sends PostgreSQL protocol messages to the owner of the transaction and returns its response
+ */
+export async function createSharedConnection(transport: PGMessageTransport): Promise<WHDBPgClient> {
+  const uploadTracker = new BlobUploadTracker;
+  const client = connectOverTransport(transport, { codecContext: { uploadTracker } });
+  await configureWHDBClient(client);
+  return new WHDBPgClient(client, uploadTracker);
 }
 
 export function pgBindParam(value: unknown, type: "uuid" | "timestamptz" | "float8"): PGBoundParam {
