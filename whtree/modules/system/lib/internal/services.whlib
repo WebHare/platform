@@ -356,6 +356,7 @@ OBJECTTYPE SyncClusteredServiceBase EXTEND EventEmitter
   OBJECT __link;
   RECORD ARRAY __calllist;
   FUNCTION PTR ARRAY __onclose;
+  FUNCTION PTR __onrequest;
 
   /** @private
       @param description Service description
@@ -459,7 +460,31 @@ OBJECTTYPE SyncClusteredServiceBase EXTEND EventEmitter
       RETURN;
     }
 
+    // A request from the service while we're waiting for a call to complete
+    IF (this->__onrequest != DEFAULT FUNCTION PTR)
+    {
+      TRY
+      {
+        this->__link->SendReply(this->__onrequest(msg.msg), msg.msgid);
+      }
+      CATCH (OBJECT e)
+      {
+        this->__link->SendExceptionReply(e, msg.msgid);
+      }
+      RETURN;
+    }
+
     THROW NEW Exception(`Misunderstood incoming message`);
+  }
+
+  /** @private Set the handler for requests the service sends while we're waiting for a call to complete
+      @param onrequest Handler, called with the request message. Its return value is sent back as the reply. Set to
+          DEFAULT FUNCTION PTR to reject requests again. Requests must not have an 'event' cell, those messages are
+          events emitted by the service
+  */
+  PUBLIC MACRO __SetRequestHandler(FUNCTION PTR onrequest)
+  {
+    this->__onrequest := onrequest;
   }
 
   PUBLIC MACRO __ScheduleCallbackOnServiceClose(FUNCTION PTR onclose)

@@ -56,6 +56,9 @@ class LinkState implements LinkInterface {
   send(message: WebHareServiceDescription | ServiceCallResult | ServiceEventMessage, replyto?: bigint): bigint {
     return this.link.send(message, replyto);
   }
+  request(message: object): Promise<unknown> {
+    return this.link.doRequest(message as Parameters<typeof this.link.doRequest>[0]);
+  }
   close() {
     this.link.close();
   }
