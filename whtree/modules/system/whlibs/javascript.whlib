@@ -177,6 +177,18 @@ BOOLEAN sharedtransaction_active;
 /// Exception thrown while running the PostgreSQL messages of the current shared CallJS call
 OBJECT sharedprotocol_failure;
 
+/** @private Convert an array of integers received from JavaScript (an INTEGER ARRAY, or a VARIANT ARRAY when empty) to
+    INTEGER64s
+    @param ids Integers as received from JavaScript
+    @return The integers as INTEGER64 ARRAY */
+PUBLIC INTEGER64 ARRAY FUNCTION __ToInteger64Array(VARIANT ids)
+{
+  INTEGER64 ARRAY result;
+  FOREVERY (VARIANT id FROM ids)
+    INSERT TypeID(id) = TypeID(INTEGER) ? INTEGER64(id) : id INTO result AT END;
+  RETURN result;
+}
+
 /** Handle a request from a JavaScript function that shares our primary transaction
     @param trans Primary transaction
     @param token Token of the call sharing the transaction
@@ -210,6 +222,21 @@ RECORD FUNCTION HandleSharedTransactionRequest(OBJECT trans, STRING token, RECOR
         THROW e;
       }
     }
+    CASE "calljs-finishhandler"
+    {
+      // Only the WHFS and WRD finish handlers pass their calls on to us. Their libraries are bound at runtime, loading
+      // them here would create load cycles
+      STRING dispatcher := request.handler = "whfs" ? "mod::system/lib/internal/whfs/events.whlib#__CallSharedWHFSCommitHandler"
+                         : request.handler = "wrd" ? "mod::wrd/lib/internal/support.whlib#__CallSharedWRDCommitHandler"
+                         : "";
+      IF (dispatcher = "")
+        THROW NEW Exception(`Unknown finish handler '${request.handler}'`);
+      // Arguments may arrive as a typed array, the dispatchers take a VARIANT ARRAY
+      VARIANT ARRAY args;
+      FOREVERY (VARIANT arg FROM request.args)
+        INSERT arg INTO args AT END;
+      RETURN [ result := MakeFunctionPtr(dispatcher)(request.method, args) ];
+    }
     CASE "calljs-broadcastoncommit"
     {
       trans->BroadcastOnCommit(request.eventname, TypeID(request.eventdata) = TypeID(RECORD) ? request.eventdata : DEFAULT RECORD);
@@ -226,9 +253,11 @@ RECORD FUNCTION HandleSharedTransactionRequest(OBJECT trans, STRING token, RECOR
          - runinseparatework := TRUE - run the function inside (separate) work, commit unless an exception is thrown.
          - sharetransaction := TRUE - run the queries of the function in our primary transaction, so it sees and joins
            our uncommitted work (WASM always does this). The function can't begin, commit or roll back work, lock mutexes
-           or register finish handlers (onFinishWork) in it, but broadcastOnCommit is passed on to our transaction. APIs
-           that register finish handlers, such as WHFS and WRD updates, therefore don't work in it yet. JavaScript code
-           can check this with canRegisterFinishHandlers() from @webhare/whdb.
+           or register finish handlers (onFinishWork) in it, but broadcastOnCommit is passed on to our transaction.
+           WHFS and WRD updates made by JavaScript pass their changes on to our WHFS and WRD commit handlers. APIs
+           that run HareScript code to do their work (eg. createSchema, extendSchema or recycle) can't register its
+           finish handlers in it. Other code can check whether it can register finish handlers with
+           canRegisterFinishHandlers() from @webhare/whdb. Only one CallJS call can share the transaction at a time.
     @param args Fuction to invoke and its arguments
     @return The result of the function call. Promises are evaluated immediately
     @example

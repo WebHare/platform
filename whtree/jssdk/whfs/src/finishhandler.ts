@@ -1,7 +1,7 @@
 import { HareScriptType, setHareScriptType } from "@webhare/hscompat";
 import { compareProperties, emplace } from "@webhare/std";
 import { type FinishHandler, broadcastOnCommit } from "@webhare/whdb";
-import { finishHandlerFactory } from "@webhare/whdb/src/impl";
+import { finishHandlerFactory, type SharedTransactionHost } from "@webhare/whdb/src/impl";
 import { db, sql } from "@webhare/whdb";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { convertToWillPublish, isPublish, isQueuedForPublication, PubPrio_DirectEdit } from "./support";
@@ -579,4 +579,93 @@ class WHFSFinishHandler extends HSVMMarshallableOpaqueObject implements FinishHa
   }
 }
 
-export const whfsFinishHandler = finishHandlerFactory(WHFSFinishHandler);
+/** Passes the WHFS changes made in work shared by a native HareScript caller (CallJS with sharetransaction) on to the
+ * caller's WHFS commit handler (GetWHFSCommitHandler), which takes care of them when the caller commits. Keep its methods
+ * in sync with the notification methods of WHFSFinishHandler: callers can use either.
+ */
+class HostWHFSFinishHandler {
+  #host: SharedTransactionHost;
+
+  constructor(host: SharedTransactionHost) {
+    this.#host = host;
+  }
+
+  #call(method: string, ...args: unknown[]) {
+    void this.#host.callFinishHandler("whfs", method, args); //the host waits for the call before the shared work ends
+  }
+
+  filePublicationFinished(parentSite: number | null, folderId: number | null, fileId: number) {
+    this.#call("FilePublicationFinished", parentSite ?? 0, folderId ?? 0, fileId);
+  }
+  folderRepublish(parentSite: number | null, folderId: number) {
+    this.#call("FolderRepublish", parentSite ?? 0, folderId);
+  }
+  fileRepublish(parentSite: number | null, folderId: number | null, fileId: number) {
+    this.#call("FileRepublish", parentSite ?? 0, folderId ?? 0, fileId);
+  }
+  objectCreate(parentSite: number | null, folderId: number | null, objectId: number, isFolder: boolean) {
+    this.#call("ObjectCreate", parentSite ?? 0, folderId ?? 0, objectId, isFolder);
+  }
+  analyzeFile(fileId: number, hash: string) {
+    this.#call("AnalyzeFile", fileId, hash);
+  }
+  objectUpdate(parentSite: number | null, folderId: number | null, objectId: number, isFolder: boolean) {
+    this.#call("ObjectUpdate", parentSite ?? 0, folderId ?? 0, objectId, isFolder);
+  }
+  objectHistoryChange(parentSite: number | null, folderId: number | null, objectId: number, isFolder: boolean) {
+    this.#call("ObjectHistoryChange", parentSite ?? 0, folderId ?? 0, objectId, isFolder);
+  }
+  objectRename(parentSite: number | null, folderId: number | null, objectId: number, isFolder: boolean) {
+    this.#call("ObjectRename", parentSite ?? 0, folderId ?? 0, objectId, isFolder);
+  }
+  objectMove(oldParentSite: number | null, oldFolderId: number | null, newParentSite: number | null, newFolderId: number | null, objectId: number, isFolder: boolean) {
+    this.#call("ObjectMove", oldParentSite ?? 0, oldFolderId ?? 0, newParentSite ?? 0, newFolderId ?? 0, objectId, isFolder);
+  }
+  objectDelete(parentSite: number | null, folderId: number | null, objectId: number, isFolder: boolean) {
+    this.#call("ObjectDelete", parentSite ?? 0, folderId ?? 0, objectId, isFolder);
+  }
+  fileUnpublish(parentSite: number | null, folderId: number | null, objectId: number) {
+    this.#call("Unpublished", parentSite ?? 0, folderId ?? 0, objectId);
+  }
+  objectReordered(parentSite: number | null, folderId: number | null, objectId: number, isFolder: boolean) {
+    this.#call("ObjectReordered", parentSite ?? 0, folderId ?? 0, objectId, isFolder);
+  }
+  folderIndexDocUpdated(parentSite: number | null, parentFolder: number | null, folderId: number) {
+    this.#call("FolderIndexDocUpdated", parentSite ?? 0, parentFolder ?? 0, folderId);
+  }
+  siteUpdated(siteId: number, options?: { siteProfileRefs?: boolean; analyzeOutput?: boolean }) {
+    this.#call("SiteUpdated", siteId, { site_profile_refs: options?.siteProfileRefs ?? false, analyze_output: options?.analyzeOutput ?? false });
+  }
+  checkSiteSettings() {
+    this.#call("TriggerSiteSettingsCheckOnCommit");
+  }
+  removeLinkCheckSettings(settingIds: number[]) {
+    this.#call("RemoveLinkCheckedSettings", settingIds);
+  }
+  addLinkCheckSettings(settingIds: number[]) {
+    this.#call("AddLinkCheckedSettings", settingIds);
+  }
+  triggerEmptyUpdateOnCommit(objectId: number) {
+    this.#call("TriggerEmptyUpdateOnCommit", objectId);
+  }
+  triggerReindexOnCommit(objectId: number) {
+    this.#call("TriggerReindexOnCommit", objectId);
+  }
+  addCompletionEvent(event: WHFSCompletionEvent) {
+    this.#call("AddCompletionEvent", event);
+  }
+  fsTypesChanged() {
+    this.#call("FSTypesChanged");
+  }
+  waitForChangesIndexed(): Promise<{ deleted: number[]; updated: number[] }> {
+    throw new Error(`Waiting for changes to be indexed is not supported in work shared with ${this.#host.name}`);
+  }
+  updateSiteProfiles() {
+    this.#call("UpdateSiteProfiles");
+  }
+  updateWebserverConfig() {
+    this.#call("UpdateWebserverConfig");
+  }
+}
+
+export const whfsFinishHandler = finishHandlerFactory(WHFSFinishHandler, { forwardToHost: host => new HostWHFSFinishHandler(host) });

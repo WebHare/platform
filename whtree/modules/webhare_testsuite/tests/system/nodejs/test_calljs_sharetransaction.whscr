@@ -8,6 +8,7 @@ LOADLIB "wh::internal/testfuncs.whlib";
 LOADLIB "wh::internal/wasm.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
+LOADLIB "mod::system/lib/whfs.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 
 LOADLIB "mod::webhare_testsuite/lib/database.whlib";
@@ -171,6 +172,58 @@ MACRO TestErrors()
   TestThrowsLike("*can't both share the transaction and run in separate work*", PTR CallJS([ sharetransaction := TRUE, runinseparatework := TRUE ], `${lib}#isWorkOpen`));
 }
 
+MACRO TestWHFSAndWRD()
+{
+  // WHFS and WRD updates pass their changes on to our WHFS and WRD commit handlers, which broadcast them when we commit
+  RECORD targets := CallJS(`${lib}#getEventTargets`);
+  CallJS(`${lib}#cleanupTestData`);
+
+  OBJECT eventmgr := NEW EventManager;
+  eventmgr->RegisterInterest(`system:whfs.folder.${targets.folder}`);
+  eventmgr->RegisterInterest(`wrd:type.${targets.persontype}.change`);
+
+  // Rolling back sends no events
+  testfw->BeginWork();
+  INTEGER rolledback := SharedCall("createTestFolder", "calljs-sharetransaction-rollback");
+  TestEq(rolledback, OpenWHFSObjectByPath("site::webhare_testsuite.testsitejs/tmp/calljs-sharetransaction-rollback")->id);
+  //The changeset is passed on to our WRD commit handler, and read back from it
+  TestEq(424242, SharedCall("roundtripAutoChangeSet", targets.schemaid, 424242));
+  testfw->RollbackWork();
+  //(the commit of cleanupTestData may still send events, so only look for events about our objects)
+  WHILE (TRUE)
+  {
+    RECORD evt := eventmgr->ReceiveEvent(AddTimeToDate(300, GetCurrentDatetime()));
+    IF (evt.status = "timeout")
+      BREAK;
+    IF (evt.event = `system:whfs.folder.${targets.folder}`)
+      TestEq(FALSE, rolledback IN (SELECT AS INTEGER ARRAY file FROM evt.msg.files), "A rolled back work should not send events");
+  }
+
+  // Changes made by several calls in the same work are combined into the events sent on commit
+  testfw->BeginWork();
+  INTEGER folder1 := SharedCall("createTestFolder", "calljs-sharetransaction-1");
+  INTEGER folder2 := SharedCall("createTestFolder", "calljs-sharetransaction-2");
+  INTEGER person := SharedCall("insertTestPerson");
+  INTEGER pdf := SharedCall("createTestPDF");
+  testfw->CommitWork();
+
+  RECORD folderevent, typeevent;
+  DATETIME deadline := AddTimeToDate(10000, GetCurrentDatetime());
+  WHILE (NOT (RecordExists(folderevent) AND RecordExists(typeevent)))
+  {
+    RECORD evt := eventmgr->ReceiveEvent(deadline);
+    TestEq("ok", evt.status, "Expected WHFS and WRD events after the commit");
+    IF (evt.event = `system:whfs.folder.${targets.folder}` AND folder1 IN (SELECT AS INTEGER ARRAY file FROM evt.msg.files))
+      folderevent := evt.msg;
+    ELSE IF (evt.event = `wrd:type.${targets.persontype}.change` AND person IN evt.msg.created)
+      typeevent := evt.msg;
+  }
+  TestEq([ folder1, folder2, pdf ], SELECT AS INTEGER ARRAY file FROM folderevent.files WHERE "create" IN events ORDER BY file);
+  //Our commit handler scheduled the analysis that JavaScript requested for the new PDF
+  TestEq("this pdf has a certain title", CallJS(`${lib}#getAnalyzedTitle`, pdf));
+  eventmgr->Close();
+}
+
 MACRO TestBroadcasts()
 {
   OBJECT eventmgr := NEW EventManager;
@@ -198,5 +251,6 @@ RunTestframework(
   , PTR TestQueries
   , PTR TestBlobs
   , PTR TestErrors
+  , PTR TestWHFSAndWRD
   , PTR TestBroadcasts
   ]);

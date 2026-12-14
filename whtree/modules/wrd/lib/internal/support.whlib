@@ -2,6 +2,7 @@
 
 LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::ipc.whlib";
+LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::money.whlib";
 LOADLIB "wh::regex.whlib";
 LOADLIB "wh::dbase/transaction.whlib";
@@ -959,6 +960,26 @@ STATIC OBJECTTYPE WRDEntityCommitHandler EXTEND TransactionFinishHandlerBase <
   }
 
 >;
+
+/// Methods of the WRD commit handler that JavaScript may call in work it shares with us (HostWRDFinishHandler in finishhandler.ts)
+STRING ARRAY shared_wrd_methods :=
+    [ "ADDLINKCHECKEDSETTINGS", "ENTITYCREATED", "ENTITYDELETED", "ENTITYUPDATED", "GETAUTOCHANGESET", "METADATACHANGED"
+    , "SCHEMANAMECHANGED", "SETAUTOCHANGESET"
+    ];
+
+/** @private Call a method of our WRD commit handler for JavaScript code that shares our work (CallJS with sharetransaction)
+    @param method Method to call
+    @param args Arguments
+    @return The method's return value (TRUE for macros) */
+PUBLIC VARIANT FUNCTION __CallSharedWRDCommitHandler(STRING method, VARIANT ARRAY args)
+{
+  IF (ToUppercase(method) NOT IN shared_wrd_methods)
+    THROW NEW Exception(`WRD commit handler method '${method}' can't be called from JavaScript`);
+
+  IF (ToUppercase(method) = "ADDLINKCHECKEDSETTINGS" AND Length(args) = 1)
+    args[0] := __ToInteger64Array(args[0]);
+  RETURN CallAnyPtrVA(GetObjectMethodPtr(GetWRDCommitHandler(), method), args);
+}
 
 PUBLIC OBJECT FUNCTION GetWRDCommitHandler()
 {

@@ -1085,7 +1085,7 @@ export async function __internalUpdEntity<S extends SchemaTypeDefinition, T exte
         const { data: modifications, datablob: modifications_blob } = await prepareChangesForDatabase(mappedChanges.modifications);
         const { data: source, datablob: source_blob } = await prepareAnyForDatabase(historyDebugging ? { stacktrace: getStackTrace() } : null);
 
-        let changeset = options.changeset ?? wrdFinishHandler().getAutoChangeSet(schemadata.schema.id);
+        let changeset = options.changeset ?? await wrdFinishHandler().getAutoChangeSet(schemadata.schema.id);
         if (!changeset) {
           changeset = await createChangeSet(schemadata.schema.id, now);
           wrdFinishHandler().setAutoChangeSet(schemadata.schema.id, changeset);
