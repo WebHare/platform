@@ -1,13 +1,15 @@
 /* Shared between local & backend services */
 
 import type { ServiceEventMessage, WebHareServiceDescription } from "@mod-system/js/internal/types";
-import { setLink } from "../symbols";
+import { requestFromClient, setLink } from "../symbols";
 import { HareScriptType } from "@webhare/hscompat/src/hson";
 
 export interface LinkInterface {
   handler: BackendServiceConnection | null;
   // send(message: ServiceEventMessage, replyto?: bigint): bigint;
   send(message: ServiceEventMessage): void;
+  /** Send a request to the client and wait for its reply. Not supported by all links */
+  request?(message: object): Promise<unknown>;
   close(): void;
 }
 
@@ -37,6 +39,14 @@ export class BackendServiceConnection implements Disposable {
 
   /** Invoked when the client explicitly closed the connection */
   onClose() {
+  }
+
+  /** Send a request to the client and wait for its reply. Only HareScript clients waiting for a call to this
+   *  connection can answer requests, and only if they have set up a handler for them */
+  [requestFromClient](message: object): Promise<unknown> {
+    if (!this.#link?.request)
+      throw new Error(`This connection does not support requests to the client`);
+    return this.#link.request(message);
   }
 
   //private api used to associate the connection with a link

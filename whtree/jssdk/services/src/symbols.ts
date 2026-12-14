@@ -4,6 +4,7 @@
 import { registerAsNonReloadableLibrary } from "@webhare/services/src/hmrinternal";
 
 export const setLink = Symbol("setLink");
+export const requestFromClient = Symbol("requestFromClient");
 export const localServiceHandlerAddPort = Symbol("localServiceHandlerAddPort");
 export const tidLanguage = Symbol("tidLanguage");
 export const assetBase = Symbol("assetBase");
