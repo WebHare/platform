@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type * as tls from "tls";
-import { connectSocket, type PGPacketSocket, type SocketQueryInterface, type SocketResponse } from "./socket";
+import { connectSocket, TransportPacketSocket, type ConnectionSocket, type PGMessageTransport, type SocketQueryInterface, type SocketResponse } from "./socket";
 import * as net from "net";
 import type * as Code from "./types/protocol-codes";
 import { parseAuthentication, parseBackendKeyData, parseErrorResponse, parseNegotiateProtocolVersion, parseNoticeResponse, parseParameterStatus, type BackendKeyData, type NoticeResponse } from "./response-parser";
@@ -126,6 +126,21 @@ export async function connect(connectionOptions: PGConnectionOptions = {}): Prom
   }
 }
 
+/** Create a connection that sends its queries over a transport function instead of a network connection, eg. to
+ * run them on a connection owned by another process. The transport receives batches of extended query protocol
+ * messages (Parse, Bind, Describe, Execute, Sync and Flush, only for the unnamed statement and portal) and must return
+ * the messages the server sent in response. Passthrough queries and cancelling queries are not supported.
+ * @param transport - Function that sends the messages and returns the response
+ * @param connectionOptions - Connection options. Options for the network connection are ignored
+ */
+export function connectOverTransport(transport: PGMessageTransport, connectionOptions: PGConnectionOptions = {}): PGConnection {
+  const socket = new TransportPacketSocket(transport);
+  return new PGConnection(socket, null, {}, {
+    ...connectionOptions,
+    codecRegistry: connectionOptions.codecRegistry ?? (defaultCodecRegistry ??= new CodecRegistry(defaultCodecs)),
+  });
+}
+
 export interface PGQueryResult<R = any> {
   command: string;
   rowCount: number;
@@ -161,7 +176,7 @@ class PGQueryInterface implements QueryInterface {
 }
 
 export class PGConnection {
-  private socket: PGPacketSocket;
+  private socket: ConnectionSocket;
   private connectionOptions: PGConnectionOptions;
   private backendKeyData: BackendKeyData | null = null;
   private waitWriteQuery: Promise<undefined> | undefined;
@@ -171,7 +186,7 @@ export class PGConnection {
   private queries: Query[] = [];
   private querySignal = Promise.withResolvers<void>();
 
-  constructor(socket: PGPacketSocket, backendKeyData: BackendKeyData | null, parameters: Record<string, string>, connectionOptions: PGConnectionOptions & { codecRegistry: CodecRegistry }) {
+  constructor(socket: ConnectionSocket, backendKeyData: BackendKeyData | null, parameters: Record<string, string>, connectionOptions: PGConnectionOptions & { codecRegistry: CodecRegistry }) {
     this.socket = socket;
     this.connectionOptions = connectionOptions;
     this.backendKeyData = backendKeyData;
@@ -253,6 +268,9 @@ export class PGConnection {
   passthroughQuery(queryPackets: Buffer | AsyncIterable<Buffer>, callback: PGPassthroughQueryCallback): void {
     if (this.closeError)
       throw new Error(`Connection is closed: ${this.closeError.message}`);
+    // A transport only accepts whole messages, passthrough queries can send them in arbitrary chunks
+    if (this.socket instanceof TransportPacketSocket)
+      throw new Error(`Passthrough queries are not supported on a connection over a transport`);
 
     const query = new PassthroughQuery(this.queryInterface, queryPackets, callback);
     this.scheduleQuery(query);
@@ -263,7 +281,7 @@ export class PGConnection {
   }
 
   getRefObject(): { ref(): void; unref(): void } {
-    return this.socket["orgSocket"];
+    return this.socket.getRefObject();
   }
 
   getBackendProcessId(): number | undefined {
