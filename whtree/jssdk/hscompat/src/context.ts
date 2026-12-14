@@ -12,6 +12,13 @@ type HarescriptAuditContext = {
 
 export type HarescriptJSCallContext = {
   auth: HarescriptAuditContext | null;
+  /** Set when the caller shares its primary transaction with the function */
+  sharedtransaction?: {
+    /** Token identifying this call, to be included in requests for the shared transaction */
+    token: string;
+    /** Whether the caller has work open */
+    workopen: boolean;
+  };
 };
 
 export function toAuthAuditContext(hscontext: HarescriptAuditContext): AuthAuditContext {
