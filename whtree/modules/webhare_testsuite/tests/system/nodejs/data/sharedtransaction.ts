@@ -1,10 +1,10 @@
 /* Functions invoked by test_calljs_sharetransaction.whscr using CallJS([ sharetransaction := TRUE ]) */
 
-import { beginWork, broadcastOnCommit, commitWork, db, isWorkOpen, nextVal, onFinishWork, query, rollbackWork, runInSeparateWork, tryLockMutex, uploadBlob } from "@webhare/whdb";
+import { beginWork, broadcastOnCommit, canRegisterFinishHandlers, commitWork, db, isWorkOpen, nextVal, onFinishWork, query, rollbackWork, runInSeparateWork, tryLockMutex, uploadBlob } from "@webhare/whdb";
 import type { WebHareTestsuiteDB } from "wh:db/webhare_testsuite";
 import { WebHareBlob } from "@webhare/services";
 
-export { isWorkOpen };
+export { canRegisterFinishHandlers, isWorkOpen };
 
 export async function getText(id: number): Promise<string | null> {
   const row = await db<WebHareTestsuiteDB>().selectFrom("webhare_testsuite.exporttest").select("text").where("id", "=", id).executeTakeFirst();

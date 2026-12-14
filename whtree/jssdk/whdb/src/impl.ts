@@ -264,6 +264,11 @@ class Work implements WorkObject {
       await this.rollback();
   }
 
+  /** Whether finish handlers registered now will run when this work is committed or rolled back */
+  acceptsFinishHandlers(): boolean {
+    return this.open;
+  }
+
   onFinish<T extends FinishHandler>(handler: T | (() => T), options?: { uniqueTag?: string | symbol }): T {
     if (!this.open)
       throw new Error(`Work is already closed`);
@@ -315,8 +320,12 @@ class SharedWork extends Work {
     throw new Error(`Work was opened by ${this.host.name} and can only be rolled back there`);
   }
 
+  acceptsFinishHandlers(): boolean {
+    return false; //the host commits, and can't call back into us by then
+  }
+
   onFinish<T extends FinishHandler>(): T {
-    throw new Error(`Finish handlers are not supported in work shared with ${this.host.name}`);
+    throw new Error(`Finish handlers are not supported in work shared with ${this.host.name}, use canRegisterFinishHandlers() to check whether they are`);
   }
 
   broadcastOnCommit(event: string, data?: BackendEventData): void {
@@ -454,6 +463,10 @@ export class WHDBConnectionImpl implements WHDBConnection {
 
   hasMutex(mutex: string) {
     return this.openwork?.hasMutex(mutex) || false;
+  }
+
+  canRegisterFinishHandlers() {
+    return this.openwork?.acceptsFinishHandlers() || false;
   }
 
   tryLockMutex(name: string, waitUntil: WaitPeriod, options?: { __skipNameCheck?: boolean }): Promise<boolean> {
@@ -598,7 +611,7 @@ export class WHDBConnectionImpl implements WHDBConnection {
     @typeParam T - Kysely database definition interface
 */
 
-export type WHDBConnection = Pick<WHDBConnectionImpl, "db" | "beginWork" | "commitWork" | "rollbackWork" | "isWorkOpen" | "hasMutex" | "tryLockMutex" | "onFinishWork" | "broadcastOnCommit" | "uploadBlob" | "nextVal" | "nextVals" | "passthroughQuery" | "cancelQuery">;
+export type WHDBConnection = Pick<WHDBConnectionImpl, "db" | "beginWork" | "commitWork" | "rollbackWork" | "isWorkOpen" | "canRegisterFinishHandlers" | "hasMutex" | "tryLockMutex" | "onFinishWork" | "broadcastOnCommit" | "uploadBlob" | "nextVal" | "nextVals" | "passthroughQuery" | "cancelQuery">;
 
 const connsymbol = Symbol("WHDBConnection");
 const workqueuesymbol = Symbol("WorkQueueSymbol");
@@ -775,6 +788,16 @@ export function rollbackWork() {
 */
 export async function uploadBlob(data: StoreDiskFileSource): Promise<WebHareBlob> {
   return getConnection().uploadBlob(data);
+}
+
+/** Returns whether finish handlers can be registered for the current work, ie. whether onFinishWork will accept a
+    handler and run it when the work is committed or rolled back. This is not the case when no work is open, or when the
+    work is owned by someone else (eg. the HareScript code that invoked CallJS with sharetransaction := TRUE). Code that
+    needs a finish handler can use this to refuse to start making changes it can't finish.
+    @returns `true` if onFinishWork can be used now
+*/
+export function canRegisterFinishHandlers(): boolean {
+  return getConnection().canRegisterFinishHandlers();
 }
 
 /** Register a finish handler for the current work with the specified tag
