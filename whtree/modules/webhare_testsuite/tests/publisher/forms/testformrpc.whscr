@@ -1,6 +1,7 @@
 <?wh
 
 LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::internet/urls.whlib";
 LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::publisher/lib/control.whlib";
@@ -179,6 +180,9 @@ MACRO RTDImageUploadTest() {
   STRING url := tester->Invoke(DEFAULT RECORD, "rtd.getUploadedImageURL", VARIANT[ token, "My Kikker.jpg" ]).result;
   TestEqLike("/.wh/ea/uc/*", url);
   TestThrowsLike("*No file found*", PTR tester->Invoke(DEFAULT RECORD, "rtd.getUploadedImageURL", VARIANT[ token, "My Kikker.jpg" ]));
+
+  //The old anonymous upload RPC is gone: the service answers a function it doesn't have with '403 Could not find function'
+  TestThrowsLike("*http code: 403*", PTR testfw->browser->CallJSONRPC(ResolveToAbsoluteURL(formobj->url, "/wh_services/publisher/forms"), "GetUploadedFileFinalURL", "data:image/jpeg;base64,AAAA"));
 }
 
 RunTestFramework([ PTR TestTestsuiteForms
