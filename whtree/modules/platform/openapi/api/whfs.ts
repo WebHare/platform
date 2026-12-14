@@ -3,12 +3,27 @@ import type { AuthorizedWRDAPIUser, HTTPErrorCode, HTTPSuccessCode, OpenAPIRespo
 import { getAuthorizationInterface } from "@webhare/auth";
 import { listInstances, listSites, lookupURL, openFileOrFolder, openSite, WHFSError, whfsType, type WHFSObject } from "@webhare/whfs";
 import { getVirtualObjectData } from "@webhare/whfs/src/export";
-import { runInWork } from "@webhare/whdb";
+import { db, runInWork } from "@webhare/whdb";
+import type { PlatformDB } from "@mod-platform/generated/db/platform";
+import { decryptForThisServer, encryptForThisServer } from "@webhare/services";
 import { getType } from "@webhare/whfs/src/describe";
 import { exportFileAsFetch, type ExportOptions, type ImportOptions } from "@webhare/services/src/descriptor";
 import { resolveVirtualMetadata, type ImportedVirtualMetadata } from "@webhare/whfs/src/import";
 import { dirname } from "path";
 import { SetDataError } from "@webhare/services/src/codec-support";
+
+/** Maximum (and default) number of children returned per page by GET /whfs/object */
+const maxPageSize = 1000;
+
+declare module "@webhare/services" {
+  interface ServerEncryptionScopes {
+    "platform:whfsapi": {
+      /** Folder being listed, so a token can't be used to continue another folder's listing */
+      folderId: number;
+      lastId: number;
+    };
+  }
+}
 
 /** Resolve the path in a request and verify the user's rights on it
  * @param req - Request containing the path and the authorized user
@@ -75,10 +90,41 @@ export async function getWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUser, 
     if (req.params.instances && req.params.instances !== "*")
       return req.createErrorResponse(400, { code: "invalid-argument", error: "instances parameter must be '*' if set" });
 
+    if ((req.params.nextToken || req.params.pageSize) && req.params.children !== true)
+      return req.createErrorResponse(400, { code: "invalid-argument", error: "nextToken and pageSize require children" });
+
     const targetObj = await resolvePath(req);
     const result = await exportWHSFObject(targetObj, req.params.instances || '', { export: true, exportFile: exportFileAsFetch });
     if (targetObj.isFolder && req.params.children === true) {
-      const items = await targetObj.list(["modified", "type", "link", "parentSite", "sitePath"]);
+      /* Keyset pagination like the WRD query API: the nextToken holds the last returned id, and every page selects the
+         next pageSize+1 children above it. Ordering by id is not a promise to clients, it's just what works for paging */
+      const pageSize = Math.min(req.params.pageSize ?? maxPageSize, maxPageSize);
+      let afterId = 0;
+      if (req.params.nextToken) {
+        const prevToken = decryptForThisServer("platform:whfsapi", req.params.nextToken, { nullIfInvalid: true });
+        if (!prevToken || prevToken.folderId !== targetObj.id)
+          return req.createErrorResponse(400, { code: "invalid-argument", error: "Invalid nextToken" });
+        afterId = prevToken.lastId;
+      }
+
+      //Fetch one extra id to find out whether there's another page. list() below may still drop some of these ids (eg.
+      //historic objects), so a page can hold fewer than pageSize children: only a missing nextToken means we're done
+      const pageIds = (await db<PlatformDB>().
+        selectFrom("system.fs_objects").
+        select("id").
+        $if(targetObj.id === 0, qb => qb.where("parent", "is", null)).
+        $if(targetObj.id !== 0, qb => qb.where("parent", "=", targetObj.id)).
+        where("id", ">", afterId).
+        orderBy("id").
+        limit(pageSize + 1).
+        execute()).map(row => row.id);
+
+      if (pageIds.length > pageSize) {
+        pageIds.splice(pageSize);
+        result.nextToken = encryptForThisServer("platform:whfsapi", { folderId: targetObj.id, lastId: pageIds[pageIds.length - 1] });
+      }
+
+      const items = pageIds.length ? (await targetObj.list(["modified", "type", "link", "parentSite", "sitePath"], { ids: pageIds })).sort((lhs, rhs) => lhs.id - rhs.id) : [];
       //Children of a folder outside a site may be the roots of different sites, so look up each child's site
       const siteNames = items.some(item => item.parentSite) ? new Map((await listSites()).map(site => [site.id, site.name])) : null;
       result.children = items.map(item => {

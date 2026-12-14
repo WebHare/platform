@@ -440,6 +440,60 @@ async function testWHFSFileData() {
   test.eqPartial({ status: 400, body: { error: /'data': Invalid blob link/ } }, await patchObjectData(filePath, { data: { file: { fetch: fishWithRefPoint.file.fetch.replace(/ref=.*/, "ref=broken") } } }));
 }
 
+async function testWHFSChildrenPaging() {
+  const testSite = await test.getTestSiteJS();
+  const apiurl = testSite.webRoot + "testsuiteportal/.wh/api/v1/";
+  using directFetch = await getDirectOpenAPIFetch("platform:api", { baseURL: apiurl });
+  const api = new OpenAPIApiClient(directFetch, { bearerToken: apiSysopToken });
+
+  const pagingFolder = await runInWork(async () => {
+    const folder = await (await testSite.openFolder("tmp")).createFolder("paging");
+    for (const name of ["e", "a", "d", "b", "c"])
+      await folder.createFile(name, { type: "platform:filetypes.plaintext" });
+    return folder;
+  });
+
+  //Without a pageSize everything fits on one page
+  const fullList = await api.get("/whfs/object", { params: { path: pagingFolder.whfsPath, children: true } });
+  test.assert(fullList.status === 200);
+  test.eq(["a", "b", "c", "d", "e"], fullList.body.children?.map(_ => _.name).sort());
+  test.assert(!("nextToken" in fullList.body));
+
+  //Page through it two at a time
+  const seen: string[] = [];
+  let nextToken: string | undefined;
+  let pages = 0;
+  do {
+    const page = await api.get("/whfs/object", { params: { path: pagingFolder.whfsPath, children: true, pageSize: 2, ...nextToken ? { nextToken } : {} } });
+    test.assert(page.status === 200);
+    test.assert(page.body.children!.length <= 2);
+    test.eq(pagingFolder.whfsPath, page.body.whfsPath, "Every page also returns the folder itself");
+    seen.push(...page.body.children!.map(_ => _.name));
+    nextToken = page.body.nextToken;
+    ++pages;
+  } while (nextToken);
+  test.eq(3, pages);
+  test.eq(["a", "b", "c", "d", "e"], seen.toSorted(), "Every child is returned exactly once");
+
+  //A page that ends exactly at the last child has no nextToken
+  const exactPage = await api.get("/whfs/object", { params: { path: pagingFolder.whfsPath, children: true, pageSize: 5 } });
+  test.assert(exactPage.status === 200);
+  test.eq(5, exactPage.body.children?.length);
+  test.assert(!("nextToken" in exactPage.body));
+
+  //A nextToken only works for the folder it was given for, and nextToken and pageSize only together with children
+  const firstPage = await api.get("/whfs/object", { params: { path: pagingFolder.whfsPath, children: true, pageSize: 2 } });
+  test.assert(firstPage.status === 200 && firstPage.body.nextToken);
+  test.eqPartial({ status: 400, body: { code: "invalid-argument", error: "Invalid nextToken" } },
+    await api.get("/whfs/object", { params: { path: (await testSite.openFolder("tmp")).whfsPath, children: true, nextToken: firstPage.body.nextToken } }));
+  test.eqPartial({ status: 400, body: { code: "invalid-argument", error: "Invalid nextToken" } },
+    await api.get("/whfs/object", { params: { path: pagingFolder.whfsPath, children: true, nextToken: "garbage" } }));
+  test.eqPartial({ status: 400, body: { code: "invalid-argument", error: /require children/ } },
+    await api.get("/whfs/object", { params: { path: pagingFolder.whfsPath, nextToken: firstPage.body.nextToken } }));
+  test.eqPartial({ status: 400, body: { code: "invalid-argument", error: /require children/ } },
+    await api.get("/whfs/object", { params: { path: pagingFolder.whfsPath, pageSize: 2 } }));
+}
+
 async function testWHFSasMarge() {
   const testSite = await test.getTestSiteJS();
   const apiurl = testSite.webRoot + "testsuiteportal/.wh/api/v1/";
@@ -486,6 +540,7 @@ test.runTests([
   setup,
   testWHFSAPI,
   testWHFSFileData,
+  testWHFSChildrenPaging,
   testWHFSasMarge,
   testWHFSasHomer
 ]);
