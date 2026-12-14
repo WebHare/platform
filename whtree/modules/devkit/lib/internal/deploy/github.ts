@@ -29,6 +29,8 @@ interface GitHubPullRequest {
   number: number;
   node_id: string;
   html_url: string;
+  title: string;
+  body: string | null;
   user: { login: string } | null;
   /** Whether the pull request can be merged. null while GitHub is still computing it */
   mergeable?: boolean | null;
@@ -108,6 +110,8 @@ export interface GitHubAutomergeOptions {
   targetBranch: string;
   headOid: string;
   title: string;
+  /** Pull request description */
+  description: string;
   verbose: boolean;
 }
 
@@ -177,10 +181,16 @@ async function runAutomerge(opts: GitHubAutomergeOptions): Promise<void> {
   let pr = openPRs.find(p => p.user?.login === self.login);
   if (!pr) {
     console.log("Need to create a new pull request");
-    pr = await client.request<GitHubPullRequest>("POST", `${repoPath}/pulls`, { title: opts.title, head: opts.pushBranch, base: opts.targetBranch });
+    pr = await client.request<GitHubPullRequest>("POST", `${repoPath}/pulls`, { title: opts.title, body: opts.description, head: opts.pushBranch, base: opts.targetBranch });
     console.log(`New pull request #${pr.number} created - ${pr.html_url}`);
   } else {
     console.log(`Have pull request #${pr.number} - ${pr.html_url}`);
+    //The pushed branch may contain other commits now, so update the title and description
+    if (pr.title !== opts.title || (pr.body ?? "") !== opts.description) {
+      //This also replaces any manual edits, so say so
+      console.log(`Replacing the title and description of pull request #${pr.number} to match its commits`);
+      pr = await client.request<GitHubPullRequest>("PATCH", `${repoPath}/pulls/${pr.number}`, { title: opts.title, body: opts.description });
+    }
   }
 
   const repo = await client.request<GitHubRepository>("GET", repoPath);
