@@ -499,6 +499,14 @@ MACRO RolesTest()
   OBJECT limited2_user := testfw->GetUserObject("limited2");
   OBJECT role1 := testfw->GetRoleObject("role1");
 
+  // Rights on units, whose objects are stored in system.authobjects. The rights tables refer to that table for their grantee and grantor too
+  TestEq(TRUE, TestHasRightOn("mysysop", "system:manageroles", role1->authobjectid));
+  TestEq(FALSE, TestHasRightOn("limited", "system:manageroles", role1->authobjectid));
+  TestUpdateGrant("mysysop", "grant", "system:manageroles", role1->authobjectid, "limited");
+  TestEq(TRUE, TestHasRightOn("limited", "system:manageroles", role1->authobjectid));
+  TestUpdateGrant("mysysop", "revoke", "system:manageroles", role1->authobjectid, "limited");
+  TestEq(FALSE, TestHasRightOn("limited", "system:manageroles", role1->authobjectid));
+
   TestEq(FALSE, TestHasRight("limited", "webhare_testsuite:globalright"));
   TestEq(FALSE, TestHasRight("role1", "webhare_testsuite:globalright"));
   TestEq(FALSE, limited_user->HasRole(testfw->GetRoleObject("role1")));
