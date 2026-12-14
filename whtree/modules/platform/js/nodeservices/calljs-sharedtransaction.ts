@@ -1,0 +1,154 @@
+/* Support for CallJS sharetransaction: running the queries of the invoked function in the primary transaction of the
+   native HareScript caller.
+
+   The function runs in a CallJS worker and uses a whdb connection that sends its PostgreSQL protocol messages to the
+   CallJS service in the main thread over a MessagePort. The service forwards them as requests over the link to the
+   HareScript VM, which is waiting for the call to complete. HareScript runs them on its own connection with
+   __PGSQL_RUNSHAREDPROTOCOL and returns the server's responses.
+*/
+
+import { WebHareBlob } from "@webhare/services";
+import type { BackendEventData } from "@webhare/services/src/backendevents";
+import { createSharedConnection } from "@webhare/whdb/src/connection-postgrease";
+import { __useSharedTransaction } from "@webhare/whdb/src/impl";
+import type { MessagePort } from "node:worker_threads";
+
+export type SharedTransactionRequest = {
+  type: "pgmessages";
+  messages: Uint8Array;
+} | {
+  type: "broadcastoncommit";
+  event: string;
+  data: BackendEventData | null;
+};
+
+/** Sends a request for the shared transaction to the HareScript caller and returns its result */
+export type SharedTransactionRequester = (request: SharedTransactionRequest) => Promise<Uint8Array | null>;
+
+type PortRequest = { id: number; request: SharedTransactionRequest };
+type PortResponse = { id: number; result: Uint8Array | null } | { id: number; error: string };
+
+/** Forward a request for the shared transaction to the HareScript caller
+ * @param sendRequest - Sends a request over the link to the caller (BackendServiceConnection[requestFromClient])
+ * @param token - Token identifying the call, so HareScript can reject requests for calls that already finished
+ * @param request - The request
+ */
+export async function forwardSharedTransactionRequest(sendRequest: (message: object) => Promise<unknown>, token: string, request: SharedTransactionRequest): Promise<Uint8Array | null> {
+  if (request.type === "pgmessages") {
+    const response = await sendRequest({
+      type: "calljs-pgmessages",
+      token,
+      messages: WebHareBlob.from(Buffer.from(request.messages)),
+    }) as { messages?: WebHareBlob };
+    if (!response?.messages)
+      throw new Error(`Invalid response from HareScript to a shared transaction request`);
+    return new Uint8Array(await response.messages.arrayBuffer());
+  }
+  if (request.type === "broadcastoncommit") {
+    //Don't name the cell 'event', HareScript would take the request for an event emitted by the service
+    await sendRequest({ type: "calljs-broadcastoncommit", token, eventname: request.event, eventdata: request.data });
+    return null;
+  }
+  throw new Error(`Unknown shared transaction request type '${(request as { type: string }).type}'`);
+}
+
+/** Handle the requests for the shared transaction a worker sends over a port (runs in the main thread)
+ * @returns Function to call when the call has completed. Requests received after that are rejected
+ */
+export function handleSharedTransactionPort(port: MessagePort, forward: SharedTransactionRequester): () => void {
+  let closed = false;
+  port.on("message", (message: PortRequest) => {
+    void (async () => {
+      let response: PortResponse;
+      try {
+        if (closed)
+          throw new Error(`The CallJS call sharing this transaction has already finished`);
+        response = { id: message.id, result: await forward(message.request) };
+      } catch (e) {
+        response = { id: message.id, error: (e as Error)?.message ?? String(e) };
+      }
+      if (!closed)
+        port.postMessage(response, "result" in response && response.result ? [response.result.buffer as ArrayBuffer] : []);
+    })();
+  });
+  return () => {
+    closed = true;
+    port.close();
+  };
+}
+
+/** Get a requester that sends the requests over a port to the main thread (runs in the worker) */
+export function getSharedTransactionPortRequester(port: MessagePort): SharedTransactionRequester {
+  let nextId = 0;
+  let closed = false;
+  const pending = new Map<number, PromiseWithResolvers<Uint8Array | null>>();
+
+  port.on("message", (response: PortResponse) => {
+    const defer = pending.get(response.id);
+    pending.delete(response.id);
+    if ("error" in response)
+      defer?.reject(new Error(response.error));
+    else
+      defer?.resolve(response.result);
+  });
+  port.on("close", () => {
+    closed = true;
+    for (const defer of pending.values())
+      defer.reject(new Error(`The CallJS call sharing this transaction has already finished`));
+    pending.clear();
+  });
+  port.unref(); //pending requests keep the call (and thus the worker) busy anyway
+
+  return (request: SharedTransactionRequest) => {
+    if (closed)
+      throw new Error(`The CallJS call sharing this transaction has already finished`);
+    const id = ++nextId;
+    const defer = Promise.withResolvers<Uint8Array | null>();
+    pending.set(id, defer);
+    port.postMessage({ id, request } satisfies PortRequest);
+    return defer.promise;
+  };
+}
+
+/** Set up the current code context to run its queries in the shared transaction
+ * @param requester - Sends requests to the HareScript caller
+ * @param workOpen - Whether the caller has work open
+ * @returns Function to call when the invoked function has completed. It waits for the forwarded broadcasts and closes
+ *   the connection
+ */
+export async function setupSharedTransaction(callRequester: SharedTransactionRequester, workOpen: boolean): Promise<() => Promise<void>> {
+  //Refuse requests after the call completed (eg. from promises the function didn't wait for): the caller has moved on
+  let finished = false;
+  const requester: SharedTransactionRequester = request => {
+    if (finished)
+      throw new Error(`The CallJS call sharing this transaction has already finished`);
+    return callRequester(request);
+  };
+
+  const client = await createSharedConnection(async messages => {
+    const response = await requester({ type: "pgmessages", messages });
+    if (!response)
+      throw new Error(`No response from HareScript to a shared transaction request`);
+    return Buffer.from(response.buffer, response.byteOffset, response.byteLength);
+  });
+
+  const pendingBroadcasts: Array<Promise<unknown>> = [];
+  const conn = __useSharedTransaction(client, {
+    name: "the HareScript caller",
+    workOpen,
+    broadcastOnCommit(event: string, data?: BackendEventData) {
+      const promise = requester({ type: "broadcastoncommit", event, data: data ?? null });
+      promise.catch(() => { }); //we'll report the error when the call completes
+      pendingBroadcasts.push(promise);
+    },
+  });
+
+  return async () => {
+    try {
+      await Promise.all(pendingBroadcasts);
+    } finally {
+      finished = true;
+      await conn.close(); //queries the function didn't wait for will fail from now on
+    }
+  };
+}

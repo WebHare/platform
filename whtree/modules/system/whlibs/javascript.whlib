@@ -15,6 +15,7 @@ LOADLIB "mod::system/lib/internal/whcore_interface.whlib";
 LOADLIB "mod::system/lib/internal/services.whlib";
 LOADLIB "wh::regex.whlib";
 LOADLIB "wh::ipc.whlib";
+LOADLIB "wh::internal/transservices.whlib";
 
 RECORD FUNCTION GetDiskFileProperties(STRING filename) __ATTRIBUTES__(EXTERNAL);
 
@@ -167,11 +168,66 @@ PUBLIC OBJECT FUNCTION ImportJS(STRING name)
 
 RECORD calljs_services;
 
+/// Token of the last CallJS call that sent PostgreSQL messages for our transaction
+STRING sharedprotocol_lasttoken;
+
+/// Whether a CallJS call that shares our transaction is running
+BOOLEAN sharedtransaction_active;
+
+/// Exception thrown while running the PostgreSQL messages of the current shared CallJS call
+OBJECT sharedprotocol_failure;
+
+/** Handle a request from a JavaScript function that shares our primary transaction
+    @param trans Primary transaction
+    @param token Token of the call sharing the transaction
+    @param request Request
+    @return Reply to send */
+RECORD FUNCTION HandleSharedTransactionRequest(OBJECT trans, STRING token, RECORD request)
+{
+  IF (NOT CellExists(request, "TOKEN") OR request.token != token)
+    THROW NEW Exception(`The CallJS call sharing this transaction has already finished`);
+
+  SWITCH (CellExists(request, "TYPE") ? request.type : "")
+  {
+    CASE "calljs-pgmessages"
+    {
+      // Bound at runtime, loading these libraries here would create load cycles
+      FUNCTION PTR runprotocol := MakeFunctionPtr("wh::dbase/postgresql.whlib#__RunSharedPostgreSQLProtocol");
+      FUNCTION PTR blobtostring := MakeFunctionPtr("wh::files.whlib#BlobToString");
+      FUNCTION PTR stringtoblob := MakeFunctionPtr("wh::files.whlib#StringToBlob");
+
+      BOOLEAN newcall := sharedprotocol_lasttoken != token;
+      sharedprotocol_lasttoken := token;
+      TRY
+      {
+        RETURN [ messages := stringtoblob(runprotocol(trans->id, blobtostring(request.messages, -1), newcall)) ];
+      }
+      CATCH (OBJECT e)
+      {
+        // Remember the failure (eg. JavaScript ended our work), so CallJS throws it even if the JavaScript function
+        // catches the error
+        sharedprotocol_failure := e;
+        THROW e;
+      }
+    }
+    CASE "calljs-broadcastoncommit"
+    {
+      trans->BroadcastOnCommit(request.eventname, TypeID(request.eventdata) = TypeID(RECORD) ? request.eventdata : DEFAULT RECORD);
+      RETURN [ success := TRUE ];
+    }
+  }
+  THROW NEW Exception(`Unknown request from the CallJS service`);
+}
+
 /** @shoret Invoke a JavaScript function by name
     @long CallJS will directly invoke (and share any open transactions) with the function when running in a WASM HareScript engine or use a remote JS service when running under Native
          Optionally the lib_and__name parameter can be prefixed with options such as
          - camelcase := TRUE - camelcase input and output parameters
          - runinseparatework := TRUE - run the function inside (separate) work, commit unless an exception is thrown.
+         - sharetransaction := TRUE - run the queries of the function in our primary transaction, so it sees and joins
+           our uncommitted work (WASM always does this). The function can't begin, commit or roll back work, lock mutexes
+           or register finish handlers (onFinishWork) in it, but broadcastOnCommit is passed on to our transaction. APIs
+           that register finish handlers, such as WHFS and WRD updates, therefore don't work in it yet.
     @param args Fuction to invoke and its arguments
     @return The result of the function call. Promises are evaluated immediately
     @example
@@ -197,11 +253,14 @@ PUBLIC VARIANT FUNCTION CallJS(VARIANT ARRAY args) __ATTRIBUTES__(VARARG) {
   options := ValidateOptions([
     camelcase := FALSE,
     service := "platform:calljs",
-    runinseparatework := FALSE
+    runinseparatework := FALSE,
+    sharetransaction := FALSE
     ], options);
 
   IF(Length(args) < 1)
     THROW NEW Exception("CallJS requires a library#name path to invoke");
+  IF(options.sharetransaction AND options.runinseparatework)
+    THROW NEW Exception("CallJS can't both share the transaction and run in separate work");
 
   STRING name := args[0];
   DELETE FROM args AT 0;
@@ -246,7 +305,35 @@ PUBLIC VARIANT FUNCTION CallJS(VARIANT ARRAY args) __ATTRIBUTES__(VARARG) {
     calljs_services := CellUpdate(calljs_services, calljsservicename, CELL[ eventmanager, service ]);
   }
 
-  RETURN service->Invoke(lib,name,args,hscontext,options);
+  IF (NOT options.sharetransaction)
+    RETURN service->Invoke(lib,name,args,hscontext,options);
+
+  OBJECT trans := GetPrimaryWebhareTransactionObject();
+  IF (NOT ObjectExists(trans))
+    THROW NEW Exception("CallJS can't share the transaction, no primary transaction has been opened");
+
+  // The request handler and the protocol state are shared by all calls, so only one call can share the transaction
+  IF (sharedtransaction_active)
+    THROW NEW Exception("CallJS can't share the transaction while another CallJS call is sharing it");
+
+  STRING token := GenerateUFS128BitId();
+  INSERT CELL sharedtransaction := CELL[ token, workopen := trans->IsWorkOpen() ] INTO hscontext;
+  sharedtransaction_active := TRUE;
+  sharedprotocol_failure := DEFAULT OBJECT;
+  service->__SetRequestHandler(PTR HandleSharedTransactionRequest(trans, token, #1));
+  TRY
+  {
+    VARIANT result := service->Invoke(lib,name,args,hscontext,options);
+    IF (ObjectExists(sharedprotocol_failure))
+      THROW sharedprotocol_failure;
+    RETURN result;
+  }
+  FINALLY
+  {
+    service->__SetRequestHandler(DEFAULT FUNCTION PTR);
+    sharedtransaction_active := FALSE;
+    sharedprotocol_failure := DEFAULT OBJECT;
+  }
 }
 
 /** @private */

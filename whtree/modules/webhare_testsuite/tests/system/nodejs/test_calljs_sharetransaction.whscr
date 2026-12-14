@@ -1,0 +1,199 @@
+<?wh
+
+LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::files.whlib";
+LOADLIB "wh::ipc.whlib";
+LOADLIB "wh::javascript.whlib";
+LOADLIB "wh::internal/testfuncs.whlib";
+LOADLIB "wh::internal/wasm.whlib";
+
+LOADLIB "mod::system/lib/database.whlib";
+LOADLIB "mod::system/lib/testframework.whlib";
+
+LOADLIB "mod::webhare_testsuite/lib/database.whlib";
+
+
+STRING lib := "./data/sharedtransaction.ts";
+
+VARIANT FUNCTION SharedCall(STRING func, VARIANT ARRAY args) __ATTRIBUTES__(VARARG)
+{
+  RETURN CallFunctionPtrVA(PTR CallJS, VARIANT[ [ sharetransaction := TRUE ], `${lib}#${func}` ] CONCAT args);
+}
+
+INTEGER FUNCTION InsertHSRow(STRING text)
+{
+  INTEGER id := MakeAutonumber(webhare_testsuite.exporttest, "id");
+  INSERT INTO webhare_testsuite.exporttest(id, text) VALUES(id, text);
+  RETURN id;
+}
+
+STRING FUNCTION GetHSText(INTEGER id)
+{
+  RETURN SELECT AS STRING text FROM webhare_testsuite.exporttest WHERE COLUMN id = VAR id;
+}
+
+/// Whether our connection is outside a transaction block: PostgreSQL only accepts a SAVEPOINT inside one
+BOOLEAN FUNCTION IsOutsideTransaction()
+{
+  TRY
+  {
+    GetPrimary()->__ExecSQL("SAVEPOINT calljs_sharetransaction_test");
+  }
+  CATCH (OBJECT e)
+  {
+    TestEqLike("*SAVEPOINT can only be used in transaction blocks*", e->what);
+    RETURN TRUE;
+  }
+  GetPrimary()->__ExecSQL("RELEASE SAVEPOINT calljs_sharetransaction_test");
+  RETURN FALSE;
+}
+
+MACRO PrepareTable()
+{
+  testfw->BeginWork();
+  DELETE FROM webhare_testsuite.exporttest;
+  testfw->CommitWork();
+}
+
+MACRO TestSeeEachOthersWork()
+{
+  PrepareTable();
+
+  testfw->BeginWork();
+  TestEq(TRUE, SharedCall("isWorkOpen"));
+
+  // JavaScript sees uncommitted HareScript work (and HareScript queries that are still in flight are handled first)
+  INTEGER hsrow := InsertHSRow("inserted by HareScript");
+  TestEq("inserted by HareScript", SharedCall("getText", hsrow));
+  IF (NOT IsWasm()) //WASM always shares its transaction
+    TestEq(DEFAULT RECORD, CallJS(`${lib}#getText`, hsrow), "without sharetransaction JS should not see our uncommitted work");
+
+  // HareScript sees uncommitted JavaScript work
+  INTEGER jsrow := SharedCall("insertRow", "inserted by JavaScript");
+  TestEq("inserted by JavaScript", GetHSText(jsrow));
+  TestEq(2, SharedCall("updateRows", "updated by JavaScript"));
+  TestEq("updated by JavaScript", GetHSText(hsrow));
+
+  // Rolling back in HareScript also rolls back the JavaScript changes
+  testfw->RollbackWork();
+  TestEq("", GetHSText(jsrow));
+  TestEq("", GetHSText(hsrow));
+
+  // Committing in HareScript commits the JavaScript changes
+  testfw->BeginWork();
+  jsrow := SharedCall("insertRow", "committed by HareScript");
+  testfw->CommitWork();
+  TestEq("committed by HareScript", GetHSText(jsrow));
+  TestEq("committed by HareScript", CallJS(`${lib}#getText`, jsrow));
+}
+
+MACRO TestQueries()
+{
+  // A parameter without a type, postgrease needs to describe the statement first
+  TestEq("described", SharedCall("queryUntypedParameter"));
+
+  // A larger result
+  TestEq([ rows := 20000, sum := 200010000 ], SharedCall("sumSeries", 20000));
+
+  // More parameters than fit in a signed 16 bit count
+  TestEq(40000, SharedCall("countParameters", 40000));
+
+  // Without open work, queries simply run outside work
+  TestEq(FALSE, SharedCall("isWorkOpen"));
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+}
+
+MACRO TestBlobs()
+{
+  PrepareTable();
+
+  testfw->BeginWork();
+  INTEGER jsrow := SharedCall("insertRowWithBlob", "with a blob", "Blob uploaded by JavaScript");
+  TestEq("Blob uploaded by JavaScript", BlobToString(SELECT AS BLOB datablob FROM webhare_testsuite.exporttest WHERE id = jsrow));
+  testfw->CommitWork();
+
+  TestEq("Blob uploaded by JavaScript", CallJS(`${lib}#getBlobText`, jsrow));
+}
+
+MACRO TestErrors()
+{
+  testfw->BeginWork();
+  TestThrowsLike("*nosuchtable*", PTR SharedCall("runInvalidQuery"));
+  //The transaction is aborted now, just like it would be after a failing HareScript query
+  testfw->RollbackWork();
+
+  //The connection is still usable
+  TestEq("described", SharedCall("queryUntypedParameter"));
+
+  IF (NOT IsWasm()) //WASM shares its work with JavaScript completely
+  {
+    testfw->BeginWork();
+    RECORD errors := SharedCall("tryOwnerOperations");
+    TestEqLike("*can only be committed there*", errors.commit);
+    TestEqLike("*can only be rolled back there*", errors.rollback);
+    TestEqLike("Cannot begin work in a transaction shared*", errors.begin);
+    TestEqLike("Finish handlers are not supported*", errors.finish);
+    TestEqLike("Mutexes can't be locked*", errors.mutex);
+    //None of the failed operations affected our work
+    TestEq(TRUE, GetPrimary()->IsWorkOpen());
+    testfw->RollbackWork();
+
+    // Without work, JavaScript can't begin work in our transaction but it can run separate work
+    TestEqLike("*open work there before sharing the transaction*", SharedCall("tryOwnerOperations").begin);
+    INTEGER separaterow := SharedCall("insertInSeparateWork", "separate work");
+    TestEq("separate work", GetHSText(separaterow));
+
+    // JavaScript can't open or end our work behind our back
+    TestThrowsLike("*opened work in the transaction of its caller*", PTR SharedCall("runStatement", "BEGIN"));
+    TestEq(TRUE, IsOutsideTransaction(), "The transaction opened by JavaScript should have been rolled back");
+
+    testfw->BeginWork();
+    TestThrowsLike("*ended the work of its caller*", PTR SharedCall("runStatement", "COMMIT"));
+    testfw->RollbackWork();
+    TestEq(TRUE, IsOutsideTransaction());
+
+    // Also when the JavaScript function catches the error
+    TestThrowsLike("*opened work in the transaction of its caller*", PTR SharedCall("runStatementIgnoringErrors", "BEGIN"));
+    TestEq(TRUE, IsOutsideTransaction(), "The transaction opened by JavaScript should have been rolled back");
+
+    testfw->BeginWork();
+    TestThrowsLike("*ended the work of its caller*", PTR SharedCall("runStatementIgnoringErrors", "COMMIT"));
+    testfw->RollbackWork();
+    TestEq(TRUE, IsOutsideTransaction());
+
+    // The next call isn't affected by the failure of the previous one
+    TestEq("described", SharedCall("queryUntypedParameter"));
+  }
+
+  TestThrowsLike("*can't both share the transaction and run in separate work*", PTR CallJS([ sharetransaction := TRUE, runinseparatework := TRUE ], `${lib}#isWorkOpen`));
+}
+
+MACRO TestBroadcasts()
+{
+  OBJECT eventmgr := NEW EventManager;
+  eventmgr->RegisterInterest("webhare_testsuite:sharedtransaction.*");
+
+  testfw->BeginWork();
+  SharedCall("broadcast", "webhare_testsuite:sharedtransaction.rollback");
+  testfw->RollbackWork();
+
+  testfw->BeginWork();
+  SharedCall("broadcast", "webhare_testsuite:sharedtransaction.commit");
+  TestEq("timeout", eventmgr->ReceiveEvent(AddTimeToDate(200, GetCurrentDatetime())).status, "Event should only be sent after the commit");
+  testfw->CommitWork();
+
+  RECORD evt := eventmgr->ReceiveEvent(AddTimeToDate(5000, GetCurrentDatetime()));
+  TestEq("ok", evt.status);
+  TestEq("webhare_testsuite:sharedtransaction.commit", evt.event);
+  TestEq([ value := 42 ], evt.msg);
+  TestEq("timeout", eventmgr->ReceiveEvent(AddTimeToDate(200, GetCurrentDatetime())).status, "The rolled back event should not have been sent");
+  eventmgr->Close();
+}
+
+RunTestframework(
+  [ PTR TestSeeEachOthersWork
+  , PTR TestQueries
+  , PTR TestBlobs
+  , PTR TestErrors
+  , PTR TestBroadcasts
+  ]);

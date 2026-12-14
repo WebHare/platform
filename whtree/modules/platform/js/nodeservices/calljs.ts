@@ -11,6 +11,9 @@ import { omit, pick, toCamelCase, toSnakeCase, typedEntries, typedFromEntries, t
 import * as v8 from "node:v8";
 import { decodeFromMessageTransfer, encodeforMessageTransfer } from "./nodeipchelper";
 import { runInSeparateWork } from "@webhare/whdb";
+import { requestFromClient } from "@webhare/services/src/symbols";
+import { MessageChannel, type MessagePort } from "node:worker_threads";
+import { forwardSharedTransactionRequest, getSharedTransactionPortRequester, handleSharedTransactionPort, setupSharedTransaction, type SharedTransactionRequester } from "./calljs-sharedtransaction";
 
 
 const pickedV8HeapStats = [
@@ -23,7 +26,31 @@ export type CallJSOptions = {
   camelcase: boolean;
   runinline?: boolean;
   runinseparatework?: boolean;
+  sharetransaction?: boolean;
 };
+
+/** Build the function that invokes the requested function, in the transaction shared by the caller if requested */
+function buildCall(func: (...args: unknown[]) => unknown, args: unknown[], hscontext: HarescriptJSCallContext, options: CallJSOptions, sharedRequester: SharedTransactionRequester | undefined) {
+  const invoke = options.runinseparatework ? () => runInSeparateWork(() => func(...args)) : () => func(...args);
+  if (!hscontext.sharedtransaction)
+    return invoke;
+  if (!sharedRequester)
+    throw new Error(`The caller shares its transaction but no connection to it has been set up`);
+
+  const { workopen } = hscontext.sharedtransaction;
+  return async () => {
+    const finishSharedTransaction = await setupSharedTransaction(sharedRequester, workopen);
+    let retval;
+    try {
+      retval = await invoke();
+    } catch (e) {
+      await finishSharedTransaction().catch(() => { }); //report the error of the function itself
+      throw e;
+    }
+    await finishSharedTransaction();
+    return retval;
+  };
+}
 
 type SelectedHeapStats = ToCamelCase<Pick<ReturnType<typeof v8.getHeapStatistics>, typeof pickedV8HeapStats[number]>>;
 
@@ -45,7 +72,10 @@ export function filterObject<T extends object>(obj: T, filterFunc: (data: TypedE
 }
 
 //NOTE: This function runs *INSIDE* the calljs worker
-export async function workerHandleCall({ lib, name, stringifiedArgs, hscontext, options }: { lib: string; name: string; stringifiedArgs: unknown; hscontext: HarescriptJSCallContext; options: CallJSOptions }) {
+export async function workerHandleCall({ lib, name, stringifiedArgs, hscontext, options, sharedTransactionPort, sharedRequester }: { lib: string; name: string; stringifiedArgs: unknown; hscontext: HarescriptJSCallContext; options: CallJSOptions; sharedTransactionPort?: MessagePort; sharedRequester?: SharedTransactionRequester }) {
+  if (sharedTransactionPort)
+    sharedRequester = getSharedTransactionPortRequester(sharedTransactionPort);
+
   await using context = new CodeContext(`CallJSService ${lib}#${name}`, { lib, name });
   if (hscontext.auth)
     context.setScopedResource("platform:authcontext", toAuthAuditContext(hscontext.auth));
@@ -66,8 +96,7 @@ export async function workerHandleCall({ lib, name, stringifiedArgs, hscontext, 
 
     const afterImport = process.hrtime.bigint();
 
-    const call = options.runinseparatework ? () => runInSeparateWork(() => func(...args)) : () => func(...args);
-    retval = await context.run(call);
+    retval = await context.run(buildCall(func, args, hscontext, options, sharedRequester));
 
     const durationMs = Number(process.hrtime.bigint() - afterImport) / 1_000_000; // hrtime in in ns, convert to ms
     const importDurationMs = Number(afterImport - start) / 1_000_000; // hrtime in in ns, convert to ms
@@ -89,8 +118,7 @@ export async function workerHandleCall({ lib, name, stringifiedArgs, hscontext, 
   } else {
     const func = await importJSFunction<(...args: unknown[]) => unknown>(`${lib}#${name}`);
 
-    const call = options.runinseparatework ? () => runInSeparateWork(() => func(...args)) : () => func(...args);
-    retval = await context.run(call);
+    retval = await context.run(buildCall(func, args, hscontext, options, sharedRequester));
 
     const encodedRetval = await encodeforMessageTransfer(retval);
     return createReturnValueWithTransferList({
@@ -110,11 +138,16 @@ class CallJSService extends BackendServiceConnection {
   }
 
   async invoke(lib: string, name: string, args: unknown[], hscontext: HarescriptJSCallContext, options: CallJSOptions) {
+    const sharedToken = hscontext.sharedtransaction?.token;
+    const forwardSharedRequest: SharedTransactionRequester | undefined = sharedToken !== undefined ?
+      request => forwardSharedTransactionRequest(message => this[requestFromClient](message), sharedToken, request) :
+      undefined;
+
     if (this.#runInline) {
       if (options.camelcase)
         args = toCamelCase(args);
 
-      const retval = await workerHandleCall({ lib, name, stringifiedArgs: (await encodeforMessageTransfer(args)).value, hscontext, options });
+      const retval = await workerHandleCall({ lib, name, stringifiedArgs: (await encodeforMessageTransfer(args)).value, hscontext, options, sharedRequester: forwardSharedRequest });
       const decodedRetval = decodeFromMessageTransfer(retval.value.returnValue);
 
       return options.camelcase && typeof decodedRetval === 'object' ? toSnakeCase(decodedRetval) : decodedRetval;
@@ -127,10 +160,19 @@ class CallJSService extends BackendServiceConnection {
 
       const encodedArgs = await encodeforMessageTransfer(args);
 
-      const retval: Awaited<ReturnType<typeof workerHandleCall>>["value"] = await worker.callRemote({
-        ref: "@mod-platform/js/nodeservices/calljs.ts#workerHandleCall",
-        transferList: encodedArgs.transferList,
-      }, { lib, name, stringifiedArgs: encodedArgs.value, hscontext, options });
+      // The worker sends the requests for a shared transaction over a port to us, so we can forward them to HareScript
+      const sharedChannel = forwardSharedRequest ? new MessageChannel : null;
+      const closeSharedChannel = sharedChannel && forwardSharedRequest ? handleSharedTransactionPort(sharedChannel.port1, forwardSharedRequest) : null;
+
+      let retval: Awaited<ReturnType<typeof workerHandleCall>>["value"];
+      try {
+        retval = await worker.callRemote({
+          ref: "@mod-platform/js/nodeservices/calljs.ts#workerHandleCall",
+          transferList: [...encodedArgs.transferList, ...(sharedChannel ? [sharedChannel.port2] : [])],
+        }, { lib, name, stringifiedArgs: encodedArgs.value, hscontext, options, sharedTransactionPort: sharedChannel?.port2 });
+      } finally {
+        closeSharedChannel?.();
+      }
       if ("durationMs" in retval) {
         // If debugFlags.calljs is enabled, we log the call details
         bridge.logDebug("platform:calljsservice", {
