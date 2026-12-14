@@ -71,6 +71,13 @@ export interface RTEWidget {
  */
 export type RenderEmbeddedObjectsCallback = (instancerefs: string[]) => Promise<RTEWidget[]>;
 
+/** Stores an image added to the RTE (pasted, dropped or selected with the image button) on the server
+ * @param image - The image
+ * @param fileName - Name of the image on the user's computer, or an empty string for a pasted image (which has no real name)
+ * @returns The URL to show the image with. The server takes the image from this URL when the document is saved
+ */
+export type UploadImageCallback = (image: Blob, fileName: string) => Promise<string>;
+
 export interface ActionState {
   [key: string]: {
     available: boolean;

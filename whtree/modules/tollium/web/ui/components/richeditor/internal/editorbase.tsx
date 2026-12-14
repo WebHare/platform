@@ -10,8 +10,6 @@ import "@mod-tollium/web/ui/components/richeditor/richeditor.lang.json";
 import { convertHtmlToPlainText } from "@mod-system/js/internal/converthtmltoplaintext";
 import * as styleloader from './styleloader';
 
-import { getFormService } from "@webhare/forms/src/formservice"; //TODO should not require formservice in core RTD code, RTD integration should take care of it
-
 import * as KeyboardHandler from "dompack/extra/keyboard";
 import SelectionInterface from './selection';
 import * as tablesupport from "./tableeditor";
@@ -22,13 +20,13 @@ import * as icons from '@mod-tollium/js/icons';
 import { Range } from './domlevel';
 import type { BlockStyle, CellStyle, ExternalStructureDef, ParsedStructure } from "./parsedstructure";
 import { generateRandomId, throwError } from "@webhare/std";
-import { getFileAsDataURL, requestFile } from '@webhare/upload';
-import type { GetPlainTextMethod, GetPlainTextOptions, RenderEmbeddedObjectsCallback, RTEComponent, RTEWidget, TargetInfo } from './types';
+import { requestFile } from '@webhare/upload';
+import type { GetPlainTextMethod, GetPlainTextOptions, RenderEmbeddedObjectsCallback, RTEComponent, RTEWidget, TargetInfo, UploadImageCallback } from './types';
 import { RTECompBase } from './rtecompbase';
 import { EditorUndoItem, UndoLock } from "./undo";
 import { TextFormattingState, type TextStyleRecord } from "./formattingstate";
 import { getOuterPlain } from "./clearformatting";
-import { copyPastedImageStyleDimensions, defaultimgplaceholder, downloadPastedImage, validatePastedImage } from "./utils";
+import { copyPastedImageStyleDimensions, defaultimgplaceholder, downloadPastedImage, pastedImageMaxSize, pastedImageTypes, validatePastedImage } from "./utils";
 
 // ---------------------------------------------------------------------------
 //
@@ -59,6 +57,8 @@ export interface EditorBaseOptions {
   language: string;
   /** Renders pasted embedded objects on the server. If not set, pasted embedded objects are removed as they can't be rendered */
   onRenderEmbeddedObjects?: RenderEmbeddedObjectsCallback;
+  /** Stores added images on the server. If not set, images can't be added: the image button is disabled and pasted images are removed */
+  onUploadImage?: UploadImageCallback;
 }
 
 /// Describes an inline element to wrap the selection in, or to remove from it
@@ -1745,9 +1745,12 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (pastedfile)
       this.releasePastedObjectURL(src);
 
+    if (!this.options.onUploadImage)
+      throw new Error("This editor doesn't accept images");
+
     const blob = pastedfile ?? await downloadPastedImage(src);
     await validatePastedImage(blob);
-    return await getFormService().getUploadedFileFinalURL(await getFileAsDataURL(new File([blob], "image", { type: blob.type })));
+    return await this.options.onUploadImage(blob, "");
   }
 
   /** Create an object URL for a pasted image file so it will be imported like any other pasted image. Release it with
@@ -2075,7 +2078,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
       },
       "img":
       {
-        available: true//formatting.hasTextStyle("img")
+        available: Boolean(this.options.onUploadImage)
       },
       "action-properties":
       {
@@ -2688,27 +2691,41 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     using lock = dompack.flagUIBusy();
     void (lock);
 
-    const toUpload = await requestFile({ accept: ["image/png", "image/jpeg", "image/gif"] });
+    const toUpload = await requestFile({ accept: pastedImageTypes });
     if (!toUpload)
       return;
 
+    if (toUpload.size > pastedImageMaxSize) { //the server would refuse it
+      // eslint-disable-next-line no-alert -- the RTE has no non-blocking dialog for this (yet)
+      alert(getTid("tollium:components.rte.imagetoolarge", pastedImageMaxSize / 1024 / 1024));
+      return;
+    }
+
     const imgnode = this._createImageDownloadNode();
     this.replaceSelectionWithNode(imgnode, true);
-    void this.uploadImageToServer(toUpload, imgnode);
+    this.uploadImageToServer(toUpload, toUpload.name, imgnode).catch(error => {
+      console.error(`[rte] Unable to upload image '${toUpload.name}'`, error);
+      // eslint-disable-next-line no-alert -- the RTE has no non-blocking dialog for this (yet)
+      alert(getTid("tollium:components.rte.imageuploadfailed"));
+    });
   }
 
-  //Upload an image to the server, and then replace the src in the specified image node
-  protected async uploadImageToServer(filetoupload: File, imgnode: HTMLImageElement) {
-    /* TODO convert to the new uploader to avoid base64 encoding but might as well delay that until the server-side RTD code is also willing to deny uploads
-            can we use the FormCode's FormSubmitter to negotiate uploading and keep responsibility for the images on the client until the server has actually
-            recorded them (and traded them in for image cache urls?) as it would also be nice to not have the RTD code directly rely on the image cache/form service
-    */
+  /** Upload an image to the server, and then replace the src in the specified image node
+   * @param filetoupload - The image
+   * @param fileName - Name of the image on the user's computer, or an empty string for a pasted image
+   * @param imgnode - Placeholder for the image, removed if the upload fails
+   */
+  protected async uploadImageToServer(filetoupload: Blob, fileName: string, imgnode: HTMLImageElement) {
+    /* TODO keep responsibility for the images on the client until the document is saved (eg. a form's FormSubmitter uploading
+            them with the submission) so we don't hand out image cache URLs for images that may never be saved */
     using lock = dompack.flagUIBusy();
     void (lock);
 
     let properurl;
     try {
-      properurl = await getFormService().getUploadedFileFinalURL(await getFileAsDataURL(filetoupload), filetoupload.name);
+      if (!this.options.onUploadImage)
+        throw new Error("This editor doesn't accept images");
+      properurl = await this.options.onUploadImage(filetoupload, fileName);
     } catch (e) {
       imgnode.remove(); //don't leave the placeholder behind
       throw e;

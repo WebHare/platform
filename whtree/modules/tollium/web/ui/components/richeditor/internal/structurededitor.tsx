@@ -176,7 +176,7 @@ export default class StructuredEditor extends EditorBase {
       } else if (types.includes("Files")) {
         for (const item of clipboardData.items) {
           // Only seen png pastes for now
-          if (["image/png"].includes(item.type)) {
+          if (["image/png"].includes(item.type) && this.options.onUploadImage) {
             if (debugFlags.rte)
               console.log("[rte] Got image file of type " + item.type);
 
@@ -188,7 +188,7 @@ export default class StructuredEditor extends EditorBase {
             if (!file)
               continue;
 
-            void this.uploadImageToServer(file, repl).then(() => this._pasteContent(pastecontent));
+            void this.uploadImageToServer(file, "", repl).then(() => this._pasteContent(pastecontent)); //a pasted image has no real name
             return true;
           }
         }
