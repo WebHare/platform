@@ -30,6 +30,12 @@ export type SocketQueryInterface = {
   readPacket(): Promise<void> | void;
 };
 
+/** Socket interface used by a PGConnection */
+export type ConnectionSocket = SocketQueryInterface & {
+  close(): void;
+  getRefObject(): { ref(): void; unref(): void };
+};
+
 export abstract class PGSocketPacketizer {
   /// Scratch buffer for assembling packets that need an await
   protected scratchBuffer = Buffer.allocUnsafe(16384) as UndocumentedBuffer;
@@ -263,6 +269,96 @@ export class PGPacketSocket extends PGSocketPacketizer implements SocketQueryInt
     this.socket.destroy();
     this.wait?.promise.catch(() => 0);
     this.wait?.reject(new Error("PostgreSQL socket closed"));
+  }
+
+  getRefObject(): { ref(): void; unref(): void } {
+    return this.orgSocket;
+  }
+}
+
+/** Sends a batch of frontend messages (ending with a Sync or Flush) and returns all the backend messages sent in response */
+export type PGMessageTransport = (messages: Buffer) => Promise<Buffer>;
+
+/** Packet socket that sends its messages over a transport function instead of a network connection, eg. to run
+ * queries on a connection owned by another process. Every write must contain whole messages, and the transport must
+ * process the batches in order.
+ */
+export class TransportPacketSocket extends PGSocketPacketizer implements ConnectionSocket {
+  private transport: PGMessageTransport;
+  private responses: Buffer[] = [];
+  private closeError: Error | undefined;
+  private wait: PromiseWithResolvers<void> | undefined;
+  /** Promise for the last batch sent, so batches are sent one after another */
+  private lastSend: Promise<unknown> = Promise.resolve();
+
+  constructor(transport: PGMessageTransport) {
+    super();
+    this.transport = transport;
+  }
+
+  writeTrustedBuffer(buffer: Buffer) {
+    if (this.closeError)
+      throw new Error(`Connection is closed: ${this.closeError.message}`);
+
+    // The request builder reuses its buffer, so take a copy
+    const messages = Buffer.from(buffer);
+    this.lastSend = this.lastSend.then(async () => {
+      if (this.closeError)
+        return;
+      try {
+        const response = await this.transport(messages);
+        if (response.length)
+          this.responses.push(response);
+        this.wait?.resolve();
+      } catch (e) {
+        this.fail(e as Error);
+      }
+    });
+  }
+
+  private fail(error: Error) {
+    this.closeError ??= error;
+    this.wait?.reject(this.closeError);
+  }
+
+  protected readBuffer() {
+    const buf = this.responses.shift() as UndocumentedBuffer | undefined;
+    if (buf) {
+      // not updating the dataview, it will be updated when the packet in the scratchbuffer is complete
+      this.buffer = buf;
+      this.bufferIdx = 0;
+      this.bufferEnd = buf.length;
+      return null;
+    }
+    return this.asyncReadBuffer();
+  }
+
+  private async asyncReadBuffer() {
+    while (!this.responses.length) {
+      if (this.closeError)
+        throw this.closeError;
+      this.wait = Promise.withResolvers<void>();
+      this.wait.promise.catch(() => 0); // prevent unhandled rejection if wait is rejected while nobody waits
+      await this.wait.promise;
+    }
+    const buf = this.responses.shift() as UndocumentedBuffer;
+    this.buffer = buf;
+    this.bufferIdx = 0;
+    this.bufferEnd = buf.length;
+  }
+
+  /** Wait until all batches written so far have been sent and answered */
+  async flushWrites(): Promise<void> {
+    await this.lastSend;
+  }
+
+  close() {
+    this.fail(new Error("PostgreSQL connection closed"));
+  }
+
+  getRefObject() {
+    // There is no socket keeping the process alive
+    return { ref() { }, unref() { } };
   }
 }
 
