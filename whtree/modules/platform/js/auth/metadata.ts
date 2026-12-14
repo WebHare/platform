@@ -1,12 +1,12 @@
 import { HTTPErrorCode, type WebHareRouter, type WebRequest, type WebResponse, createJSONResponse, createWebResponse } from "@webhare/router";
-import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
+import { canMCPClientsRegister, getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
 import { getApplyTesterForObject } from "@webhare/whfs/src/applytester";
 //TOOD make this a public export somewhere? but should it include wrdOrg and wrdPerson though
 import { wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { getSchemaSettings } from "@webhare/wrd/src/settings";
 import type { IdTokenSigningAlgValuesSupported, OpenIdConfiguration } from "@webhare/auth/src/types";
 import { lookupURL, openFileOrFolder } from "@webhare/whfs";
-import { getOpenIDIssuer } from "./openid";
+import { getMCPAuthServerMetadataURL, getMCPIssuer, getOpenIDBaseURL, getOpenIDIssuer } from "./openid";
 
 const oauthWellKnownPath = "/.well-known/oauth-authorization-server";
 
@@ -17,6 +17,53 @@ const oauthWellKnownPath = "/.well-known/oauth-authorization-server";
      RFC 8414 section 3.1 expects the metadata of an issuer with a path component (ie an identity provider site that
      isn't hosted at the root of its host) there. Served by an allroots webrule as it's outside the site */
 type MetadataLocation = "suffix" | "inserted";
+
+/** Build the RFC 8414 metadata of an issuer. See also https://www.iana.org/assignments/oauth-parameters/oauth-parameters.xhtml#authorization-server-metadata
+    @param issuer - The issuer
+    @param oidcBaseURL - Base URL of the schema's endpoints (getOpenIDBaseURL)
+    @param registrationEndpoint - The registration endpoint to offer, or null to offer none */
+function getOAuthMetadata(issuer: string, oidcBaseURL: string, registrationEndpoint: string | null) {
+  return {
+    issuer,
+    authorization_endpoint: oidcBaseURL + "authorize",
+    token_endpoint: oidcBaseURL + "token",
+    ...registrationEndpoint ? { registration_endpoint: registrationEndpoint } : {},
+    token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic"],
+    code_challenge_methods_supported: ["S256"],
+    grant_types_supported: ["authorization_code"],
+    response_modes_supported: ["query", "fragment", "form_post"],
+    //we many need to add various id_token/token combinations too? but they may only apply to implicit flows?
+    //see also https://openid.net/specs/oauth-v2-multiple-response-types-1_0.html
+    response_types_supported: ["code"],
+  } satisfies OpenIdConfiguration;
+}
+
+/** Build the metadata of the MCP issuer of a WRD schema (getMCPIssuer), served at
+    /.well-known/oauth-authorization-server/.wh/openid/<module>/<schema>/mcp. It shares the schema's endpoints, except for the
+    registration endpoint that lets MCP clients register. It's plain OAuth2: MCP clients don't need OpenID Connect
+    @param req - The request
+    @param wrdSchemaTag - The WRD schema */
+async function buildMCPMetadata(req: WebRequest, wrdSchemaTag: string): Promise<WebResponse> {
+  const authSchema = wrd<WRDSchemaLike["platform:basewrdschema"]>(wrdSchemaTag);
+  if (!await authSchema.exists())
+    return createJSONResponse(HTTPErrorCode.NotFound, { error: `WRD schema '${wrdSchemaTag}' does not exist` });
+  //MCP servers are only offered (and so only point to this issuer) while MCP clients can register
+  if (!await canMCPClientsRegister(wrdSchemaTag))
+    return createJSONResponse(HTTPErrorCode.NotFound, { error: `MCP clients can't register with WRD schema '${wrdSchemaTag}'` });
+  const issuer = await getOpenIDIssuer(wrdSchemaTag);
+  if (!issuer)
+    return createJSONResponse(HTTPErrorCode.NotFound, { error: `No identity provider site found for WRD schema '${wrdSchemaTag}'` });
+
+  //Like the schema's own metadata, only serve this on the issuer's host (RFC 8414 section 3.3)
+  const mcpIssuer = getMCPIssuer(wrdSchemaTag, issuer);
+  const expectedUrl = getMCPAuthServerMetadataURL(mcpIssuer);
+  const requestedUrl = new URL(req.url);
+  requestedUrl.search = "";
+  if (requestedUrl.toString() !== expectedUrl)
+    return createJSONResponse(HTTPErrorCode.NotFound, { error: `This metadata is only available at ${expectedUrl}` });
+
+  return createJSONResponse(200, getOAuthMetadata(mcpIssuer, getOpenIDBaseURL(wrdSchemaTag, req.baseURL), mcpIssuer + "/register"));
+}
 
 async function buildMetadata(req: WebRequest, type: "oauth" | "openid", location: MetadataLocation = "suffix"): Promise<WebResponse> {
   const requestedUrl = new URL(req.url);
@@ -65,23 +112,9 @@ async function buildMetadata(req: WebRequest, type: "oauth" | "openid", location
       headers: { "content-type": "text/plain; charset=utf-8" }
     });
 
-  //Encode wrd:schema as /wrd/schema/ in the URL
-  const oidc_baseurl = new URL(`/.wh/openid/${encodeURIComponent(wrdSchemaTag).replace(/%3A/g, '/')}/`, req.baseURL).toString();
-
-  //RFC 8414 fields. See also https://www.iana.org/assignments/oauth-parameters/oauth-parameters.xhtml#authorization-server-metadata
-  const oauthMetadata = {
-    issuer,
-    authorization_endpoint: oidc_baseurl + "authorize",
-    token_endpoint: oidc_baseurl + "token",
-    ...settings.dynamicRegistration?.enabled === true || (await getMCPRegistrationSettings(wrdSchemaTag)).acceptsMCPClients ? { registration_endpoint: oidc_baseurl + "register" } : {},
-    token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic"],
-    code_challenge_methods_supported: ["S256"],
-    grant_types_supported: ["authorization_code"],
-    response_modes_supported: ["query", "fragment", "form_post"],
-    //we many need to add various id_token/token combinations too? but they may only apply to implicit flows?
-    //see also https://openid.net/specs/oauth-v2-multiple-response-types-1_0.html
-    response_types_supported: ["code"],
-  } satisfies OpenIdConfiguration;
+  const oidcBaseURL = getOpenIDBaseURL(wrdSchemaTag, req.baseURL);
+  const offerRegistration = settings.dynamicRegistration?.enabled === true || (await getMCPRegistrationSettings(wrdSchemaTag)).acceptsMCPClients;
+  const oauthMetadata = getOAuthMetadata(issuer, oidcBaseURL, offerRegistration ? oidcBaseURL + "register" : null);
 
   if (!openIdServer)
     return createJSONResponse(200, oauthMetadata);
@@ -96,8 +129,8 @@ async function buildMetadata(req: WebRequest, type: "oauth" | "openid", location
   //See https://openid.net/specs/openid-connect-discovery-1_0.html for the basic field list
   return createJSONResponse(200, {
     ...oauthMetadata,
-    jwks_uri: oidc_baseurl + 'jwks',
-    userinfo_endpoint: oidc_baseurl + "userinfo",
+    jwks_uri: oidcBaseURL + 'jwks',
+    userinfo_endpoint: oidcBaseURL + "userinfo",
     id_token_signing_alg_values_supported,
     scopes_supported: ["openid", "email", "profile"],
     subject_types_supported: ["public"]
@@ -114,8 +147,20 @@ export async function oauthAuthorizationServerRouter(req: WebRequest): Promise<W
   return await buildMetadata(req, "oauth");
 }
 
-/** Implements /.well-known/oauth-authorization-server/<path> (RFC 8414 section 3.1) for identity provider sites hosted at a path */
+/** Implements /.well-known/oauth-authorization-server/<path> (RFC 8414 section 3.1) for identity provider sites hosted at a
+    path, and for the MCP issuers of WRD schemas (/.wh/openid/<module>/<schema>/mcp) */
 export async function oauthAuthorizationServerInsertedRouter(req: WebRequest): Promise<WebResponse> {
+  const mcpIssuerPath = new URL(req.url).pathname.substring(oauthWellKnownPath.length).match(/^\/\.wh\/openid\/([^/]+)\/([^/]+)\/mcp$/);
+  if (mcpIssuerPath) {
+    let wrdSchemaTag;
+    try {
+      wrdSchemaTag = decodeURIComponent(mcpIssuerPath[1]) + ":" + decodeURIComponent(mcpIssuerPath[2]);
+    } catch { //invalid percent-encoding
+    }
+    if (!wrdSchemaTag || wrdSchemaTag.split(":").length !== 2)
+      return createJSONResponse(HTTPErrorCode.NotFound, { error: `No MCP issuer found at this location` });
+    return await buildMCPMetadata(req, wrdSchemaTag);
+  }
   return await buildMetadata(req, "oauth", "inserted");
 }
 

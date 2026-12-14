@@ -9,7 +9,7 @@ import { compressUUID } from "@webhare/auth/src/identity";
 import { isValidURLPattern } from "@mod-platform/js/mcp/clients";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import type { MCPServerDescriptor } from "@mod-system/js/internal/generation/gen_extract_mcp";
-import { getAuthServerMetadataURL } from "@mod-platform/js/auth/openid";
+import { getMCPAuthServerMetadataURL, getMCPIssuer } from "@mod-platform/js/auth/openid";
 import { formatTable } from "@mod-platform/js/cli/output";
 import { getMCPServerInstructions } from "@mod-platform/js/mcp/tools";
 import { getMCPServersForSchema, getMCPServerWRDSchema, mcpPathPrefix } from "@mod-platform/js/mcp/servers";
@@ -43,7 +43,8 @@ async function describeServer(server: MCPServerDescriptor) {
     issuer,
     url,
     protectedResourceMetadataUrl: url ? new URL(url).origin + "/.well-known/oauth-protected-resource" + new URL(url).pathname : null,
-    authServerMetadataUrl: schemaExists ? await getAuthServerMetadataURL(wrdSchema) : null,
+    //MCP clients are sent to the schema's MCP issuer, where they register. It only exists while they can
+    authServerMetadataUrl: issuer && registration && (registration.openRegistration || registration.acceptsMCPClients) ? getMCPAuthServerMetadataURL(getMCPIssuer(wrdSchema, issuer)) : null,
     mcpRegistration: registration ? {
       enabled: registration.mcpRegistration,
       extraRedirectURIs: registration.extraRedirectURIs

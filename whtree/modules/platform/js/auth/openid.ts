@@ -203,9 +203,38 @@ export async function isOpenIDServer(wrdschema: WRDSchemaType<WRDSchemaLike["wrd
   return (await getSchemaSettings(wrdschema, ["loginSettings"])).loginSettings?.openIdServer === true;
 }
 
-function getOpenIdBase(wrdschema: WRDSchemaType<WRDSchemaLike["wrd:idp"]>) {
-  const schemaparts = wrdschema.tag.split(":");
+function getOpenIdBase(wrdschema: WRDSchemaType<WRDSchemaLike["wrd:idp"]> | string) {
+  const schemaparts = (typeof wrdschema === "string" ? wrdschema : wrdschema.tag).split(":");
   return "/.wh/openid/" + encodeURIComponent(schemaparts[0]) + "/" + encodeURIComponent(schemaparts[1]) + "/";
+}
+
+/** Get the base URL of a WRD schema's OpenID/OAuth2 endpoints (/.wh/openid/<module>/<schema>/)
+ * @param schema - WRD schema tag
+ * @param baseURL - URL of the host to use
+ */
+export function getOpenIDBaseURL(schema: string, baseURL: string): string {
+  return new URL(getOpenIdBase(schema), baseURL).toString();
+}
+
+/** Get the issuer that a WRD schema's MCP servers send their clients to. It's a separate authorization server sharing
+ * the schema's authorize and token endpoints, but with its own registration endpoint. Only clients that discover it
+ * through an MCP server's protected resource metadata register there, so the schema's own registration endpoint
+ * doesn't have to guess which clients are MCP clients (eg. WebHare peers also use loopback redirect URIs)
+ * @param schema - WRD schema tag
+ * @param issuer - The schema's own issuer (getOpenIDIssuer)
+ * @returns The MCP issuer: /.wh/openid/<module>/<schema>/mcp on the host of the schema's issuer
+ */
+export function getMCPIssuer(schema: string, issuer: string): string {
+  return new URL(issuer).origin + getOpenIdBase(schema) + "mcp";
+}
+
+/** Get the location of the authorization server metadata (RFC 8414) of an MCP issuer. The issuer has a path, so the
+ * well-known path is inserted between its host and its path
+ * @param mcpIssuer - The MCP issuer (getMCPIssuer)
+ */
+export function getMCPAuthServerMetadataURL(mcpIssuer: string): string {
+  const url = new URL(mcpIssuer);
+  return url.origin + "/.well-known/oauth-authorization-server" + url.pathname;
 }
 
 export function createCodeChallenge(verifier: string, method: CodeChallengeMethod) {
@@ -666,8 +695,10 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
   if (!await wrdschema.exists() || !await wrdschema.hasType("wrdauthApplication"))
     return createJSONResponse(404, { error: "Provider not configured" });
 
-  if (endpoint[3] === 'register') {
-    const registrationClientId = pathname.match(/\/register\/([^/]+)\/?$/)?.[1];
+  //MCP clients register at the registration endpoint of the schema's MCP issuer (getMCPIssuer), others at the schema's own
+  const mcpRegistrationEndpoint = endpoint[3] === "mcp" && pathname === endpoint[0] + "/register";
+  if (endpoint[3] === 'register' || mcpRegistrationEndpoint) {
+    const registrationClientId = mcpRegistrationEndpoint ? undefined : pathname.match(/\/register\/([^/]+)\/?$/)?.[1];
     if (registrationClientId) {
       const registrationAccessToken = req.headers.get("Authorization")?.match(/^Bearer +(.+)$/i)?.[1];
       const unauthorized = () => createJSONResponse(401, { error: "invalid_token" }, { headers: { "www-authenticate": "Bearer" } });
@@ -702,12 +733,13 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
       }, { headers: { "cache-control": "no-store", pragma: "no-cache" } });
     }
 
-    /* Anyone can register once the admin has enabled dynamic registration for the schema. Otherwise only MCP clients can,
-       if the schema has MCP servers: they must use a redirect URI listed for MCP clients, and only get tokens for those
-       servers. Clients may retain the endpoint after it disappears from discovery */
+    /* Anyone can register at either endpoint once the admin has enabled dynamic registration for the schema. Otherwise
+       only MCP clients can, if the schema has MCP servers: they must use a redirect URI listed for MCP clients, and only
+       get tokens for those servers. Clients may retain an endpoint after it disappears from discovery */
     const settings = await getSchemaSettings(wrdschema, ["dynamicRegistration"]);
-    const mcpRegistration = settings.dynamicRegistration?.enabled === true ? null : await getMCPRegistrationSettings(wrdschemaTag);
-    if (mcpRegistration && !mcpRegistration.acceptsMCPClients)
+    const openRegistration = settings.dynamicRegistration?.enabled === true;
+    const mcpRegistration = !openRegistration ? await getMCPRegistrationSettings(wrdschemaTag) : null;
+    if (!openRegistration && !mcpRegistration?.acceptsMCPClients)
       return createJSONResponse(403, { error: "Dynamic registration is disabled" });
     if (req.method !== "POST")
       return createJSONResponse(405, { error: "Registration requires POST" }, { headers: { allow: "POST" } });
