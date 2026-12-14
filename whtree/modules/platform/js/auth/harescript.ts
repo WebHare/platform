@@ -123,7 +123,7 @@ export async function createResetPasswordLink(schemaTag: string, targetUrl: stri
     selfHosted,
     authAuditContext: mapHSAuditContext(auditContext)
   });
-  return result;
+  return { link: result.link, verifier: result.verifier };
 }
 
 /** HareScript bridge to createPasswordResetLink in @webhare/auth/src/users.ts, for the 'Get reset link' action in the user management application */
