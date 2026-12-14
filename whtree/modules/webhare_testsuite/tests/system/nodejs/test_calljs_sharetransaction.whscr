@@ -61,6 +61,8 @@ MACRO TestSeeEachOthersWork()
 
   testfw->BeginWork();
   TestEq(TRUE, SharedCall("isWorkOpen"));
+  //Finish handlers would only run when we commit, which only WASM HareScript can pass on to JavaScript
+  TestEq(IsWasm(), SharedCall("canRegisterFinishHandlers"));
 
   // JavaScript sees uncommitted HareScript work (and HareScript queries that are still in flight are handled first)
   INTEGER hsrow := InsertHSRow("inserted by HareScript");
@@ -100,6 +102,7 @@ MACRO TestQueries()
 
   // Without open work, queries simply run outside work
   TestEq(FALSE, SharedCall("isWorkOpen"));
+  TestEq(FALSE, SharedCall("canRegisterFinishHandlers"));
   TestEq(FALSE, GetPrimary()->IsWorkOpen());
 }
 

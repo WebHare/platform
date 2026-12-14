@@ -227,7 +227,8 @@ RECORD FUNCTION HandleSharedTransactionRequest(OBJECT trans, STRING token, RECOR
          - sharetransaction := TRUE - run the queries of the function in our primary transaction, so it sees and joins
            our uncommitted work (WASM always does this). The function can't begin, commit or roll back work, lock mutexes
            or register finish handlers (onFinishWork) in it, but broadcastOnCommit is passed on to our transaction. APIs
-           that register finish handlers, such as WHFS and WRD updates, therefore don't work in it yet.
+           that register finish handlers, such as WHFS and WRD updates, therefore don't work in it yet. JavaScript code
+           can check this with canRegisterFinishHandlers() from @webhare/whdb.
     @param args Fuction to invoke and its arguments
     @return The result of the function call. Promises are evaluated immediately
     @example

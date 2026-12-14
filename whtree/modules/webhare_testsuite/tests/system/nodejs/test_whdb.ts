@@ -2,7 +2,7 @@ import { WebHareBlob, ResourceDescriptor, lockMutex, hasMutex, subscribeToEventS
 import * as test from "@webhare/test";
 import { isError, isPromise, sleep } from "@webhare/std";
 import { defaultDateTime, maxDateTime } from "@webhare/hscompat";
-import { db, beginWork, commitWork, rollbackWork, onFinishWork, broadcastOnCommit, isWorkOpen, uploadBlob, query, nextVal, nextVals, isSameUploadedBlob, runInWork, runInSeparateWork } from "@webhare/whdb";
+import { db, beginWork, commitWork, rollbackWork, onFinishWork, canRegisterFinishHandlers, broadcastOnCommit, isWorkOpen, uploadBlob, query, nextVal, nextVals, isSameUploadedBlob, runInWork, runInSeparateWork } from "@webhare/whdb";
 import type { WebHareTestsuiteDB } from "wh:db/webhare_testsuite";
 import * as contexttests from "./data/context-tests";
 import { createVM, loadlib } from "@webhare/harescript";
@@ -498,10 +498,12 @@ async function testFinishHandlers() {
   const klaversymbol = Symbol("klaver");
   using eventStream = subscribeToEventStream("webhare_testsuite:worktest.*");
 
+  test.eq(false, canRegisterFinishHandlers());
   test.throws(/work has already been closed/i, () => onFinishWork(push_result_callback));
 
   //Test that tag reuse properly ignores the second provided commithandler, test that callbacks are invoked to register handlers
   await beginWork();
+  test.eq(true, canRegisterFinishHandlers());
   test.eq(push_result_callback, onFinishWork(push_result_callback, { uniqueTag: klaversymbol }));
   test.eq<any>(push_result_callback, onFinishWork({ onCommit: () => { throw new Error("should not be invoked!"); } }, { uniqueTag: klaversymbol }));
   //Register it twice, should dedupe
