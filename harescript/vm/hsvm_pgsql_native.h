@@ -5,6 +5,8 @@
 #include "hsvm_pgsql_base.h"
 
 #include <libpq-fe.h>
+#include <optional>
+#include <string_view>
 
 namespace HareScript
 {
@@ -91,8 +93,49 @@ class PGSQLNativeTransactionDriver : public PGSQLTransactionDriverBase
         /// Counter for name generation
         uint64_t prepared_statements_counter;
 
+        /** State of the PostgreSQL frontend protocol messages sent by a JavaScript connection sharing this
+            transaction (see RunFrontendMessages). Kept between batches because a Parse and Describe can be followed by
+            a Flush, and the Bind and Execute for that statement only arrive in the next batch.
+        */
+        struct SharedProtocolState
+        {
+                /// Parse message that hasn't been sent to the server yet
+                bool have_parse = false;
+                std::string parse_sql;
+                std::vector< Oid > parse_oids;
+
+                /// Whether the unnamed statement has been prepared on the server (after a Describe of the statement)
+                bool have_prepared = false;
+
+                /// Bind message waiting for its Execute
+                bool have_bind = false;
+                std::vector< std::optional< std::string > > bind_values;
+                std::vector< int > bind_formats;
+                int result_format = 1;
+
+                /// Whether a Describe of the portal was requested
+                bool describe_portal = false;
+
+                /// Skip messages until the next Sync after an error, like the server does
+                bool skip_until_sync = false;
+        };
+        SharedProtocolState sharedprotocol;
+
+        /// Whether the work of our HareScript caller was open when the current call sharing this transaction started
+        bool sharedcall_startedinwork = false;
+
         static void NoticeReceiverCallback(void *arg, PGresult const *res);
         std::unique_ptr< QueryResult > ExecQuery(Query &query, bool asyncresult);
+        /** Wait for and read all results of the command sent last, without converting errors into HareScript
+            exceptions
+            @return False if the wait was aborted (the VM must abort or a HareScript exception has been thrown) */
+        bool CollectResults(std::vector< PGPtr< PGresult > > *results);
+        bool RunSharedExecute(std::string *out);
+        bool RunSharedDescribeStatement(std::string *out);
+        /** Check that the JavaScript side didn't begin or end the work of its HareScript caller. Rolls back a
+            transaction it opened
+            @return False if a HareScript exception has been thrown or the VM must abort */
+        bool CheckSharedWorkState();
         bool CheckResultStatus(std::unique_ptr< NativeQueryResult > const &res);
         bool WaitForResult();
         /** Cancel the running command and discard its results, so the connection can be used for the next command
@@ -108,6 +151,15 @@ class PGSQLNativeTransactionDriver : public PGSQLTransactionDriverBase
 
 
         int GetBackendPid();
+
+        /** Run PostgreSQL extended query protocol messages (Parse, Bind, Describe, Execute, Sync, Flush) for a
+            JavaScript connection that shares this transaction, and return the responses the server would have sent.
+            Only the unnamed statement and portal are supported. Throws if the messages begin or end the transaction.
+            @param in Frontend messages
+            @param newcall Whether these are the first messages of a new call sharing the transaction
+            @param out Backend messages are appended here
+            @return False if a HareScript exception has been thrown or the VM must abort */
+        bool RunFrontendMessages(std::string const &in, bool newcall, std::string *out);
 
         bool IsWorkOpen();
         void SetWorkOpen(bool open);
