@@ -49,7 +49,10 @@ registration endpoint. A schema with MCP servers accepts registrations there eve
 - The client can only get tokens for the schema's MCP servers, without scopes. It can't get tokens for the schema's
   other APIs.
 
-Clients registered while dynamic registration is enabled have neither restriction.
+Clients registered while dynamic registration is enabled have neither restriction. The schema's own registration
+endpoint only accepts registrations, and is only listed in its metadata, while dynamic registration is enabled: we can't
+tell MCP clients from other clients by their redirect URIs (eg. WebHare peers on a development server use loopback
+redirect URIs too).
 
 `wh mcp setup <server>` configures this per schema, so for all servers of the schema: `--registration=false` stops MCP
 clients from registering (and makes the servers unavailable unless dynamic registration is enabled), and

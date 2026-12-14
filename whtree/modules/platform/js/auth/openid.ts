@@ -734,11 +734,15 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
     }
 
     /* Anyone can register at either endpoint once the admin has enabled dynamic registration for the schema. Otherwise
-       only MCP clients can, if the schema has MCP servers: they must use a redirect URI listed for MCP clients, and only
-       get tokens for those servers. Clients may retain an endpoint after it disappears from discovery */
+       only MCP clients can, at the MCP issuer's endpoint and if the schema has MCP servers: they must use a redirect URI
+       listed for MCP clients, and only get tokens for those servers.
+       The schema's own endpoint refuses everyone else with a 403, as it did before MCP registration existed. WebHare peers
+       (registerDynamicClient) take that as 'dynamic registration unavailable' and fall back to legacy peering. We can't
+       tell peers and MCP clients apart by their redirect URIs, as peers on a development server use loopback URIs too.
+       Clients may retain an endpoint after it disappears from discovery */
     const settings = await getSchemaSettings(wrdschema, ["dynamicRegistration"]);
     const openRegistration = settings.dynamicRegistration?.enabled === true;
-    const mcpRegistration = !openRegistration ? await getMCPRegistrationSettings(wrdschemaTag) : null;
+    const mcpRegistration = !openRegistration && mcpRegistrationEndpoint ? await getMCPRegistrationSettings(wrdschemaTag) : null;
     if (!openRegistration && !mcpRegistration?.acceptsMCPClients)
       return createJSONResponse(403, { error: "Dynamic registration is disabled" });
     if (req.method !== "POST")
@@ -758,8 +762,6 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
       || !registration.redirect_uris.every((url: unknown) => typeof url === "string" && URL.canParse(url)
         && ["http:", "https:"].includes(new URL(url).protocol) && !new URL(url).hash))
       return createJSONResponse(400, { error: "invalid_redirect_uri", error_description: "Expected nonempty HTTP(S) redirect_uris without fragments" });
-    /* Without open registration, other clients are refused with a 403 like before MCP registration existed: WebHare peers
-       (registerDynamicClient) take that as 'dynamic registration unavailable' and fall back to legacy peering */
     if (mcpRegistration)
       for (const redirectURI of registration.redirect_uris as string[])
         if (!await matchMCPRedirectURI(redirectURI, mcpRegistration.extraRedirectURIs))

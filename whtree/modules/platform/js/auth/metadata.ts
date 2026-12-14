@@ -1,5 +1,5 @@
 import { HTTPErrorCode, type WebHareRouter, type WebRequest, type WebResponse, createJSONResponse, createWebResponse } from "@webhare/router";
-import { canMCPClientsRegister, getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
+import { canMCPClientsRegister } from "@mod-platform/js/mcp/registration";
 import { getApplyTesterForObject } from "@webhare/whfs/src/applytester";
 //TOOD make this a public export somewhere? but should it include wrdOrg and wrdPerson though
 import { wrd, type WRDSchemaLike } from "@webhare/wrd";
@@ -113,8 +113,9 @@ async function buildMetadata(req: WebRequest, type: "oauth" | "openid", location
     });
 
   const oidcBaseURL = getOpenIDBaseURL(wrdSchemaTag, req.baseURL);
-  const offerRegistration = settings.dynamicRegistration?.enabled === true || (await getMCPRegistrationSettings(wrdSchemaTag)).acceptsMCPClients;
-  const oauthMetadata = getOAuthMetadata(issuer, oidcBaseURL, offerRegistration ? oidcBaseURL + "register" : null);
+  /* MCP clients register at the MCP issuer instead (buildMCPMetadata), so we only offer registration here if anyone may
+     register. Otherwise clients find no registration_endpoint, which makes WebHare peers fall back to legacy peering */
+  const oauthMetadata = getOAuthMetadata(issuer, oidcBaseURL, settings.dynamicRegistration?.enabled === true ? oidcBaseURL + "register" : null);
 
   if (!openIdServer)
     return createJSONResponse(200, oauthMetadata);

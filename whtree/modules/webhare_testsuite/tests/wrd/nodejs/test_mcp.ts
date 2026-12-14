@@ -323,6 +323,7 @@ async function testMCPClientRegistration() {
   const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
   const issuerUrl = new URL(issuer);
   const getMetadata = async () => await (await fetch(mcpIssuerMetadataUrl)).json() as { registration_endpoint?: string };
+  const getIssuerMetadata = async () => await (await fetch(issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname)).json() as { registration_endpoint?: string };
   const register = async (registrationEndpoint: string, redirectURIs: string[]) => await fetch(registrationEndpoint, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -334,6 +335,11 @@ async function testMCPClientRegistration() {
   test.eq({ dynamicRegistration: null }, await getSchemaSettings(testSchema, ["dynamicRegistration"]));
   const registrationEndpoint = (await getMetadata()).registration_endpoint;
   test.assert(registrationEndpoint, "The schema has an MCP server, so its MCP issuer should offer a registration_endpoint");
+
+  /* The schema's own issuer doesn't offer one, and its endpoint refuses MCP clients. Only clients that came through an MCP
+     server's metadata register as MCP clients: WebHare peers on a development server use a loopback redirect URI too */
+  test.eq(undefined, (await getIssuerMetadata()).registration_endpoint);
+  test.eq(403, (await register(issuerUrl.origin + "/.wh/openid/webhare_testsuite/testschema/register", [mcpClientCallback])).status);
 
   //Only redirect URIs listed for MCP clients are accepted, and all redirect URIs must be. Others get a 403, like when registration is disabled
   for (const redirectURIs of [["https://www.example.net/callback"], [mcpClientCallback, "https://www.example.net/callback"], ["http://192.168.1.1:33418/callback"]]) {
@@ -391,8 +397,9 @@ async function testDynamicRegistration() {
   const insertedMetadataUrl = issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname;
   const getMetadata = async () => await (await fetch(insertedMetadataUrl)).json() as { registration_endpoint?: string };
 
-  //Open dynamic registration is up to the admin. The metadata already offers the endpoint for MCP clients (testMCPClientRegistration)
+  //Open dynamic registration is up to the admin. Until then, the schema's own metadata offers no registration endpoint (MCP clients register with the MCP issuer, see testMCPClientRegistration)
   test.eq({ dynamicRegistration: null }, await getSchemaSettings(testSchema, ["dynamicRegistration"]));
+  test.eq(undefined, (await getMetadata()).registration_endpoint);
 
   //The MCP server doesn't need it, as MCP clients can register anyway
   test.eq(200, (await fetch(protectedResourceUrl)).status);
