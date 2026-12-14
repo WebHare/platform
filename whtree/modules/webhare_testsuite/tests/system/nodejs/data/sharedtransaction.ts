@@ -5,7 +5,7 @@ import type { WebHareTestsuiteDB } from "wh:db/webhare_testsuite";
 import { ResourceDescriptor, WebHareBlob } from "@webhare/services";
 import { flushTasks } from "@webhare/tasks";
 import { openFile } from "@webhare/whfs";
-import { wrd } from "@webhare/wrd";
+import { wrd, type AnySchemaType } from "@webhare/wrd";
 import { getTestSiteJSTemp } from "@mod-webhare_testsuite/js/wts-backend";
 import { testSchemaTag } from "@mod-webhare_testsuite/js/wrd/testhelpers";
 import { wrdFinishHandler } from "@webhare/wrd/src/finishhandler";
@@ -127,7 +127,8 @@ export async function createTestFolder(name: string): Promise<number> {
 
 /** Insert a person in the WRD test schema. This registers WRD finish handler calls */
 export async function insertTestPerson(): Promise<number> {
-  return await wrd(testSchemaTag).insert("wrdPerson", { wrdLastName: "CallJS sharetransaction", wrdContactEmail: "calljs-sharetransaction@beta.webhare.net" });
+  //The schema RunTestframework creates doesn't use WRD auth, so it lacks attributes its generated types require
+  return await wrd<AnySchemaType>(testSchemaTag).insert("wrdPerson", { wrdLastName: "CallJS sharetransaction", wrdContactEmail: "calljs-sharetransaction@beta.webhare.net" });
 }
 
 /** Store an automatic WRD changeset and read it back, which passes both calls on to HareScript in shared work */
