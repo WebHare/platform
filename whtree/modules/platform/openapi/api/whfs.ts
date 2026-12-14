@@ -143,7 +143,7 @@ export async function getWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUser, 
     return req.createJSONResponse(200, result);
   } catch (e) {
     if (e instanceof WHFSError) {
-      return createAPIError(req, e);
+      return createAPIError(req, e, "stored");
     }
     throw e;
   }
@@ -190,9 +190,17 @@ async function applyInstanceUpdates(obj: WHFSObject, instances: TypedRestRequest
   }
 }
 
-function createAPIError(req: TypedRestRequest<AuthorizedWRDAPIUser, "*">, e: WHFSError) {
+/** Convert a WHFSError to an API error response
+ * @param req - Request to respond to
+ * @param e - Error to report
+ * @param typeSource - Where an unknown type came from. A type stored on the object that is no longer defined is a conflict (409), a request asking for one is a bad request (400)
+ */
+function createAPIError(req: TypedRestRequest<AuthorizedWRDAPIUser, "*">, e: WHFSError, typeSource: "stored" | "request") {
   let statusCode: HTTPErrorCode;
   switch (e.code) {
+    case "unknown-type":
+      statusCode = typeSource === "stored" ? 409 : 400; //Conflict : Bad Request
+      break;
     case "object-exists":
       statusCode = 409; //Conflict
       break;
@@ -226,7 +234,7 @@ export async function createWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUse
       const virtualMetadata = req.body.instances?.find(_ => _.whfsType === "platform:virtual.objectdata")?.data;
       const typeinfo = getType(req.body.type);
       if (!typeinfo)
-        return req.createErrorResponse(400, { code: "invalid-argument", error: `Unknown type: ${req.body.type}` });
+        throw new WHFSError("unknown-type", `No such type: '${req.body.type}'`);
       if (!typeinfo.filetype && !typeinfo.foldertype)
         return req.createErrorResponse(400, { code: "invalid-argument", error: `Type is neither a file nor a folder type: ${req.body.type}` });
 
@@ -242,7 +250,7 @@ export async function createWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUse
       return req.createErrorResponse(400, { code: "invalid-argument", error: e.message + e.getPathErrorSuffix() });
     }
     if (e instanceof WHFSError) {
-      return createAPIError(req, e);
+      return createAPIError(req, e, "request");
     }
     throw e;
   }
@@ -268,7 +276,10 @@ export async function applyWHFSObjectUpdates(targetObject: WHFSObject, body: Typ
 
   const virtualMetadata = body.instances?.find(_ => _.whfsType === "platform:virtual.objectdata")?.data;
   if (virtualMetadata) {
-    const updates = await mapVirtualMetadata({ hasData: targetObject.isFile && (await targetObject.describeType()).hasData }, virtualMetadata, importOptions);
+    //Only file data needs the object's own type, so other updates still work on objects whose type is no longer defined
+    const typeInfo = needsOwnType(targetObject, body) ? await targetObject.describeType() : null;
+    const hasData = typeInfo?.metaType === "fileType" && typeInfo.hasData;
+    const updates = await mapVirtualMetadata({ hasData }, virtualMetadata, importOptions);
     if (updates) { //TODO how about instance only updates ... they should update lastmod time too?
       await targetObject.update(updates);
     }
@@ -277,9 +288,22 @@ export async function applyWHFSObjectUpdates(targetObject: WHFSObject, body: Typ
 
 }
 
+/** Check whether an update needs the object's own type, ie. whether it sets file data */
+function needsOwnType(targetObject: WHFSObject, body: TypedRestRequest<AuthorizedWRDAPIUser, "patch /whfs/object">["body"]): boolean {
+  const virtualMetadata = body.instances?.find(_ => _.whfsType === "platform:virtual.objectdata")?.data;
+  return targetObject.isFile && Boolean(virtualMetadata && "data" in virtualMetadata);
+}
+
 export async function updateWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUser, "patch /whfs/object">): Promise<OpenAPIResponse> {
+  let typeSource: "stored" | "request" = "stored";
   try {
     const targetObject = await resolvePath(req, { right: "system:fs_fullaccess" });
+    /* If the update needs the object's own type, check it first, so an unknown type after this point always comes
+       from the request. Other updates are allowed even if the object's type is no longer defined, so the API can be
+       used to repair such objects */
+    if (needsOwnType(targetObject, req.body))
+      await targetObject.describeType();
+    typeSource = "request";
     return await runInWork(async () => {
       await applyWHFSObjectUpdates(targetObject, req.body);
       return req.createJSONResponse(200, {});
@@ -289,7 +313,7 @@ export async function updateWHFSObject(req: TypedRestRequest<AuthorizedWRDAPIUse
       return req.createErrorResponse(400, { code: "invalid-argument", error: e.message + e.getPathErrorSuffix() });
     }
     if (e instanceof WHFSError) {
-      return createAPIError(req, e);
+      return createAPIError(req, e, typeSource);
     }
     throw e;
   }

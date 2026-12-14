@@ -105,6 +105,8 @@ async function testMockedTypes() {
   await test.throws(/No such type/, () => whfs.describeWHFSType("", { allowMissing: true }));
   test.eq(null, await whfs.describeWHFSType(0, { allowMissing: true }));
   await test.throws(/No such type/, () => whfs.describeWHFSType(0, { allowMissing: false }));
+  await test.throws(/No such type: '777777777777' \(no type with id #777777777777 exists\) \(unknown-type\)/, () => whfs.describeWHFSType(777777777777));
+  await test.throws(/No such type: '#77777777' \(no type with id #77777777 exists\)/, () => whfs.describeWHFSType("#77777777"));
   await test.throws(/No such type/, () => whfs.describeWHFSType("", { allowMissing: true, metaType: "fileType" }));
   test.eqPartial({ title: ":#777777777777", namespace: "#777777777777", metaType: "fileType" }, await whfs.describeWHFSType(777777777777, { allowMissing: true, metaType: "fileType" }));
 

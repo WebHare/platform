@@ -7,8 +7,10 @@ import type { ExportedResource } from "@webhare/services/src/descriptor";
 import { readFileSync } from "node:fs";
 import { toFSPath } from "@webhare/services";
 import { loadlib, type HSVMObject } from "@webhare/harescript";
-import { runInWork } from "@webhare/whdb";
+import { db, query, runInWork } from "@webhare/whdb";
+import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { resolvePath } from "@mod-platform/openapi/api/whfs";
+import { escapeRegExp } from "@webhare/std";
 
 const jsAuthSchema = wrd<WRDSchemaLike["webhare_testsuite:jsschema"]>("webhare_testsuite:testschema");
 
@@ -536,11 +538,83 @@ async function testWHFSasHomer() {
   await test.throws(/Access denied/, resolvePath(homerReq(testRoot.whfsPath + "TestPages/simpletest.rtd"), { right: "system:fs_fullaccess" }));
 }
 
+async function testWHFSUnknownTypes() {
+  const testSite = await test.getTestSiteJS();
+  const tmpFolder = await testSite.openFolder("tmp");
+  const apiurl = testSite.webRoot + "testsuiteportal/.wh/api/v1/";
+  using directFetch = await getDirectOpenAPIFetch("platform:api", { baseURL: apiurl });
+  const api = new OpenAPIApiClient(directFetch, { bearerToken: apiSysopToken });
+
+  //Simulate a type that's still in the database but no longer defined by any siteprofile (eg. its module was removed)
+  const vanishedType = "http://www.webhare.net/xmlns/webhare_testsuite/vanished-type";
+  const { file, typeId, plainTextTypeId } = await runInWork(async () => {
+    //Clean up an earlier run: its file still uses the type
+    await (await tmpFolder.openFile("vanished.txt", { allowMissing: true }))?.delete();
+    await db<PlatformDB>().deleteFrom("system.fs_types").where("namespace", "=", vanishedType).execute();
+    //Raw insert so we can rely on the column defaults
+    const typeRow = (await query<{ id: number }>("INSERT INTO system.fs_types(namespace, isfiletype) VALUES($1, true) RETURNING id", [vanishedType])).rows[0];
+    const newFile = await tmpFolder.createFile("vanished.txt", { type: "platform:filetypes.plaintext" });
+    const { type: originalType } = await db<PlatformDB>().selectFrom("system.fs_objects").select("type").where("id", "=", newFile.id).executeTakeFirstOrThrow();
+    await db<PlatformDB>().updateTable("system.fs_objects").set({ type: typeRow.id }).where("id", "=", newFile.id).execute();
+    return { file: newFile, typeId: typeRow.id, plainTextTypeId: originalType };
+  });
+
+  //Reading an object whose own type is unknown is a conflict, and the error names the type
+  const objectResult = await api.get("/whfs/object", { params: { path: file.whfsPath, instances: "*" } });
+  test.eq({
+    status: 409,
+    code: "unknown-type",
+    error: `No such type: '#${typeId}' (type '${vanishedType}' is not defined by any siteprofile) (unknown-type)`
+  }, objectResult.body);
+
+  //Updating its file data needs its type, so that's a conflict, as the request itself is fine
+  const conflictingPatch = await api.patch("/whfs/object", { instances: [{ whfsType: "platform:virtual.objectdata", data: { title: "Vanished", data: null } }] }, { params: { path: file.whfsPath } });
+  test.assert(conflictingPatch.status === 409 && "code" in conflictingPatch.body);
+  test.eqPartial({ code: "unknown-type", error: new RegExp(`type '${escapeRegExp(vanishedType)}' is not defined`) }, conflictingPatch.body);
+
+  //Other updates still work, so such objects can be repaired through the API
+  const repairPatch = await api.patch("/whfs/object", {
+    instances: [
+      { whfsType: "platform:virtual.objectdata", data: { title: "Vanished" } },
+      { whfsType: "webhare_testsuite:global.generic_test_type", data: {} }
+    ]
+  }, { params: { path: file.whfsPath } });
+  test.assert(repairPatch.status === 200, `Expected 200 when updating an object with an unknown type, got ${repairPatch.status}`);
+  test.eq("Vanished", (await db<PlatformDB>().selectFrom("system.fs_objects").select("title").where("id", "=", file.id).executeTakeFirstOrThrow()).title);
+
+  //Asking for an unknown instance type is a bad request, even if the object's own type is unknown too
+  const badInstancePatch = await api.patch("/whfs/object", { instances: [{ whfsType: "webhare_testsuite:no-such-type", data: {} }] }, { params: { path: file.whfsPath } });
+  test.assert(badInstancePatch.status === 400 && "code" in badInstancePatch.body);
+  test.eqPartial({ code: "unknown-type", error: /No such type: 'webhare_testsuite:no-such-type'/ }, badInstancePatch.body);
+
+  //An instance with an unknown type is skipped by listInstances
+  await runInWork(async () => {
+    await db<PlatformDB>().updateTable("system.fs_objects").set({ type: plainTextTypeId }).where("id", "=", file.id).execute();
+    await db<PlatformDB>().insertInto("system.fs_instances").values({ fs_object: file.id, fs_type: typeId, workflow: false }).execute();
+  });
+  const instanceResult = await api.get("/whfs/object", { params: { path: file.whfsPath, instances: "*" } });
+  test.assert(instanceResult.status === 200);
+  test.eq(["platform:virtual.objectdata"], instanceResult.body.instances?.map(_ => _.whfsType)); //the generic_test_type set above only had defaults, so it isn't stored
+
+  //Updating an object that has an instance of an unknown type just leaves that instance alone
+  const otherInstancePatch = await api.patch("/whfs/object", { instances: [{ whfsType: "webhare_testsuite:global.generic_test_type", data: {} }] }, { params: { path: file.whfsPath } });
+  test.assert(otherInstancePatch.status === 200, `Expected 200 when updating an object with an unknown instance, got ${otherInstancePatch.status}`);
+
+  //Writing an unknown type is a bad request
+  const patchResult = await api.patch("/whfs/object", { instances: [{ whfsType: vanishedType, data: {} }] }, { params: { path: file.whfsPath } });
+  test.assert(patchResult.status === 400 && "code" in patchResult.body);
+  test.eqPartial({ status: 400, code: "unknown-type", error: new RegExp(`No such type: '${escapeRegExp(vanishedType)}'`) }, patchResult.body);
+
+  const postResult = await api.post("/whfs/object", { name: "vanished2.txt", type: vanishedType }, { params: { path: tmpFolder.whfsPath } });
+  test.eqPartial({ status: 400, code: "unknown-type", error: `No such type: '${vanishedType}' (unknown-type)` }, postResult.body);
+}
+
 test.runTests([
   setup,
   testWHFSAPI,
   testWHFSFileData,
   testWHFSChildrenPaging,
+  testWHFSUnknownTypes,
   testWHFSasMarge,
   testWHFSasHomer
 ]);
