@@ -80,7 +80,7 @@ let rightsCache: Map<ModuleQualifiedName, number> | null;
 let rightsTableCache: Map<string, string> | null;
 
 /** Describe a right and its implied-by chain */
-async function describeChain(right: ModuleQualifiedName): Promise<{
+export async function describeChain(right: ModuleQualifiedName): Promise<{
   chain: ChainEntry[];
   target?: string;
   targetTable?: string;
@@ -161,6 +161,7 @@ async function findRightsTable(tableRef: string) {
     .where('ccu.table_schema', '=', schema)
     .where('ccu.table_name', '=', table)
     .where('ccu.column_name', '=', 'id')
+    .where('kcu.column_name', '=', 'object') //the rights tables also refer to system.authobjects for their grantee and grantor
     .where('tc.table_schema', '=', 'system_rights')
     .execute()).filter(r => r.referencing_table.match(/^o_\d*$/)); // HS also filters on o_(number)
 
@@ -278,7 +279,7 @@ class WRDEntityAuthorization implements AuthorizationInterface {
     return expanded;
   }
 
-  private async executeHasRight(right: TargettedRight, type: "global" | "target", object: number | "all" | "any"): Promise<boolean> {
+  private async executeHasRight(right: TargettedRight, type: "global" | "target", object: number | "all" | "any", options?: { withGrantOption?: boolean }): Promise<boolean> {
     // We assume that if right has a target implied-by {chain must also refer to the same objecttype OR be a global right
     const { chain, rightsTable, parentColumn, targetTable } = await describeChain(right);
 
@@ -306,6 +307,8 @@ class WRDEntityAuthorization implements AuthorizationInterface {
       let grantQuery = db<RightsDB>().selectFrom(rightEntry.target ? rightsTable! : "system_rights.global_rights").where("right", "=", rightEntry.databaseId).where("grantee", "in", expanded);
       if (object !== "any") ///we desire a grant for either the object, one of its parents, or just null to match all
         grantQuery = grantQuery.where(eb => eb.or([eb("object", "in", matchObjects), eb("object", "is", null)]));
+      if (options?.withGrantOption) //only grants that allow passing on the right count
+        grantQuery = grantQuery.where("withgrantoption", "=", true);
 
       if (await grantQuery.select("id").executeTakeFirst())
         return true;

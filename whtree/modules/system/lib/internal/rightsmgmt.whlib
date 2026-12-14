@@ -2,6 +2,7 @@
 
 LOADLIB "wh::adhoccache.whlib";
 LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::dbase/dynquery.whlib";
 LOADLIB "wh::util/algorithms.whlib";
 LOADLIB "wh::adhoccache.whlib";
@@ -1324,73 +1325,10 @@ STATIC OBJECTTYPE RightsUserObject EXTEND RightsObject
                                , comment := ""
                                ], options, [ optional := [ "withgrantoption", "comment" ]]);
 
-    IF(action NOT IN ["grant","update","revoke"])
-      THROW NEW Exception(`The action must be one of 'grant', 'update' or 'revoke', not '${action}'`);
-
-    IF (NOT GetPrimary()->IsWorkOpen())
-      THROW NEW Exception("This operation requires an explicitly opened transaction");
-
-    // Check if the user has enough rights to grant this right
-    RECORD rightdata := GetRightByNameInternal(rightname);
-    IF(NOT (options.allowselfassignment AND this->authobjectid = grantee->authobjectid))
-    {
-      IF (NOT RecordExists(LocateGrantsFor(rightdata, ExpandAuthobjectsWithRoleGrants([ this->__pvt_authobjectid ], TRUE), FALSE, objectid, FALSE, FALSE, TRUE)))
-      {
-        BOOLEAN lacksgrant := RecordExists(LocateGrantsFor(rightdata, ExpandAuthobjectsWithRoleGrants([ this->__pvt_authobjectid ], TRUE), FALSE, objectid, FALSE, FALSE, FALSE));
-        THROW NEW Exception(`Grantor '${this->DescribeMe()}' lacks ${lacksgrant ? "the right to grant the right" : "the right"} '${rightname}'${objectid != 0 ? " on #" || objectid : ""}`);
-      }
-    }
-
-    // Integrity check (objectrights and object)
-    IF (NOT rightdata.allowobjref AND objectid != 0)
-      THROW NEW Exception("Right '"||rightdata.fullname||"' does not apply to specific objects");
-
-    // Get the grantee for this right
-    INTEGER grantee_id := grantee->__PVT_GetAllAuthObjects()[0];
-    IF (grantee_id = 0)
-      THROW NEW Exception("Invalid grantee");
-
-    // Lookup any existing rights assignment. Implies GetSpecificGrantDataFor
-    RECORD ARRAY grants := GetSpecificGrantDataFor([ grantee_id ], rightdata.rightid, rightdata.storagetable, FALSE, objectid);
-    IF(Length(grants) = 0 AND action != "grant") //anything to do?
-      RETURN; //note that we don't throw on a non-existing update as we originally wouldn't on a non-existing revoke either)
-
-    GetPrimary()->BroadcastOnCommit("system:rights.change", DEFAULT RECORD); //we don't worry yet about the no-op update case
-
-    IF(Length(grants) = 0) //simply adding..
-    {
-      BOOLEAN withgrantoption := CellExists(options, 'withgrantoption') AND options.withgrantoption;
-      STRING comment := CellExists(options, 'comment') ? options.comment : "";
-      INSERT INTO rights_table(grantee, grantor, "object", "right", creationdate, withgrantoption, comment, grantordata)
-             VALUES(grantee_id, this->authobjectid, objectid, rightdata.rightid, GetCurrentDateTime(), withgrantoption, comment, EncodeHSON(this->GetUserDataForLogging()));
-      RETURN;
-    }
-
-    IF(action = "revoke") //we are removing a grant
-    {
-      DELETE FROM rights_table WHERE id IN (SELECT AS INTEGER ARRAY grants.id FROM grants);
-      RETURN;
-    }
-
-    //If we get here, we're either granting an existing right, or explicitly updating
-    IF(Length(grants) > 0) //delete superfluous grants
-      DELETE FROM rights_table WHERE id IN ArraySlice((SELECT AS INTEGER ARRAY grants.id FROM grants), 1);
-
-    //updating an existing grant.
-    RECORD grantupdate;
-    IF(CellExists(options,'comment') AND options.comment != grants[0].comment)
-      INSERT CELL comment := options.comment INTO grantupdate;
-
-    IF(CellExists(options,'withgrantoption') AND options.withgrantoption != grants[0].withgrantoption)
-    {
-      INSERT CELL withgrantoption := options.withgrantoption INTO grantupdate;
-
-      IF(options.withgrantoption) //setting grant option ? then you 'own' this right now!
-        INSERT CELL grantordata := EncodeHSON(this->GetUserDataForLogging()) INTO grantupdate;
-    }
-
-    IF(RecordExists(grantupdate))
-      UPDATE rights_table SET RECORD grantupdate WHERE id = grants[0].id;
+    // Implemented by updateGrant in @webhare/auth/src/grants.ts, which runs its queries in our transaction
+    CallJS([ sharetransaction := TRUE ], "@mod-platform/js/auth/harescript.ts#updateGrantHS"
+          , [ authobjectid := this->authobjectid, userdataforlogging := this->GetUserDataForLogging() ]
+          , action, rightname, objectid, grantee->__PVT_GetAllAuthObjects()[0], options);
   }
 
 
@@ -1501,65 +1439,12 @@ STATIC OBJECTTYPE RightsUserObject EXTEND RightsObject
     options := ValidateOptions([ comment := ""
                                ], options, [ optional := [ "comment" ]]);
 
-    IF(action NOT IN ["grant","update","revoke"])
-      THROW NEW Exception(`The action must be one of 'grant', 'update' or 'revoke', not '${action}'`);
+    // Implemented by updateRoleGrant in @webhare/auth/src/grants.ts, which runs its queries in our transaction
+    CallJS([ sharetransaction := TRUE ], "@mod-platform/js/auth/harescript.ts#updateRoleGrantHS"
+          , [ authobjectid := this->authobjectid, userdataforlogging := this->GetUserDataForLogging() ]
+          , action, roleid, grantee->__PVT_GetAllAuthObjects()[0], options);
 
-    IF (NOT GetPrimary()->IsWorkOpen())
-      THROW NEW Exception("This operation requires an explicitly opened transaction");
-
-    RECORD rolerec := SELECT * FROM system_internal.authobjects WHERE id = roleid AND type = 3;
-    IF (NOT RecordExists(rolerec))
-      THROW NEW Exception(`The role to grant (#${roleid}) does not exist`);
-
-    IF (NOT this->HasRightOn("system:manageroles", roleid))
-      THROW NEW Exception(`Grantor '${this->DescribeMe()}' does not have enough rights to grant the role #${roleid} ('${rolerec.name}')`);
-
-    INTEGER grantee_id := grantee->__PVT_GetAllAuthObjects()[0];
-    IF (grantee_id = 0)
-      THROW NEW Exception("Invalid grantee");
-
-    // Lookup any existing grants
-    RECORD ARRAY grants := SELECT id, comment FROM system_internal.rolegrants WHERE COLUMN grantee = grantee_id AND role = roleid;
-    IF(Length(grants) = 0 AND action != "grant") //anything to do?
-      RETURN; //note that we don't throw on a non-existing update as we originally wouldn't on a non-existing revoke either)
-
-    GetPrimary()->BroadcastOnCommit("system:rights.change", DEFAULT RECORD); //we don't worry yet about the no-op update case
-
-    IF(Length(grants) = 0) //simply adding..
-    {
-      STRING comment := CellExists(options, 'comment') ? options.comment : "";
-      INSERT INTO system_internal.rolegrants(role, grantee, creationdate, grantor, comment, grantordata)
-           VALUES (roleid, grantee_Id, GetCurrentDateTime(), this->authobjectid, comment, EncodeHSON(this->GetUserDataForLogging()));
-
-      grantee->__PVT_GetExpandedAuthObjects(TRUE);
-      RETURN;
-    }
-
-    IF(action = "revoke") //we are removing a role grant
-    {
-      DELETE FROM system_internal.rolegrants WHERE id IN (SELECT AS INTEGER ARRAY grants.id FROM grants);
-      grantee->__PVT_GetExpandedAuthObjects(TRUE);
-      RETURN;
-    }
-
-    //If we get here, we're either granting an already existing role, or explicitly updating
-    IF(Length(grants) > 0) //delete superfluous grants
-      DELETE FROM system_internal.rolegrants WHERE id IN ArraySlice((SELECT AS INTEGER ARRAY grants.id FROM grants), 1);
-
-    RECORD rolegrantupdate;
-    IF(CellExists(options,'comment') AND options.comment != grants[0].comment)
-      INSERT CELL comment := options.comment INTO rolegrantupdate;
-
-    IF(CellExists(options,'withgrantoption') AND options.withgrantoption != grants[0].withgrantoption)
-    {
-      INSERT CELL withgrantoption := options.withgrantoption INTO rolegrantupdate;
-
-      IF(options.withgrantoption) //setting grant option ? then you 'own' this right now!
-        INSERT CELL grantordata := EncodeHSON(this->GetUserDataForLogging()) INTO rolegrantupdate;
-    }
-
-    IF(RecordExists(rolegrantupdate))
-      UPDATE system_internal.rolegrants SET RECORD rolegrantupdate WHERE id = grants[0].id;
+    grantee->__PVT_GetExpandedAuthObjects(TRUE); //the grantee's roles may have changed
   }
 
   /** Grants a role to a user

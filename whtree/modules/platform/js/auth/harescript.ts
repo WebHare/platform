@@ -16,6 +16,8 @@ import { tagToJS } from "@webhare/wrd/src/wrdsupport";
 import { parseTyped, toSnakeCase } from "@webhare/std";
 import type { PublicAuthData } from "@webhare/frontend/src/auth";
 import { runInWork } from "@webhare/whdb";
+import { updateGrant, updateRoleGrant, type GrantAction } from "@webhare/auth/src/grants";
+import type { IPCMarshallableRecord } from "@webhare/hscompat/src/hson";
 
 export type HSHeaders = Array<{ field: string; value: string; always_add: boolean }>;
 
@@ -333,4 +335,21 @@ export async function createOAuth2AuthorizeRequest(wrdschema: string, provider: 
 
 export async function handleOAuth2AuthorizeRequestLanding(clientscope: string, oauth2session: string) {
   return await handleOAuth2AuthorizeLanding(clientscope, oauth2session);
+}
+
+/** Grantor as passed by RightsUserObject::UpdateGrant and UpdateRoleGrant */
+type HSGrantor = { authobjectid: number; userdataforlogging: IPCMarshallableRecord };
+
+/** Implements RightsUserObject::UpdateGrant (invoked with sharetransaction) */
+export async function updateGrantHS(grantor: HSGrantor, action: GrantAction, rightname: string, objectid: number, grantee: number, options: { allowselfassignment: boolean; withgrantoption?: boolean; comment?: string }): Promise<void> {
+  await updateGrant({ authObjectId: grantor.authobjectid, userDataForLogging: grantor.userdataforlogging }, action, rightname, objectid || null, grantee, {
+    allowSelfAssignment: options.allowselfassignment,
+    withGrantOption: options.withgrantoption,
+    comment: options.comment
+  });
+}
+
+/** Implements RightsUserObject::UpdateRoleGrant (invoked with sharetransaction) */
+export async function updateRoleGrantHS(grantor: HSGrantor, action: GrantAction, roleid: number, grantee: number, options: { comment?: string }): Promise<void> {
+  await updateRoleGrant({ authObjectId: grantor.authobjectid, userDataForLogging: grantor.userdataforlogging }, action, roleid, grantee, { comment: options.comment });
 }
