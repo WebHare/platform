@@ -33,6 +33,7 @@ BOOLEAN FUNCTION __PGSQL_GETWORKOPEN(INTEGER trans) __ATTRIBUTES__(EXTERNAL, EXE
 RECORD FUNCTION __PGSQL_GETDEBUGSETTINGS(INTEGER trans) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
 MACRO __PGSQL_UPDATEDEBUGSETTINGS(INTEGER trans, INTEGER logstacktraces, INTEGER logcommands, INTEGER commandtimeout) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
 MACRO __PGSQL_AWAITPENDINGQUERIES(INTEGER trans) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
+STRING FUNCTION __PGSQL_RUNSHAREDPROTOCOL(INTEGER trans, STRING messages, BOOLEAN newcall) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
 
 // WASM-only
 MACRO __PGSQL_BEGINWORK(INTEGER trans, STRING isiloationlevel, INTEGER ARRAY mutexes) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
@@ -774,6 +775,17 @@ STATIC OBJECTTYPE WHPostgreSQLWASMTransaction EXTEND WHPostgreSQLTransaction <
     WHPostgreSQLTransaction::SetFinishHandler(tag, obj);
   }
 >;
+
+/** @private Run PostgreSQL extended query protocol messages from a JavaScript connection sharing a native transaction
+    @param trans Transaction id
+    @param messages Frontend messages (Parse, Bind, Describe, Execute, Sync, Flush)
+    @param newcall Whether these are the first messages of a new call sharing the transaction
+    @return Backend messages sent in response
+*/
+PUBLIC STRING FUNCTION __RunSharedPostgreSQLProtocol(INTEGER trans, STRING messages, BOOLEAN newcall)
+{
+  RETURN __PGSQL_RUNSHAREDPROTOCOL(trans, messages, newcall);
+}
 
 PUBLIC RECORD ARRAY FUNCTION SendPostgreSQLCommand(INTEGER trans, STRING query, RECORD options DEFAULTSTO DEFAULT RECORD)
 {

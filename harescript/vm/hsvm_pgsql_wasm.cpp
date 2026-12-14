@@ -778,6 +778,12 @@ void PGSQL_Connect(HSVM *hsvm, HSVM_VariableId id_set)
         HSVM_IntegerSet(hsvm, HSVM_RecordCreate(hsvm, id_set, HSVM_GetColumnId(hsvm, "PID")), 0);
 }
 
+void PGSQL_RunSharedProtocol(HSVM *hsvm, HSVM_VariableId)
+{
+        // WASM HareScript shares its connection with JavaScript directly
+        HSVM_ThrowException(hsvm, "Running the PostgreSQL protocol for a shared transaction is only supported in native mode");
+}
+
 } // End of namespace PGSQLWasm
 } // End of namespace SQLLib
 } // End of namespace HareScript
@@ -794,6 +800,7 @@ BLEXLIB_PUBLIC int PGSQLEntryPoint(HSVM_RegData *regdata,void*)
         PGSQLRegisterSharedFunctions(regdata);
 
         HSVM_RegisterFunction(regdata, "__PGSQL_CONNECT::R:RAB", PGSQL_Connect);
+        HSVM_RegisterFunction(regdata, "__PGSQL_RUNSHAREDPROTOCOL::S:ISB", PGSQL_RunSharedProtocol);
 
         return 1;
 }
