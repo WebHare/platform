@@ -1,8 +1,14 @@
 /* Functions invoked by test_calljs_sharetransaction.whscr using CallJS([ sharetransaction := TRUE ]) */
 
-import { beginWork, broadcastOnCommit, canRegisterFinishHandlers, commitWork, db, isWorkOpen, nextVal, onFinishWork, query, rollbackWork, runInSeparateWork, tryLockMutex, uploadBlob } from "@webhare/whdb";
+import { beginWork, broadcastOnCommit, canRegisterFinishHandlers, commitWork, db, isWorkOpen, nextVal, onFinishWork, query, rollbackWork, runInSeparateWork, runInWork, tryLockMutex, uploadBlob } from "@webhare/whdb";
 import type { WebHareTestsuiteDB } from "wh:db/webhare_testsuite";
-import { WebHareBlob } from "@webhare/services";
+import { ResourceDescriptor, WebHareBlob } from "@webhare/services";
+import { flushTasks } from "@webhare/tasks";
+import { openFile } from "@webhare/whfs";
+import { wrd } from "@webhare/wrd";
+import { getTestSiteJSTemp } from "@mod-webhare_testsuite/js/wts-backend";
+import { testSchemaTag } from "@mod-webhare_testsuite/js/wrd/testhelpers";
+import { wrdFinishHandler } from "@webhare/wrd/src/finishhandler";
 
 export { canRegisterFinishHandlers, isWorkOpen };
 
@@ -76,6 +82,58 @@ export async function broadcast(event: string): Promise<void> {
 
 export async function insertInSeparateWork(text: string): Promise<number> {
   return await runInSeparateWork(() => insertRow(text));
+}
+
+const testFolderNames = ["calljs-sharetransaction-rollback", "calljs-sharetransaction-1", "calljs-sharetransaction-2"];
+const testPDFName = "calljs-sharetransaction.pdf";
+
+/** Get the ids that the WHFS and WRD events we expect refer to. The WRD test schema is recreated by every test run */
+export async function getEventTargets() {
+  const schema = wrd(testSchemaTag);
+  return {
+    folder: (await getTestSiteJSTemp()).id,
+    schemaId: await schema.getId(),
+    personType: (await schema.describeType("wrdPerson"))!.id,
+  };
+}
+
+/** Remove the folders an earlier run of the test created (runs in its own work, not in a shared transaction) */
+export async function cleanupTestData() {
+  await runInWork(async () => {
+    const tmp = await getTestSiteJSTemp();
+    for (const name of testFolderNames)
+      await (await tmp.openFolder(name, { allowMissing: true }))?.delete();
+    await (await tmp.openFile(testPDFName, { allowMissing: true }))?.delete();
+  });
+}
+
+/** Create a PDF without a title in the JS test site's tmp folder. Its title is set by a platform:analyzefiles task
+ *  scheduled by the WHFS finish handler when the work commits */
+export async function createTestPDF(): Promise<number> {
+  const data = await ResourceDescriptor.fromResource("mod::webhare_testsuite/tests/publisher/testdata/pdf-with-title.pdf");
+  return (await (await getTestSiteJSTemp()).createFile(testPDFName, { data })).id;
+}
+
+/** Get the title of a file after running the pending platform:analyzefiles tasks */
+export async function getAnalyzedTitle(fileId: number): Promise<string> {
+  await flushTasks(["platform:analyzefiles"]); //throws if the task failed
+  return (await openFile(fileId)).title;
+}
+
+/** Create a folder in the JS test site's tmp folder. This registers WHFS finish handler calls */
+export async function createTestFolder(name: string): Promise<number> {
+  return (await (await getTestSiteJSTemp()).createFolder(name)).id;
+}
+
+/** Insert a person in the WRD test schema. This registers WRD finish handler calls */
+export async function insertTestPerson(): Promise<number> {
+  return await wrd(testSchemaTag).insert("wrdPerson", { wrdLastName: "CallJS sharetransaction", wrdContactEmail: "calljs-sharetransaction@beta.webhare.net" });
+}
+
+/** Store an automatic WRD changeset and read it back, which passes both calls on to HareScript in shared work */
+export async function roundtripAutoChangeSet(schemaId: number, changeSetId: number): Promise<number | null> {
+  wrdFinishHandler().setAutoChangeSet(schemaId, changeSetId);
+  return await wrdFinishHandler().getAutoChangeSet(schemaId);
 }
 
 /** Try all the work operations that only the owner of the shared transaction can do, return their errors */

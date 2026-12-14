@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- too much any's needed for generic types */
 import { db, isWorkOpen, nextVal, onFinishWork } from "@webhare/whdb";
+import { __onLeaveSharedWork } from "@webhare/whdb/src/impl";
 import { type AnySchemaType, type AllowedFilterConditions, type RecordOutputMap, type SchemaTypeDefinition, recordizeOutputMap, type WRDInsertable, type WRDUpdatable, type CombineSchemas, type OutputMap, type RecordizeOutputMap, type RecordizeEnrichOutputMap, type MapRecordOutputMap, type AttrRef, type EnrichOutputMap, type CombineRecordOutputMaps, combineRecordOutputMaps, WRDAttributeTypes, type MapEnrichRecordOutputMap, type MapEnrichRecordOutputMapWithDefaults, recordizeEnrichOutputMap, type MatchObjectQueryable, type EnsureExactForm, type UpsertMatchQueryable, type WhereFields, type WhereConditions, type WhereValueOptions, type WRDMetaType, WRDMetaTypes, WRDBaseAttributeTypes } from "./types";
 export type { SchemaTypeDefinition } from "./types";
 import { loadlib, type HSVMObject } from "@webhare/harescript";
@@ -253,7 +254,11 @@ let schemaUpdateListener: SchemaUpdateListener | null = null;
 export function invalidateSchemaCachesOnRollback(schemaId: number) {
   if (!isWorkOpen()) //nothing to roll back
     return;
-  onFinishWork({ onRollback: () => schemaUpdateListener?.invalidate({ type: "schema", id: schemaId }) }, { uniqueTag: `wrd:invalidateschemaonrollback.${schemaId}` });
+  const invalidate = () => schemaUpdateListener?.invalidate({ type: "schema", id: schemaId });
+  //In work shared with a native HareScript caller we can't hear about its rollback, so don't keep its uncommitted data
+  if (__onLeaveSharedWork(`wrd:invalidateschema.${schemaId}`, invalidate))
+    return;
+  onFinishWork({ onRollback: invalidate }, { uniqueTag: `wrd:invalidateschemaonrollback.${schemaId}` });
 }
 
 /** Immediately drop the cached data of all schema objects in this process referring to a schema whose metadata was
@@ -342,6 +347,9 @@ export class WRDSchemaType<S extends SchemaTypeDefinition = AnySchemaType> {
       throw e;
     }
     schemaUpdateListener.addSchema(this, loaded, invalidationCollector.invalidations, () => this.__clearCache());
+    //Data loaded in work shared with a native HareScript caller may include its uncommitted (and possibly later rolled
+    //back) metadata changes, and the caller's commit can't tell us. Don't keep it after we stop sharing its work
+    __onLeaveSharedWork(`wrd:invalidateschema.${loaded.schema.id}`, () => schemaUpdateListener?.invalidate({ type: "schema", id: loaded.schema.id }));
     return data;
   }
 

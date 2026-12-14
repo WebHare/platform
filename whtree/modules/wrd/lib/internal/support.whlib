@@ -960,6 +960,45 @@ STATIC OBJECTTYPE WRDEntityCommitHandler EXTEND TransactionFinishHandlerBase <
 
 >;
 
+/// Convert an array of integers received from JavaScript (an INTEGER ARRAY, or a VARIANT ARRAY when empty) to INTEGER64s
+INTEGER64 ARRAY FUNCTION ToInteger64Array(VARIANT ids)
+{
+  INTEGER64 ARRAY result;
+  FOREVERY (VARIANT id FROM ids)
+    INSERT TypeID(id) = TypeID(INTEGER) ? INTEGER64(id) : id INTO result AT END;
+  RETURN result;
+}
+
+/// Convert arguments received from JavaScript, which may arrive as a typed array, to a VARIANT ARRAY
+VARIANT ARRAY FUNCTION ToArgumentList(VARIANT args)
+{
+  VARIANT ARRAY result;
+  FOREVERY (VARIANT arg FROM args)
+    INSERT arg INTO result AT END;
+  RETURN result;
+}
+
+/// Methods of the WRD commit handler that JavaScript may call in work it shares with us (HostWRDFinishHandler in finishhandler.ts)
+STRING ARRAY shared_wrd_methods :=
+    [ "ADDLINKCHECKEDSETTINGS", "ENTITYCREATED", "ENTITYDELETED", "ENTITYUPDATED", "GETAUTOCHANGESET", "METADATACHANGED"
+    , "SCHEMANAMECHANGED", "SETAUTOCHANGESET"
+    ];
+
+/** @private Call a method of our WRD commit handler for JavaScript code that shares our work (CallJS with sharetransaction)
+    @param method Method to call
+    @param args Arguments, as received from JavaScript
+    @return The method's return value (TRUE for macros) */
+PUBLIC VARIANT FUNCTION __CallSharedWRDCommitHandler(STRING method, VARIANT args)
+{
+  IF (ToUppercase(method) NOT IN shared_wrd_methods)
+    THROW NEW Exception(`WRD commit handler method '${method}' can't be called from JavaScript`);
+
+  VARIANT ARRAY callargs := ToArgumentList(args);
+  IF (ToUppercase(method) = "ADDLINKCHECKEDSETTINGS" AND Length(callargs) = 1)
+    callargs[0] := ToInteger64Array(callargs[0]);
+  RETURN CallAnyPtrVA(GetObjectMethodPtr(GetWRDCommitHandler(), method), callargs);
+}
+
 PUBLIC OBJECT FUNCTION GetWRDCommitHandler()
 {
   OBJECT trans := GetPrimaryWebhareTransactionObject();

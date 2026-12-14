@@ -301,11 +301,22 @@ export interface SharedTransactionHost {
   workOpen: boolean;
   /** Ask the host to broadcast an event when it commits its work */
   broadcastOnCommit(event: string, data?: BackendEventData): void;
+  /** Call a method of one of the host's own finish handlers, which run when the host commits or rolls back
+   * @param handler - The host's finish handler, eg. "whfs"
+   * @param method - Method to call
+   * @param args - Arguments for the method
+   * @returns The method's return value. The host waits for all calls before the shared work ends
+   */
+  callFinishHandler(handler: string, method: string, args: unknown[]): Promise<unknown>;
 }
 
 /** Work opened by the host of a shared transaction. Only the host can commit or roll it back */
 class SharedWork extends Work {
   host: SharedTransactionHost;
+  /** Objects passing finish handler calls on to the host, by finishHandlerFactory tag */
+  hostForwarders = new Map<symbol, unknown>();
+  /** Callbacks to run when we stop sharing the host's work, by key */
+  onLeave = new Map<string | symbol, () => void>();
 
   constructor(conn: WHDBConnectionImpl, host: SharedTransactionHost) {
     super(conn);
@@ -469,6 +480,11 @@ export class WHDBConnectionImpl implements WHDBConnection {
     return this.openwork?.acceptsFinishHandlers() || false;
   }
 
+  /** Get the work we share with a host, if it's open */
+  getSharedWork(): SharedWork | null {
+    return this.openwork?.open && this.openwork instanceof SharedWork ? this.openwork : null;
+  }
+
   tryLockMutex(name: string, waitUntil: WaitPeriod, options?: { __skipNameCheck?: boolean }): Promise<boolean> {
     return this.openwork?.tryLockMutex(name, waitUntil, options) ?? Promise.resolve(false);
   }
@@ -584,8 +600,11 @@ export class WHDBConnectionImpl implements WHDBConnection {
 
   async close() {
     if (this.sharedHost && this.openwork) { //we're no longer part of the host's work
+      const onLeave = (this.openwork as SharedWork).onLeave;
       this.openwork.open = false;
       this.openwork = undefined;
+      for (const callback of onLeave.values())
+        callback();
     }
     if (this.client)
       await this.client.close();
@@ -820,9 +839,43 @@ export function broadcastOnCommit(event: string, data?: BackendEventData) {
   getConnection().broadcastOnCommit(event, data);
 }
 
-export function finishHandlerFactory<T extends FinishHandler>(obj: new () => T): () => T {
+/** Create a function that returns the finish handler of type `obj` for the current work, registering it on first use
+ * @param obj - Finish handler class
+ * @param options - forwardToHost: In work shared by a host (eg. a native HareScript caller of CallJS), JavaScript finish
+ *   handlers can't run. If the host has a finish handler of its own that does the same, this creates an object with the
+ *   same methods that passes the calls on to it, using `host.callFinishHandler`. Without this option, work shared by a
+ *   host refuses the handler.
+ */
+export function finishHandlerFactory<T extends FinishHandler, F = never>(obj: new () => T, options?: { forwardToHost?: (host: SharedTransactionHost) => F }): () => T | F {
   const symbol = Symbol(`onFinishWork: ${obj.name}`);
-  return () => onFinishWork(() => new obj, { uniqueTag: symbol });
+  return () => {
+    const work = (getConnection() as WHDBConnectionImpl).getSharedWork();
+    if (work && options?.forwardToHost) {
+      let forwarder = work.hostForwarders.get(symbol) as F | undefined;
+      if (!forwarder) {
+        forwarder = options.forwardToHost(work.host);
+        work.hostForwarders.set(symbol, forwarder);
+      }
+      return forwarder;
+    }
+    return onFinishWork(() => new obj, { uniqueTag: symbol });
+  };
+}
+
+/** Run a callback when the current code context stops sharing the work of a host (eg. at the end of a CallJS call
+ * with sharetransaction). Use it instead of an onRollback finish handler, which can't run in shared work: whether the
+ * host commits or rolls back isn't known by then.
+ * @param key - Key of the callback. Only the first callback registered with a key runs
+ * @param callback - Callback to run
+ * @returns True if the callback was registered (or one with the same key already was), false if the current work isn't shared
+ */
+export function __onLeaveSharedWork(key: string | symbol, callback: () => void): boolean {
+  const work = (getConnection() as WHDBConnectionImpl).getSharedWork();
+  if (!work)
+    return false;
+  if (!work.onLeave.has(key))
+    work.onLeave.set(key, callback);
+  return true;
 }
 
 /** Get a new, indepedent database connection.

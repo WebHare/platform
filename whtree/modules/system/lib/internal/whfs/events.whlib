@@ -37,6 +37,8 @@ STATIC OBJECTTYPE WHFSCommitHandler EXTEND TransactionFinishHandlerBase <
   INTEGER ARRAY emptyupdates;
   INTEGER ARRAY reindexes; // reindex these objects explicitly, e.g. for invisible updates
   RECORD ARRAY analyzertasks;
+  /// New files to analyze after commit (eg. to set a title from PDF metadata), with the hash of their data
+  RECORD ARRAY filestoanalyze;
 
   BOOLEAN checksitesettings;
 
@@ -134,6 +136,16 @@ STATIC OBJECTTYPE WHFSCommitHandler EXTEND TransactionFinishHandlerBase <
       DeleteCheckedObjectLinks(INTEGER64[], this->linkcheckedremovedsettings);
     IF (LENGTH(this->linkcheckedsettings) != 0)
       ProcessLinkCheckedSettings(this->linkcheckedsettings);
+    IF (LENGTH(this->filestoanalyze) != 0)
+    {
+      //Schedule the files in batches, so importing an archive doesn't create a task per file (but keep the task data well
+      //within its 4K limit). Same batch size as analyzeFilesBatchSize in whfs/src/finishhandler.ts
+      RECORD ARRAY taskdatas;
+      FOR (INTEGER start := 0; start < Length(this->filestoanalyze); start := start + 25)
+        INSERT [ files := ArraySlice(this->filestoanalyze, start, 25) ] INTO taskdatas AT END;
+      //tasks.whlib is bound at runtime to avoid a load cycle
+      MakeFunctionPtr("mod::system/lib/tasks.whlib#ScheduleManagedTasks")("platform:analyzefiles", taskdatas);
+    }
   }
 
   UPDATE PUBLIC MACRO OnRollback()
@@ -447,6 +459,15 @@ STATIC OBJECTTYPE WHFSCommitHandler EXTEND TransactionFinishHandlerBase <
     this->linkcheckedsettings := this->linkcheckedsettings CONCAT settingids;
   }
 
+  PUBLIC MACRO AnalyzeFile(INTEGER fileid, STRING hash)
+  {
+    RECORD pos := RecordLowerBound(this->filestoanalyze, [ id := fileid ], [ "ID" ]);
+    IF (pos.found)
+      this->filestoanalyze[pos.position].hash := hash;
+    ELSE
+      INSERT [ id := fileid, hash := hash ] INTO this->filestoanalyze AT pos.position;
+  }
+
   PUBLIC MACRO FSTypesChanged()
   {
     uncommitted_fstypes_changes := TRUE;
@@ -503,6 +524,10 @@ STATIC OBJECTTYPE WHFSCommitHandler EXTEND TransactionFinishHandlerBase <
 >;
 
 OBJECTTYPE WHFSWasmCommitHandler <
+  PUBLIC MACRO AnalyzeFile(INTEGER fileid, STRING hash)
+  {
+    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("analyzeFile", fileid, hash);
+  }
   PUBLIC MACRO FilePublicationFinished(INTEGER parentsite, INTEGER folderid, INTEGER fileid)
   {
     CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("filePublicationFinished", NullIfZero(parentsite), NullIfZero(folderid), fileid);
@@ -641,6 +666,48 @@ OBJECTTYPE WHFSWasmCommitHandler <
     CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("updateWebserverConfig");
   }
 >;
+
+/// Convert an array of integers received from JavaScript (an INTEGER ARRAY, or a VARIANT ARRAY when empty) to INTEGER64s
+INTEGER64 ARRAY FUNCTION ToInteger64Array(VARIANT ids)
+{
+  INTEGER64 ARRAY result;
+  FOREVERY (VARIANT id FROM ids)
+    INSERT TypeID(id) = TypeID(INTEGER) ? INTEGER64(id) : id INTO result AT END;
+  RETURN result;
+}
+
+/// Convert arguments received from JavaScript, which may arrive as a typed array, to a VARIANT ARRAY
+VARIANT ARRAY FUNCTION ToArgumentList(VARIANT args)
+{
+  VARIANT ARRAY result;
+  FOREVERY (VARIANT arg FROM args)
+    INSERT arg INTO result AT END;
+  RETURN result;
+}
+
+/// Methods of the WHFS commit handler that JavaScript may call in work it shares with us (HostWHFSFinishHandler in finishhandler.ts)
+STRING ARRAY shared_whfs_methods :=
+    [ "ADDCOMPLETIONEVENT", "ADDLINKCHECKEDSETTINGS", "ANALYZEFILE", "FILEPUBLICATIONFINISHED", "FILEREPUBLISH"
+    , "FOLDERINDEXDOCUPDATED", "FOLDERREPUBLISH", "FSTYPESCHANGED", "OBJECTCREATE", "OBJECTDELETE", "OBJECTHISTORYCHANGE"
+    , "OBJECTMOVE", "OBJECTRENAME", "OBJECTREORDERED", "OBJECTUPDATE", "REMOVELINKCHECKEDSETTINGS", "SITEUPDATED"
+    , "TRIGGEREMPTYUPDATEONCOMMIT", "TRIGGERREINDEXONCOMMIT", "TRIGGERSITESETTINGSCHECKONCOMMIT", "UNPUBLISHED"
+    , "UPDATESITEPROFILES", "UPDATEWEBSERVERCONFIG"
+    ];
+
+/** @private Call a method of our WHFS commit handler for JavaScript code that shares our work (CallJS with sharetransaction)
+    @param method Method to call
+    @param args Arguments, as received from JavaScript
+    @return The method's return value (TRUE for macros) */
+PUBLIC VARIANT FUNCTION __CallSharedWHFSCommitHandler(STRING method, VARIANT args)
+{
+  IF (ToUppercase(method) NOT IN shared_whfs_methods)
+    THROW NEW Exception(`WHFS commit handler method '${method}' can't be called from JavaScript`);
+
+  VARIANT ARRAY callargs := ToArgumentList(args);
+  IF (ToUppercase(method) IN [ "ADDLINKCHECKEDSETTINGS", "REMOVELINKCHECKEDSETTINGS" ] AND Length(callargs) = 1)
+    callargs[0] := ToInteger64Array(callargs[0]);
+  RETURN CallAnyPtrVA(GetObjectMethodPtr(GetWHFSCommitHandler(), method), callargs);
+}
 
 PUBLIC OBJECT FUNCTION GetWHFSCommitHandler()
 {
