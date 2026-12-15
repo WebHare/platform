@@ -7,16 +7,6 @@ LOADLIB "mod::tollium/lib/screenbase.whlib";
 LOADLIB "mod::tollium/lib/towl.whlib";
 
 
-// FIXME: sending a Towl message can be blocked?
-INTEGER64 FUNCTION GetMemUsage(RECORD info)
-{
-  IF(NOT RecordExists(info))
-    RETURN 0;
-
-  RETURN info.stack+info.heap+info.backingstore+info.blobstore;
-}
-
-
 PUBLIC OBJECTTYPE Apps EXTEND TolliumAppListBase
 < // ---------------------------------------------------------------------------
   //
@@ -81,7 +71,6 @@ PUBLIC OBJECTTYPE Apps EXTEND TolliumAppListBase
     apps := SELECT *
                  , usercount := Length(SELECT AS STRING ARRAY DISTINCT authobjectid || "-" || wrdentityid FROM uses)
                  , runcount := Length(uses)
-                 , appmemory := ToString(SELECT AS INTEGER64 SUM(GetMemUsage(stats)) FROM uses)||" KB"
                  , inuse := TRUE // FIXME: use in case we also show non-running apps
               FROM apps;
 
@@ -120,7 +109,6 @@ PUBLIC OBJECTTYPE Apps EXTEND TolliumAppListBase
                                  , started          //started != DEFAULT DATETIME ? this->tolliumuser->FormatTime(started, 'seconds', TRUE) : ""
                                  , lastactive :=    lastactive != DEFAULT DATETIME ? this->tolliumuser->FormatTime(lastactive, 'seconds', TRUE) : ""
                                  , lastpoll :=      lastpoll != DEFAULT DATETIME ? this->tolliumuser->FormatTime(lastpoll, 'seconds', TRUE) : ""
-                                 , memusage :=      active ? "" : GetMemUsage(stats) || " KB"
                                  , browser
                                  , starter_id
                               FROM appuses;

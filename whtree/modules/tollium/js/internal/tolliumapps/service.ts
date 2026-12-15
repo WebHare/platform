@@ -8,6 +8,7 @@
 
 import { BackendServiceConnection, type BackendServiceController, subscribe } from "@webhare/services";
 import { generateRandomId } from "@webhare/std";
+import { HareScriptType, setHareScriptType } from "@webhare/hscompat";
 import type { IPCMarshallableRecord } from "@webhare/hscompat/src/hson";
 import { LinkDispatcher, type LinkEndpoint } from "./linkprotocol";
 
@@ -19,6 +20,8 @@ const frontendTimeoutMs = 5 * 60 * 1000;
 const pendingTimeoutMs = 60 * 1000;
 /** Keep at most this many messages for a frontend that isn't registered */
 const maxPendingMessages = 100;
+/** Wait this long for an application starter to report an application's statistics */
+const statisticsTimeoutMs = 5000;
 
 /** Event to push a message to the shells listening to a group. Sent by BroadcastToAllSessions and
     BroadcastToClient. Only sent and received on the server: the group ids never reach the browser */
@@ -41,14 +44,40 @@ export interface FrontendInfo {
   connected: boolean;
 }
 
-export interface AppInfo {
+/** The user running an application, from the application's authentication record */
+export interface AppUser {
+  login: string;
+  realname: string;
+  wrdentityid: number;
+  authobjectid: number;
+}
+
+/** What an application starter reports about an application when it starts */
+export interface AppDetails {
+  user: AppUser | null;
+  /** Browser triplet, eg. 'chrome-linux-120' */
+  browser: string;
+  remoteip: string;
+  started: Date;
+  /** When the user's session expires */
+  expires: Date | null;
+}
+
+/** Activity of an application, pushed by the application starters at most every few seconds */
+export interface AppActivity {
+  appid: string;
+  lastactivity: Date;
+  expires: Date | null;
+}
+
+export interface AppInfo extends AppDetails {
   appid: string;
   frontendid: string;
   /** Name of the application */
   app: string;
   /** Application starter hosting the application */
   starterid: string;
-  started: Date;
+  lastactivity: Date | null;
 }
 
 interface Frontend {
@@ -63,7 +92,11 @@ interface App extends AppInfo {
   starter: TolliumAppsConnection;
 }
 
+let nextStatisticsRequest = 0;
+
 class TolliumAppsController implements BackendServiceController {
+  /** Outstanding requests for application statistics, by request id */
+  private statisticsRequests = new Map<number, (statistics: IPCMarshallableRecord) => void>();
   private dispatcher = new LinkDispatcher(portid);
   private frontends = new Map<string, Frontend>();
   private apps = new Map<string, App>();
@@ -72,10 +105,11 @@ class TolliumAppsController implements BackendServiceController {
   private pendingTimer: NodeJS.Timeout | null = null;
   private connections = new Set<TolliumAppsConnection>();
   private closing = false;
+  private pushSubscription: Disposable | null = null;
 
   async init() {
     await this.dispatcher.start();
-    await subscribe(shellPushEvent, events => {
+    this.pushSubscription = await subscribe(shellPushEvent, events => {
       for (const event of events)
         this.push(event.data as unknown as ShellPushEventData);
     });
@@ -161,8 +195,62 @@ class TolliumAppsController implements BackendServiceController {
       this.pendingTimer = setTimeout(() => this.expirePending(), pendingTimeoutMs);
   }
 
-  appStarted(starter: TolliumAppsConnection, appid: string, frontendid: string, app: string) {
-    this.apps.set(appid, { appid, frontendid, app, starterid: starter.starterid, started: new Date, starter });
+  appStarted(starter: TolliumAppsConnection, appid: string, frontendid: string, app: string, details: AppDetails) {
+    this.apps.set(appid, {
+      appid,
+      frontendid,
+      app,
+      starterid: starter.starterid,
+      user: details.user,
+      browser: details.browser,
+      remoteip: details.remoteip,
+      started: details.started,
+      expires: details.expires,
+      lastactivity: null,
+      starter
+    });
+  }
+
+  appActivity(starter: TolliumAppsConnection, activity: AppActivity[]) {
+    for (const update of activity) {
+      const app = this.apps.get(update.appid);
+      if (app?.starter === starter) {
+        app.lastactivity = update.lastactivity;
+        app.expires = update.expires;
+      }
+    }
+  }
+
+  abortApp(appid: string): boolean {
+    const app = this.apps.get(appid);
+    if (!app)
+      return false;
+    app.starter.emit("abortapp", { appid });
+    return true;
+  }
+
+  /** Ask the application starter for the statistics of an application (memory use, instructions, etc.)
+      @returns The statistics, or null if the application or its statistics aren't available (eg. on WASM) */
+  async getAppStatistics(appid: string): Promise<IPCMarshallableRecord> {
+    const app = this.apps.get(appid);
+    if (!app)
+      return null;
+
+    const requestid = ++nextStatisticsRequest;
+    const { promise, resolve } = Promise.withResolvers<IPCMarshallableRecord>();
+    this.statisticsRequests.set(requestid, resolve);
+    const timeout = setTimeout(() => resolve(null), statisticsTimeoutMs);
+    try {
+      app.starter.emit("getstatistics", { requestid, appid });
+      return await promise;
+    } finally {
+      clearTimeout(timeout);
+      this.statisticsRequests.delete(requestid);
+    }
+  }
+
+  reportStatistics(requestid: number, statistics: IPCMarshallableRecord) {
+    this.statisticsRequests.get(requestid)?.(statistics);
   }
 
   appStopped(starter: TolliumAppsConnection, appid: string) {
@@ -190,7 +278,9 @@ class TolliumAppsController implements BackendServiceController {
   }
 
   listApps(): AppInfo[] {
-    return [...this.apps.values()].map(({ starter, ...info }) => info);
+    const apps = [...this.apps.values()].map(({ starter, ...info }) => info);
+    setHareScriptType(apps, HareScriptType.RecordArray); //so HareScript gets a RECORD ARRAY when it's empty
+    return apps;
   }
 
   async createClient() {
@@ -207,14 +297,21 @@ class TolliumAppsController implements BackendServiceController {
 
   close() {
     this.closing = true;
+    this.pushSubscription?.[Symbol.dispose]();
+    this.pushSubscription = null;
     if (this.pendingTimer)
       clearTimeout(this.pendingTimer);
     this.dispatcher.close();
+    this.frontends.clear();
+    this.pending.clear();
+    for (const resolve of this.statisticsRequests.values())
+      resolve(null);
     //Close the connections too, the service runner leaves them open when the service restarts. The application
     //starters then connect to the new instance and report their applications again
     for (const conn of [...this.connections])
       conn[Symbol.dispose]();
     this.connections.clear();
+    this.apps.clear();
   }
 }
 
@@ -239,7 +336,7 @@ class TolliumAppsConnection extends BackendServiceConnection {
     return this.controller.registerFrontend(frontendid, userkey, groups);
   }
 
-  /** Forget a frontend, eg. when its user logs out */
+  /** Forget a frontend. Not needed for a frontend that's gone: it's forgotten when its browser stays away for 5 minutes */
   unregisterFrontend(frontendid: string, userkey: string): void {
     this.controller.unregisterFrontend(frontendid, userkey);
   }
@@ -252,6 +349,18 @@ class TolliumAppsConnection extends BackendServiceConnection {
   /** List the applications the application starters reported */
   listApps(): AppInfo[] {
     return this.controller.listApps();
+  }
+
+  /** Abort (kill) an application
+      @returns Whether the application was found */
+  abortApp(appid: string): boolean {
+    return this.controller.abortApp(appid);
+  }
+
+  /** Get the statistics of an application (memory use, instructions, etc.) from its application starter
+      @returns The statistics, or null if not available (eg. the application is gone, or runs on WASM) */
+  async getAppStatistics(appid: string): Promise<IPCMarshallableRecord> {
+    return await this.controller.getAppStatistics(appid);
   }
 
   /** Register this connection as an application starter's. When it closes, the starter's applications are reported
@@ -268,9 +377,23 @@ class TolliumAppsConnection extends BackendServiceConnection {
   }
 
   /** Report an application that started for a frontend */
-  appStarted(appid: string, frontendid: string, app: string): void {
+  appStarted(appid: string, frontendid: string, app: string, details: AppDetails): void {
     this.requireStarter();
-    this.controller.appStarted(this, appid, frontendid, app);
+    if (!details)
+      throw new Error("Application details are required");
+    this.controller.appStarted(this, appid, frontendid, app, details);
+  }
+
+  /** Report the activity of applications. Application starters send this at most every few seconds */
+  appActivity(activity: AppActivity[]): void {
+    this.requireStarter();
+    this.controller.appActivity(this, activity);
+  }
+
+  /** Answer a 'getstatistics' event */
+  reportStatistics(requestid: number, statistics: IPCMarshallableRecord): void {
+    this.requireStarter();
+    this.controller.reportStatistics(requestid, statistics);
   }
 
   /** Report an application that stopped */

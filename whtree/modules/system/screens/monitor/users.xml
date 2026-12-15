@@ -50,7 +50,6 @@
                   <!-- column name="typename" type="text" / -->
                   <column name="appcount" type="text" width="12x" align="right" />
 
-                  <!-- <column name="appmemory" type="text" width="12x" align="right" /> -->
                 </list>
               </cell>
               <cell spacers="left right">
@@ -68,7 +67,6 @@
                 <heading tid=".stats" />
                 <text name="total_onlineusers" />
                 <text name="total_appcount" />
-                <text name="total_appmemory" />
               </cell>
             </row>
           </grid>
@@ -97,8 +95,6 @@
 
                   <!-- <column type="text" name="lastpoll" tid=".lastpoll" width="8x" /> -->
 
-                  <!-- <column type="text" name="memusage" tid=".memoryusage" width="11x" align="right" />
-                  <column type="text" name="objects" tid=".objectcount" width="8x" align="right" /> -->
                   <column name="app" type="text" width="25x" tid=".application" />
                   <column name="title" type="text" tid=".applicationtitle" />
 
