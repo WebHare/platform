@@ -14,10 +14,6 @@
 #endif
 
 
-namespace Blex { namespace XML {
-xmlCharEncodingHandlerPtr GetxmlCopyCharEncodingHandler();
-} } //end blex::xml
-
 namespace HareScript
 {
 namespace Xml
@@ -303,11 +299,9 @@ bool XMLContextReadData::ParseHTMLBlob(HSVM *hsvm, HSVM_VariableId blob, HSVM_Va
             return false;
 
         xmlParserInputBufferPtr inputbuffer = xmlParserInputBufferCreateIO(&MemoryReader::Read, NULL, &reader, XML_CHAR_ENCODING_NONE);
-        xmlParserInputPtr input = inputbuffer ? xmlNewIOInputStream(ctx, inputbuffer, XML_CHAR_ENCODING_NONE) : NULL;
+        xmlParserInputPtr input = inputbuffer ? xmlNewIOInputStream(ctx, inputbuffer, XML_CHAR_ENCODING_NONE) : NULL; //takes ownership of inputbuffer, also when it fails
         if (!input)
         {
-                if (inputbuffer)
-                    xmlFreeParserInputBuffer(inputbuffer);
                 htmlFreeParserCtxt(ctx);
                 return false;
         }
@@ -318,19 +312,11 @@ bool XMLContextReadData::ParseHTMLBlob(HSVM *hsvm, HSVM_VariableId blob, HSVM_Va
                 return false;
         }
 
+        // The HTML parser assumes Latin-1 by default, so also switch to UTF-8. An explicit UTF-8 overrides <meta charset>
         if (enc != XML_CHAR_ENCODING_NONE)
-        {
-                xmlSwitchEncoding(ctx, enc);
-                if (enc == XML_CHAR_ENCODING_UTF8)
-                {
-                        //Hack to prevent libxml from interpreting META tags when we already explicitly indicated the character set
-                        if (ctx->input->encoding)
-                            xmlFree((xmlChar *) ctx->input->encoding);
-                        ctx->input->encoding = xmlStrdup((xmlChar*)"UTF-8");
-                }
-        }
+            xmlSwitchEncoding(ctx, enc);
 
-        htmlCtxtUseOptions(ctx, HTML_PARSE_RECOVER | HTML_PARSE_NODEFDTD | XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_NONET | XML_PARSE_NODICT | (noimplied ? HTML_PARSE_NOIMPLIED : 0));
+        htmlCtxtUseOptions(ctx, HTML_PARSE_RECOVER | HTML_PARSE_NODEFDTD | XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_NONET | XML_PARSE_NODICT | (noimplied ? HTML_PARSE_NOIMPLIED : 0) | (enc == XML_CHAR_ENCODING_UTF8 ? HTML_PARSE_IGNORE_ENC : 0));
 
         htmlParseDocument(ctx);
 
@@ -359,17 +345,11 @@ bool XMLContextReadData::ParseXMLBlob(HSVM *hsvm, HSVM_VariableId blob, HSVM_Var
         if (!ctx)
             return false;
 
-        if (enc != XML_CHAR_ENCODING_NONE)
-        {
-                xmlCharEncodingHandlerPtr handler;
-                if (enc == XML_CHAR_ENCODING_UTF8)
-                    handler = Blex::XML::GetxmlCopyCharEncodingHandler();
-                else
-                    handler = xmlGetCharEncodingHandler(enc);
-                xmlSwitchToEncoding(ctx, handler);
-        }
+        // An explicitly specified encoding overrides the encoding declaration. UTF-8 needs no conversion
+        if (enc != XML_CHAR_ENCODING_NONE && enc != XML_CHAR_ENCODING_UTF8)
+            xmlSwitchEncoding(ctx, enc);
 
-        xmlCtxtUseOptions(ctx, XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_NONET | XML_PARSE_NODICT);
+        xmlCtxtUseOptions(ctx, XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_NONET | XML_PARSE_NODICT | (enc != XML_CHAR_ENCODING_NONE ? XML_PARSE_IGNORE_ENC : 0));
 
         xmlParseDocument(ctx);
 

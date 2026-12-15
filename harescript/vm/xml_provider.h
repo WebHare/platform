@@ -228,7 +228,7 @@ struct XMLNodeCreate
 
 extern "C"
 {
-        void HandleXMLError(void * user_data, xmlErrorPtr error);
+        void HandleXMLError(void * user_data, const xmlError *error);
 }
 
 } // End of namespace Xml
