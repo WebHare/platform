@@ -7,7 +7,6 @@
 #include "hsvm_externals.h"
 #include "hsvm_sqllib.h"
 #include "hsvm_recorddbprovider.h"
-#include "hsvm_loopbackdbprovider.h"
 
 
 extern "C" {
@@ -269,7 +268,6 @@ Externals::Externals(FileSystem &filesystem)
         RegisterDllInterface(bifreg,creg);
         SQLSupport::Register(bifreg, creg);
         SQLLib::RecordDB::Register(bifreg, creg);
-        SQLLib::LoopbackDB::Register(bifreg, creg);
 }
 
 Externals::~Externals()

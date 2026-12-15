@@ -1303,11 +1303,9 @@ PGSQLTransactionDriverBase::PGSQLTransactionDriverBase(HSVM *_vm, /*PGconn *_con
 {
         assumeblobsexist = Blex::GetEnvironVariable("WEBHARE_PGSQL_ASSUMEBLOBSEXIST") == "1";
         description.supports_block_cursors = false;
-        description.supports_single = true; // unused!!
         description.supports_data_modify = true;
         description.supports_nulls = true;
         description.supports_limit = true;
-        description.needs_locking_and_recheck = false;
         description.fase2_locks_implicitly = true;
         description.needs_uppercase_names = false;
         description.max_joined_tables = 0;
@@ -2054,18 +2052,6 @@ void PGSQLTransactionDriverBase::RetrieveFase2Records(CursorId id, VarId recarr,
 
         for (unsigned i = 0, e = rowlist.size(); i < e; ++i)
             rowlist[i].lockresult = lockresults[i];
-}
-
-LockResult PGSQLTransactionDriverBase::LockRow(CursorId, VarId, unsigned)
-{
-        // No locking in this driver
-        throw std::logic_error("locking not needed in PostgreSQL driver");
-}
-
-void PGSQLTransactionDriverBase::UnlockRow(CursorId, unsigned)
-{
-        // No locking in this driver
-        throw std::logic_error("locking not needed in PostgreSQL driver");
 }
 
 void PGSQLTransactionDriverBase::DeleteRecord(CursorId id, unsigned row)

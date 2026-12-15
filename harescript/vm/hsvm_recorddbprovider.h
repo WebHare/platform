@@ -101,21 +101,6 @@ class RecordDBTransactionDriver : public DatabaseTransactionDriverInterface
             @param is_last_fase2_req_for_block If true, no more fase 2 requests will be done for this block */
         void RetrieveFase2Records(CursorId id, VarId recarr, Blex::PodVector< Fase2RetrieveRow > &rowlist, bool is_last_fase2_req_for_block);
 
-        /** Locks the specified row within the current block for update or delete. Only called when
-            'needs_locking_and_recheck' is true in the description member. The values of
-            the results pointed to by the cursor may change after calling this function, but must still
-            adhere to all conditions marked 'handled'! Only allowed for single-table queries.
-            @param id Id identifying query
-            @param recarr Array in which the records are currently stored
-            @param row Row that must be locked
-            @return Result for the lock */
-        LockResult LockRow(CursorId id, VarId recarr, unsigned row);
-
-        /** Unlocks a row with the current block.
-            @param id Id identifying query
-            @param row Row that must be locked */
-        void UnlockRow(CursorId id, unsigned row);
-
         /** Deletes the record pointed to by the current cursor. Only allowed for single-table queries.
             @param id Id identifying query
             @param row Row that must be deleted */

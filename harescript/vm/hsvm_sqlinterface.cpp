@@ -193,20 +193,6 @@ void FillWithNullDefaults(StackMachine &stackm, TableSource &ts, VarId rec, Fase
                 FillWithNullDefault(stackm, ts, idx, stackm.RecordCellCreate(rec, ts.ColType(idx).nameid));
 }
 
-void AddMissingDefaultColumns(StackMachine &stackm, TableSource &ts, VarId rec)
-{
-        // for all non-blob columns that are non inserted and are not null-translated, add the default value
-        for (unsigned idx = 0; idx < ts.columncount(); ++idx)
-            if (!(ts.columns[idx].fase & Fases::Updated)
-                && !(ts.ColType(idx).flags & (ColumnFlags::TranslateNulls | ColumnFlags::Key | ColumnFlags::ReadOnly))
-                && ts.ColType(idx).type != VariableTypes::Blob)
-            {
-                    VarId cell = stackm.RecordCellCreate(rec, ts.ColType(idx).nameid);
-                    stackm.InitVariable(cell, ts.ColType(idx).type);
-                    ts.columns[idx].fase |= Fases::Updated;
-            }
-}
-
 void InitNullHandling(VirtualMachine *vm, DatabaseQuery &query)
 {
         StackMachine &stackm = vm->GetStackMachine();
