@@ -329,6 +329,11 @@ class PGSQLTransactionDriverBase : public DatabaseTransactionDriverInterface
         void GetErrorField(VarId id_set, ColumnNameId col, QueryResult const &res, PG_DIAG_CODE fieldcode);
         //static void NoticeReceiverCallback(void *arg, const PGresult *res);
         bool HandleMessage(QueryResult const &res);
+        /** Checks the result of a query that ran through the extended query protocol (see hsvm_pgsql_protocol.h), throws
+            a HareScript exception for errors
+            @return Whether the result was not an error
+        */
+        bool CheckProtocolResultStatus(std::unique_ptr< QueryResult > const &res);
         void ExecuteInsertInternal(DatabaseQuery const &query, VarId newrecord, bool isarray);
 
     public:
