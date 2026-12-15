@@ -28,6 +28,7 @@ RECORD FUNCTION __PGSQL_CONNECT(RECORD ARRAY args, BOOLEAN isprimary) __ATTRIBUT
 MACRO __PGSQL_CLOSE(INTEGER trans) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
 VARIANT FUNCTION __PGSQL_EXEC(INTEGER trans, STRING query, VARIANT ARRAY args, INTEGER ARRAY encodings, BOOLEAN astext, BOOLEAN with_cmdinfo) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
 MACRO __PGSQL_SETWORKOPEN(INTEGER trans, BOOLEAN workopen) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
+MACRO __PGSQL_SETREMOTEMODE(INTEGER trans, BOOLEAN remote) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
 MACRO __PGSQL_SETALLOWWRITEERRRORDELAY(INTEGER trans, BOOLEAN allowerrordelay) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
 BOOLEAN FUNCTION __PGSQL_GETWORKOPEN(INTEGER trans) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
 RECORD FUNCTION __PGSQL_GETDEBUGSETTINGS(INTEGER trans) __ATTRIBUTES__(EXTERNAL, EXECUTESHARESCRIPT);
@@ -75,6 +76,20 @@ STATIC OBJECTTYPE WHPostgreSQLTransaction EXTEND LockingTransactionBase
   /// Blobs uploaded in this transactiopn
   PUBLIC OBJECT __uploadedblobs;
 
+  /** Session holding the JavaScript work (BeginWork([ js := TRUE ]), native mode only). Kept until the work's
+      finish handlers have run, so their CallJS calls run in the same JavaScript context */
+  OBJECT pvt_jswork;
+
+  /// Whether the current work is run by JavaScript (from BeginWork([ js := TRUE ]) until the work has ended)
+  BOOLEAN pvt_injswork;
+
+  /// Error of a JavaScript finish handler that failed after the JavaScript work ended, thrown by EndJSWork
+  STRING pvt_jsfinisherror;
+
+  /** Whether CommitWork is committing JavaScript work. A RollbackWork it calls itself (for a failing precommit handler)
+      then leaves EndJSWork to CommitWork, which knows whether an exception is being thrown */
+  BOOLEAN pvt_committingjswork;
+
   /// Whether to allow delaying errors (enables a speed win due to asynchronous processing)
   PUBLIC PROPERTY allowerrordelay(pvt_delayerrors, SetAllowErrorDelay);
 
@@ -84,7 +99,8 @@ STATIC OBJECTTYPE WHPostgreSQLTransaction EXTEND LockingTransactionBase
   /// Blob handler
   PUBLIC PROPERTY blobhandler(pvt_blobhandler, -);
 
-  /// Pid of PostgreSQL backend client
+  /** Pid of PostgreSQL backend client. In JavaScript work (BeginWork([ js := TRUE ])) the queries run on the connection
+      of the CallJS worker instead, so this pid (eg. in pg_locks or pg_stat_activity) isn't the one running the work */
   PUBLIC PROPERTY backendpid(pvt_backendpid, -);
 
   MACRO NEW(RECORD transresult, BOOLEAN isprimary, OBJECT blobhandler)
@@ -124,19 +140,204 @@ STATIC OBJECTTYPE WHPostgreSQLTransaction EXTEND LockingTransactionBase
     RETURN __PGSQL_GETWORKOPEN(this->id);
   }
 
+  UPDATE PUBLIC BOOLEAN FUNCTION IsJSTransaction()
+  {
+    RETURN this->pvt_injswork;
+  }
+
   UPDATE MACRO DoBeginWork()
   {
     SendPostgreSQLCommand(this->id, `START TRANSACTION ISOLATION LEVEL ${ToUppercase(this->pvt_transactionisolationlevel)} READ WRITE`);
   }
 
+  /* JavaScript work: the CallJS service opens the work in a worker it keeps reserved for us. Our driver sends the
+     queries there (as PostgreSQL protocol messages, see __SendRemotePGMessages) and CallJS calls run in that work too,
+     so HareScript and JavaScript share the work. Finish handlers registered on either side run on their own side.
+
+     pvt_jswork (the session) is kept until our finish handlers have run, so their CallJS calls still run in the
+     context of the work. pvt_injswork tells whether the current work is the JavaScript work: finish handlers may open
+     normal work of their own.
+  */
+  UPDATE MACRO DoBeginJSWork(STRING ARRAY mutexes)
+  {
+    IF (NOT this->pvt_isprimary)
+      THROW NEW Exception("JavaScript work can only be opened on the primary transaction");
+    IF (ObjectExists(this->pvt_jswork)) //the finish handlers of the previous JavaScript work are still running
+      THROW NEW Exception("Cannot begin JavaScript work from the finish handlers of earlier JavaScript work");
+
+    OBJECT session := MakeFunctionPtr("wh::javascript.whlib#__OpenJSWorkSession")();
+    TRY {
+      session->BeginWork(this->pvt_transactionisolationlevel, mutexes);
+      __PGSQL_SETREMOTEMODE(this->id, TRUE);
+      __PGSQL_SETWORKOPEN(this->id, TRUE);
+    } CATCH (OBJECT e) {
+      __PGSQL_SETWORKOPEN(this->id, FALSE);
+      __PGSQL_SETREMOTEMODE(this->id, FALSE);
+      session->Close();
+      THROW;
+    }
+    this->pvt_jswork := session;
+    this->pvt_injswork := TRUE;
+    this->pvt_jsfinisherror := "";
+  }
+
+  /** Process the results of pending queries of JavaScript work and leave remote mode
+      @return Errors of those queries, in the format of DoCommitWork */
+  RECORD ARRAY FUNCTION LeaveJSWork()
+  {
+    this->pvt_injswork := FALSE;
+    BOOLEAN reset_delayerrors := NOT this->pvt_delayerrors;
+    this->pvt_delayerrors := TRUE;
+    this->pvt_committing := TRUE; //makes __HandleMessage record errors in delayederrors instead of throwing
+    TRY {
+      __PGSQL_AWAITPENDINGQUERIES(this->id);
+    } FINALLY {
+      this->pvt_committing := FALSE;
+      IF (reset_delayerrors)
+        this->pvt_delayerrors := FALSE;
+      __PGSQL_SETWORKOPEN(this->id, FALSE);
+      __PGSQL_SETREMOTEMODE(this->id, FALSE);
+    }
+
+    RECORD ARRAY errors :=
+        SELECT message :=     `Delayed error: ${error_message}`
+             , tablename :=   `${schema_name}.${table_name}`
+             , columnname :=  column_name
+          FROM this->delayederrors;
+    this->delayederrors := RECORD[];
+    RETURN errors;
+  }
+
+  /** Release the JavaScript work session after the work has ended and its finish handlers have run. Throws the error
+      of a JavaScript finish handler that failed after the work ended (as a failing HareScript finish handler would)
+      @param throwfinisherror Throw that error. FALSE if an exception is already being thrown (eg. a commit error),
+          which must not be hidden by a finish handler error */
+  MACRO EndJSWork(BOOLEAN throwfinisherror)
+  {
+    IF (NOT ObjectExists(this->pvt_jswork) OR this->pvt_injswork)
+      RETURN;
+
+    OBJECT session := this->pvt_jswork;
+    this->pvt_jswork := DEFAULT OBJECT;
+    session->Close();
+
+    STRING finisherror := this->pvt_jsfinisherror;
+    this->pvt_jsfinisherror := "";
+    IF (finisherror != "" AND throwfinisherror)
+      THROW NEW Exception(`A JavaScript finish handler failed: ${finisherror}`);
+  }
+
+  /** Roll back the work in the JavaScript work session. If the service fails (eg. it restarted while the work was
+      open), its connection is gone and the work rolled back anyway, so that's reported like a failing finish handler
+      instead of throwing past the bookkeeping of RollbackWork
+      @return Error of a JavaScript finish handler that failed, or of the service */
+  STRING FUNCTION RollbackJSWorkSession()
+  {
+    TRY
+      RETURN this->pvt_jswork->RollbackWork();
+    CATCH (OBJECT e)
+      RETURN `JavaScript work failed: ${e->what}`;
+  }
+
+  /// @private Whether the work is currently run by JavaScript (and our queries are sent there)
+  PUBLIC BOOLEAN FUNCTION __IsInJSWork()
+  {
+    RETURN this->pvt_injswork;
+  }
+
+  /// @private Called by __SendRemotePGMessages
+  PUBLIC STRING FUNCTION __RunRemotePGMessages(STRING messages)
+  {
+    IF (NOT this->pvt_injswork)
+      THROW NEW Exception("This transaction has no JavaScript work");
+    RETURN this->pvt_jswork->RunPGMessages(messages);
+  }
+
+  UPDATE PUBLIC RECORD ARRAY FUNCTION CommitWork()
+  {
+    BOOLEAN wasjswork := this->pvt_injswork;
+    RECORD ARRAY result;
+    TRY {
+      this->pvt_committingjswork := wasjswork;
+      result := LockingTransactionBase::CommitWork();
+    } FINALLY (OBJECT e) {
+      this->pvt_committingjswork := FALSE;
+      IF (wasjswork)
+        this->EndJSWork(NOT ObjectExists(e));
+    }
+    RETURN result;
+  }
+
+  UPDATE PUBLIC MACRO RollbackWork()
+  {
+    BOOLEAN wasjswork := this->pvt_injswork AND NOT this->pvt_committingjswork;
+    TRY {
+      LockingTransactionBase::RollbackWork();
+    } FINALLY (OBJECT e) {
+      IF (wasjswork)
+        this->EndJSWork(NOT ObjectExists(e));
+    }
+  }
+
+  UPDATE PUBLIC BOOLEAN FUNCTION HasMutex(STRING mutexname)
+  {
+    IF (this->pvt_injswork)
+      RETURN this->pvt_jswork->HasMutex(mutexname);
+    RETURN LockingTransactionBase::HasMutex(mutexname);
+  }
+
+  UPDATE PUBLIC BOOLEAN FUNCTION TryLockMutex(STRING mutexname, DATETIME wait_until)
+  {
+    IF (this->pvt_injswork)
+      RETURN this->pvt_jswork->TryLockMutex(mutexname, wait_until);
+    RETURN LockingTransactionBase::TryLockMutex(mutexname, wait_until);
+  }
+
   UPDATE PUBLIC MACRO DoRollbackWork()
   {
+    IF (this->pvt_injswork)
+    {
+      this->__uploadedblobs := DEFAULT OBJECT;
+      this->LeaveJSWork(); //errors of pending queries don't matter anymore
+      //Errors of JavaScript onRollback handlers are thrown by EndJSWork, after our own cleanup and handlers
+      this->pvt_jsfinisherror := this->RollbackJSWorkSession();
+      RETURN;
+    }
     SendPostgreSQLCommand(this->id, "ROLLBACK");
     this->__uploadedblobs := DEFAULT OBJECT;
   }
 
   UPDATE RECORD ARRAY FUNCTION DoCommitWork()
   {
+    IF (this->pvt_injswork)
+    {
+      TRY {
+        RECORD ARRAY errors := this->LeaveJSWork();
+        IF (Length(errors) != 0)
+        {
+          this->pvt_jsfinisherror := this->RollbackJSWorkSession();
+          RETURN errors;
+        }
+
+        RECORD result;
+        TRY
+          result := this->pvt_jswork->CommitWork();
+        CATCH (OBJECT e)
+        {
+          /* The service failed (eg. it restarted while the work was open). Its connection is gone, so the work was
+             rolled back. Report that as a commit error rather than throwing past the bookkeeping of CommitWork */
+          RETURN [[ message := `JavaScript work failed: ${e->what}`, tablename := "", columnname := "" ]];
+        }
+        /* A JavaScript finish handler that fails after the database committed doesn't turn the commit into a
+           rollback: EndJSWork throws its error after our own finish handlers ran */
+        this->pvt_jsfinisherror := result.finisherror;
+        IF (Length(result.errors) = 0)
+          this->SetUploadedBlobPaths(this->__uploadedblobs);
+        RETURN result.errors;
+      } FINALLY
+        this->__uploadedblobs := DEFAULT OBJECT;
+    }
+
     TRY {
       RECORD ARRAY result := SendPostgreSQLCommand(this->id, "COMMIT");
       IF(Length(result) = 0) { //no commit errors
@@ -174,6 +375,14 @@ STATIC OBJECTTYPE WHPostgreSQLTransaction EXTEND LockingTransactionBase
     {
       this->pvt_numworks := 1;
       this->RollbackWork();
+    }
+
+    IF (ObjectExists(this->pvt_jswork)) //finish handlers of JavaScript work are still running
+    {
+      OBJECT session := this->pvt_jswork;
+      this->pvt_jswork := DEFAULT OBJECT;
+      this->pvt_injswork := FALSE;
+      session->Close();
     }
 
     __PGSQL_CLOSE(this->id);
@@ -632,6 +841,21 @@ STATIC OBJECTTYPE WHPostgreSQLTransaction EXTEND LockingTransactionBase
 STATIC OBJECTTYPE WHPostgreSQLWASMTransaction EXTEND WHPostgreSQLTransaction <
   BOOLEAN pvt_registeredhandler;
 
+  UPDATE PUBLIC BOOLEAN FUNCTION IsJSTransaction()
+  {
+    RETURN this->pvt_isprimary;
+  }
+
+  /// In WASM mode the work is always run by JavaScript
+  UPDATE MACRO DoBeginJSWork(STRING ARRAY mutexes)
+  {
+    IF (NOT this->pvt_isprimary)
+      THROW NEW Exception("JavaScript work can only be opened on the primary transaction");
+    FOREVERY (STRING mutex FROM mutexes)
+      INSERT this->__DoLockMutex(mutex) INTO this->pvt_worklocks AT END;
+    this->DoBeginWork();
+  }
+
   UPDATE PUBLIC PROPERTY backendpid(GetBackendPid, -);
 
   INTEGER FUNCTION GetBackendPid()
@@ -824,6 +1048,8 @@ PUBLIC RECORD ARRAY FUNCTION SendPostgreSQLCommand(INTEGER trans, STRING query, 
   {
     IF (IsWasm())
       THROW NEW Exception(`Direct ROLLBACK/COMMIT not allowed in WASM mode`);
+    IF (GetTransactionObjectByIdInternal(trans)->__IsInJSWork())
+      THROW NEW Exception(`Direct ROLLBACK/COMMIT not allowed in JavaScript work`);
 
     __PGSQL_SETWORKOPEN(trans, FALSE);
 
@@ -845,6 +1071,8 @@ PUBLIC RECORD ARRAY FUNCTION SendPostgreSQLCommand(INTEGER trans, STRING query, 
 
   IF (IsWasm() AND (testquery = "BEGIN;" OR testquery LIKE "START TRANSACTION;" OR testquery LIKE "BEGIN *" OR testquery LIKE "START TRANSACTION *"))
     THROW NEW Exception(`Direct BEGIN/START TRANSACTION not allowed in WASM mode`);
+  IF ((testquery = "BEGIN;" OR testquery LIKE "START TRANSACTION;" OR testquery LIKE "BEGIN *" OR testquery LIKE "START TRANSACTION *") AND GetTransactionObjectByIdInternal(trans)->__IsInJSWork())
+    THROW NEW Exception(`Direct BEGIN/START TRANSACTION not allowed in JavaScript work`);
 
   RECORD ARRAY retval;
   VARIANT execresult := __PGSQL_EXEC(trans, query, options.args, encodings, options.astext, iscommit);
@@ -1028,6 +1256,16 @@ PUBLIC BOOLEAN FUNCTION __HandleMessage(INTEGER transid, RECORD message) __ATTRI
   }
 
   RETURN TRUE;
+}
+
+/** Called by the C++ driver to run a query in the transaction's JavaScript work
+    @param transid Transaction
+    @param messages PostgreSQL extended query protocol messages
+    @return The backend's response messages
+*/
+PUBLIC STRING FUNCTION __SendRemotePGMessages(INTEGER transid, STRING messages) __ATTRIBUTES__(SKIPTRACE)
+{
+  RETURN GetTransactionObjectByIdInternal(transid)->__RunRemotePGMessages(messages);
 }
 
 PUBLIC MACRO __HandleRunCommand(INTEGER transid, RECORD command) __ATTRIBUTES__(SKIPTRACE)

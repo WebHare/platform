@@ -38,6 +38,8 @@
   <test script="test_hsmarshalling.whscr" />
   <test name="test_harescript_calls-native" script="test_harescript_calls.whscr" engine="native" />
   <test name="test_harescript_calls-wasm" script="test_harescript_calls.whscr" engine="wasm" />
+  <test name="test_calljs_jswork-native" script="test_calljs_jswork.whscr" engine="native" />
+  <test name="test_calljs_jswork-wasm" script="test_calljs_jswork.whscr" engine="wasm" />
   <test script="test_whmanager_conn.ts" />
   <test script="test_whmanager_bridge.ts" />
   <test script="test_stacktrace.ts" />

@@ -1,0 +1,358 @@
+<?wh
+
+LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::files.whlib";
+LOADLIB "wh::ipc.whlib";
+LOADLIB "wh::javascript.whlib";
+LOADLIB "wh::dbase/transaction.whlib";
+LOADLIB "wh::internal/testfuncs.whlib";
+LOADLIB "wh::internal/wasm.whlib";
+
+LOADLIB "mod::system/lib/database.whlib";
+LOADLIB "mod::system/lib/testframework.whlib";
+
+LOADLIB "mod::webhare_testsuite/lib/database.whlib";
+
+
+STRING lib := "./data/jswork.ts";
+
+VARIANT FUNCTION JS(STRING func, VARIANT ARRAY args) __ATTRIBUTES__(VARARG)
+{
+  RETURN CallFunctionPtrVA(PTR CallJS, VARIANT[ `${lib}#${func}` ] CONCAT args);
+}
+
+INTEGER FUNCTION InsertHSRow(STRING text)
+{
+  INTEGER id := MakeAutonumber(webhare_testsuite.exporttest, "id");
+  INSERT INTO webhare_testsuite.exporttest(id, text) VALUES(id, text);
+  RETURN id;
+}
+
+INTEGER FUNCTION InsertCommittedHSRow(STRING text)
+{
+  GetPrimary()->BeginWork();
+  INTEGER id := InsertHSRow(text);
+  GetPrimary()->CommitWork();
+  RETURN id;
+}
+
+STRING FUNCTION GetHSText(INTEGER id)
+{
+  RETURN SELECT AS STRING text FROM webhare_testsuite.exporttest WHERE COLUMN id = VAR id;
+}
+
+MACRO PrepareTable()
+{
+  testfw->BeginWork();
+  DELETE FROM webhare_testsuite.exporttest;
+  testfw->CommitWork();
+}
+
+/// Receive events until the deadline, returns them in order
+RECORD ARRAY FUNCTION GetEvents(OBJECT eventmgr, INTEGER waitms)
+{
+  RECORD ARRAY events;
+  DATETIME deadline := AddTimeToDate(waitms, GetCurrentDatetime());
+  WHILE (TRUE)
+  {
+    RECORD evt := eventmgr->ReceiveEvent(deadline);
+    IF (evt.status != "ok")
+      RETURN events;
+    INSERT CELL[ evt.event, evt.msg ] INTO events AT END;
+  }
+}
+
+MACRO TestSeeEachOthersWork()
+{
+  PrepareTable();
+  TestEq(IsWasm(), GetPrimary()->IsJSTransaction());
+
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  TestEq(TRUE, GetPrimary()->IsWorkOpen());
+  TestEq(TRUE, GetPrimary()->IsJSTransaction());
+  TestEq(TRUE, JS("isWorkOpen"));
+
+  // JavaScript sees uncommitted HareScript work
+  INTEGER hsrow := InsertHSRow("inserted by HareScript");
+  TestEq("inserted by HareScript", JS("getText", hsrow));
+
+  // HareScript sees uncommitted JavaScript work
+  INTEGER jsrow := JS("insertRow", "inserted by JavaScript");
+  TestEq("inserted by JavaScript", GetHSText(jsrow));
+  TestEq(2, JS("updateRows", "updated by JavaScript"));
+  TestEq("updated by JavaScript", GetHSText(hsrow));
+  UPDATE webhare_testsuite.exporttest SET text := "updated by HareScript" WHERE id = jsrow;
+  TestEq("updated by HareScript", JS("getText", jsrow));
+
+  // Rolling back in HareScript also rolls back the JavaScript changes
+  GetPrimary()->RollbackWork();
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq(IsWasm(), GetPrimary()->IsJSTransaction());
+  TestEq("", GetHSText(jsrow));
+  TestEq("", GetHSText(hsrow));
+  TestEq(DEFAULT RECORD, JS("getText", hsrow));
+
+  // Committing in HareScript commits the JavaScript changes
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  hsrow := InsertHSRow("committed by HareScript");
+  jsrow := JS("insertRow", "committed by HareScript too");
+  GetPrimary()->CommitWork();
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq("committed by HareScript", JS("getText", hsrow));
+  TestEq("committed by HareScript too", GetHSText(jsrow));
+
+  // Without js := TRUE native HareScript work isn't shared
+  IF (NOT IsWasm())
+  {
+    GetPrimary()->BeginWork();
+    TestEq(FALSE, GetPrimary()->IsJSTransaction());
+    hsrow := InsertHSRow("not shared");
+    TestEq(DEFAULT RECORD, JS("getText", hsrow));
+    GetPrimary()->RollbackWork();
+  }
+}
+
+MACRO TestQueries()
+{
+  PrepareTable();
+
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  // Many rows and cursors, through the forwarded queries
+  FOR (INTEGER i := 0; i < 2000; i := i + 1)
+    INSERT INTO webhare_testsuite.exporttest(id, text) VALUES(MakeAutonumber(webhare_testsuite.exporttest, "id"), "row " || i);
+  TestEq(2000, Length(SELECT FROM webhare_testsuite.exporttest));
+  UPDATE webhare_testsuite.exporttest SET text := "even" WHERE id % 2 = 0;
+  DELETE FROM webhare_testsuite.exporttest WHERE text = "even";
+  TestEq(1000, Length(SELECT FROM webhare_testsuite.exporttest));
+
+  // Raw queries, and the PostgreSQL connection really is in a transaction
+  TestEq(1000, SELECT AS INTEGER COLUMN count FROM GetPrimary()->__ExecSQL("SELECT COUNT(*)::integer AS count FROM webhare_testsuite.exporttest"));
+  GetPrimary()->__ExecSQL("SAVEPOINT jswork_test");
+  GetPrimary()->__ExecSQL("RELEASE SAVEPOINT jswork_test");
+
+  // We can't end the work behind JavaScript's back
+  TestThrowsLike("*not allowed in*", PTR GetPrimary()->__ExecSQL("COMMIT"));
+  TestThrowsLike("*not allowed in*", PTR GetPrimary()->__ExecSQL("BEGIN"));
+  GetPrimary()->RollbackWork();
+  TestEq(0, Length(SELECT FROM webhare_testsuite.exporttest));
+}
+
+MACRO TestBlobs()
+{
+  PrepareTable();
+
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  INTEGER hsrow := MakeAutonumber(webhare_testsuite.exporttest, "id");
+  INSERT INTO webhare_testsuite.exporttest(id, text, datablob) VALUES(hsrow, "HareScript blob", StringToBlob("Blob uploaded by HareScript"));
+  INTEGER jsrow := JS("insertRowWithBlob", "JavaScript blob", "Blob uploaded by JavaScript");
+  TestEq("Blob uploaded by HareScript", JS("getBlobText", hsrow));
+  TestEq("Blob uploaded by JavaScript", BlobToString(SELECT AS BLOB datablob FROM webhare_testsuite.exporttest WHERE id = jsrow));
+  GetPrimary()->CommitWork();
+
+  TestEq("Blob uploaded by HareScript", BlobToString(SELECT AS BLOB datablob FROM webhare_testsuite.exporttest WHERE id = hsrow));
+  TestEq("Blob uploaded by JavaScript", JS("getBlobText", jsrow));
+}
+
+MACRO TestErrors()
+{
+  PrepareTable();
+
+  // A failing query
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  TestThrowsLike("*nosuchtable*", PTR GetPrimary()->__ExecSQL("SELECT * FROM webhare_testsuite.nosuchtable"));
+  GetPrimary()->RollbackWork();
+
+  // The work is usable again afterwards
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  INTEGER hsrow := InsertHSRow("after the error");
+  GetPrimary()->CommitWork();
+  TestEq("after the error", GetHSText(hsrow));
+
+  // A duplicate key fails the commit
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  INSERT INTO webhare_testsuite.exporttest(id, text) VALUES(hsrow, "duplicate");
+  TestThrowsLike("*duplicate key*", PTR GetPrimary()->CommitWork());
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq(IsWasm(), GetPrimary()->IsJSTransaction());
+
+  IF (NOT IsWasm()) //WASM shares its work with JavaScript completely
+  {
+    // JavaScript can't end our work, and the work is still intact afterwards
+    GetPrimary()->BeginWork([ js := TRUE ]);
+    hsrow := InsertHSRow("JavaScript tried to commit");
+    TestThrowsLike("*only HareScript can commit*", PTR JS("tryCommit"));
+    TestThrowsLike("*only HareScript can roll*", PTR JS("tryRollback"));
+    TestEq(TRUE, JS("isWorkOpen"));
+    INTEGER jsrow := JS("insertRow", "inserted after the failed commit");
+    GetPrimary()->RollbackWork();
+    TestEq("", GetHSText(hsrow));
+    TestEq("", GetHSText(jsrow));
+  }
+}
+
+BOOLEAN ARRAY failurehandlers;
+
+MACRO OnFailureTestFinish(BOOLEAN iscommit)
+{
+  INSERT iscommit INTO failurehandlers AT END;
+}
+
+MACRO TestFinishHandlerFailures()
+{
+  IF (IsWasm()) //commit handler failures are handled by WASM's own commit path
+    RETURN;
+
+  PrepareTable();
+
+  // A JavaScript finish handler that fails after the database committed doesn't turn the commit into a rollback
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  INTEGER jsrow := JS("insertRow", "committed despite the failing handler");
+  JS("registerFailingCommitHandler");
+  GetPrimary()->RegisterCommitHandler("", PTR OnFailureTestFinish);
+  TestThrowsLike("*A JavaScript finish handler failed: onCommit failure*", PTR GetPrimary()->CommitWork());
+  TestEq([ TRUE ], failurehandlers);
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq(FALSE, GetPrimary()->IsJSTransaction());
+  TestEq("committed despite the failing handler", GetHSText(jsrow));
+
+  // A failing HareScript precommit handler rolls back the JavaScript work too
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  jsrow := JS("insertRow", "rolled back by the failing precommit handler");
+  GetPrimary()->SetFinishHandler("webhare_testsuite:failingprecommit", NEW FailingPreCommitHandler);
+  TestThrowsLike("*precommit failure*", PTR GetPrimary()->CommitWork());
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq("", GetHSText(jsrow));
+
+  // A failing JavaScript onRollback handler doesn't hide the error that caused the rollback
+  INTEGER hsrow := InsertCommittedHSRow("exists already");
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  INSERT INTO webhare_testsuite.exporttest(id, text) VALUES(hsrow, "duplicate");
+  JS("registerFailingRollbackHandler");
+  TestThrowsLike("*duplicate key*", PTR GetPrimary()->CommitWork());
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq(FALSE, GetPrimary()->IsJSTransaction());
+
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  JS("registerFailingRollbackHandler");
+  GetPrimary()->SetFinishHandler("webhare_testsuite:failingprecommit", NEW FailingPreCommitHandler);
+  TestThrowsLike("*precommit failure*", PTR GetPrimary()->CommitWork());
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+
+  // Without another error, the onRollback failure is thrown
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  JS("registerFailingRollbackHandler");
+  TestThrowsLike("*A JavaScript finish handler failed: onRollback failure*", PTR GetPrimary()->RollbackWork());
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+
+  // JavaScript work can be opened again
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  TestEq(TRUE, JS("isWorkOpen"));
+  GetPrimary()->RollbackWork();
+}
+
+OBJECTTYPE FailingPreCommitHandler EXTEND TransactionFinishHandlerBase <
+  UPDATE PUBLIC MACRO OnPreCommit(OBJECT transaction) {
+    THROW NEW Exception("precommit failure");
+  }
+>;
+
+INTEGER innerworkrow;
+
+/// Opens normal work from a finish handler of JavaScript work
+MACRO OnCommitOpenWork(BOOLEAN iscommit)
+{
+  GetPrimary()->BeginWork([ mutex := "webhare_testsuite:jswork.inner" ]);
+  TestEq(IsWasm(), GetPrimary()->IsJSTransaction());
+  TestEq(TRUE, GetPrimary()->HasMutex("webhare_testsuite:jswork.inner"));
+  innerworkrow := InsertHSRow("inserted by a finish handler");
+  GetPrimary()->CommitWork();
+}
+
+MACRO TestWorkInFinishHandlers()
+{
+  PrepareTable();
+
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  INTEGER jsrow := JS("insertRow", "JavaScript work");
+  GetPrimary()->RegisterCommitHandler("", PTR OnCommitOpenWork);
+  GetPrimary()->CommitWork();
+  TestEq("JavaScript work", GetHSText(jsrow));
+  TestEq("inserted by a finish handler", GetHSText(innerworkrow));
+  TestEq("inserted by a finish handler", JS("getText", innerworkrow), "the work of the finish handler should have been committed");
+
+  // Our own connection isn't left inside a transaction: a rollback really rolls back
+  GetPrimary()->BeginWork();
+  INTEGER hsrow := InsertHSRow("rolled back");
+  GetPrimary()->RollbackWork();
+  TestEq("", GetHSText(hsrow));
+  TestEq(DEFAULT RECORD, JS("getText", hsrow));
+}
+
+MACRO TestMutexes()
+{
+  GetPrimary()->BeginWork([ js := TRUE, mutex := "webhare_testsuite:jswork.1" ]);
+  TestEq(TRUE, GetPrimary()->HasMutex("webhare_testsuite:jswork.1"));
+  TestEq(TRUE, JS("workHasMutex", "webhare_testsuite:jswork.1"));
+  TestEq(TRUE, GetPrimary()->TryLockMutex("webhare_testsuite:jswork.2", MAX_DATETIME));
+  TestEq(TRUE, JS("workHasMutex", "webhare_testsuite:jswork.2"));
+  GetPrimary()->RollbackWork();
+
+  // The mutexes are released when the work ends
+  GetPrimary()->BeginWork();
+  TestEq(TRUE, GetPrimary()->TryLockMutex("webhare_testsuite:jswork.1", AddTimeToDate(5000, GetCurrentDatetime())));
+  TestEq(TRUE, GetPrimary()->TryLockMutex("webhare_testsuite:jswork.2", AddTimeToDate(5000, GetCurrentDatetime())));
+  GetPrimary()->RollbackWork();
+}
+
+BOOLEAN ARRAY hshandlers;
+
+MACRO OnHSFinish(BOOLEAN iscommit)
+{
+  //The JavaScript work has ended, but CallJS calls still run in its context until our finish handlers are done
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq(IsWasm(), GetPrimary()->IsJSTransaction());
+  TestEq(FALSE, JS("isWorkOpen"));
+  INSERT iscommit INTO hshandlers AT END;
+}
+
+MACRO TestFinishHandlers()
+{
+  OBJECT eventmgr := NEW EventManager;
+  eventmgr->RegisterInterest("webhare_testsuite:jswork.*");
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  JS("registerFinishHandlers", "webhare_testsuite:jswork.rollback");
+  GetPrimary()->BroadcastOnCommit("webhare_testsuite:jswork.hsrollback", DEFAULT RECORD);
+  GetPrimary()->RegisterCommitHandler("", PTR OnHSFinish);
+  GetPrimary()->RollbackWork();
+  TestEq([ FALSE ], hshandlers);
+  //Only the JavaScript finish handler sends an event, the broadcasts are dropped
+  TestEq([[ event := "webhare_testsuite:jswork.rollback.finished", msg := [ stage := "rollback" ] ]], GetEvents(eventmgr, 500));
+
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  JS("registerFinishHandlers", "webhare_testsuite:jswork.commit");
+  GetPrimary()->BroadcastOnCommit("webhare_testsuite:jswork.hscommit", [ value := 43 ]);
+  GetPrimary()->RegisterCommitHandler("", PTR OnHSFinish);
+  TestEq(DEFAULT RECORD ARRAY, GetEvents(eventmgr, 200), "Events should only be sent after the commit");
+  GetPrimary()->CommitWork();
+  TestEq([ FALSE, TRUE ], hshandlers);
+
+  RECORD ARRAY events := SELECT * FROM GetEvents(eventmgr, 2000) ORDER BY event;
+  TestEq(
+      [ [ event := "webhare_testsuite:jswork.commit.broadcast", msg := [ value := 42 ] ]
+      , [ event := "webhare_testsuite:jswork.commit.finished",  msg := [ stage := "commit" ] ]
+      , [ event := "webhare_testsuite:jswork.hscommit",         msg := [ value := 43 ] ]
+      ], events);
+
+  eventmgr->Close();
+}
+
+RunTestframework(
+  [ PTR TestSeeEachOthersWork
+  , PTR TestQueries
+  , PTR TestBlobs
+  , PTR TestErrors
+  , PTR TestFinishHandlerFailures
+  , PTR TestWorkInFinishHandlers
+  , PTR TestMutexes
+  , PTR TestFinishHandlers
+  ]);
