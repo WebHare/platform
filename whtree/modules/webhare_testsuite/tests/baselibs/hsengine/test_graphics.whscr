@@ -231,6 +231,30 @@ MACRO ColorTest() {
   TestEq(TRUE, GfxHSV2RGB(0,1,0.5018) IN [0xFF800000, 0xFF7F0000], `Unexpected value: ${ToString(GfxHSV2RGB(0,1,0.5018),16)}`);
   TestEq(TRUE, GfxHSV2RGB(240,1,0.5018) IN [0xFF000080, 0xFF00007F], `Unexpected value: ${ToString(GfxHSV2RGB(240,1,0.5018),16)}`);
   TestEq(TRUE, GfxHSV2RGB(220,0.75f,0.8f) IN [0xFF3366CC, 0xFF32CCCC], `Unexpected value: ${ToString(GfxHSV2RGB(220,0.75f,0.8f),16)}`);
+
+  //WCAG 2 relative luminance and contrast ratio
+  TestEq(0f, GfxGetRelativeLuminance(0xFF000000));
+  TestEq(1f, GfxGetRelativeLuminance(0xFFFFFFFF));
+  TestEqFloat(0.1894f, GfxGetRelativeLuminance(0xFFD6444B), 0.01);
+  TestEq(21f, GfxGetWCAGContrastRatio(0xFF000000, 0xFFFFFFFF));
+  TestEq(21f, GfxGetWCAGContrastRatio(0xFFFFFFFF, 0xFF000000));
+  TestEq(1f, GfxGetWCAGContrastRatio(0xFF777777, 0xFF777777));
+  TestEqFloat(4.478f, GfxGetWCAGContrastRatio(0xFFFFFFFF, 0xFF777777), 0.01);
+  TestEqFloat(17.198f, GfxGetWCAGContrastRatio(0xFF000000, 0xFFFFEB3B), 0.01);
+
+  //APCA contrast (reference values from https://github.com/Myndex/apca-w3)
+  TestEqFloat(106.04f, GfxGetAPCAContrast(0xFF000000, 0xFFFFFFFF), 0.01);
+  TestEqFloat(-107.88f, GfxGetAPCAContrast(0xFFFFFFFF, 0xFF000000), 0.01);
+  TestEq(0f, GfxGetAPCAContrast(0xFF777777, 0xFF777777));
+
+  //Background colour decides light (inverted) or dark text. WCAG 2 would pick black text on #d6444b and #777
+  TestEq(TRUE, GfxPreferLightText(0xFFD6444B));
+  TestEq(TRUE, GfxPreferLightText(0xFF3366CC));
+  TestEq(TRUE, GfxPreferLightText(0xFF777777));
+  TestEq(TRUE, GfxPreferLightText(0xFF000000));
+  TestEq(FALSE, GfxPreferLightText(0xFFFFEB3B));
+  TestEq(FALSE, GfxPreferLightText(0xFFFFFFFF));
+  TestEq(FALSE, GfxPreferLightText(0xFFCCCCFF)); //default chip background
 }
 
 MACRO NoForceTest()

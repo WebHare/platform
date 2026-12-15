@@ -233,7 +233,7 @@ PUBLIC OBJECTTYPE TolliumChips EXTEND TolliumComponentBase <
                 , icon := CellExists(currentrows, "icon") ? currentrows.icon : 0
                 , hint := CellExists(currentrows, "hint") ? currentrows.hint : ""
                 , backgroundcolor := CellExists(currentrows, "backgroundcolor") ? currentrows.backgroundcolor : ""
-                , invertcolor := CellExists(currentrows, "backgroundcolor") ? GfxRGB2HSV(GfxCreateColorFromCSS(currentrows.backgroundcolor)).v < 0.5 : FALSE
+                , invertcolor := CellExists(currentrows, "backgroundcolor") AND currentrows.backgroundcolor != "" ? GfxPreferLightText(GfxCreateColorFromCSS(currentrows.backgroundcolor)) : FALSE
              FROM this->storage->rows AS currentrows;
   }
 
