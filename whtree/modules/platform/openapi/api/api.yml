@@ -82,6 +82,12 @@ paths:
           $ref: "#/components/responses/notfound"
         "400":
           $ref: "#/components/responses/badrequest"
+        "409":
+          description: The object's own WHFS type is not defined (code 'unknown-type'). Instances with an undefined type are left out instead
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/defaulterror"
       x-webhare-implementation: "whfs.ts#getWHFSObject"
 
     post:
@@ -102,6 +108,12 @@ paths:
                     instances:
                       $ref: "#/components/schemas/WHFSInstances"
       responses:
+        "400":
+          description: Invalid request, eg. a WHFS type that is not defined (code 'unknown-type')
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/defaulterror"
         "201":
           description: Creation succesful
           content:
@@ -137,6 +149,18 @@ paths:
       responses:
         "200":
           description: Update successful
+        "409":
+          description: The object's own WHFS type is not defined (code 'unknown-type')
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/defaulterror"
+        "400":
+          description: Invalid request, eg. a WHFS type that is not defined (code 'unknown-type')
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/defaulterror"
         "403":
           $ref: "#/components/responses/forbidden"
         "404":
@@ -371,6 +395,8 @@ components:
           oneOf:
             - const: "invalid-argument"
               description: The argument provided is invalid. This is a catch-all error and specific messages may be given a different code in the future
+            - const: "unknown-type"
+              description: A WHFS type that was requested or is used by the object is not defined (eg. because the siteprofile or module defining it is gone)
             - const: "object-exists"
               description: The object already exists
             - const: "object-not-found"

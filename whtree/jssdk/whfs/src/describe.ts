@@ -14,6 +14,7 @@ import type { MemberType } from "./codecs";
 import type { CSPContentType } from "./siteprofiles";
 import { getExtractedHSConfig } from "@mod-system/js/internal/configuration";
 import type { WHFSTypes } from "@webhare/whfs/src/contenttypes";
+import { WHFSError } from "./error";
 
 //positioned list to convert database ids:
 export const membertypenames: Array<MemberType | null> =
@@ -78,6 +79,18 @@ function explainCSPContentType(matchtype: CSPContentType): WHFSMetaTypeInfo {
   return baseinfo;
 }
 
+/** Explain why a type id isn't available, using its name from system.fs_types if it's still there */
+async function explainMissingType(type: string | number): Promise<string> {
+  const id = typeof type === "number" ? type : /^#[0-9]+$/.test(type) ? parseInt(type.substring(1)) : 0;
+  if (!Number.isSafeInteger(id) || id <= 0)
+    return "";
+
+  const row = id <= 0x7FFFFFFF && await db<PlatformDB>().selectFrom("system.fs_types").select(["namespace", "scopedtype", "orphan"]).where("id", "=", id).executeTakeFirst();
+  if (!row)
+    return ` (no type with id #${id} exists)`;
+  return ` (type '${row.scopedtype || row.namespace}' is ${row.orphan ? "an orphan" : "not defined by any siteprofile"})`;
+}
+
 //Added keyof WHFSTypes overloads so intellisense will complete types
 export async function describeWHFSType(type: keyof WHFSTypes, options: { allowMissing: true; metaType: "fileType" }): Promise<FileTypeInfo | null>;
 export async function describeWHFSType(type: keyof WHFSTypes, options: { allowMissing: true; metaType: "folderType" }): Promise<FolderTypeInfo | null>;
@@ -96,7 +109,7 @@ export async function describeWHFSType(type: keyof WHFSTypes | string | number, 
   const matchtype = getType(type, options?.metaType);
   if (!matchtype) {
     if (!options?.allowMissing || type === "") //never accept '' (but we do accept '0' as that is historically a valid file type in WebHare)
-      throw new Error(`No such type: '${type}'`);
+      throw new WHFSError("unknown-type", `No such type: '${type}'${await explainMissingType(type)}`);
     if (!options?.metaType || !['fileType', 'folderType'].includes(options?.metaType))
       return null;
 

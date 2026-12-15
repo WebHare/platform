@@ -427,7 +427,7 @@ abstract class WHFSBaseObject {
     if (metadata.type) {
       const type = getType(metadata.type, this.isFile ? "fileType" : "folderType");
       if (!type)
-        throw new Error(`No such type: ${metadata.type}`);
+        throw new WHFSError("unknown-type", `No such type: '${metadata.type}'`);
 
       storedata.type = type.id || null; //#0 can't be stored so convert to null
     }
