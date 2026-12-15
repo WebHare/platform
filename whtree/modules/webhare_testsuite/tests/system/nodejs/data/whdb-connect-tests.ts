@@ -1,8 +1,8 @@
 /* Run in an AsyncWorker whose database connections go through a PGProxy (see test_whdb.ts), so the test controls
    when (or whether) a connection gets opened */
 
-import { query } from "@webhare/whdb";
-import { getConnection } from "@webhare/whdb/src/impl";
+import { beginWork, onFinishWork, query } from "@webhare/whdb";
+import { getConnection, stashWork } from "@webhare/whdb/src/impl";
 import { CodeContext } from "@webhare/services/src/codecontexts";
 import { isError, sleep } from "@webhare/std";
 
@@ -27,3 +27,28 @@ export async function passthroughWhileConnecting(): Promise<string> {
   return isError(result) ? result.message : "no error";
 }
 
+
+/** Open work holding a mutex with a finish handler that fails on rollback, then close the context without committing
+    @param stage - The handler that fails
+    @param mutex - Mutex to lock for the work
+    @param stashedMutex - If set, first open work holding this mutex and stash it, so the context closes with stashed work too
+    @returns The error close() threw */
+export async function closeWithFailingRollbackHandler(stage: "onBeforeRollback" | "onRollback", mutex: string, stashedMutex?: string): Promise<string> {
+  const context = new CodeContext("whdb-connect-tests: failing rollback handler");
+  await context.run(async () => {
+    if (stashedMutex) {
+      await beginWork({ mutex: stashedMutex });
+      await query("SELECT 1");
+      stashWork();
+    }
+    await beginWork({ mutex });
+    await query("SELECT 1");
+    onFinishWork({ [stage]: () => { throw new Error(`Simulated ${stage} failure`); } });
+  });
+  try {
+    await context.close();
+    return "no error";
+  } catch (e) {
+    return isError(e) ? e.message : String(e);
+  }
+}

@@ -815,7 +815,7 @@ class PGProxy {
     }
 
     const server = net.connect(upstream);
-    const held: Buffer[] = [];
+    const held: Array<Buffer | string> = [];
     let released = false;
     const conn: ProxiedConnection = {
       release: () => {
@@ -910,6 +910,51 @@ async function testConnectingConnectionClose() {
       test.assert(error !== "no error", "The passthrough query should report the failed connection attempt");
       // An unhandled rejection of the connection attempt would have crashed the worker
       await worker.callRemote("@mod-webhare_testsuite/tests/system/nodejs/data/context-tests.ts#testQueryInNewContext");
+    }
+  } finally {
+    worker.close();
+    await proxy.close();
+  }
+}
+
+/* A rollback handler that fails while a code context closes doesn't keep the database connection open. The connections
+   of the worker go through a PGProxy, so we can see whether the worker really closes them */
+async function testCloseWithFailingRollbackHandler() {
+  const helpers = `${__dirname}/data/whdb-connect-tests.ts`;
+  const mutex = "webhare_testsuite:closefailingrollback";
+  const stashedMutex = "webhare_testsuite:closefailingrollback_stashed";
+  const proxy = await PGProxy.create();
+  const worker = proxy.createWorker();
+  try {
+    await worker.callRemote("@mod-webhare_testsuite/tests/system/nodejs/data/context-tests.ts#testQueryInNewContext"); //lets the worker do its own setup
+
+    for (const stage of ["onBeforeRollback", "onRollback"] as const) {
+      ////////////////////////////////////////////////////////////////
+      // STORY: A failing rollback handler is reported by close(), which still closes the connection and releases the mutex
+      const before = proxy.connections.length;
+      test.eq(`Simulated ${stage} failure`, await worker.callRemote<string>(`${helpers}#closeWithFailingRollbackHandler`, stage, mutex));
+      const conns = proxy.connections.slice(before);
+      test.eq(1, conns.length);
+      // Before, the PostgreSQL session stayed alive, and with a failing onBeforeRollback even kept its transaction open
+      await test.wait(() => conns[0].clientClosed, { timeout: 5000, annotation: `The connection should be closed after a failing ${stage}` });
+      const lock = await lockMutex(mutex, { timeout: 0 });
+      test.assert(lock, `The mutex should be released after a failing ${stage}`);
+      lock.release();
+    }
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Stashed work is closed too, and releases its mutex, when the current work fails to roll back
+    {
+      const before = proxy.connections.length;
+      test.eq("Simulated onBeforeRollback failure", await worker.callRemote<string>(`${helpers}#closeWithFailingRollbackHandler`, "onBeforeRollback", mutex, stashedMutex));
+      const conns = proxy.connections.slice(before);
+      test.eq(2, conns.length);
+      await test.wait(() => conns.every(conn => conn.clientClosed), { timeout: 5000, annotation: "Both connections should be closed" });
+      for (const name of [mutex, stashedMutex]) {
+        const lock = await lockMutex(name, { timeout: 0 });
+        test.assert(lock, `Mutex '${name}' should be released`);
+        lock.release();
+      }
     }
   } finally {
     worker.close();
@@ -1030,6 +1075,47 @@ async function testFailingCommitHandler() {
   }
 
   await runInWork(() => db<WebHareTestsuiteDB>().deleteFrom("webhare_testsuite.exporttest").where("id", "=", id).execute());
+}
+
+/* A failing rollback handler doesn't stop the rollback: the work is still rolled back, its mutex is released and the
+   onRollback handlers run, and the failure is reported afterwards */
+async function testFailingRollbackHandler() {
+  const mutex = "webhare_testsuite:failingrollbackhandler";
+  await beginWork({ mutex });
+  const id = await nextVal("webhare_testsuite.exporttest.id");
+  await db<WebHareTestsuiteDB>().insertInto("webhare_testsuite.exporttest").values({ id, text: "rolled back despite a failing handler" }).execute();
+  const invoked: string[] = [];
+  onFinishWork({ onBeforeRollback: () => { throw new Error("onBeforeRollback handler failed"); } });
+  onFinishWork({
+    onBeforeRollback: () => { invoked.push("onBeforeRollback"); },
+    onAfterPrepare: () => { invoked.push("onAfterPrepare"); },
+    onRollback: () => { invoked.push("onRollback"); }
+  });
+
+  await test.throws(/onBeforeRollback handler failed/, rollbackWork());
+  test.eq(false, isWorkOpen());
+  test.eq(["onBeforeRollback", "onAfterPrepare", "onRollback"], invoked, "The other handlers should still run");
+  test.eq([], await db<WebHareTestsuiteDB>().selectFrom("webhare_testsuite.exporttest").select("id").where("id", "=", id).execute());
+  const lock = await lockMutex(mutex, { timeout: 0 });
+  test.assert(lock, "The mutex of the work should be released");
+  lock.release();
+
+  // A throwing or rejecting onAfterPrepare handler doesn't skip the other onAfterPrepare handlers, and the rollback waits for them
+  await beginWork({ mutex });
+  invoked.length = 0;
+  onFinishWork({ onAfterPrepare: () => { throw new Error("onAfterPrepare handler threw"); } });
+  onFinishWork({ onAfterPrepare: () => Promise.reject(new Error("onAfterPrepare handler rejected")) });
+  onFinishWork({
+    onAfterPrepare: async () => { await sleep(50); invoked.push("onAfterPrepare"); },
+    onRollback: () => { invoked.push("onRollback"); }
+  });
+
+  await test.throws(/Rolling back work failed/, rollbackWork());
+  test.eq(false, isWorkOpen());
+  test.eq(["onAfterPrepare", "onRollback"], invoked, "The other onAfterPrepare handler should finish before the rollback");
+  const lock2 = await lockMutex(mutex, { timeout: 0 });
+  test.assert(lock2, "The mutex of the work should be released");
+  lock2.release();
 }
 
 async function testDeadlockDetection() {
@@ -1241,9 +1327,11 @@ test.runTests([
   testHSCommitHandlers, //moving this higher triggers races around commit handlers and VM shutdowns
   testClosedConnectionHandling,
   testConnectingConnectionClose,
+  testCloseWithFailingRollbackHandler,
   testDeferredConnectionHandling,
   testSeparatePrimaryLeak,
   testFailingCommitHandler,
+  testFailingRollbackHandler,
   testDeadlockDetection,
   testOtherTypes,
 ]);
