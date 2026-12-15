@@ -1,11 +1,11 @@
 <?wh
 LOADLIB "wh::ipc.whlib";
-LOADLIB "wh::internal/interface.whlib";
 
 LOADLIB "mod::tollium/lib/gettid.whlib";
 
 LOADLIB "mod::system/lib/internal/resourcemanager.whlib";
 LOADLIB "mod::system/lib/screenbase.whlib";
+LOADLIB "mod::system/lib/services.whlib";
 
 PUBLIC OBJECTTYPE TolliumAppListBase EXTEND DashboardPanelBase
 < // ---------------------------------------------------------------------------
@@ -16,10 +16,8 @@ PUBLIC OBJECTTYPE TolliumAppListBase EXTEND DashboardPanelBase
   RECORD ARRAY moduleapps;
   RECORD ARRAY moduleappslookup;
 
-  /** @cell(string) id
-      @cell(object) link
-  */
-  RECORD ARRAY applicationstarters;
+  /// Connection to the tollium:apps service, which knows the running applications
+  OBJECT appsservice;
 
   // ---------------------------------------------------------------------------
   //
@@ -31,9 +29,6 @@ PUBLIC OBJECTTYPE TolliumAppListBase EXTEND DashboardPanelBase
     this->RefreshModuleInformation();
 
     RegisterEventCallback("system:softreset", PTR this->GotSoftReset);
-    RegisterEventCallback("tollium:applicationstarter.exists", PTR this->GotApplicationStarter);
-
-    BroadcastEvent("tollium:applicationstarter.query", DEFAULT RECORD);
   }
 
   // ---------------------------------------------------------------------------
@@ -44,25 +39,6 @@ PUBLIC OBJECTTYPE TolliumAppListBase EXTEND DashboardPanelBase
   MACRO GotSoftReset(STRING event, RECORD data)
   {
     this->RefreshModuleInformation();
-  }
-
-  MACRO GotApplicationStarter(STRING event, RECORD data)
-  {
-    RECORD pos := RecordLowerBound(this->applicationstarters, data, [ "ID" ]);
-    IF (pos.found)
-      RETURN;
-
-    // HS native apps currently run inside the webserver, but HS wasm and TS apps never do
-    OBJECT link := ConnectToGlobalIPCPort("tollium:link." || data.id);
-    IF (NOT ObjectExists(link))
-      RETURN;
-
-    INSERT
-        [ id :=     data.id
-        , link :=   link
-        ] INTO this->applicationstarters AT pos.position;
-
-    this->RefreshDashboardPanel();
   }
 
   // ---------------------------------------------------------------------------
@@ -97,34 +73,64 @@ PUBLIC OBJECTTYPE TolliumAppListBase EXTEND DashboardPanelBase
     }
   }
 
-  RECORD ARRAY FUNCTION GetCurrentApps()
+  /// Get the connection to the tollium:apps service, or DEFAULT OBJECT if it's unavailable
+  OBJECT FUNCTION GetAppsService()
   {
-    RECORD ARRAY running_jobs;
-    FOREVERY (RECORD starter FROM this->applicationstarters)
+    IF (NOT ObjectExists(this->appsservice))
     {
-      RECORD rec := starter.link->DoRequest([ task := "getapps" ]);
-      IF (rec.status = "gone")
+      TRY
       {
-        starter.link->Close();
-        DELETE FROM this->applicationstarters WHERE id = starter.id;
-      } ELSE {
-        running_jobs := running_jobs CONCAT
-            SELECT *
-                , starter_id := starter.id
-              FROM rec.msg.apps;
+        this->appsservice := WaitForPromise(OpenWebHareService("tollium:apps"));
+        ScheduleCallbackOnServiceClose(this->appsservice, PTR this->GotAppsServiceClose(this->appsservice));
+      }
+      CATCH (OBJECT e)
+      {
+        RETURN DEFAULT OBJECT;
       }
     }
+    RETURN this->appsservice;
+  }
 
-    RECORD default_job :=
-        [ statistics :=     DEFAULT RECORD
-        , creationdate :=   DEFAULT DATETIME
-        ];
+  MACRO GotAppsServiceClose(OBJECT service)
+  {
+    IF (this->appsservice = service)
+      this->appsservice := DEFAULT OBJECT;
+  }
+
+  RECORD ARRAY FUNCTION GetCurrentApps()
+  {
+    OBJECT service := this->GetAppsService();
+    IF (NOT ObjectExists(service))
+      RETURN RECORD[];
+
+    RECORD ARRAY running_jobs;
+    TRY
+    {
+      running_jobs :=
+          SELECT appid
+               , app
+               , frontendid
+               , starter_id :=      starterid
+               , requestdata :=     [ remoteip := remoteip ]
+               , browsertriplet :=  browser
+               , creationdate :=    started
+               , lastactivity :=    lastactivity ?? started
+               , expires
+               , statistics :=      DEFAULT RECORD //ask for them per application with GetAppStatistics
+               , authenticationrecord := [ tollium := [ user := RecordExists(user) ? user : [ login := "", realname := "", wrdentityid := 0, authobjectid := 0 ] ] ]
+            FROM RECORD ARRAY(WaitForPromise(service->ListApps()));
+    }
+    CATCH (OBJECT e)
+    {
+      this->appsservice := DEFAULT OBJECT;
+      service->CloseService();
+      RETURN RECORD[];
+    }
 
     RECORD ARRAY apps :=
         SELECT *
              , title := (SELECT AS STRING title FROM this->moduleappslookup WHERE fullname = running_jobs.app) // RecordLowerBound!
-          FROM running_jobs
-         WHERE stopped = VAR MAX_DATETIME; //VAR to prevent datetime.whlib from being compiled away
+          FROM running_jobs;
 
     apps :=
         SELECT *
@@ -150,13 +156,23 @@ PUBLIC OBJECTTYPE TolliumAppListBase EXTEND DashboardPanelBase
 
   MACRO AbortApp(STRING starter_id, STRING appid)
   {
-    FOREVERY (RECORD starter FROM this->applicationstarters)
-      IF (starter.id = starter_id)
-        starter.link->DoRequest(CELL[ task := "abortapp", appid ]);
+    OBJECT service := this->GetAppsService();
+    IF (ObjectExists(service))
+      WaitForPromise(service->AbortApp(appid));
+  }
+
+  /** Get the statistics of an application (memory use, instructions, etc.) from the application starter running it
+      @return Promise for the statistics, a non-existing record if not available (eg. for applications running on WASM) */
+  OBJECT ASYNC FUNCTION GetAppStatistics(STRING appid)
+  {
+    OBJECT service := this->GetAppsService();
+    IF (NOT ObjectExists(service))
+      RETURN DEFAULT RECORD;
+    RETURN AWAIT service->GetAppStatistics(appid);
   }
 
   BOOLEAN FUNCTION HaveContact()
   {
-    RETURN LENGTH(this->applicationstarters) != 0;
+    RETURN ObjectExists(this->GetAppsService());
   }
 >;

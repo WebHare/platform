@@ -3,7 +3,6 @@
 LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::devsupport.whlib";
 LOADLIB "wh::ipc.whlib";
-LOADLIB "wh::os.whlib";
 LOADLIB "wh::util/algorithms.whlib";
 LOADLIB "wh::internal/interface.whlib";
 LOADLIB "wh::internal/wasm.whlib";
@@ -33,6 +32,7 @@ IF (IsWasm())
 
 INTEGER keephistory := 20; // in seconds
 INTEGER checkinterval := 10; // in seconds
+INTEGER activityinterval := 5; // push application activity to the tollium:apps service at most this often, in seconds
 
 // Create BEFORE we create the port
 OBJECT commport;
@@ -76,6 +76,9 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
   /// Messages for frontends that couldn't be sent to the tollium:apps service, sent again once we've reconnected
   RECORD ARRAY pendingmessages;
 
+  /// Callback to push the activity of applications to the tollium:apps service
+  INTEGER activitypushcb;
+
   OBJECT parentlink;
   INTEGER parentlinkcb;
 
@@ -101,22 +104,11 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
     IF (IsDebugTagEnabled("tollium:logappstarter"))
       this->LogDebug("Started, my id: " || this->localid);
 
-    // Wait for queries for existance, and broadcast our own existance
-    RegisterEventCallback("tollium:applicationstarter.query", PTR this->GotExistenceQuery);
-    this->EmitExistsEvent();
     RegisterEventCallback("system:debugger.*", PTR this->GotDebuggerEvent);
 
     this->ReloadDebuggerConfig();
     FOREVERY (STRING mask FROM this->debugconfig.eventmasks)
       RegisterEventCallback("system:debugger.configchange", PTR this->GotDebuggerConfigInvalidation);
-  }
-
-  MACRO EmitExistsEvent() {
-    BroadcastEvent("tollium:applicationstarter.exists", [
-      id := this->localid,
-      portname := ObjectExists(commport) ? commport->name : "",
-      pid := GetProcessId()
-    ]);
   }
 
   // ---------------------------------------------------------------------------
@@ -172,10 +164,15 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
     OBJECT service := AWAIT OpenWebHareService("tollium:apps");
     AWAIT service->RegisterAppStarter(this->localid);
     ScheduleCallbackOnServiceClose(service, PTR this->GotAppsServiceClose(service));
+    service->AddListener("abortapp", PTR this->GotAbortAppRequest);
+    service->AddListener("getstatistics", PTR this->GotStatisticsRequest);
 
     //Report the applications that are running (again, if the service restarted)
-    FOREVERY (RECORD app FROM SELECT * FROM this->apps WHERE stopped = MAX_DATETIME)
-      AWAIT service->AppStarted(app.appid, app.frontendid, app.job->userdata.app);
+    RECORD ARRAY running := SELECT * FROM this->apps WHERE stopped = MAX_DATETIME;
+    FOREVERY (RECORD app FROM running)
+      AWAIT service->AppStarted(app.appid, app.frontendid, app.job->userdata.app, this->GetAppDetails(app));
+    IF (LENGTH(running) > 0)
+      AWAIT service->AppActivity(SELECT appid, lastactivity, expires := job->userdata.expires FROM running);
 
     //Send the messages for frontends that we couldn't send before (eg. that an application crashed)
     WHILE (LENGTH(this->pendingmessages) > 0)
@@ -249,15 +246,72 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
     this->ScheduleAppsServiceReconnect();
   }
 
+  /// What we report to the tollium:apps service about an application when it starts
+  RECORD FUNCTION GetAppDetails(RECORD app)
+  {
+    RECORD user := app.user;
+    RETURN
+        [ user :=     RecordExists(user)
+                          ? [ login := user.login, realname := user.realname, wrdentityid := user.wrdentityid, authobjectid := user.authobjectid ]
+                          : DEFAULT RECORD
+        , browser :=  app.browsertriplet
+        , remoteip := app.requestdata.remoteip
+        , started :=  app.creationdate
+        , expires :=  app.job->userdata.expires
+        ];
+  }
+
+  /// An application had activity. Push it to the tollium:apps service, but at most every few seconds
+  MACRO MarkActivity(STRING appid)
+  {
+    RECORD pos := RecordLowerBound(this->apps, [ appid := appid ], [ "APPID" ]);
+    IF (NOT pos.found)
+      RETURN;
+    this->apps[pos.position].activitychanged := TRUE;
+    IF (this->activitypushcb = 0)
+      this->activitypushcb := RegisterTimedCallback(AddTimeToDate(activityinterval * 1000, GetCurrentDateTime()), PTR this->PushActivity);
+  }
+
+  MACRO PushActivity()
+  {
+    this->activitypushcb := 0;
+    RECORD ARRAY activity :=
+        SELECT appid, lastactivity, expires := job->userdata.expires
+          FROM this->apps
+         WHERE activitychanged AND stopped = MAX_DATETIME;
+    UPDATE this->apps SET activitychanged := FALSE;
+    IF (LENGTH(activity) > 0)
+      this->TellAppsService("AppActivity", VARIANT[ activity ]);
+  }
+
+  /// The tollium:apps service asks us to abort an application
+  MACRO GotAbortAppRequest(RECORD data)
+  {
+    IF (NOT RecordExists(SELECT FROM this->apps WHERE appid = data.appid AND stopped = MAX_DATETIME))
+      RETURN;
+    IF (IsDebugTagEnabled("tollium:logappstarter"))
+      this->LogDebug(`Terminating job ${data.appid} by request`);
+    __HS_ABORTJOBBYGROUPID(data.appid);
+  }
+
+  /// The tollium:apps service asks for the statistics of an application (only available for native applications)
+  MACRO GotStatisticsRequest(RECORD data)
+  {
+    RECORD statistics;
+    IF (NOT IsWasm() AND RecordExists(SELECT FROM this->apps WHERE appid = data.appid))
+    {
+      RECORD jobmgr_status := __HS_GETJOBMANAGERSTATUS(TRUE);
+      statistics := SELECT AS RECORD COLUMN statistics FROM jobmgr_status.jobs CONCAT jobmgr_status.finished WHERE groupid = data.appid;
+    }
+    IF (IsDebugTagEnabled("tollium:logappstarter"))
+      this->LogDebug(`Statistics requested for ${data.appid}: ${RecordExists(statistics) ? "found" : "not available"}`);
+    this->TellAppsService("ReportStatistics", VARIANT[ data.requestid, statistics ]);
+  }
+
   // ---------------------------------------------------------------------------
   //
   // Callbacks
   //
-
-  MACRO GotExistenceQuery(STRING event, RECORD data)
-  {
-    this->EmitExistsEvent();
-  }
 
   MACRO GotDebuggerConfigInvalidation(STRING event, RECORD data)
   {
@@ -442,6 +496,15 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
     STRING appid := jobrec.job->groupid;
     OBJECT job := jobrec.job;
 
+    // The application host sends the user it runs for, which is for us and not for the browser
+    RECORD appdata := rec.msg;
+    RECORD appuser;
+    IF (CellExists(appdata, "user"))
+    {
+      appuser := appdata.user;
+      DELETE CELL user FROM appdata;
+    }
+
     job->userdata :=
         [ cbid :=         RegisterHandleReadCallback(job->handle, PTR this->GotJobSignalled(job))
         , lcbid :=        RegisterHandleReadCallback(job->ipclink->handle, PTR this->GetJobLinkSignalled(job))
@@ -463,19 +526,21 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
         , requestdata :=  message.invoke.requestdata
         , browsertriplet :=   message.invoke.browsertriplet
         , creationdate := creationdate
-        , initialauthrec := authrec
+        , user :=         appuser
+        , activitychanged := FALSE
         ] INTO this->apps AT RecordUpperBound(this->apps, [ appid := appid ], [ "APPID" ]);
 
     IF (IsDebugTagEnabled("tollium:logappstarter"))
       this->LogDebug("job " || job->groupid || " started");
 
-    this->TellAppsService("AppStarted", VARIANT[ appid, frontendid, app ]);
+    RECORD newapp := this->apps[RecordLowerBound(this->apps, [ appid := appid ], [ "APPID" ]).position];
+    this->TellAppsService("AppStarted", VARIANT[ appid, frontendid, app, this->GetAppDetails(newapp) ]);
 
     // The portal adds the link id of the frontend's link with the tollium:apps service
     this->SendPorthandlerReply(link,
         [ status :=     "ok"
         , frontendid := frontendid
-        , appdata :=    rec.msg
+        , appdata :=    appdata
         , appid :=      appid
         ], replyid);
 
@@ -503,59 +568,6 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
           this->StartApp(link, message, replyid)->OnError(PTR this->SendExceptionReply(link, replyid, #1));
           RETURN
               [ result := "defer"
-              ];
-        }
-      CASE "getapps"
-        {
-          RECORD ARRAY jobs;
-          IF (NOT IsWasm())
-          {
-            RECORD jobmgr_status := __HS_GETJOBMANAGERSTATUS(TRUE);
-            jobs :=
-                SELECT *
-                  FROM jobmgr_status.jobs CONCAT jobmgr_status.finished
-              ORDER BY groupid;
-          }
-
-          RETURN
-              [ result := "message"
-              , msg :=
-                    [ apps :=
-                        SELECT TEMPORARY pos := RecordLowerBound(jobs, [ groupid := appid ], [ "GROUPID" ])
-                             , appid
-                             , frontendid
-                             , app :=           job->userdata.app
-                             , stopped
-                             , errors
-                             , lastactivity
-                             , requestdata
-                             , browsertriplet
-                             , expires :=       job->userdata.expires
-                             , authenticationrecord := pos.found ? jobs[pos.position].authenticationrecord : initialauthrec
-                             , creationdate
-                             , statistics :=    pos.found ? jobs[pos.position].statistics : DEFAULT RECORD
-                          FROM this->apps
-                    ]
-              ];
-        }
-      CASE "abortapp"
-        {
-          RECORD app := SELECT * FROM this->apps WHERE appid = message.appid;
-          IF (RecordExists(app)) {
-            IF (IsDebugTagEnabled("tollium:logappstarter"))
-              this->LogDebug(`Terminating job ${message.appid} by request`);
-            __HS_ABORTJOBBYGROUPID(message.appid);
-          } ELSE {
-            IF (IsDebugTagEnabled("tollium:logappstarter"))
-              this->LogDebug(`Could not terminating job ${message.appid} by request, no such app`);
-          }
-
-          RETURN
-              [ result := "message"
-              , msg :=
-                    [ type :=     "aborted"
-                    , appid :=    message.appid
-                    ]
               ];
         }
       DEFAULT
@@ -623,10 +635,12 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
       {
         RECORD pos := RecordLowerBound(this->apps, [ appid := job->userdata.appid ], [ "APPID" ]);
         this->apps[pos.position].lastactivity := GetCurrentDateTime();
+        this->MarkActivity(job->userdata.appid);
       }
       CASE "sessionexpireschange"
       {
         job->userdata.expires := rec.msg.sessionexpires;
+        this->MarkActivity(job->userdata.appid);
       }
       CASE "sessionexpired"
       {
