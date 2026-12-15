@@ -1,4 +1,5 @@
 <?wh
+LOADLIB "mod::tollium/lib/applications.whlib";
 LOADLIB "mod::tollium/lib/screenbase.whlib";
 
 PUBLIC OBJECTTYPE ExclusiveTest EXTEND TolliumScreenBase
@@ -33,3 +34,16 @@ PUBLIC OBJECTTYPE ExclusiveTest EXTEND TolliumScreenBase
   }
 
 >;
+
+PUBLIC OBJECTTYPE ExclusiveTab EXTEND TolliumScreenBase
+<
+  MACRO Init(RECORD data)
+  {
+    this->GetExclusiveAccess([ test := "webhare_testsuite:exclusivetab", id := data.params[0] ]);
+  }
+>;
+
+PUBLIC BOOLEAN FUNCTION TestInvoke_IsExclusiveTabLocked(STRING id)
+{
+  RETURN TestExclusiveLocked([ test := "webhare_testsuite:exclusivetab", id := id ]);
+}

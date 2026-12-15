@@ -6,6 +6,12 @@
   <jstest name="testappbar-jsonrpc" file="testappbar.ts">
     <arg value="jsonrpc" />
   </jstest>
+  <jstest name="testunload-websocket" file="testunload.ts">
+    <arg value="websocket" />
+  </jstest>
+  <jstest name="testunload-jsonrpc" file="testunload.ts">
+    <arg value="jsonrpc" />
+  </jstest>
   <jstest file="testappstart.ts" />
   <jstest file="testupload.ts" tags="dragdrop" />
   <jstest file="testeventserver.ts" />

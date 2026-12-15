@@ -593,8 +593,8 @@ class IndyShell extends TolliumShell {
     // prepare transportmgr for unload
     this.transportmgr.prepareForUnload();
 
-    // Let every app send their shutdown message
-    $todd.applicationstack.forEach(function (app) { app.queueUnloadMessage(); });
+    // Apps started in the background may never have been on the activation stack.
+    $todd.applications.forEach(app => app.queueUnloadMessage());
     this.transportmgr.executeUnload();
 
     this.transportmgr.destroy();

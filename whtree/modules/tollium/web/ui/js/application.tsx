@@ -1130,15 +1130,12 @@ export class BackendApplication extends ApplicationBase {
    */
 
   queueUnloadMessage() {
-    //no point in marking us synchronous, we may yet be reloaded
-    //FIXME more robust unload mechanism - use a centrale queue and beacon ?
+    if (!this.appcomm)
+      return;
 
-    /* skipStateTransfer: we don't want our message to be held up by awaits, that might cause a navigate away (or refresh) to not send the termination at all
-       causing eg a RTD editor to collide against itself ('Tab already open')
-
-       But this also restores RTE autosave. We need to come up with a better solution
-       */
-    this.queueEventNoLock('$terminate', '', false, null);
+    // The event queue runs after the unload handler has destroyed the transports. Send directly, including the screen state for RTE autosave.
+    const forms = Object.entries(this.screenmap).map(([name, screen]) => ({ name, fields: screen.getSubmitVariables() }));
+    this.appcomm.queueMessageWithSeqnr(this.appcomm.allocMessageNr(), { action: "$terminate", param: "", forms, requirereply: true });
   }
 }
 

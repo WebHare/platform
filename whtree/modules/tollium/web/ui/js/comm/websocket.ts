@@ -1,6 +1,6 @@
 import * as $todd from "@mod-tollium/web/ui/js/support";
 import TransportBase, { type TransportBaseOptions } from "./transportbase";
-import type { LinkEndpoint } from "./linkendpoint";
+import type { LinkEndpoint, LinkWireMessage } from "./linkendpoint";
 
 /// WebSocket support
 export default class WebSocketTransport extends TransportBase {
@@ -132,6 +132,25 @@ export default class WebSocketTransport extends TransportBase {
     }
 
     this.signalled = [];
+  }
+
+  runUnloadHandler() {
+    // The browser may close the socket before flushing it. Repeat all unacknowledged messages so there are no gaps
+    // before $terminate. The link's sequence numbers prevent duplicate delivery.
+    const pendingLinks = this.endpoints.filter(endpoint => endpoint.queuedmessages.length).map(endpoint => endpoint.constructWireMessage(true));
+    if (!pendingLinks.length)
+      return;
+
+    function send(links: LinkWireMessage[]) {
+      const request = { links, frontendids: [...new Set(links.map(link => link.frontendid))], unloading: true };
+      const body = JSON.stringify({ id: 1, method: "RunToddComm", params: [request] });
+      return navigator.sendBeacon("/wh_services/tollium/todd/RunToddComm", new Blob([body], { type: "application/json" }));
+    }
+
+    // One large editor state can exceed the beacon quota. Still try to terminate the other apps.
+    if (!send(pendingLinks) && pendingLinks.length > 1)
+      for (const link of pendingLinks)
+        send([link]);
   }
 
   // Called when a new message has arrived at an endpoint

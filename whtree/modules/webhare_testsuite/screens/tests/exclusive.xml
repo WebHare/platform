@@ -12,4 +12,10 @@
     </body>
   </screen>
 
+  <screen name="exclusivetab" footerbuttons="ok" title="Exclusive Tab Test">
+    <body>
+      <text value="This screen holds exclusive access" />
+    </body>
+  </screen>
+
 </screens>
