@@ -289,21 +289,6 @@ PUBLIC MACRO RunSAMLSpEndpoint()
                                   ])
                 ];
           }
-          CASE "e" // external redirect with proof, no cookie save
-          {
-            STRING url := instr.u;
-            IF (loginres.code != "ok")
-              url := ReplaceVariableInURL(url, "wrdauth_returned", ToLowercase(loginres.code));
-            ELSE
-            {
-              RECORD trylogin := authplugin->LoginById(loginres.entityid, FALSE, [ setcookies := FALSE ]);
-              IF (NOT trylogin.success)
-                url := ReplaceVariableInURL(url, "wrdauth_returned", ToLowercase(trylogin.code));
-              ELSE
-                url := authplugin->__GenerateLoginProofRedirect(url, "wrdauth-nocookies", DEFAULT RECORD, DEFAULT RECORD).url;
-            }
-            submitinstr := [ type := "redirect", url := url ];
-          }
         }
 
         IF (RecordExists(submitinstr))
@@ -343,12 +328,6 @@ PUBLIC MACRO RunSAMLSpEndpoint()
                                     , status := "error"
                                     ])
                   ];
-            }
-            CASE "e" // external redirecto with login proof
-            {
-              STRING url := subinstr.u;
-              url := ReplaceVariableInURL(url, "wrdauth_returned", "error");
-              submitinstr := [ type := "redirect", url := url ];
             }
           }
         }

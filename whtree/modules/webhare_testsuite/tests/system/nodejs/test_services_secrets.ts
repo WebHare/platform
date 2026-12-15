@@ -85,14 +85,42 @@ async function testCryptForServer() {
     test.eq(simpleThing, await loadlib("mod::system/lib/services.whlib").DecryptForThisServer("webhare_testsuite:simple", simple_from_hs));
   }
 
-  //Verify support for custom encryption secrets (technically allowing you to encrypot for another server than 'this')
-  const customSecret = "webhare_testsuite:string2";
+  //Verify support for custom encryption secrets (technically allowing you to encrypt for another server than 'this')
+  const customSecret = crypto.randomBytes(33).toString("base64url"); //44 characters, the format of a WRD schema's domain secret
+  const otherSecret = crypto.randomBytes(33).toString("base64url"); //don't just append to customSecret: trailing characters that don't complete a byte are ignored
   const roundtripCK = encryptForThisServer("webhare_testsuite:string", "Hello, world!", { secret: customSecret });
   test.eq(/^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$/, roundtripCK);
   test.throws(/unable to authenticate|bad decrypt/, () => decryptForThisServer("webhare_testsuite:string", roundtripCK), "should not be able to decrypt with default secret");
-  test.throws(/unable to authenticate|bad decrypt/, () => decryptForThisServer("webhare_testsuite:string", roundtripCK, { secret: customSecret + "1" }), "should not be able to decrypt with wrong secret");
-  test.eq(null, decryptForThisServer("webhare_testsuite:string", roundtripCK, { secret: customSecret + "1", nullIfInvalid: true }), "wrong secret should return null when nullIfInvalid is enabled");
+  test.throws(/unable to authenticate|bad decrypt/, () => decryptForThisServer("webhare_testsuite:string", roundtripCK, { secret: otherSecret }), "should not be able to decrypt with wrong secret");
+  test.eq(null, decryptForThisServer("webhare_testsuite:string", roundtripCK, { secret: otherSecret, nullIfInvalid: true }), "wrong secret should return null when nullIfInvalid is enabled");
   test.eq("Hello, world!", decryptForThisServer("webhare_testsuite:string", roundtripCK, { secret: customSecret }));
+  test.throws(/unable to authenticate|bad decrypt/, () => decryptForThisServer("webhare_testsuite:otherscope", roundtripCK, { secret: customSecret }), "the scope still applies to a custom secret");
+  test.throws(/base64url/, () => encryptForThisServer("webhare_testsuite:string", "Hello, world!", { secret: "webhare_testsuite:string2" }), "secret must be base64url encoded");
+  test.throws(/base64url/, () => decryptForThisServer("webhare_testsuite:string", roundtripCK, { secret: "not base64url", nullIfInvalid: true }), "an invalid secret should throw even with nullIfInvalid");
+
+  //The custom secret is used the same way as the cluster's gcm secret
+  test.eq("Hello, world!", decryptForThisServer("webhare_testsuite:string", encryptWithGCMSecret(customSecret, "webhare_testsuite:string", "Hello, world!"), { secret: customSecret }));
+
+  //HareScript and TypeScript must be able to decrypt each other's data with a custom secret. Also test secrets whose length isn't a multiple of 4
+  const hsServices = loadlib("mod::system/lib/services.whlib");
+  const interopThing = { a: 42, b: "Hello, world!" };
+  for (const secret of [customSecret, crypto.randomBytes(16).toString("base64url"), crypto.randomBytes(32).toString("base64url")]) {
+    const fromTS = encryptForThisServer("webhare_testsuite:interop", interopThing, { secret });
+    test.eq(interopThing, await hsServices.DecryptForThisServer("webhare_testsuite:interop", fromTS, { secret }));
+    test.eq(null, await hsServices.DecryptForThisServer("webhare_testsuite:interop", fromTS, { fallback: null }), "HareScript shouldn't decrypt it with the cluster secret");
+    test.eq(null, await hsServices.DecryptForThisServer("webhare_testsuite:interop", fromTS, { secret: otherSecret, fallback: null }), "HareScript shouldn't decrypt it with another secret");
+
+    const fromHS = await hsServices.EncryptForThisServer("webhare_testsuite:interop", interopThing, { secret }) as string;
+    test.eq(interopThing, decryptForThisServer("webhare_testsuite:interop", fromHS, { secret }));
+    test.eq(null, decryptForThisServer("webhare_testsuite:interop", fromHS, { nullIfInvalid: true }), "TypeScript shouldn't decrypt it with the cluster secret");
+    test.eq(interopThing, await hsServices.DecryptForThisServer("webhare_testsuite:interop", fromHS, { secret }));
+  }
+
+  await test.throws(/base64url/, hsServices.EncryptForThisServer("webhare_testsuite:interop", interopThing, { secret: "not base64url" }));
+  await test.throws(/base64url/, hsServices.DecryptForThisServer("webhare_testsuite:interop", "a.b.c", { secret: "a+b/" }));
+  await test.throws(/legacy/, hsServices.EncryptForThisServer("webhare_testsuite:interop", "text", { secret: customSecret, algorithm: "SHA-1,BLOWFISH+CBC,8" }));
+  const legacyFromHS = await hsServices.EncryptForThisServer("webhare_testsuite:interop", "text", { algorithm: "SHA-1,BLOWFISH+CBC,8" }) as string;
+  test.eq(null, await hsServices.DecryptForThisServer("webhare_testsuite:interop", legacyFromHS, { secret: customSecret, fallback: null }), "a custom secret shouldn't fall back to legacy data encrypted with the cluster secret");
 }
 
 /** Encrypt like encryptForThisServer, but with a specific cluster GCM secret */

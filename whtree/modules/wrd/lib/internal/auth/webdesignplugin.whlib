@@ -404,7 +404,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
 
   /** Generates a submitinstruction to execute with a proof that a user is logged in (via wrdauth or via external users of access rule)
       @param logincontrol Login control data @includecelldef #__DecryptLoginControlToken.return
-      @param type Proof type ("wrdauth", "wrdauth-nocookies", "external")
+      @param type Proof type ("wrdauth", "external")
       @param data Proof data for external login
       @cell data.username User name
       @return Redirect submit instruction to return url with login proof attached
@@ -414,7 +414,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
     RECORD proof;
     SWITCH (type)
     {
-      CASE "wrdauth", "wrdauth-nocookies"
+      CASE "wrdauth"
       {
         proof :=
             [ type := "wrdauth"
@@ -437,7 +437,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
       }
     }
 
-    STRING proofstr := EncryptWRDAuthData(this->wrdauthconfig, proof, "");
+    STRING proofstr := EncryptForWRDSchema(this->wrdauthconfig, "wrd:authplugin.loginproof", proof);
 
     STRING returnurl := logincontrol.returnto;
     returnurl := ReplaceVariableInUrl(returnurl, "wrdauth_proof", proofstr);
@@ -818,7 +818,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
     IF(RecordExists(options.secret))
       INSERT CELL s := options.secret INTO data;
 
-    STRING baselink := UpdateURLVariables(baseurl, [ _ed := EncryptWRDAuthData(this->wrdauthconfig, data, "") ]);
+    STRING baselink := UpdateURLVariables(baseurl, [ _ed := EncryptForWRDSchema(this->wrdauthconfig, "wrd:authplugin.verificationlink", data) ]);
     RETURN [ verifier := verifier
            , verifiedlink := UpdateURLVariables(baselink, ["verifier" := verifier ])
            , entrylink := baselink
@@ -868,7 +868,12 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
 
     RECORD decrypted, userentity;
     IF(encrypted_data!="")
-      decrypted := DecryptWRDAuthData(this->wrdauthconfig, encrypted_data, "");
+    {
+      decrypted := DecryptForWRDSchema(this->wrdauthconfig, "wrd:authplugin.verificationlink", encrypted_data);
+      //FIXME remove after WebHare 6.2: links sent before the switch to EncryptForThisServer were encrypted with Blowfish and the schema's domain secret
+      IF(NOT RecordExists(decrypted))
+        decrypted := DecryptWRDAuthData(this->wrdauthconfig, encrypted_data, "");
+    }
 
     IF(RecordExists(decrypted))
     {
@@ -1068,7 +1073,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
         ];
 
     RETURN CELL
-        [ setuplink :=    UpdateURLVariables(baseurl, [ _sr := EncryptWRDAuthData(this->wrdauthconfig, data, "") ])
+        [ setuplink :=    UpdateURLVariables(baseurl, [ _sr := EncryptForWRDSchema(this->wrdauthconfig, "wrd:authplugin.setupsecondfactorlink", data) ])
         , challenge
         ];
   }
@@ -1095,7 +1100,13 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
                      , failreason := ""
                      ];
 
-    RECORD decrypted := DecryptWRDAuthData(this->wrdauthconfig, encrypted_data, "");
+    RECORD decrypted := DecryptForWRDSchema(this->wrdauthconfig, "wrd:authplugin.setupsecondfactorlink", encrypted_data);
+    IF(NOT RecordExists(decrypted)) {
+      retval.expireson := GetCurrentDatetime();
+      retval.expired := TRUE;
+      retval.failreason := "Setup link is not valid";
+      RETURN retval;
+    }
 
     RECORD verifybase := this->accounttype->GetEntityFields(decrypted.e, ["WRD_GUID", "WRD_LIMITDATE" ]);
     DATETIME now := GetCurrentDatetime();
@@ -1156,7 +1167,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
                                    , passive := FALSE
                                    , action := "redirect"
                                    , prompt := ""
-                                   ], options, [ enums := [ action := ["redirect","postmessage","proofredirect" ]] ]);
+                                   ], options, [ enums := [ action := ["redirect","postmessage" ]] ]);
 
     IF(type="oidc") {
       IF(options.passive AND options.prompt = "")
@@ -1372,7 +1383,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
   {
     this->CheckNotFailed();
 
-    RECORD proof := DecryptWRDAuthData(this->wrdauthconfig, GetWebVariable("wrdauth_proof"), "");
+    RECORD proof := DecryptForWRDSchema(this->wrdauthconfig, "wrd:authplugin.loginproof", GetWebVariable("wrdauth_proof"));
 
     IF (NOT RecordExists(proof))
       THROW NEW Exception("Received authentication data is not valid for this page");

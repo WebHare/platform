@@ -6,7 +6,8 @@ import type { ServerEncryptionScopes } from "./services";
 import { tryRetiredSecrets } from "./retiredsecrets";
 
 export interface AlgorithmOptions {
-  ///Override the default secret. This allows you to encrypt data that can be decrypted by (other) servers that know this secret
+  /** Secret to use instead of the cluster's gcm secret, base64url encoded (like the gcm secret itself). This allows you to
+      encrypt data that can be decrypted by (other) servers that know this secret, including HareScript's EncryptForThisServer */
   secret?: string;
 }
 
@@ -23,16 +24,19 @@ export interface DecryptOptions extends AlgorithmOptions {
     @param gcmSecret - Cluster GCM secret to use instead of the current one (eg a retired secret)
 */
 function getKeyForScope(scope: string, options?: AlgorithmOptions, gcmSecret?: string): Buffer {
-  const hash = crypto.createHash("SHA-256");
+  let key: string;
   if (options?.secret) {
-    hash.update(options.secret + "\t", 'utf8');
+    if (!/^[-_0-9a-zA-Z]+$/.test(options.secret))
+      throw new Error("The 'secret' option must be a base64url encoded string");
+    key = options.secret;
   } else {
-    const key = gcmSecret ?? getFullConfigFile().secrets.gcm;
+    key = gcmSecret ?? getFullConfigFile().secrets.gcm;
     if (!key)
       throw new Error("No gcm secret configured");
-
-    hash.update(key, 'base64url');
   }
+
+  const hash = crypto.createHash("SHA-256");
+  hash.update(key, 'base64url');
   hash.update(scope, 'utf8');
   return hash.digest();
 }
@@ -94,10 +98,11 @@ export function decryptForThisServer<S extends string>(scope: keyof ServerEncryp
     else
       throw new Error("Invalid encrypted data");
 
+  const key = getKeyForScope(scope, options); //outside the try, so an invalid secret option throws even with nullIfInvalid
   try {
     let str: string;
     try {
-      str = decryptWithKey(getKeyForScope(scope, options), enc, iv, authTag);
+      str = decryptWithKey(key, enc, iv, authTag);
     } catch (err) {
       //Retired secrets only apply to the cluster secret, not to explicitly specified secrets
       const retired = options?.secret ? null : tryRetiredSecrets("gcm", scope, options?.acceptRetired ?? false, secret => decryptWithKey(getKeyForScope(scope, options, secret), enc, iv, authTag));

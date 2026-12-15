@@ -4,6 +4,8 @@ LOADLIB "wh::adhoccache.whlib";
 LOADLIB "wh::crypto.whlib";
 LOADLIB "wh::datetime.whlib";
 
+LOADLIB "mod::system/lib/services.whlib";
+
 LOADLIB "mod::wrd/lib/api.whlib";
 LOADLIB "mod::wrd/lib/internal/auth/support.whlib";
 LOADLIB "mod::wrd/lib/internal/wrdsettings.whlib";
@@ -79,25 +81,35 @@ PUBLIC RECORD FUNCTION GetWRDAuthConfig(STRING wrdschema)
 }
 
 
-/** Encrypts and signes data with the domain secret
-    @param indata Data to encrypt
-    @param type Type of data (also needed for decryption)
-    @return Encoded and encrypted data
+/** Encrypts data with the WRD schema's domain secret (EncryptForThisServer with the domain secret as 'secret'), so other
+    servers that share the WRD schema and its domain secret can decrypt it
+    @param wrdauthconfig WRD authentication configuration (GetWRDAuthConfig)
+    @param scope Encryption scope
+    @param data Data to encrypt
+    @return Encrypted data
 */
-PUBLIC STRING FUNCTION EncryptWRDAuthData(RECORD wrdauthconfig, RECORD indata, STRING type)
-{
-  IF(NOT RecordExists(indata))
+PUBLIC STRING FUNCTION EncryptForWRDSchema(RECORD wrdauthconfig, STRING scope, RECORD data) {
+  IF(NOT RecordExists(data))
     THROW NEW Exception("Trying to encrypt a default record");
-
-  STRING encrypteddata := EncryptAndSignData(EncodeHSON(indata), "SHA-1,BLOWFISH+CBC,8", wrdauthconfig.domainsecret || type);
-  RETURN encrypteddata;
+  RETURN EncryptForThisServer(scope, data, [ secret := wrdauthconfig.domainsecret ]);
 }
 
-/** Decodes previously encrypted data
+/** Decrypts data encrypted by EncryptForWRDSchema
+    @param wrdauthconfig WRD authentication configuration (GetWRDAuthConfig)
+    @param scope Encryption scope
+    @param encrypteddata Encrypted data
+    @return Decrypted data, or DEFAULT RECORD if decryption failed
+*/
+PUBLIC RECORD FUNCTION DecryptForWRDSchema(RECORD wrdauthconfig, STRING scope, STRING encrypteddata) {
+  RETURN DecryptForThisServer(scope, encrypteddata, [ secret := wrdauthconfig.domainsecret, fallback := DEFAULT RECORD ]);
+}
+
+/** Decodes data encrypted with the domain secret by WebHare 6.1 and older (they used Blowfish, newer versions use EncryptForThisServer)
     @param encrypteddata Encrypted data
     @param type Type of data (must match type used in EncryptData)
     @return Decrypted data (DEFAULT RECORD if decryption or validation failed)
 */
+//FIXME remove after WebHare 6.2, together with its last caller in ProcessVerificationLink
 PUBLIC RECORD FUNCTION DecryptWRDAuthData(RECORD wrdauthconfig, STRING encrypteddata, STRING type)
 {
   STRING data := DecryptSignedData(encrypteddata, "SHA-1,BLOWFISH+CBC,8", wrdauthconfig.domainsecret || type);
