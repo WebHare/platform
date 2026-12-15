@@ -572,6 +572,52 @@ export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean
   };
 }
 
+/** Does this text start like an SVG document? A cheap prefix check, not an XML parse: skips a BOM, the XML declaration,
+    processing instructions, comments and an SVG doctype and then expects an svg root element */
+export function looksLikeSVG(text: string): boolean {
+  let pos = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
+  for (; ;) {
+    while (pos < text.length && " \t\r\n".includes(text[pos]))
+      ++pos;
+
+    let skipTo; //matches the end of what we skip
+    if (text.startsWith("<?", pos))
+      skipTo = /\?>/g;
+    else if (text.startsWith("<!--", pos))
+      skipTo = /-->/g;
+    else if (text.startsWith("<!", pos)) { //doctype, possibly with an internal subset
+      const svgDoctype = /<!DOCTYPE[ \t\r\n]+svg[ \t\r\n>[]/iy;
+      svgDoctype.lastIndex = pos;
+      if (!svgDoctype.test(text))
+        return false; //not an SVG doctype (eg. HTML)
+      const subsetStart = text.indexOf("[", pos), tagEnd = text.indexOf(">", pos);
+      skipTo = subsetStart >= 0 && subsetStart < tagEnd ? /\][ \t\r\n]*>/g : />/g;
+    } else
+      return /^<svg[ \t\r\n/>]/.test(text.substring(pos, pos + 5));
+
+    skipTo.lastIndex = pos + 2;
+    if (!skipTo.exec(text))
+      return false; //runs past the part we looked at
+    pos = skipTo.lastIndex;
+  }
+}
+
+/** Does this resource start like an SVG document? Only looks at the first kilobyte */
+async function isSVGResource(resource: WebHareBlob): Promise<boolean> {
+  const start = new TextDecoder().decode(await resource.slice(0, 1024).arrayBuffer());
+  return looksLikeSVG(start);
+}
+
+/** Get the image metadata of a resource. SVGs aren't scanned as they have no pixel dimensions or dominant color for us
+    (and sharp would report them as an unknown type), but an SVG stored as application/octet-stream gets its proper media type */
+async function scanImageMetadata(resource: WebHareBlob, mediaType: string | undefined, getDominantColor: boolean): Promise<Partial<ResourceMetadata>> {
+  if (mediaType === "image/svg+xml")
+    return {};
+  if ((!mediaType || mediaType === DefaultMediaType) && await isSVGResource(resource))
+    return { mediaType: "image/svg+xml", extension: getExtensionForMediaType("image/svg+xml") };
+  return await analyzeImage(resource, getDominantColor);
+}
+
 export type EncodableResourceMetadata = Omit<ResourceMetadata, "sourceFile" | "extension">;
 
 export function encodeScanData(meta: EncodableResourceMetadata, options?: { contentId?: string }): string {
@@ -636,7 +682,7 @@ export async function addMissingScanData(meta: ResourceDescriptor, options?: {
     throw new Error("mediaType is required");
 
   if (newmeta.mediaType === "application/octet-stream" || (newmeta.mediaType.startsWith("image/") && (!newmeta.width || !newmeta.dominantColor))) {
-    newmeta = { ...newmeta, ...await analyzeImage(meta.resource, true) };
+    newmeta = { ...newmeta, ...await scanImageMetadata(meta.resource, newmeta.mediaType, true) };
   }
 
   //An embedded image's file name is only a label and shouldn't decide its type
@@ -1195,7 +1241,7 @@ export class ResourceDescriptor implements ResourceMetadata {
       if (options.mediaType !== undefined)
         throw new Error("Cannot update the mediaType of an image when getting the image metadata or dominant color");
 
-      Object.assign(this.metadata, await analyzeImage(this._resource, options?.getDominantColor || false));
+      Object.assign(this.metadata, await scanImageMetadata(this._resource, this.metadata.mediaType, options?.getDominantColor || false));
     }
 
     if (options?.getHash && !this.metadata.hash)

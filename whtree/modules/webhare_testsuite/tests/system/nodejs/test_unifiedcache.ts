@@ -579,7 +579,9 @@ async function testFileCache() {
   const oddity2 = await tmpfolder.createFile("Bowie Space!.oddity 2!", { data: await ResourceDescriptor.from(Buffer.from("Space?")) });
   const pdf = await tmpfolder.createFile("test.pdf", { data: await ResourceDescriptor.fromResource("mod::webhare_testsuite/web/resources/tests/test.pdf") });
   const svg = await tmpfolder.createFile("script.svg", { data: await ResourceDescriptor.from(Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><script>document.title="svg-script-ran"</script><text x="5" y="25">svg</text></svg>`), { mediaType: "image/svg+xml" }) });
-  test.assert(docxje.data && oddity.data && oddity2.data && extensionless.data && pdf.data && svg.data);
+  //An SVG without an XML declaration and without a media type must be recognized from its contents
+  const untypedSVG = await tmpfolder.createFile("untyped.svg", { data: await ResourceDescriptor.from(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>`)) });
+  test.assert(docxje.data && oddity.data && oddity2.data && extensionless.data && pdf.data && svg.data && untypedSVG.data);
 
   await commitWork();
 
@@ -598,11 +600,20 @@ async function testFileCache() {
   test.eq("application/pdf", pdflink_fetched.headers.get("content-type"));
   test.eq("sandbox", pdflink_fetched.headers.get("content-security-policy"));
 
-  //WHFS currently stores SVGs as application/octet-stream (analyzeImage can't scan them) so they get a .bin link. Whatever type ends up being served, it must be sandboxed
   const svglink = svg.data.toLink({ fileName: "script.svg" });
+  test.eq(/\/script\.svg$/, svglink);
   const svglink_fetched = await fetch(new URL(svglink, backendConfig.backendURL));
   test.eq(200, svglink_fetched.status, `Failed to fetch ${svglink_fetched.url}`);
+  test.eq("image/svg+xml", svglink_fetched.headers.get("content-type"));
   test.eq("sandbox", svglink_fetched.headers.get("content-security-policy"));
+
+  test.eq("image/svg+xml", untypedSVG.data.mediaType);
+  const untypedSVGLink = untypedSVG.data.toLink({ fileName: "untyped.svg" });
+  test.eq(/\/untyped\.svg$/, untypedSVGLink);
+  const untypedSVGFetched = await fetch(new URL(untypedSVGLink, backendConfig.backendURL));
+  test.eq(200, untypedSVGFetched.status, `Failed to fetch ${untypedSVGFetched.url}`);
+  test.eq("image/svg+xml", untypedSVGFetched.headers.get("content-type"));
+  test.eq("sandbox", untypedSVGFetched.headers.get("content-security-policy"));
 
   let odditylink = oddity.data.toLink({ baseURL: backendConfig.backendURL });
   test.eq(/\/bowie-space.oddity.bin$/, odditylink);

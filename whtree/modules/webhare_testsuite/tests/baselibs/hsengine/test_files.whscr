@@ -741,6 +741,25 @@ MACRO ScanBlobTest()
   TestEq("text/plain", WrapBlob(StringToBlob("test"),"test.txt").mimetype);
   TestEq("application/octet-stream", WrapBlob(StringToBlob("test"),"").mimetype);
 
+  //SVGs, with and without an XML declaration
+  RECORD svg := WrapBlob(StringToBlob('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>'), "noname.*");
+  TestEq("image/svg+xml", svg.mimetype);
+  TestEq(".svg", svg.extension);
+  svg := WrapBlob(StringToBlob('\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>'), "noname.*");
+  TestEq("image/svg+xml", svg.mimetype);
+  TestEq(".svg", svg.extension);
+  TestEq("image/svg+xml", WrapBlob(StringToBlob('\xEF\xBB\xBF\n<svg width="20" height="20"></svg>'), "").mimetype);
+  TestEq("image/svg+xml", WrapBlob(StringToBlob("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'></svg>"), "icon.svg").mimetype);
+  TestEq("text/plain", WrapBlob(StringToBlob('<svgx width="20" height="20"></svgx>'), "").mimetype);
+  TestEq("image/svg+xml", WrapBlob(StringToBlob('<!-- Generator: an editor -->\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"></svg>'), "").mimetype);
+  TestEq("image/svg+xml", WrapBlob(StringToBlob('<!DOCTYPE\tsvg [ <!ENTITY a "b"> ] >\n<svg width="20" height="20"></svg>'), "").mimetype);
+  TestEq("text/plain", WrapBlob(StringToBlob('<!DOCTYPE svgfoo>\n<svg width="20" height="20"></svg>'), "").mimetype);
+  TestEq("text/plain", WrapBlob(StringToBlob('<SVG width="20" height="20"></SVG>'), "").mimetype); //XML is case-sensitive
+  //A .svg name must not make detection worse than no name
+  TestEq("image/svg+xml", WrapBlob(StringToBlob('<svg width="20" height="20"></svg>'), "icon.svg").mimetype);
+  TestEq("image/svg+xml", WrapBlob(StringToBlob('<?xml version="1.0"?><svg width="20" height="20"></svg>'), "icon.svg").mimetype);
+  TestEq("text/xml", WrapBlob(StringToBlob('<?xml version="1.0"?><html></html>'), "page.xml").mimetype);
+
   RECORD imgl1 := ScanBlob(OpenTestFile("exif/landscape_1.jpg"),"");
   TestEq(600, imgl1.width);
   TestEq("image/jpeg", imgl1.mimetype);
