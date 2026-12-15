@@ -185,6 +185,7 @@ export {
   qR,
   getTestSiteRoot,
   click,
+  doubleClick,
   fill,
   getWin,
   getDoc,
