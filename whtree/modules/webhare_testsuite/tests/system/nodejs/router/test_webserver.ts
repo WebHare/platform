@@ -76,16 +76,18 @@ async function testEventServer() {
   test.assert(broadcastall.length >= 20);
   test.assert(broadcastall !== "nYiNg5FT0YnfZtd-0W2I5DRCGVw", "GetBroadcastAllTarget still returns the hash of a fixed string");
 
-  //and the portal doesn't hand out any group before you've logged in
+  //The shell no longer gets any eventserver groups, and the portal doesn't register a frontend before you've logged in
   const testportal = await loadlib("mod::tollium/lib/internal/headlesscontroller.whlib").GetTestTolliumPortalURL() as string;
   const portal = createClient<{
-    startPortal(options: object): Promise<{ isloggedin: boolean; settings: { eventgroups: string[] } }>;
-    getCurrentShellSettings(options: object): Promise<{ eventgroups: string[] }>;
+    startPortal(options: object): Promise<{ isloggedin: boolean; settings: Record<string, unknown> }>;
+    getCurrentShellSettings(options: object): Promise<Record<string, unknown>>;
   }>(testportal);
-  const startresult = await portal.startPortal({});
+  const frontendid = generateRandomId();
+  const startresult = await portal.startPortal({ frontendid });
   test.eq(false, startresult.isloggedin);
-  test.eq([], startresult.settings.eventgroups);
-  test.eq([], (await portal.getCurrentShellSettings({})).eventgroups);
+  test.assert(!("eventgroups" in startresult.settings));
+  test.eq(null, startresult.settings.frontendlink);
+  test.eq(null, (await portal.getCurrentShellSettings({ frontendid })).frontendlink);
 }
 
 test.runTests([testRemoteIP, testTrustedPort, testEventServer]);

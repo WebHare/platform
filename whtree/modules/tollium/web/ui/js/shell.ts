@@ -32,8 +32,6 @@ import * as storage from 'dompack/extra/storage';
 import * as whintegration from '@mod-system/js/wh/integration';
 import './debugging/magicmenu';
 
-//@ts-expect-error there are no typings for eventserver and might never be worth
-import EventServerConnection from '@mod-system/js/net/eventserver';
 import { setupWHCheck } from './shell/whcheck';
 import { setupMouseHandling } from "./shell/mousehandling";
 import { setupKeyboardHandling } from "./shell/keyboardhandling";
@@ -83,7 +81,8 @@ type WrappedCachedImage = {
 
 class ShellSettings { //see applicationportal.whlib GetCurrentShellSettings
   lang = 'en';
-  eventgroups: string[] = [];
+  /** Link to the tollium:apps service for this frontend, null when not logged in */
+  frontendlink: { linkid: string } | null = null;
   now: string = ''; //TODO why not a Instant ?
   apps: MenuAppGroup[] = [];
   newsitems: NewsItem[] = [];
@@ -113,8 +112,9 @@ class IndyShell extends TolliumShell {
   settings = new ShellSettings;
   isloggingoff = false;
   istodd = false;
-  eventsconnection = new EventServerConnection({ url: "/wh_events/" });
-  broadcaststart: number | null = null; //start of broadcasts. used to filter old messages
+  /** Timer to register the frontend again after losing the shell link */
+  shelllinkretry: ReturnType<typeof setTimeout> | null = null;
+  shelllinkretrydelay = 1000;
   isloggedin = false;
   offlinenotification = false;
 
@@ -139,7 +139,6 @@ class IndyShell extends TolliumShell {
 
     window.$shell = this; //FIXME shouldn't need this!
     indyshellinstance = this; //FIXME.. or this, but at least its slightly better than having to hack a global
-    this.eventsconnection.on("data", event => this.onBroadcastData(event));
     dompack.onDomReady(() => void this.onDomReady());
     document.documentElement.addEventListener("tollium-shell:broadcast", evt => this.onBroadcast(evt));
     window.addEventListener("hashchange", evt => this._onHashChange(evt));
@@ -303,8 +302,10 @@ class IndyShell extends TolliumShell {
     console.log("launching StartPortal and the shell");
 
     //This is the true shell. Ask the tollium shell what we need to do. Pass it any webvariables?
-    const options = {};
-    options.params = whintegration.config.obj.appserviceparams;
+    const options = {
+      params: whintegration.config.obj.appserviceparams,
+      frontendid: whintegration.config.obj.frontendid
+    };
     this.tolliumservice.startPortal([options]).then(this.gotPortal.bind(this), this.failPortal.bind(this));
   }
   gotPortal(data) {
@@ -369,9 +370,15 @@ class IndyShell extends TolliumShell {
     logout();
   }
   requestNewShellSettings() {
-    const options = {};
-    options.params = whintegration.config.obj.appserviceparams;
-    this.tolliumservice.getCurrentShellSettings(options).then(this.applyShellSettings.bind(this));
+    const options = {
+      params: whintegration.config.obj.appserviceparams,
+      frontendid: whintegration.config.obj.frontendid
+    };
+    this.tolliumservice.getCurrentShellSettings(options).then(this.applyShellSettings.bind(this), (e: Error) => {
+      console.error("Could not get the shell settings", e);
+      if (this.isloggedin && !this.shelllink) //we lost our shell link and couldn't register again, try again later
+        this.onShellLinkLost();
+    });
   }
   getCurrentSettings() {
     return this.settings;
@@ -416,9 +423,9 @@ class IndyShell extends TolliumShell {
     this.settings = settings;
     this._updateFeedbackHandler(settings.feedbacktoken);
 
-    this.eventsconnection.setGroups(settings.eventgroups);
-    this.broadcaststart = Date.parse(settings.now);
-    this.eventsconnection.start();
+    this.setShellLink(settings.frontendlink?.linkid ?? null, whintegration.config.obj.frontendid);
+    if (settings.frontendlink)
+      this.shelllinkretrydelay = 1000;
     this.towl.setNotificationLocation(settings.notificationslocation);
 
     dompack.dispatchCustomEvent(window, 'tollium:settingschange', { bubbles: true, cancelable: false });
@@ -486,17 +493,15 @@ class IndyShell extends TolliumShell {
 
     console.error("Unrecognized shell instruction", instr);
   }
-  onBroadcastData(event) {
-    //ADDME dedupe events, filter events launched before we started
-    event.msgs.forEach(msg => {
-      const data = JSON.parse(msg.msg);
-      $todd.DebugTypedLog("communication", "Received a broadcast", data);
-
-      if (new Date(data.now) < this.broadcaststart)
-        return;
-
-      dompack.dispatchCustomEvent(document.documentElement, "tollium-shell:broadcast", { bubbles: true, cancelable: false, detail: data.message });
-    });
+  onShellLinkLost() {
+    //Register again, with an increasing delay so we don't hammer a server that has trouble
+    if (this.shelllinkretry || this.isloggingoff)
+      return;
+    this.shelllinkretry = setTimeout(() => {
+      this.shelllinkretry = null;
+      this.requestNewShellSettings();
+    }, this.shelllinkretrydelay);
+    this.shelllinkretrydelay = Math.min(this.shelllinkretrydelay * 2, 60_000);
   }
   onBroadcast(event) {
     //this event fires if data is broadcasted

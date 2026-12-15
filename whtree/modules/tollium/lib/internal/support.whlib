@@ -610,8 +610,8 @@ PUBLIC STRING FUNCTION GetModuleNameFromScreenPath(STRING screenpath)
   RETURN GetModuleNameFromResourcePath(GetResourceNameFromSCreenPath(screenpath));
 }
 
-/** Returns the eventserver group all backend sessions listen to
-    @long Derived from this server's secret, so only logged in users, who get it from the shell settings, can listen to it */
+/** Returns the group all backend shells receive pushed messages for
+    @long Derived from this server's secret. The tollium:apps service uses it to route 'tollium:shell.push' events */
 PUBLIC STRING FUNCTION GetBroadcastAllTarget()
 {
   RETURN GetSignatureForThisServer("tollium:broadcastall", "");
@@ -623,11 +623,8 @@ PUBLIC STRING FUNCTION GetBroadcastAllTarget()
     */
 PUBLIC MACRO BroadcastToAllSessions(RECORD message)
 {
-  DATETIME now := GetCurrentDatetime();
-  BroadcastEvent("wh:eventserver", [ data := EncodeJSON( [ now := FormatISO8601Datetime(now, "day", "milliseconds"), message := message ])
-                                   , groupid := GetBroadcastAllTarget()
-                                   , expires := AddTimeToDate(5000, now)
-                                   ]);
+  //The tollium:apps service pushes this to the open shells (see mod::tollium/js/internal/tolliumapps/service.ts)
+  BroadcastEvent("tollium:shell.push", CELL[ groupid := GetBroadcastAllTarget(), message ]);
 }
 
 PUBLIC STATIC OBJECTTYPE ListFilterSelectionHelper
