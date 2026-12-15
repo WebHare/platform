@@ -25,5 +25,4 @@ as `application/octet-stream` without dimensions. Images that are already stored
 Truncated and undecodable images are still refused, as are images larger than 268 megapixels. Progressive JPEGs,
 interlaced PNGs and WebP, GIF, AVIF and BMP images have to be decoded completely in memory, so they're now limited to 50
 megapixels. Larger ones can't be resized and get no dominant color, but their dimensions are still recorded (except for
-BMP images, which get no scan data at all). Images larger than 4 megapixels are shrunk before their dominant color is
-determined, which may give them a slightly different dominant color than before.
+BMP images, which get no scan data at all).
