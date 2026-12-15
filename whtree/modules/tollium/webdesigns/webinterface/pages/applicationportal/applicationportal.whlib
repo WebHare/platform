@@ -519,28 +519,40 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
   }
 
   /** Register this page's frontend with the tollium:apps service, which pushes shell messages (eg. notifications and
-      menu refreshes) to it
+      menu refreshes) and the status of its applications to it
       @param frontendid Frontend id the shell got with the page
+      @param anonymous Register a frontend without a logged in user, which only gets the status of its applications.
+             For portals without login
       @return The frontend link for the shell to connect to, a record with a 'linkid' cell. A non-existing record
-              when not logged in: the shell settings are also sent to the login screen */
-  RECORD FUNCTION RegisterFrontend(STRING frontendid)
+              when not logged in (and not anonymous), as the shell settings are also sent to the login screen, or when
+              the service refused or couldn't register the frontend. The shell then runs without a link (and registers
+              again later), so starting applications and loading the shell settings don't depend on the service */
+  RECORD FUNCTION RegisterFrontend(STRING frontendid, BOOLEAN anonymous DEFAULTSTO FALSE)
   {
-    IF(NOT ObjectExists(this->currentuser) OR frontendid NOT LIKE "?*")
+    IF(frontendid NOT LIKE "?*")
       RETURN DEFAULT RECORD;
 
-    STRING userkey := this->currentuser->GetBroadcastTarget(); //ADDME use impersonated or our user ?
-    IF (userkey = "")
+    STRING userkey := ObjectExists(this->currentuser) ? this->currentuser->GetBroadcastTarget() : ""; //ADDME use impersonated or our user ?
+    IF (userkey = "" AND NOT anonymous)
       RETURN DEFAULT RECORD;
 
-    OBJECT service := WaitForPromise(OpenWebHareService("tollium:apps"));
+    OBJECT service;
     TRY
     {
-      RECORD result := WaitForPromise(service->RegisterFrontend(frontendid, userkey, [ GetBroadcastAllTarget(), userkey ]));
+      service := WaitForPromise(OpenWebHareService("tollium:apps"));
+      STRING ARRAY groups := userkey != "" ? [ GetBroadcastAllTarget(), userkey ] : STRING[];
+      RECORD result := WaitForPromise(service->RegisterFrontend(frontendid, userkey, groups));
       RETURN CELL[ result.linkid ];
+    }
+    CATCH (OBJECT e)
+    {
+      LogHarescriptException(e);
+      RETURN DEFAULT RECORD;
     }
     FINALLY
     {
-      service->CloseService();
+      IF (ObjectExists(service))
+        service->CloseService();
     }
   }
 
@@ -708,7 +720,7 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
 
     RECORD portalsettings :=
             [ lang := GetTidLanguage()
-            , frontendlink := this->RegisterFrontend(frontendid)
+            , frontendlink := this->RegisterFrontend(frontendid, NOT ObjectExists(this->wrdauthplugin))
             , now := FormatISO8601Datetime(GetCurrentDatetime(), "day", "milliseconds")
             , apps := this->GetAppMenu()
             , newsitems := this->GetNewsItems()
@@ -879,7 +891,17 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
         invoke.lang := app.supportedlanguages[0];
     }
 
-    RETURN BootApp(app, invoke);
+    //The application starter sends the status of the application (eg. that it crashed) over the frontend's link
+    RECORD frontendlink := this->RegisterFrontend(options.frontendid, NOT ObjectExists(this->wrdauthplugin));
+    RECORD result := BootApp(app, invoke);
+    IF (CellExists(result, "status") AND result.status = "ok")
+    {
+      IF (CellExists(result, "linkid"))
+        DELETE CELL linkid FROM result;
+      IF (RecordExists(frontendlink))
+        INSERT CELL linkid := frontendlink.linkid INTO result;
+    }
+    RETURN result;
   }
 
   ///Execute an action through the portal
