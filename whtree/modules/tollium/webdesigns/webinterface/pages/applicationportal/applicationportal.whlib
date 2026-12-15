@@ -514,13 +514,13 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
   //Get user specific event groups.
   STRING ARRAY FUNCTION GetEventGroups()
   {
+    IF(NOT ObjectExists(this->currentuser)) //the shell settings are also sent to the login screen, which mustn't learn any groups
+      RETURN STRING[];
+
     STRING ARRAY groups := [ GetBroadcastAllTarget() ];
-    IF(ObjectExists(this->currentuser)) //ADDME use impersonated or our user ?
-    {
-      STRING groupname:= this->currentuser->GetBroadcastTarget();
-      IF (groupname != "")
-        INSERT groupname INTO groups AT END;
-    }
+    STRING groupname := this->currentuser->GetBroadcastTarget(); //ADDME use impersonated or our user ?
+    IF (groupname != "")
+      INSERT groupname INTO groups AT END;
     RETURN groups;
   }
 

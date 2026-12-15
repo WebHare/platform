@@ -6,6 +6,7 @@ LOADLIB "wh::devsupport.whlib";
 LOADLIB "wh::ipc.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
+LOADLIB "mod::system/lib/internal/cluster/secrets.whlib";
 LOADLIB "mod::system/lib/internal/rightsmgmt.whlib";
 
 
@@ -649,13 +650,16 @@ PUBLIC OBJECTTYPE WRDAuthUser EXTEND WRDAuthObject <
   }
 
   /** Returns the name of the broadcast target (for updating the frontend)
-      @return Broadcast target identifier
+      @long Derived from this server's secret, so only the user's own shell can listen to it
+      @return Broadcast target identifier, or an empty string if the user has no target
   */
   PUBLIC STRING FUNCTION GetBroadcastTarget()
   {
     IF (ObjectExists(this->pvt_entity))
-      RETURN EncodeUFS(GetSHA1Hash("broadcastuser" || this->pvt_entity->guid));
-    RETURN "anonymous";
+      RETURN GetSignatureForThisServer("tollium:broadcastuser", this->pvt_entity->guid);
+    IF (this->pvt_authobjectid != 0) //eg. the <overrideuser> and <shelluser> sysops, which have no entity
+      RETURN GetSignatureForThisServer("tollium:broadcastauthobject", ToString(this->pvt_authobjectid));
+    RETURN "";
   }
 
   /** Broadcasts a message to the frontend
@@ -664,9 +668,13 @@ PUBLIC OBJECTTYPE WRDAuthUser EXTEND WRDAuthObject <
   */
   PUBLIC MACRO BroadcastToClient(RECORD message)
   {
+    STRING groupid := this->GetBroadcastTarget();
+    IF (groupid = "")
+      RETURN;
+
     DATETIME now := GetCurrentDatetime();
     BroadcastEvent("wh:eventserver", [ data := EncodeJSON( [ now := FormatISO8601Datetime(now, "day", "milliseconds"), message := message ])
-                                     , groupid := this->GetBroadcastTarget()
+                                     , groupid := groupid
                                      , expires := AddTimeToDate(5000, now)
                                      ]);
   }
