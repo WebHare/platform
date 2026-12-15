@@ -3,6 +3,7 @@
 import { broadcastOnCommit, commitWork, rollbackWork, db, isWorkOpen, nextVal, onFinishWork, uploadBlob, workHasMutex } from "@webhare/whdb";
 import type { WebHareTestsuiteDB } from "wh:db/webhare_testsuite";
 import { broadcast, WebHareBlob } from "@webhare/services";
+import { openFolder } from "@webhare/whfs";
 
 export { isWorkOpen, workHasMutex };
 
@@ -61,4 +62,8 @@ export async function registerFailingRollbackHandler(): Promise<void> {
   onFinishWork({
     onRollback: () => { throw new Error("onRollback failure"); }
   });
+}
+
+export async function createTestFolder(parentId: number, name: string): Promise<number> {
+  return (await (await openFolder(parentId)).createFolder(name)).id;
 }

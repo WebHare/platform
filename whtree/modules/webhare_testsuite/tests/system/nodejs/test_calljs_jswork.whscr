@@ -346,6 +346,44 @@ MACRO TestFinishHandlers()
   eventmgr->Close();
 }
 
+MACRO TestWHFSAndWRD()
+{
+  OBJECT tmpfolder := testfw->GetWHFSTestRoot();
+  testfw->BeginWork();
+  FOREVERY (STRING name FROM [ "jswork-hs", "jswork-js" ])
+  {
+    OBJECT existing := tmpfolder->OpenByName(name);
+    IF (ObjectExists(existing))
+      existing->DeleteSelf();
+  }
+  testfw->CommitWork();
+
+  OBJECT wrdschema := testfw->GetWRDSchema();
+  INTEGER persontype := wrdschema->^wrd_person->id;
+
+  OBJECT eventmgr := NEW EventManager;
+  eventmgr->RegisterInterest(`system:whfs.folder.${tmpfolder->id}`);
+  eventmgr->RegisterInterest(`wrd:type.${persontype}.change`);
+
+  // Changes by HareScript and JavaScript are processed together by the JavaScript finish handlers
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  INTEGER hsfolder := tmpfolder->CreateFolder([ name := "jswork-hs" ])->id;
+  INTEGER jsfolder := JS("createTestFolder", tmpfolder->id, "jswork-js");
+  INTEGER person := wrdschema->^wrd_person->CreateEntity([ wrd_lastname := "JSWork", wrd_contact_email := "jswork@beta.webhare.net" ])->id;
+  GetPrimary()->CommitWork();
+
+  RECORD ARRAY received := GetEvents(eventmgr, 2000);
+  RECORD ARRAY folderevents := SELECT * FROM received WHERE event = `system:whfs.folder.${tmpfolder->id}`;
+  TestEq(1, Length(folderevents), "One folder event should list the changes made by both sides");
+  TestEq([ hsfolder, jsfolder ], SELECT AS INTEGER ARRAY file FROM folderevents[0].msg.files WHERE "create" IN events ORDER BY file);
+
+  RECORD ARRAY typeevents := SELECT * FROM received WHERE event = `wrd:type.${persontype}.change`;
+  TestEq(1, Length(typeevents));
+  TestEq([ person ], typeevents[0].msg.created);
+
+  eventmgr->Close();
+}
+
 RunTestframework(
   [ PTR TestSeeEachOthersWork
   , PTR TestQueries
@@ -355,4 +393,5 @@ RunTestframework(
   , PTR TestWorkInFinishHandlers
   , PTR TestMutexes
   , PTR TestFinishHandlers
+  , PTR TestWHFSAndWRD
   ]);
