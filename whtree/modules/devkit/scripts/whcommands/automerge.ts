@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getAutomergeConfig } from '@mod-devkit/lib/internal/deploy/devsupport';
 import { automergeGitHub, isGitHubForge } from '@mod-devkit/lib/internal/deploy/github';
+import { getMergeRequestText, keepDraftPrefix } from '@mod-devkit/lib/internal/deploy/mergerequesttext';
 
 function shortLogMessage(text: string) {
   text = text.split('\n')[0];
@@ -159,14 +160,10 @@ runCli({
       }
     }
 
-    let title = '';
-    if (newcommits.length > 1)
-      title = `${newcommits.length} commits: `;
-    title += newcommits.map(c => shortLogMessage(c.message)).join(', ');
-    title = title.substring(0, 80);
+    const { title, description } = getMergeRequestText(newcommits);
 
     if (isGitHubForge(config.apiRoot)) {
-      await automergeGitHub({ ...config, pushBranch: pushbranch, targetBranch: repoinfo.branch, headOid: repoinfo.head_oid, title, verbose });
+      await automergeGitHub({ ...config, pushBranch: pushbranch, targetBranch: repoinfo.branch, headOid: repoinfo.head_oid, title, description, verbose });
       process.exit(0);
     }
 
@@ -196,10 +193,18 @@ runCli({
 
       mergerequest = await gitlabclient.MergeRequests.create(config.project, pushbranch, repoinfo.branch, title, {
         removeSourceBranch: true,
+        description,
       });
       console.log(`New merge request !${mergerequest.iid} created - ${mergerequest.web_url} with status: ${mergerequest.merge_status}`);
     } else {
       console.log(`Have merge request !${mergerequest.iid}: - ${mergerequest.web_url}, status: ${mergerequest.merge_status}`);
+      //The pushed branch may contain other commits now, so update the title and description
+      const newTitle = keepDraftPrefix(mergerequest.title, title);
+      if (mergerequest.title !== newTitle || (mergerequest.description ?? "") !== description) {
+        //This also replaces any manual edits, so say so
+        console.log(`Replacing the title and description of merge request !${mergerequest.iid} to match its commits`);
+        mergerequest = await gitlabclient.MergeRequests.edit(config.project, mergerequest.iid, { title: newTitle, description });
+      }
     }
 
     //Check if the merge request contains a .gitlab-ci.yaml

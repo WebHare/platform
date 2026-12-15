@@ -1,5 +1,6 @@
 import { getAPIForRepo } from "@mod-devkit/lib/internal/deploy/devsupport";
 import { getNewTokenURL, isGitHubForge } from "@mod-devkit/lib/internal/deploy/github";
+import { getMergeRequestText, keepDraftPrefix } from "@mod-devkit/lib/internal/deploy/mergerequesttext";
 import * as test from "@webhare/test-backend";
 
 async function testAutomergeAPIs() {
@@ -26,7 +27,36 @@ async function testGitHubHelpers() {
   test.eq("WebHare", new URL(getNewTokenURL("WebHare")).searchParams.get("target_name"));
 }
 
+function testMergeRequestText() {
+  const long = "Conversation list: D dismisses and A archives the selected conversation";
+  test.eq({ title: long, description: "" }, getMergeRequestText([{ message: long, body: "" }]));
+  test.eq({ title: "Fix", description: "```text\nDetails\n\nMore details\n```" }, getMergeRequestText([{ message: "Fix", body: "Details\n\nMore details\n" }]));
+  //bodies are put in a code block, so mentions and GitLab quick actions are inert. the fence outlasts backticks in the body
+  test.eq("````text\n/close\n```\n@someone\n````", getMergeRequestText([{ message: "Fix", body: "/close\n```\n@someone" }]).description);
+
+  //newest first in, oldest first out
+  test.eq({
+    title: `2 commits: ${long}, Second`,
+    description: `### \`${long}\`\n\n\`\`\`text\nWhy\n\`\`\`\n\n### \`Second\``
+  }, getMergeRequestText([{ message: "Second", body: "" }, { message: long, body: "Why" }]));
+  //subjects in the description are put in inline code, so mentions are inert. the delimiter outlasts backticks in the subject
+  test.eq("### `Fix for @someone`\n\n### ``` `x` and ``y`` ```", getMergeRequestText([{ message: "`x` and ``y``" }, { message: "Fix for @someone" }]).description);
+
+  const { title } = getMergeRequestText([{ message: "x".repeat(300) }]);
+  test.eq(255, title.length);
+  test.eq("…", title.at(-1));
+
+  //an emoji (surrogate pair) at the cut-off point is dropped completely
+  const emojiTitle = getMergeRequestText([{ message: "x".repeat(253) + "😀" + "x".repeat(10) }]).title;
+  test.eq("x".repeat(253) + "…", emojiTitle);
+
+  test.eq("Draft: New title", keepDraftPrefix("Draft: Old title", "New title"));
+  test.eq("[Draft] New title", keepDraftPrefix("[Draft] Old title", "New title"));
+  test.eq("New title", keepDraftPrefix("Old title", "New title"));
+}
+
 test.runTests([
   testAutomergeAPIs,
+  testMergeRequestText,
   testGitHubHelpers
 ]);

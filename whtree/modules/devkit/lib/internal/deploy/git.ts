@@ -92,6 +92,7 @@ export async function getRepoInfo(dir: string, options: { branch?: string } = {}
       date: new Date(logentry.date),
       id: logentry.hash,
       message: logentry.message,
+      body: logentry.body,
       author: { name: logentry.author_name, email: logentry.author_email },
       parents: logentry.refs
     }))
