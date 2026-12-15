@@ -267,6 +267,61 @@ test.runTests(
     },
 
     {
+      name: 'assetpack contextmenu',
+      test: async function () {
+        const iframe = test.qSA<HTMLIFrameElement>('iframe')[0];
+        const focusNode = iframe.contentWindow!.document.querySelector("span.focusnode")! as HTMLElement;
+
+        async function openContextMenu() {
+          test.focus(focusNode);
+          test.eq(focusNode, iframe.contentDocument!.activeElement);
+          test.eq(iframe, test.getDoc().activeElement, "the iframe should have focus before opening the menu");
+          await test.wait(() => !test.compByName("testbutton").classList.contains("todd--disabled"), "test action should be enabled when the iframe has focus");
+
+          const rect = focusNode.getBoundingClientRect();
+          focusNode.dispatchEvent(new (iframe.contentWindow as typeof window).MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2
+          }));
+          await test.wait(() => test.getOpenMenuItem("T02"), "context menu should open");
+        }
+
+        async function expectFocusRestored() {
+          await test.wait(() => !test.getOpenMenu(), "context menu should close");
+          await test.wait(() => test.getDoc().activeElement === iframe, "the iframe should have focus again after the menu closed");
+          test.eq(focusNode, iframe.contentDocument!.activeElement, "the iframe's focused element should have focus again after the menu closed");
+          /* Running an action from the menu locks (and inerts) the screen, so the iframe loses the focus until the server
+             responds and its focusNode reports an empty selection. It reports the selection again when it gets the focus
+             back, but asynchronously (through postMessage), so wait for the action to be enabled */
+          await test.wait(() => !test.compByName("testbutton").classList.contains("todd--disabled"), "test action should be enabled again after the menu closed");
+        }
+
+        // Escape closes the menu, focus should return to the iframe
+        await openContextMenu();
+        await test.pressKey("Escape");
+        await expectFocusRestored();
+
+        // Select T02 with the keyboard
+        await openContextMenu();
+        await test.pressKey("ArrowDown");
+        await test.pressKey("ArrowDown");
+        test.eq(/T02/, test.getOpenMenu()?.querySelector("li.selected")?.textContent ?? "(no selection)", "T02 should be selected");
+        await test.pressKey("Enter");
+        await test.wait(() => test.compByName('callbacks').querySelector('textarea').value.includes('"contextaction":true'), "T02 should run after selecting it with the keyboard");
+        await expectFocusRestored();
+
+        // Select T02 with the mouse
+        await openContextMenu();
+        test.click(test.getOpenMenuItem("T02")!);
+        await test.wait(() => test.compByName('callbacks').querySelector('textarea').value.split('"contextaction":true').length === 3, "T02 should run after clicking it");
+        await expectFocusRestored();
+      }
+    },
+
+    {
       name: 'iframe in contents',
       test: async function () {
         await test.load(test.getTestScreen('tests/basecomponents.iframetestincontents'));

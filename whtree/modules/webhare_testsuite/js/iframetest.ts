@@ -2,7 +2,7 @@
 
 import { sleep } from "@webhare/std";
 import * as test from "@webhare/test";
-import { Host, createTolliumImage, type HostContext, type GuestProtocol, setupGuest, tolliumActionEnabler, runSimpleScreen } from "@webhare/tollium-iframe-api";
+import { Host, createTolliumImage, type HostContext, type GuestProtocol, setupGuest, tolliumActionEnabler, runSimpleScreen, showTolliumContextMenu } from "@webhare/tollium-iframe-api";
 
 interface OurHostProtocol {
   greeting: { g: string; initinfo: string; initcount: number };
@@ -33,6 +33,9 @@ async function init(context: HostContext, initData: { my_init_info: string }) {
     focusNode.addEventListener("blur", () => {
       host.post("selected", { s: false });
       tolliumActionEnabler([]);
+    });
+    focusNode.addEventListener("contextmenu", event => {
+      showTolliumContextMenu("testcontextmenu", { x: event.clientX, y: event.clientY }, event);
     });
 
     const confirmNode = document.createElement("button");
