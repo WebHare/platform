@@ -273,5 +273,15 @@ test.runTests(
         const iframe = test.qSA<HTMLIFrameElement>('iframe')[0];
         return Boolean(iframe.contentWindow!.document.querySelector('#source, .wh-errorinfo'));
       }
+    },
+
+    "iframe in contents contextmenu",
+    async function () {
+      // The iframe is in an embedded screen, so its menu is named after that screen, not the frame's screen
+      const iframe = test.qSA<HTMLIFrameElement>('iframe')[0];
+      //the button's click handler is added on load
+      const showMenu = await test.wait(() => iframe.contentDocument?.readyState === "complete" && iframe.contentDocument.getElementById('showmenu'), "show menu button should appear");
+      test.click(showMenu);
+      await test.wait(() => test.getOpenMenuItem("T01"), "context menu should open");
     }
   ]);

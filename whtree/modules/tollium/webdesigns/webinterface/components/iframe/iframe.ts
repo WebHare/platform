@@ -413,8 +413,8 @@ export default class ObjIFrame extends ComponentBase {
       }
 
       case "contextMenu": {
-        const menu = this.owner.getComponent(msg.name) ?? this.owner.getComponent(`${this.owner.screenname}:${msg.name}`);
-        if (!(menu instanceof ObjMenuItem))
+        const menu = this.getMenu(msg.name);
+        if (!menu)
           return;
 
         const iframepos = this.node!.getBoundingClientRect();
@@ -443,6 +443,19 @@ export default class ObjIFrame extends ComponentBase {
     }
   }
 
+  /** Find a menu the iframe refers to by name. The iframe may be in an embedded screen, whose components are prefixed
+      with that screen's name instead of the frame's screen name, so also look for the name next to the iframe's own */
+  getMenu(name: string): ObjMenuItem | null {
+    const ownPrefix = this.name.includes(":") ? this.name.slice(0, this.name.lastIndexOf(":") + 1) : "";
+    for (const candidate of [name, ownPrefix + name, `${this.owner.screenname}:${name}`]) {
+      const menu = this.owner.getComponent(candidate);
+      if (menu instanceof ObjMenuItem)
+        return menu;
+    }
+    console.error(`IFrame '${this.name}' requested unknown menu '${name}'`);
+    return null;
+  }
+
   handleWindowMessage = (event: MessageEvent) => {
     const data = event.data;
     if (data?.tollium_iframe)
@@ -469,8 +482,8 @@ export default class ObjIFrame extends ComponentBase {
         break;
 
       case "contextmenu": {
-        const menu = this.owner.getComponent(data.name) ?? this.owner.getComponent(`${this.owner.screenname}:${data.name}`);
-        if (!(menu instanceof ObjMenuItem))
+        const menu = this.getMenu(data.name);
+        if (!menu)
           return;
 
         const iframepos = this.node!.getBoundingClientRect();
