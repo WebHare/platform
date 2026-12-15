@@ -1,0 +1,45 @@
+<?wh
+/// @short Job worker cache test (WASM only, the native engine has no job worker cache)
+
+LOADLIB "wh::ipc.whlib";
+LOADLIB "wh::internal/testfuncs.whlib";
+
+
+MACRO __HS_ENABLEJOBCACHE(BOOLEAN enable, STRING ARRAY preloadscripts) __ATTRIBUTES__(EXTERNAL);
+
+OBJECT FUNCTION CreateTestJob(STRING title)
+{
+  RECORD res := CreateJob("mod::webhare_testsuite/tests/baselibs/hsengine/testdata_jobs_a.whlib");
+  TestEq(DEFAULT RECORD ARRAY, res.errors, title);
+  RETURN res.job;
+}
+
+MACRO TestRunningJob(OBJECT job, STRING title)
+{
+  job->Start();
+  TestEq("ack", job->ipclink->DoRequest([ type := "control" ]).msg.type, title);
+  job->Close();
+}
+
+MACRO TestCachedWorkerReuse()
+{
+  OpenTest("TestJobCache: CachedWorkerReuse");
+
+  __HS_ENABLEJOBCACHE(TRUE, DEFAULT STRING ARRAY);
+  Sleep(1000); //Give the cached worker time to prepare, or creating the first job takes longer than the cache refill delay
+
+  // The first job takes the cached worker, and closing it closes that worker. The second job is created before the
+  // cache is refilled (which happens 200ms later), and used to get the same, already closed, worker
+  CreateTestJob("first job, uses the cached worker")->Close();
+  TestRunningJob(CreateTestJob("second job, created before the cache is refilled"), "second job");
+
+  // And after the cache has been refilled, a job gets a working cached worker again
+  Sleep(500);
+  TestRunningJob(CreateTestJob("third job, uses the refilled cached worker"), "third job");
+
+  __HS_ENABLEJOBCACHE(FALSE, DEFAULT STRING ARRAY);
+
+  CloseTest("TestJobCache: CachedWorkerReuse");
+}
+
+TestCachedWorkerReuse();
