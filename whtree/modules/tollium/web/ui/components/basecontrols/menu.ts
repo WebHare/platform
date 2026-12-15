@@ -172,13 +172,26 @@ function keepOpenAfterPointerUp(menu: MenuList) {
   window.addEventListener("pointercancel", onEnd, { capture: true, signal: done.signal });
 }
 
+//The iframe we moved focus out of when opening the menus, to give it back when they close
+let iframeToRefocus: HTMLIFrameElement | null = null;
+
 /** Move focus out of an iframe, so the keyboard events reach the menu */
 function releaseIframeFocus() {
   if (document.activeElement?.nodeName === 'IFRAME') {
+    iframeToRefocus = document.activeElement as HTMLIFrameElement;
     (document.activeElement as HTMLIFrameElement).blur();
     if (!document.activeElement || document.activeElement.nodeName === 'IFRAME')
       window.focus();
   }
+}
+
+/** Give focus back to the iframe we took it from, unless it has moved somewhere else in the meantime */
+function restoreIframeFocus() {
+  const iframe = iframeToRefocus;
+  iframeToRefocus = null;
+  //If the window lost focus (eg. to another iframe) or the user focused another element, leave the focus there
+  if (iframe?.isConnected && document.hasFocus() && (!document.activeElement || document.activeElement === document.body))
+    iframe.focus();
 }
 
 function openSubMenu(parentmenu: MenuList, li: HTMLLIElement): MenuList | null {
@@ -651,6 +664,8 @@ class MenuList {
     this.clearMenuAnchor();
     if (!activeMenus.length && tookfocus)
       releaseSemiFocus();
+    if (!activeMenus.length)
+      restoreIframeFocus();
 
     if (this.substitutionnode) {
       this.substitutionnode.replaceWith(this.el);
