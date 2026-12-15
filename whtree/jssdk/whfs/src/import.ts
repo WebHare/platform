@@ -8,7 +8,8 @@ import { dirname, join } from "path";
 import { ResourceDescriptor, unmapExternalWHFSRef, type IntExtLink, type WebHareBlob } from "@webhare/services";
 import { openAsBlob } from "fs";
 import { getType } from './describe';
-import { whfsType, type ExportedInstance } from '@webhare/whfs/src/contenttypes';
+import { deleteWHFSInstance, whfsType, type ExportedInstance } from '@webhare/whfs/src/contenttypes';
+import { listInstances } from './listinstances';
 import type { CSPContentType } from './siteprofiles';
 import { hashStream, importIntExtLink, type ExportedBlobReference, type ExportedResource, type ImportOptions } from '@webhare/services/src/descriptor';
 import { SetDataError } from '@webhare/services/src/codec-support';
@@ -412,6 +413,10 @@ export type ApplyExportedObjectOptions = {
   data?: ResourceDescriptor;
   /** Called for every instance before it's applied. Return the (modified) data to apply, or null to skip the instance */
   filterInstance?: WHFSInstanceFilter;
+  /** Remove instances the object has that aren't in `instances`, except for instances of types that are never cloned.
+   * Instances of types the source has but `filterInstance` skips are kept as they are, and so are orphaned instances
+   * (of types that are no longer defined), as the export doesn't include those either */
+  removeOtherInstances?: boolean;
   /** Receives errors and warnings. An object is still created or updated if there are errors */
   onMessage: (msg: { type: "error" | "warning"; message: string }) => void;
 };
@@ -467,6 +472,15 @@ export async function applyExportedObject(parent: WHFSFolder, name: string, exis
         continue;
     }
     await whfsType(instance.whfsType).set(finalObj.id, data, { isVisibleEdit: false, ...options.importOptions });
+  }
+
+  if (existing && options.removeOtherInstances) {
+    const keepTypes = new Set(instances.map(instance => instance.whfsType));
+    for (const instance of await listInstances(finalObj.id)) {
+      if (instance.clone === "never" || keepTypes.has(instance.namespace) || (instance.scopedType && keepTypes.has(instance.scopedType)))
+        continue;
+      await deleteWHFSInstance(finalObj.id, instance.scopedType || instance.namespace, { isVisibleEdit: false });
+    }
   }
 
   return finalObj;

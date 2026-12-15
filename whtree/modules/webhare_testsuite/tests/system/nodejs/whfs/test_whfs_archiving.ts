@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, readFileSync } from 'node:fs';
 import { listDirectory } from "@webhare/system-tools";
+import { applyExportedObject } from "@webhare/whfs/src/import";
+import { getType } from "@webhare/whfs/src/describe";
 
 const importTreeSource = toFSPath("mod::webhare_testsuite/tests/system/nodejs/data/whfs/");
 
@@ -609,6 +611,50 @@ async function testWHFSExportOptions() {
     test.eq(modified, entry.modified, `modified of '${entry.path}'`);
 }
 
+async function testApplyExportedObject() {
+  //applyExportedObject updates an object from its exported instances, eg. as returned by the WHFS API
+  await beginWork();
+  const tmpFolder = await test.getTestSiteJSTemp();
+  const file = await tmpFolder.createFile("apply-exported-object.txt", { title: "Before" });
+  await whfsType("webhare_testsuite:global.generic_test_type").set(file.id, { str: "not in the source" });
+  await whfsType("webhare_testsuite:global.type_clone_oncopy").set(file.id, { onCopyString: "old" });
+  await whfsType("webhare_testsuite:global.type_clone_never").set(file.id, { neverString: "local only" });
+  await commitWork();
+
+  const typeinfo = getType(file.type);
+  test.assert(typeinfo);
+  const instances = [
+    { whfsType: "platform:virtual.objectdata", data: { title: "After" } },
+    { whfsType: "webhare_testsuite:global.type_clone_oncopy", data: { onCopyString: "new" } }
+  ];
+  const apply = async (options: { removeOtherInstances?: boolean }) => {
+    const modified = Temporal.Instant.from("2026-01-02T03:04:05.678Z");
+    await beginWork();
+    await applyExportedObject(tmpFolder, file.name, file, typeinfo, instances, {
+      subPath: file.name,
+      importOptions: {},
+      modified,
+      onMessage: msg => { throw new Error(`Unexpected ${msg.type}: ${msg.message}`); },
+      ...options
+    });
+    await commitWork();
+    await file.refresh();
+    test.eq(modified.epochMilliseconds, file.modified.epochMilliseconds, "the modification date is the one we passed, also when removing instances");
+  };
+
+  //By default, instances the source doesn't have stay
+  await apply({});
+  test.eq("After", file.title);
+  test.eq({ onCopyString: "new" }, await whfsType("webhare_testsuite:global.type_clone_oncopy").get(file.id));
+  test.assert((await whfsType("webhare_testsuite:global.generic_test_type").listInstances()).has(file.id));
+
+  //removeOtherInstances removes them, except for instances of types that are never cloned
+  await apply({ removeOtherInstances: true });
+  test.assert(!(await whfsType("webhare_testsuite:global.generic_test_type").listInstances()).has(file.id));
+  test.eq({ onCopyString: "new" }, await whfsType("webhare_testsuite:global.type_clone_oncopy").get(file.id));
+  test.eq({ neverString: "local only" }, await whfsType("webhare_testsuite:global.type_clone_never").get(file.id));
+}
+
 test.runTests([
   test.resetWTS,
   testWHFSImportArchive,
@@ -619,4 +665,5 @@ test.runTests([
   testWHFSImportDataInMetadata,
   testWHFSImportActionsAndPrune,
   testWHFSExportOptions,
+  testApplyExportedObject,
 ]);
