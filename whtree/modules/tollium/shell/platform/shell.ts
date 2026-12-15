@@ -65,6 +65,22 @@ class FrontendLink extends LinkEndpoint {
   }
 }
 
+/** The link to the tollium:apps service, which pushes shell messages (eg. towl notifications and menu refreshes) to
+    this frontend. See mod::tollium/js/internal/tolliumapps/service.ts */
+class ShellLink extends LinkEndpoint {
+  constructor(shell: TolliumShell, linkid: string, commhost: string, frontendid: string) {
+    super({ linkid, commhost, frontendid });
+    this.onmessage = (msg: unknown) => shell.gotShellLinkMessage(msg as ShellLinkMessage);
+    this.onclosed = () => shell.gotShellLinkClosed(this);
+    this.register(shell.transportmgr);
+  }
+}
+
+export type ShellLinkMessage = {
+  type: "broadcast";
+  message: { type: string };
+};
+
 export interface ApplicationPortalService {
   //TODO: this is just a dummy to get started, we'll write up the rest of the service during the transfer from IndyShell to TolliumShell
   startApp(appname: string, options: unknown): Promise<AppStartResponse>;
@@ -78,6 +94,7 @@ export default class TolliumShell {
   tolliumservice: ApplicationPortalRPCService;
   frontendlinks = new Map<string, FrontendLink>();
   transportmgr!: TransportManager; //to be further initialized by IndyShell for now (TODO)
+  shelllink: ShellLink | null = null;
 
   constructor(setup: {
     applicationportal: string;
@@ -94,6 +111,42 @@ export default class TolliumShell {
 
   gotMetaClose(linkid: string, openapps: boolean) {
     this.frontendlinks.delete(linkid);
+  }
+
+  /** Connect to the shell link the application portal registered for this frontend
+      @param linkid - Link id from the shell settings, null when not logged in
+      @param frontendid - This page's frontend id
+  */
+  setShellLink(linkid: string | null, frontendid: string) {
+    if (this.shelllink?.options.linkid === linkid)
+      return;
+
+    if (this.shelllink) {
+      const oldlink = this.shelllink;
+      this.shelllink = null;
+      oldlink.onclosed = null;
+      oldlink.close();
+    }
+    if (linkid)
+      this.shelllink = new ShellLink(this, linkid, location.origin, frontendid);
+  }
+
+  gotShellLinkMessage(msg: ShellLinkMessage) {
+    $todd.DebugTypedLog("communication", "Received a shell link message", msg);
+    if (msg.type === "broadcast")
+      document.documentElement.dispatchEvent(new CustomEvent("tollium-shell:broadcast", { bubbles: true, cancelable: false, detail: msg.message }));
+  }
+
+  /** The shell link was closed, eg. because the tollium:apps service restarted or forgot us after we were offline */
+  gotShellLinkClosed(link: ShellLink) {
+    if (this.shelllink !== link)
+      return;
+    this.shelllink = null;
+    this.onShellLinkLost();
+  }
+
+  /** Called when the shell link is lost. Override to register the frontend again */
+  onShellLinkLost() {
   }
 
   registerApplicationFrontendLink(app: BackendApplication, data: AppSuccessfulStartResponse, commhost: string) {
