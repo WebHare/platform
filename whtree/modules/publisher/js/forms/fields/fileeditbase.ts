@@ -31,9 +31,16 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
   protected currentFiles = new Array<FormFileValue>;
   /** Maximum number of files */
   protected maxFiles;
+  /** Used to expose the `filled` custom state. null if they couldn't be attached (eg. a subclass attached them itself) */
+  #internals: ElementInternals | null = null;
 
   constructor() {
     super();
+    try {
+      this.#internals = this.attachInternals();
+    } catch {
+      //ignore, we'll just not expose our custom states
+    }
     this.root = this.attachShadow({ mode: 'open', delegatesFocus: true });
     this.maindiv = document.createElement("div");
     this.maindiv.inert = this.disabled;
@@ -72,6 +79,18 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
     this.maindiv.inert = this.disabled;
   }
 
+  /** Set the `filled` custom state if any file is set, so it can be styled with `wh-imgedit:state(filled)` */
+  #updateFilledState() {
+    try {
+      if (this.isSet())
+        this.#internals?.states.add("filled");
+      else
+        this.#internals?.states.delete("filled");
+    } catch {
+      //Chrome < 125 only accepts '--' prefixed state names. not worth a fallback, these browsers simply won't match :state(filled)
+    }
+  }
+
   get value(): FormFileValue[] {
     return this.currentFiles;
   }
@@ -100,6 +119,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
         break;
     }
     this.currentFiles = toset;
+    this.#updateFilledState();
   }
 
   _isAcceptableType(mimetype: string) {
@@ -145,6 +165,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
     }
 
     this.currentFiles.push({ fileName: file.name, file: file, link: null });
+    this.#updateFilledState();
     this.refresh();
     dompack.dispatchCustomEvent(this, 'change', { bubbles: true, cancelable: false });
   }
@@ -154,6 +175,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
       dompack.stop(evt);
 
     this.currentFiles.splice(idx, 1);
+    this.#updateFilledState();
     this.refresh();
     dompack.dispatchCustomEvent(this, 'change', { bubbles: true, cancelable: false });
   }
