@@ -106,7 +106,12 @@ type LevelData = BaseOptionFlags & ({
 type SubCommandTemplate = LevelData & {
   shortDescription?: string;
   description?: string;
+  /** Hide this subcommand from help output and autocompletion */
   hidden?: boolean;
+  /** Alternative names that also invoke this subcommand, eg. old names kept working after a rename. Aliases are never shown in help output or autocompletion. */
+  aliases?: readonly string[];
+  /** Like `aliases`, but using one of these prints a warning that the alias is deprecated and the real name should be used instead */
+  deprecatedAliases?: readonly string[];
 };
 
 export type ParseData = LevelData & {
@@ -339,6 +344,30 @@ function fixAutcompleteSuffix(ac: string) {
     return ac + '\n';
 }
 
+/** Looks up a subcommand by its name or one of its (deprecated) aliases, returns the actual name of the subcommand and its data */
+function findSubCommand<T extends SubCommandTemplate>(subCommands: Record<string, T>, arg: string): { name: string; cmdObj: T; deprecated: boolean } | undefined {
+  if (Object.hasOwn(subCommands, arg))
+    return { name: arg, cmdObj: subCommands[arg], deprecated: false };
+  for (const [name, cmdObj] of Object.entries(subCommands)) {
+    if (cmdObj.aliases?.includes(arg))
+      return { name, cmdObj, deprecated: false };
+    if (cmdObj.deprecatedAliases?.includes(arg))
+      return { name, cmdObj, deprecated: true };
+  }
+  return undefined;
+}
+
+/** Throws a CLIConfigError if an alias of a subcommand is also a subcommand name or another alias at the same level */
+function validateSubCommandAliases(subCommands: Record<string, SubCommandTemplate>, command: string[] | undefined) {
+  const seen = new Set(Object.keys(subCommands));
+  for (const cmdObj of Object.values(subCommands))
+    for (const alias of [...cmdObj.aliases ?? [], ...cmdObj.deprecatedAliases ?? []]) {
+      if (seen.has(alias))
+        throw new CLIConfigError(`Subcommand alias '${alias}' is used more than once, or clashes with a subcommand name`, command);
+      seen.add(alias);
+    }
+}
+
 function getVisibleSubCommandNames(subCommands: Record<string, SubCommandTemplate>): string[] {
   return Object.entries(subCommands)
     .filter(([, subCommand]) => !subCommand.hidden)
@@ -369,7 +398,7 @@ export function parse<
 }
 
 // Returning 'any' to make type interference easier
-async function parseInternal(data: OptArgBase, argv: string[]): Promise<any> {
+async function parseInternal(data: OptArgBase & Pick<ParseData, "name">, argv: string[]): Promise<any> {
   const parsedOpts: Record<string, unknown> = {};
   const parsedGlobalOpts: Record<string, unknown> = {};
   const parsedArgs: Record<string, unknown> = {};
@@ -507,12 +536,16 @@ async function parseInternal(data: OptArgBase, argv: string[]): Promise<any> {
       if (!gotArgument)
         gotArgument = true;
       if (level.subCommands) {
-        const cmdObj = level.subCommands[arg];
-        if (!cmdObj) {
+        validateSubCommandAliases(level.subCommands, command);
+        const match = findSubCommand(level.subCommands, arg);
+        if (!match) {
           const bestMatch = getBestMatch(arg, getVisibleSubCommandNames(level.subCommands));
           throw new CLISyntaxError(`Unknown subcommand: ${JSON.stringify(arg)}${bestMatch ? `, did you mean ${JSON.stringify(bestMatch)}?` : ``}`);
         }
-        (command ??= []).push(arg);
+        if (match.deprecated)
+          console.warn(`Warning: subcommand '${[data.name, ...command ?? [], arg].filter(_ => _).join(" ")}' is deprecated, use '${[data.name, ...command ?? [], match.name].filter(_ => _).join(" ")}' instead`);
+        const cmdObj = match.cmdObj;
+        (command ??= []).push(match.name);
         level = cmdObj;
         registerOptsAndFlags(optMap, parsedOpts, parsedGlobalOpts, false, cmdObj as OptData);
         mixedFlags = cmdObj.mixedFlags ?? mixedFlags;
@@ -629,10 +662,12 @@ export function printHelp(data: ParseData, options: { error?: CLIError; command?
     if (!levelData.subCommands || !command.length)
       break;
 
-    const cmd = command.shift()!;
-    print(`${indent}Subcommand: ${cmd}`);
+    const match = findSubCommand(levelData.subCommands, command.shift()!);
+    if (!match)
+      break;
+    print(`${indent}Subcommand: ${match.name}`);
     indent += "  ";
-    const subCmd = levelData.subCommands![cmd];
+    const subCmd = match.cmdObj;
     if (subCmd.description)
       print(`${indent}Description: ${subCmd.description}`);
 
@@ -953,12 +988,13 @@ export async function runAutoComplete(data: ParseData, argv: string[], { cwd }: 
         return getVisibleSubCommandNames(levelData.subCommands).filter(k => k.startsWith(arg)).sort().map(k => `${k}\n`);
       }
 
-      const cmdObj = levelData.subCommands[arg];
-      if (!cmdObj)
+      const match = findSubCommand(levelData.subCommands, arg);
+      if (!match)
         return [];
 
+      const cmdObj = match.cmdObj;
       levelData = cmdObj;
-      (command ??= []).push(arg);
+      (command ??= []).push(match.name);
       if (!cmdObj.subCommands && "arguments" in cmdObj)
         cmdArgs = [...cmdObj.arguments ?? []];
       registerOptsAndFlags(optMap, null, null, false, cmdObj as OptData);
