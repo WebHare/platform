@@ -251,6 +251,66 @@ RECORD FUNCTION DetectZipFile(BLOB indata, STRING ext)
 }
 
 
+/** Does this header start like an SVG document? A cheap prefix check, not an XML parse, following the same rules as
+    looksLikeSVG in @webhare/services: skips a BOM, the XML declaration, processing instructions, comments and an SVG
+    doctype and then expects an svg root element */
+BOOLEAN FUNCTION LooksLikeSVG(STRING header)
+{
+  STRING ARRAY whitespace := [" ", "\t", "\r", "\n"];
+  INTEGER pos := header LIKE "\xEF\xBB\xBF*" ? 3 : 0;
+  WHILE (TRUE)
+  {
+    WHILE (Substring(header, pos, 1) IN whitespace)
+      pos := pos + 1;
+
+    STRING skipuntil;
+    IF (Substring(header, pos, 2) = "<?")
+      skipuntil := "?>";
+    ELSE IF (Substring(header, pos, 4) = "<!--")
+      skipuntil := "-->";
+    ELSE IF (Substring(header, pos, 2) = "<!") //doctype, possibly with an internal subset
+    {
+      INTEGER namepos := pos + 9;
+      IF (ToUppercase(Substring(header, pos + 2, 7)) != "DOCTYPE" OR NOT (Substring(header, namepos, 1) IN whitespace))
+        RETURN FALSE;
+      WHILE (Substring(header, namepos, 1) IN whitespace)
+        namepos := namepos + 1;
+      IF (ToUppercase(Substring(header, namepos, 3)) != "SVG" OR NOT (Substring(header, namepos + 3, 1) IN [" ", "\t", "\r", "\n", ">", "["]))
+        RETURN FALSE; //not an SVG doctype (eg. HTML)
+
+      INTEGER subsetstart := SearchSubstring(header, "[", pos);
+      INTEGER tagend := SearchSubstring(header, ">", pos);
+      IF (subsetstart >= 0 AND subsetstart < tagend)
+      {
+        //the internal subset ends with ']', optional whitespace and '>'
+        pos := subsetstart;
+        WHILE (TRUE)
+        {
+          pos := SearchSubstring(header, "]", pos + 1);
+          IF (pos < 0)
+            RETURN FALSE; //runs past the part we looked at
+          pos := pos + 1;
+          WHILE (Substring(header, pos, 1) IN whitespace)
+            pos := pos + 1;
+          IF (Substring(header, pos, 1) = ">")
+            BREAK;
+        }
+        pos := pos + 1;
+        CONTINUE;
+      }
+      skipuntil := ">";
+    }
+    ELSE
+      RETURN Substring(header, pos, 4) = "<svg" AND Substring(header, pos + 4, 1) IN [" ", "\t", "\r", "\n", ">", "/"];
+
+    INTEGER endpos := SearchSubstring(header, skipuntil, pos + 2);
+    IF (endpos < 0)
+      RETURN FALSE; //runs past the part we looked at
+    pos := endpos + Length(skipuntil);
+  }
+  RETURN FALSE;
+}
+
 RECORD FUNCTION GuessXMLFile(STRING fileheader, STRING filename, STRINg ext)
 {
   // Apple mobile provisioning profiles contain an XML document within binary data, which makes the file type detector
@@ -259,7 +319,8 @@ RECORD FUNCTION GuessXMLFile(STRING fileheader, STRING filename, STRINg ext)
     RETURN MakeFile("application/octet-stream");
 
   //ADDME: Do an initial abortable SAX parse and actually read the root element
-  IF(SearchSubstring(fileheader, 'xmlns="http://www.w3.org/2000/svg"') != -1)
+  IF(SearchSubstring(fileheader, 'xmlns="http://www.w3.org/2000/svg"') != -1 OR SearchSubstring(fileheader, "xmlns='http://www.w3.org/2000/svg'") != -1
+     OR LooksLikeSVG(fileheader))
     RETURN MakeFile("image/svg+xml");
 
   RETURN MakeFile("text/xml");
@@ -398,15 +459,18 @@ PUBLIC RECORD FUNCTION __DetectFileType(BLOB filedata, STRING filename)
     IF (NOT RecordExists(filetype))
     {
       //Header detection failed
-      STRING upperheader := TrimWhitespace(ToUppercase(fileheader));
+      STRING upperheader := ToUppercase(fileheader);
       IF (upperheader LIKE "\xEF\xBB\xBF*") // skip UTF-8 BOM
         upperheader := SubString(upperheader, 3);
+      upperheader := TrimWhitespace(upperheader);
 
       //The better types of 'guessing'
       IF (SearchSubstring(fileheader,"<?wh")!=-1)
         filetype := GuessHarescriptFile(filename, ext);
       ELSE IF (SearchSubstring(fileheader,"<?xml ")!=-1)
         filetype := GuessXMLFile(fileheader, filename, ext);
+      ELSE IF(LooksLikeSVG(fileheader)) //SVG without an XML declaration
+        filetype := MakeFile("image/svg+xml");
       ELSE IF(upperheader LIKE "<HTML*" OR upperheader LIKE "*<!DOCTYPE HTML *" OR upperheader LIKE "*<!DOCTYPE HTML>*")
         filetype := MakeFile("text/html");
       ELSE
