@@ -14,6 +14,7 @@ import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { dbLoc } from "@webhare/services/src/symbols";
 import { exportRTDToRawHTML } from "@webhare/hscompat";
 import { openWorkflowManager } from "@webhare/whfs/src/workflow";
+import { deleteWHFSInstance } from "@webhare/whfs/src/contenttypes";
 
 void dumpSettings; //don't require us to add/remove the import while debugging
 
@@ -1012,6 +1013,56 @@ async function testXMLInstanceData() {
   await commitWork();
 }
 
+async function testDeleteInstance() {
+  await beginWork();
+  const tmpfolder = await test.getTestSiteHSTemp();
+  const testfile = await tmpfolder.createFile("deleteinstance.txt");
+  const testtype = whfsType("webhare_testsuite:global.generic_test_type");
+  await testtype.set(testfile.id, { int: 15, str: "to be deleted" });
+  await verifyNumSettings(testfile.id, "webhare_testsuite:global.generic_test_type", 2);
+
+  test.eq(true, await deleteWHFSInstance(testfile.id, "webhare_testsuite:global.generic_test_type"));
+  test.assert(!(await testtype.listInstances()).has(testfile.id));
+  await verifyNumSettings(testfile.id, "webhare_testsuite:global.generic_test_type", 0);
+  test.eqPartial({ int: 0, str: "" }, await testtype.get(testfile.id));
+  test.eq(false, await deleteWHFSInstance(testfile.id, "webhare_testsuite:global.generic_test_type"), "there's nothing left to delete");
+
+  await test.throws(/No such type/, deleteWHFSInstance(testfile.id, "webhare_testsuite:global.no_such_type"));
+  await test.throws(/No such whfs object/, deleteWHFSInstance(-1, "webhare_testsuite:global.generic_test_type"));
+
+  //Like set(), refuse to change recycled or historic objects unless ifReadOnly says otherwise
+  const recycledfile = await tmpfolder.createFile("deleteinstance-recycled.txt");
+  await testtype.set(recycledfile.id, { int: 16 });
+  await recycledfile.recycle();
+  await test.throws(/recycled or historic/, deleteWHFSInstance(recycledfile.id, "webhare_testsuite:global.generic_test_type"));
+  test.eq(false, await deleteWHFSInstance(recycledfile.id, "webhare_testsuite:global.generic_test_type", { ifReadOnly: "skip" }));
+  test.assert((await testtype.listInstances()).has(recycledfile.id));
+  test.eq(true, await deleteWHFSInstance(recycledfile.id, "webhare_testsuite:global.generic_test_type", { ifReadOnly: "update" }));
+  test.assert(!(await testtype.listInstances()).has(recycledfile.id));
+  await commitWork();
+
+  //Like set(), deleting updates the modification date unless the type is never cloned or isVisibleEdit says otherwise
+  const scenarios = [
+    { type: "webhare_testsuite:global.type_clone_oncopy", data: { onCopyString: "x" }, isVisibleEdit: undefined, expectModDateChange: true },
+    { type: "webhare_testsuite:global.type_clone_oncopy", data: { onCopyString: "x" }, isVisibleEdit: false, expectModDateChange: false },
+    { type: "webhare_testsuite:global.type_clone_never", data: { neverString: "x" }, isVisibleEdit: undefined, expectModDateChange: false },
+    { type: "webhare_testsuite:global.type_clone_never", data: { neverString: "x" }, isVisibleEdit: true, expectModDateChange: true },
+  ] as const;
+  for (const scenario of scenarios) {
+    await beginWork();
+    await whfsType(scenario.type).set(testfile.id, scenario.data, { isVisibleEdit: false });
+    await commitWork();
+    await testfile.refresh();
+    const oldModified = testfile.modified;
+
+    await beginWork();
+    test.eq(true, await deleteWHFSInstance(testfile.id, scenario.type, { isVisibleEdit: scenario.isVisibleEdit }));
+    await commitWork();
+    await testfile.refresh();
+    test.eq(scenario.expectModDateChange, Temporal.Instant.compare(oldModified, testfile.modified) !== 0, `Modification date expectation failed (type=${scenario.type}, isVisibleEdit=${scenario.isVisibleEdit})`);
+  }
+}
+
 async function testRecycle() {
   //test updating recycled objects
   await beginWork();
@@ -1074,5 +1125,6 @@ test.runTests([
   testExportImport,
   testVisitor,
   testSnapshotInstanceData,
+  testDeleteInstance,
   testRecycle
 ]);

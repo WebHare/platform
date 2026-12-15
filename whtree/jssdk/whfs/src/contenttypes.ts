@@ -446,6 +446,41 @@ class WHFSTypeAccessor<GetFormat extends object, SetFormat extends object, Expor
   }
 }
 
+/** Remove the instance of a WHFS type from an object, if it has one
+ * @param objectId - Object to remove the instance from. Throws if it doesn't exist
+ * @param type - WHFS type (scoped type or namespace) of the instance
+ * @param options - Set `isVisibleEdit` to control whether the object's modification date is updated. Defaults to
+ *   updating it unless the type is never cloned, like `set()` does. `ifReadOnly` controls what happens with recycled or
+ *   historic objects, like for `set()`: fail (the default), skip or actually delete ("update")
+ * @returns True if the object had an instance of this type and it was removed
+ */
+export async function deleteWHFSInstance(objectId: number, type: string, options?: Pick<InstanceSetOptions, "isVisibleEdit" | "ifReadOnly">): Promise<boolean> {
+  const descr = await describeWHFSType(type);
+  if (!descr.id)
+    throw new Error(`You cannot delete instances of type '${type}'`);
+  const objinfo = await __openWHFSObj(0, objectId, undefined, false, "deleteInstance", true, false);
+  if (options?.ifReadOnly !== 'update' && isHistoricWHFSSpace(objinfo.whfsPath)) {
+    if (options?.ifReadOnly !== 'skip') //ie "fail"
+      throw new Error(`Attempting to delete instance data on recycled or historic object #${objectId}`);
+    return false;
+  }
+
+  //fs_settings rows are removed by the cascading delete
+  const deleted = await db<PlatformDB>().deleteFrom("system.fs_instances").where("fs_type", "=", descr.id).where("fs_object", "=", objectId).returning("id").execute();
+  if (!deleted.length)
+    return false;
+
+  if (descr.namespace === "http://www.webhare.net/xmlns/publisher/sitesettings") {
+    whfsFinishHandler().siteUpdated(objectId, { siteProfileRefs: true });
+    whfsFinishHandler().checkSiteSettings();
+  }
+  if (options?.isVisibleEdit ?? descr.clone !== "never")
+    whfsFinishHandler().triggerEmptyUpdateOnCommit(objectId);
+  else
+    whfsFinishHandler().triggerReindexOnCommit(objectId);
+  return true;
+}
+
 export interface VisitedResourceContext {
   fsObject: number;
   fieldType: MemberType & ("file" | "richTextDocument" | "compoundDocument" | "formDefinition");

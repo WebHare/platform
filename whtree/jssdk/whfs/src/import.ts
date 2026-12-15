@@ -8,7 +8,8 @@ import { dirname, join } from "path";
 import { ResourceDescriptor, unmapExternalWHFSRef, type IntExtLink, type WebHareBlob } from "@webhare/services";
 import { openAsBlob } from "fs";
 import { getType } from './describe';
-import { whfsType, type ExportedInstance } from '@webhare/whfs/src/contenttypes';
+import { deleteWHFSInstance, whfsType, type ExportedInstance } from '@webhare/whfs/src/contenttypes';
+import { listInstances } from './listinstances';
 import type { CSPContentType } from './siteprofiles';
 import { hashStream, importIntExtLink, type ExportedBlobReference, type ExportedResource, type ImportOptions } from '@webhare/services/src/descriptor';
 import { SetDataError } from '@webhare/services/src/codec-support';
@@ -376,63 +377,113 @@ class ImportSession {
       return;
     }
 
-    const importOptions: ImportOptions = {
-      unmapWhfsLink: ref => this.unmapWhfsLink(storeFolder.whfsPath + (typeinfo.foldertype && !isTarget ? item.name + "/" : ""), item.subPath, ref),
-      importFile: file => this.importFile(typeinfo.foldertype ? item.subPath : dirname(item.subPath), item.subPath, file, this.options),
-      ...pick(this.options || {}, ["allowResourceImports"])
-    };
-    const objectData = meta?.instances?.find(instance => instance.whfsType === "platform:virtual.objectdata")?.data;
-    let baseMetadata: CreateFileMetadata & CreateFolderMetadata = {};
-
-    if (objectData) {
-      //A separate data file takes precedence, so don't resolve (and fail on) the 'data' in the metadata
-      const resolveResult = await resolveVirtualMetadata({ hasData: Boolean(typeinfo.filetype?.blobiscontent) }, item.blob ? omit(objectData, ["data"]) : objectData, importOptions);
-      resolveResult.errors.forEach(error => this.result.messages.push({ subPath: item.subPath, type: "error", message: error }));
-      if (resolveResult.data)
-        baseMetadata = resolveResult.data;
-    }
-
-    if (item.id)
-      baseMetadata.id = item.id; //pre-allocated ID
-
-    if (item.blob) {
-      baseMetadata.data = await ResourceDescriptor.fromBlob(await item.blob());
-    }
-
-    baseMetadata.type = typeinfo?.scopedtype || typeinfo?.namespace;
-    baseMetadata.modified = this.importDT; //override modified to ensure all items touched by the import have the same modified date (makes testing easier and also makes sense as we're essentially doing a bulk update of all these items)
-
-    let finalObj: WHFSObject;
-    if (exists) {
-      finalObj = exists;
-      await finalObj.update({
-        ...baseMetadata,
-
-      });
-    } else {
-      finalObj = await storeFolder[typeinfo.foldertype ? "createFolder" : "createFile"](item.name, {
-        created: this.importDT,
-        ...baseMetadata
-      });
-    }
+    const finalObj = await applyExportedObject(storeFolder, item.name, exists, typeinfo, meta?.instances || [], {
+      subPath: item.subPath,
+      importOptions: {
+        unmapWhfsLink: ref => this.unmapWhfsLink(storeFolder.whfsPath + (typeinfo.foldertype && !isTarget ? item.name + "/" : ""), item.subPath, ref),
+        importFile: file => this.importFile(typeinfo.foldertype ? item.subPath : dirname(item.subPath), item.subPath, file, this.options),
+        ...pick(this.options || {}, ["allowResourceImports"])
+      },
+      //all items touched by the import get the same modified date (makes testing easier and also makes sense as we're essentially doing a bulk update of all these items)
+      modified: this.importDT,
+      id: item.id,
+      data: item.blob ? await ResourceDescriptor.fromBlob(await item.blob()) : undefined,
+      filterInstance: this.options?.filterInstance,
+      onMessage: msg => this.result.messages.push({ subPath: item.subPath, ...msg })
+    });
 
     if (!isTarget)
       this.outputMap.set("/" + toCLocaleLowercase(item.subPath), finalObj);
     this.addAction(item.subPath, exists ? "update" : "create");
+  }
+}
 
-    for (const instance of meta?.instances || []) {
-      if (instance.whfsType === "platform:virtual.objectdata")
+export type ApplyExportedObjectOptions = {
+  /** Path of the object, used in messages and passed to `filterInstance` */
+  subPath: string;
+  /** Options for importing the instance data, eg. to resolve links and files */
+  importOptions: ImportOptions;
+  /** Modification date to set */
+  modified: Temporal.Instant;
+  /** Creation date for a new object. Defaults to `modified` */
+  created?: Temporal.Instant;
+  /** Pre-allocated ID for a new object */
+  id?: number;
+  /** File data. Takes precedence over the `data` in the `platform:virtual.objectdata` instance */
+  data?: ResourceDescriptor;
+  /** Called for every instance before it's applied. Return the (modified) data to apply, or null to skip the instance */
+  filterInstance?: WHFSInstanceFilter;
+  /** Remove instances the object has that aren't in `instances`, except for instances of types that are never cloned.
+   * Instances of types the source has but `filterInstance` skips are kept as they are, and so are orphaned instances
+   * (of types that are no longer defined), as the export doesn't include those either */
+  removeOtherInstances?: boolean;
+  /** Receives errors and warnings. An object is still created or updated if there are errors */
+  onMessage: (msg: { type: "error" | "warning"; message: string }) => void;
+};
+
+/** Create or update an object from its exported type and instances, as they appear in a WHFS export or the WHFS API
+ * @param parent - Folder to create the object in
+ * @param name - Name for a new object
+ * @param existing - Object to update, or null to create a new one in `parent`
+ * @param typeinfo - Type of the object. The caller should verify it's a file or folder type as required
+ * @param instances - Instances of the object, including `platform:virtual.objectdata` for its properties
+ * @param options - Options
+ * @returns The created or updated object
+ */
+export async function applyExportedObject(parent: WHFSFolder, name: string, existing: WHFSObject | null, typeinfo: CSPContentType, instances: ExportedInstance[], options: ApplyExportedObjectOptions): Promise<WHFSObject> {
+  const objectData = instances.find(instance => instance.whfsType === "platform:virtual.objectdata")?.data;
+  let baseMetadata: CreateFileMetadata & CreateFolderMetadata = {};
+
+  if (objectData) {
+    //Separate file data takes precedence, so don't resolve (and fail on) the 'data' in the metadata
+    const resolveResult = await resolveVirtualMetadata({ hasData: Boolean(typeinfo.filetype?.blobiscontent) }, options.data ? omit(objectData, ["data"]) : objectData, options.importOptions);
+    resolveResult.errors.forEach(error => options.onMessage({ type: "error", message: error }));
+    if (resolveResult.data)
+      baseMetadata = resolveResult.data;
+  }
+
+  if (options.id)
+    baseMetadata.id = options.id;
+  if (options.data)
+    baseMetadata.data = options.data;
+
+  baseMetadata.type = typeinfo.scopedtype || typeinfo.namespace;
+  baseMetadata.modified = options.modified;
+
+  let finalObj: WHFSObject;
+  if (existing) {
+    finalObj = existing;
+    await finalObj.update(baseMetadata);
+  } else {
+    finalObj = await parent[typeinfo.foldertype ? "createFolder" : "createFile"](name, {
+      created: options.created ?? options.modified,
+      ...baseMetadata
+    });
+  }
+
+  //Instance updates don't change the modification date (isVisibleEdit: false), we've set it ourselves
+  for (const instance of instances) {
+    if (instance.whfsType === "platform:virtual.objectdata")
+      continue;
+    let data: object | null = instance.data as object || {};
+    if (options.filterInstance) {
+      data = options.filterInstance({ subPath: options.subPath, whfsType: instance.whfsType, data });
+      if (!data)
         continue;
-      let data: object | null = instance.data as object || {};
-      if (this.options?.filterInstance) {
-        data = this.options.filterInstance({ subPath: item.subPath, whfsType: instance.whfsType, data });
-        if (!data)
-          continue;
-      }
-      const typeHandler = whfsType(instance.whfsType);
-      await typeHandler.set(finalObj.id, data, { isVisibleEdit: false, ...importOptions });
+    }
+    await whfsType(instance.whfsType).set(finalObj.id, data, { isVisibleEdit: false, ...options.importOptions });
+  }
+
+  if (existing && options.removeOtherInstances) {
+    const keepTypes = new Set(instances.map(instance => instance.whfsType));
+    for (const instance of await listInstances(finalObj.id)) {
+      if (instance.clone === "never" || keepTypes.has(instance.namespace) || (instance.scopedType && keepTypes.has(instance.scopedType)))
+        continue;
+      await deleteWHFSInstance(finalObj.id, instance.scopedType || instance.namespace, { isVisibleEdit: false });
     }
   }
+
+  return finalObj;
 }
 
 /** Reduce items with separate data to a list of unique entries with their metadata */
