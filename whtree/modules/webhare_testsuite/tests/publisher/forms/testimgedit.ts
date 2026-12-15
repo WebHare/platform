@@ -63,6 +63,7 @@ test.runTests(
         const imgCompRoot = test.qR('#rtdtest-img').shadowRoot;
         test.assert(imgCompRoot);
         test.assert(imgCompRoot.querySelector('img'), 'no image present #2');
+        test.assert(test.qR('#rtdtest-img').matches(':state(filled)'), 'a prefilled field should be in filled state');
         const imgurl = imgCompRoot.querySelector('img')?.src;
         test.assert(imgurl, 'no image url');
         const imginfo = await loadImage(imgurl);
@@ -122,6 +123,15 @@ test.runTests(
         await test.waitForUI();
         test.assert(imgCompRoot.querySelector('img'), 'enter on the placeholder should have uploaded an image');
         test.assert(test.qR('#rtdtest-img').matches(':state(filled)'));
+
+        //space works too
+        test.click(test.qR(imgCompRoot, '.image__deletebutton'));
+        test.assert(!imgCompRoot.querySelector('img'), 'image should be gone after delete');
+        test.qR(imgCompRoot, '.image--placeholder').focus();
+        prepareUpload(['/tollium_todd.res/webhare_testsuite/tollium/landscape_4.jpg']);
+        await test.pressKey(' ');
+        await test.waitForUI();
+        test.assert(imgCompRoot.querySelector('img'), 'space on the placeholder should have uploaded an image');
       }
     },
     {

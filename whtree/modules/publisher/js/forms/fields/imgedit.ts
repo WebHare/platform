@@ -34,13 +34,17 @@ interface ImgEditTexts {
   selectFile?: string;
 }
 
-/** Get the name to show for an image, falling back to the last part of its link for images without a filename */
+/** Get the name to show for an image, falling back to the last part of its link for images without a filename
+    (only for http(s) links, the path of eg. a data: or blob: URL isn't a name) */
 function getDisplayName(file: FormFileValue): string {
   if (file.fileName || !file.link)
     return file.fileName;
 
   try {
-    return decodeURIComponent(new URL(file.link, location.href).pathname.split("/").pop() || "");
+    const url = new URL(file.link, location.href);
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      return "";
+    return decodeURIComponent(url.pathname.split("/").pop() || "");
   } catch {
     return "";
   }
@@ -149,15 +153,16 @@ export class ImgEditElement extends FileEditElement {
       });
       /* the select button is hidden by default (like the filename above), show it using eg
          ::part(selectbutton) { display: inline-block }. it's not focusable by itself:
-         the placeholder is the control, clicks on the button bubble to the placeholder's upload handler */
+         the placeholder is the control, clicks on the button bubble to the placeholder's upload handler.
+         not part="button": existing ::part(button) rules were written for the delete button */
       const selectbutton = dompack.create("button", {
         type: "button",
         class: "image__selectbutton wh-form__button wh-form__uploadfieldselect",
-        part: "button selectbutton",
+        part: "selectbutton",
         hidden: true,
-        tabIndex: -1,
-        ariaHidden: "true"
+        tabIndex: -1
       });
+      selectbutton.setAttribute("aria-hidden", "true");
       selectbutton.append(dompack.create("span", {
         class: "wh-form__buttonlabel",
         textContent: ImgEditElement.texts?.selectFile || getTid("publisher:site.forms.selectfile")
@@ -165,10 +170,14 @@ export class ImgEditElement extends FileEditElement {
       imgholder.append(contentwrapper, selectbutton);
       contentwrapper.append(uploadicon, explain);
       imgholder.tabIndex = 0;
-      imgholder.role = "button";
+      imgholder.setAttribute("role", "button");
       imgholder.addEventListener("keydown", evt => {
-        if ((evt.key === "Enter" || evt.key === " ") && !evt.repeat)
-          void this.uploadFile(evt); //also prevents the page from scrolling on space
+        if ((evt.key !== "Enter" && evt.key !== " ") || evt.ctrlKey || evt.metaKey || evt.altKey)
+          return;
+
+        evt.preventDefault(); //also for repeats, or holding space would scroll the page
+        if (!evt.repeat)
+          void this.uploadFile(evt);
       });
       this.setupUploadButton(imgholder);
       nodes.push(imgholder);
