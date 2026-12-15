@@ -768,6 +768,11 @@ MACRO ScanBlobTest()
   TestEq(0, imgl1.width);
   TestEq("text/html", imgl1.mimetype);
 
+  // WEBP and AVIF headers on data that can't be decoded as an image used to crash with "Column 'MEDIATYPE' does not exist"
+  TestEq("application/octet-stream", ScanBlob(StringToBlob("RIFF\x10\x00\x00\x00WEBPVP8 \x04\x00\x00\x00junk"), "test.webp").mimetype);
+  TestEq("application/octet-stream", ScanBlob(StringToBlob("\x00\x00\x00\x1CftypavifJUNKJUNKJUNK"), "test.avif").mimetype);
+  TestEq("application/octet-stream", ScanBlob(StringToBlob("\x00\x00\x00\x1Cftypmif1JUNKJUNKJUNK"), "test.avif").mimetype); //not an 'avif' brand, detected by its extension
+
   // Test decoding a non-zip file with .zip extension
   TestEQMembers(
       [ mimetype := "application/octet-stream"
