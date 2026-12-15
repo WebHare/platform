@@ -71,17 +71,6 @@ xmlCharEncoding GetEncoding(std::string encoding);
 std::string GetNodeName(xmlNodePtr node);
 std::string GetNodeContent(xmlNodePtr node);
 
-struct XMLBlobData
-{
-        XMLBlobData(HSVM *_hsvm, int _blobid)
-        : hsvm(_hsvm)
-        , blobid(_blobid)
-        {}
-
-        HSVM *hsvm;
-        int blobid;
-};
-
 /** Shared reference to an XML document. The xml document is deleted when
     the last reference has been deleted
 
