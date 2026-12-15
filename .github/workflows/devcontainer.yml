@@ -22,6 +22,7 @@ defaults:
 jobs:
   builddocker:
     name: Build Docker
+    if: github.event_name != 'schedule' || github.repository != 'WebHare/platform-security' # already scheduled in WebHare/platform
     # See https://github.com/actions/runner-images
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name && vars.WHBUILD_RUNNER && fromJSON(vars.WHBUILD_RUNNER) || 'ubuntu-26.04' }}
     steps:
@@ -33,6 +34,7 @@ jobs:
 
   make-install:
     name: Make install
+    if: github.event_name != 'schedule' || github.repository != 'WebHare/platform-security' # already scheduled in WebHare/platform
     # See https://github.com/actions/runner-images
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name && vars.WHBUILD_RUNNER && fromJSON(vars.WHBUILD_RUNNER) || 'ubuntu-26.04' }}
     steps:

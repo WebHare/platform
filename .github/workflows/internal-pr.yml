@@ -22,6 +22,13 @@ permissions:
 
 jobs:
   ci:
+    # WebHare/platform-security skips pushes to main and release/ branches: those are synced from WebHare/platform (see
+    # repo-sync.yml's branches filter) and are already built there. Its other branches (eg. feature/, security/ and
+    # cherry-pick/) are built as usual
+    if: >-
+      github.repository != 'WebHare/platform-security' ||
+      github.event_name == 'workflow_dispatch' ||
+      !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
     uses: ./.github/workflows/ci.yml
     with:
       WEBHARE_WEBSERVER: ${{ inputs.WEBHARE_WEBSERVER || '' }}
