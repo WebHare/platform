@@ -1,11 +1,14 @@
 <?wh
 
 LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::internet/urls.whlib";
+LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::publisher/lib/control.whlib";
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
 LOADLIB "mod::publisher/lib/testframework.whlib";
 
+LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::system/lib/webserver/whdebug.whlib";
 
@@ -158,7 +161,32 @@ MACRO ApiTest()
   TestEq(TRUE, formresult.success);
 }
 
+MACRO RTDImageUploadTest() {
+  OBJECT formobj := OpenTestsuiteSite()->OpenByPath("testpages/formtest");
+  WaitForPublishCompletion(formobj->id);
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1"));
+  OBJECT tester := OpenFormsapiFormTester(testfw->browser);
+
+  //An RTD field whose RTD type allows images accepts an upload of an image
+  RECORD instructions := tester->Invoke(DEFAULT RECORD, "rtd.requestImageUpload", VARIANT[ [ files := [[ name := "kikker.jpg", size := 1000, type := "image/jpeg" ]] ] ]).result;
+  TestEq(TRUE, instructions.session_id != "");
+  TestThrowsLike("*Unsupported image type*", PTR tester->Invoke(DEFAULT RECORD, "rtd.requestImageUpload", VARIANT[ [ files := [[ name := "x.svg", size := 1000, type := "image/svg+xml" ]] ] ]));
+  //Other fields don't accept uploads this way
+  TestThrowsLike("*has no function*", PTR tester->Invoke(DEFAULT RECORD, "img.requestImageUpload", VARIANT[ [ files := [[ name := "kikker.jpg", size := 1000, type := "image/jpeg" ]] ] ]));
+
+  //Trade an upload in for the URL to show it with. That only works once
+  BLOB image := GetWebhareResource("mod::webhare_testsuite/data/test/landscape_5.jpg");
+  STRING token := CallJS("@mod-tollium/js/internal/tolliumcalls.ts#mockUpload", [[ filename := "upload", data := image, mimetype := "image/jpeg" ]])[0].token;
+  STRING url := tester->Invoke(DEFAULT RECORD, "rtd.getUploadedImageURL", VARIANT[ token, "My Kikker.jpg" ]).result;
+  TestEqLike("/.wh/ea/uc/*", url);
+  TestThrowsLike("*No file found*", PTR tester->Invoke(DEFAULT RECORD, "rtd.getUploadedImageURL", VARIANT[ token, "My Kikker.jpg" ]));
+
+  //The old anonymous upload RPC is gone: the service answers a function it doesn't have with '403 Could not find function'
+  TestThrowsLike("*http code: 403*", PTR testfw->browser->CallJSONRPC(ResolveToAbsoluteURL(formobj->url, "/wh_services/publisher/forms"), "GetUploadedFileFinalURL", "data:image/jpeg;base64,AAAA"));
+}
+
 RunTestFramework([ PTR TestTestsuiteForms
                  , PTR ApiTest
+                 , PTR RTDImageUploadTest
                  //, PTR TestUpload - upload code has changed too much, we'll rely on clientside testing
                  ]);

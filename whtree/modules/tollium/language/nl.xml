@@ -545,6 +545,8 @@
       </textgroup>
     </textgroup>
     <textgroup gid="rte">   <!-- components.rte -->
+      <text tid="imagetoolarge">Deze afbeelding is te groot. Afbeeldingen mogen maximaal <param p="1"/> MB zijn.</text>
+      <text tid="imageuploadfailed">De afbeelding kon niet worden toegevoegd.</text>
       <text tid="inspect">Inspecteer</text>
       <text tid="properties">Eigenschappen</text>
       <text tid="table_addcolumn_after">Kolom toevoegen aan de rechterkant</text>
