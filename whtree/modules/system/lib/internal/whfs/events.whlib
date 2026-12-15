@@ -502,55 +502,82 @@ STATIC OBJECTTYPE WHFSCommitHandler EXTEND TransactionFinishHandlerBase <
   }
 >;
 
-OBJECTTYPE WHFSWasmCommitHandler <
+/// Resets uncommitted_fstypes_changes when JavaScript work that changed WHFS types ends
+STATIC OBJECTTYPE FSTypesChangesFlagResetter EXTEND TransactionFinishHandlerBase <
+  UPDATE PUBLIC MACRO OnCommit()
+  {
+    uncommitted_fstypes_changes := FALSE;
+  }
+
+  UPDATE PUBLIC MACRO OnRollback()
+  {
+    uncommitted_fstypes_changes := FALSE;
+  }
+>;
+
+/** Invoke a method of the JavaScript WHFS finish handler of the current work
+    @param options CallJS options
+    @param method Method to invoke
+    @param args Arguments
+*/
+MACRO CallWHFSFinishHandler(RECORD options, STRING method, VARIANT ARRAY args) __ATTRIBUTES__(VARARG)
+{
+  CallJS(options, "@webhare/whfs/src/finishhandler.ts#__callWHFSFinishHandlerForHS", method, args);
+}
+
+/* Commit handler for work run by JavaScript (always in WASM, and after BeginWork([ js := TRUE ]) in native mode). It
+   forwards everything to the JavaScript WHFS finish handler of the work, so changes made by HareScript and JavaScript
+   are processed together (and commit actions don't run twice)
+*/
+OBJECTTYPE WHFSForwardingCommitHandler <
   PUBLIC MACRO FilePublicationFinished(INTEGER parentsite, INTEGER folderid, INTEGER fileid)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("filePublicationFinished", NullIfZero(parentsite), NullIfZero(folderid), fileid);
+    CallWHFSFinishHandler(DEFAULT RECORD, "filePublicationFinished", NullIfZero(parentsite), NullIfZero(folderid), fileid);
   }
 
   PUBLIC MACRO FolderRepublish(INTEGER parentsite, INTEGER objectid)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("folderRepublish", NullIfZero(parentsite), objectid);
+    CallWHFSFinishHandler(DEFAULT RECORD, "folderRepublish", NullIfZero(parentsite), objectid);
   }
 
   PUBLIC MACRO FileRepublish(INTEGER parentsite, INTEGER folderid, INTEGER fileid)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("fileRepublish", NullIfZero(parentsite), NullIfZero(folderid), fileid);
+    CallWHFSFinishHandler(DEFAULT RECORD, "fileRepublish", NullIfZero(parentsite), NullIfZero(folderid), fileid);
   }
 
   PUBLIC MACRO ObjectCreate(INTEGER parentsite, INTEGER folderid, INTEGER objectid, BOOLEAN isfolder)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("objectCreate", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
+    CallWHFSFinishHandler(DEFAULT RECORD, "objectCreate", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
   }
 
   PUBLIC MACRO ObjectUpdate(INTEGER parentsite, INTEGER folderid, INTEGER objectid, BOOLEAN isfolder)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("objectUpdate", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
+    CallWHFSFinishHandler(DEFAULT RECORD, "objectUpdate", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
   }
 
   PUBLIC MACRO ObjectHistoryChange(INTEGER parentsite, INTEGER folderid, INTEGER objectid, BOOLEAN isfolder)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("objectHistoryChange", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
+    CallWHFSFinishHandler(DEFAULT RECORD, "objectHistoryChange", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
   }
 
   PUBLIC MACRO ObjectRename(INTEGER parentsite, INTEGER folderid, INTEGER objectid, BOOLEAN isfolder)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("objectRename", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
+    CallWHFSFinishHandler(DEFAULT RECORD, "objectRename", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
   }
 
   PUBLIC MACRO ObjectMove(INTEGER oldparentsite, INTEGER oldfolderid, INTEGER newparentsite, INTEGER newfolderid, INTEGER objectid, BOOLEAN isfolder)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("objectMove", NullIfZero(oldparentsite), NullIfZero(oldfolderid), NullIfZero(newparentsite), NullIfZero(newfolderid), objectid, isfolder);
+    CallWHFSFinishHandler(DEFAULT RECORD, "objectMove", NullIfZero(oldparentsite), NullIfZero(oldfolderid), NullIfZero(newparentsite), NullIfZero(newfolderid), objectid, isfolder);
   }
 
   PUBLIC MACRO ObjectDelete(INTEGER parentsite, INTEGER folderid, INTEGER objectid, BOOLEAN isfolder)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("objectDelete", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
+    CallWHFSFinishHandler(DEFAULT RECORD, "objectDelete", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
   }
 
   PUBLIC MACRO Unpublished(INTEGER parentsite, INTEGER folderid, INTEGER objectid)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("fileUnpublish", NullIfZero(parentsite), NullIfZero(folderid), objectid);
+    CallWHFSFinishHandler(DEFAULT RECORD, "fileUnpublish", NullIfZero(parentsite), NullIfZero(folderid), objectid);
   }
 
   // There are modules that call this function without the isfolder parameter, so make it optional
@@ -559,58 +586,69 @@ OBJECTTYPE WHFSWasmCommitHandler <
     IF (TypeID(isfolder) = TypeID(RECORD))
       isfolder := SELECT AS BOOLEAN COLUMN isfolder FROM system.fs_objects WHERE id = objectid;
 
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("objectReordered", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
+    CallWHFSFinishHandler(DEFAULT RECORD, "objectReordered", NullIfZero(parentsite), NullIfZero(folderid), objectid, isfolder);
   }
 
   PUBLIC MACRO FolderIndexDocUpdated(INTEGER parentsite, INTEGER parentfolder, INTEGER folderid)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("folderIndexDocUpdated", NullIfZero(parentsite), NullIfZero(parentfolder), folderid);
+    CallWHFSFinishHandler(DEFAULT RECORD, "folderIndexDocUpdated", NullIfZero(parentsite), NullIfZero(parentfolder), folderid);
   }
 
   PUBLIC MACRO SiteUpdated(INTEGER siteid, RECORD options) {
     options := ValidateOptions(CELL[ site_profile_refs := FALSE, analyze_output := FALSE ], options);
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call([ camelcase := TRUE ], "siteUpdated", siteid, options);
+    CallWHFSFinishHandler([ camelcase := TRUE ], "siteUpdated", siteid, options);
   }
 
   PUBLIC MACRO AddCompletionEvent(RECORD data)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("addCompletionEvent", data);
+    CallWHFSFinishHandler(DEFAULT RECORD, "addCompletionEvent", data);
   }
 
   PUBLIC MACRO TriggerSiteSettingsCheckOnCommit()
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("checkSiteSettings");
+    CallWHFSFinishHandler(DEFAULT RECORD, "checkSiteSettings");
   }
 
   PUBLIC MACRO RemoveLinkCheckedSettings(INTEGER64 ARRAY settingids)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("removeLinkCheckSettings", settingids);
+    CallWHFSFinishHandler(DEFAULT RECORD, "removeLinkCheckSettings", settingids);
   }
 
   PUBLIC MACRO AddLinkCheckedSettings(INTEGER64 ARRAY settingids)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("addLinkCheckSettings", settingids);
+    CallWHFSFinishHandler(DEFAULT RECORD, "addLinkCheckSettings", settingids);
   }
 
   PUBLIC MACRO FSTypesChanged()
   {
+    /* Bypass the types cache of fsctypes.whlib until the work ends. The JavaScript handler broadcasts the types event,
+       so in native JavaScript work we only need to reset the flag when the work ends */
     uncommitted_fstypes_changes := TRUE;
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("fsTypesChanged");
+    IF (NOT IsWasm())
+    {
+      OBJECT trans := __INTERNAL_GetSystemSchemaBinding();
+      IF (NOT ObjectExists(trans->GetFinishHandler("system:whfs.jstypeschanges")))
+        trans->SetFinishHandler("system:whfs.jstypeschanges", NEW FSTypesChangesFlagResetter);
+    }
+    CallWHFSFinishHandler(DEFAULT RECORD, "fsTypesChanged");
   }
 
   PUBLIC OBJECT FUNCTION WaitForChangesIndexed()
   {
+    //The promise resolves after the commit, so we can't wait for it through the CallJS service
+    IF (NOT IsWasm())
+      THROW NEW Exception("WaitForChangesIndexed is not supported in JavaScript work");
     RETURN CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("waitForChangesIndexed");
   }
 
   PUBLIC MACRO TriggerEmptyUpdateOnCommit(INTEGER fsobj)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("triggerEmptyUpdateOnCommit", fsobj);
+    CallWHFSFinishHandler(DEFAULT RECORD, "triggerEmptyUpdateOnCommit", fsobj);
   }
 
   PUBLIC MACRO TriggerReindexOnCommit(INTEGER fsobj)
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("triggerReindexOnCommit", fsobj);
+    CallWHFSFinishHandler(DEFAULT RECORD, "triggerReindexOnCommit", fsobj);
   }
 
   PUBLIC MACRO DoDeleteOrRecycle(INTEGER parentsite, INTEGER folderid, INTEGER objectid, BOOLEAN is_recycle, BOOLEAN isfolder)
@@ -633,19 +671,19 @@ OBJECTTYPE WHFSWasmCommitHandler <
 
   PUBLIC MACRO UpdateSiteProfiles()
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("updateSiteProfiles");
+    CallWHFSFinishHandler(DEFAULT RECORD, "updateSiteProfiles");
   }
 
   PUBLIC MACRO UpdateWebserverConfig()
   {
-    CallJS("@webhare/whfs/src/finishhandler.ts#whfsFinishHandler")->Call("updateWebserverConfig");
+    CallWHFSFinishHandler(DEFAULT RECORD, "updateWebserverConfig");
   }
 >;
 
 PUBLIC OBJECT FUNCTION GetWHFSCommitHandler()
 {
-  IF (IsWasm())
-    RETURN NEW WHFSWasmCommitHandler;
+  IF (IsWasm() OR (HavePrimaryTransaction() AND GetPrimary()->IsJSTransaction()))
+    RETURN NEW WHFSForwardingCommitHandler;
 
   OBJECT this_trans := __INTERNAL_GetSystemSchemaBinding();
 

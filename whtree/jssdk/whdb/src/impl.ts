@@ -484,11 +484,19 @@ export class WHDBConnectionImpl implements WHDBConnection {
     return await this.checkState(true).nextVals(table, howMany);
   }
 
+  /** Set by the CallJS service while native HareScript owns the work (BeginWork([ js := TRUE ])): only HareScript
+      can end it then, not the JavaScript functions it calls */
+  __workOwnedByHareScript = false;
+
   async commitWork(): Promise<void> {
+    if (this.__workOwnedByHareScript)
+      throw new Error(`This work was opened by HareScript with BeginWork([ js := TRUE ]), only HareScript can commit it`);
     return this.checkState(true).commit();
   }
 
   async rollbackWork(): Promise<void> {
+    if (this.__workOwnedByHareScript)
+      throw new Error(`This work was opened by HareScript with BeginWork([ js := TRUE ]), only HareScript can roll it back`);
     return this.checkState(true).rollback();
   }
 

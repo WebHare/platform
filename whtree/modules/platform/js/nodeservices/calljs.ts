@@ -1,6 +1,6 @@
 /* The invoke service implements CallJS if invoked from native HareScript */
 
-import { WorkerPool } from "@mod-system/js/internal/openapi/workerpool";
+import { WorkerPool, type WorkerReservation } from "@mod-system/js/internal/openapi/workerpool";
 import bridge from "@mod-system/js/internal/whmanager/bridge";
 import { debugFlags } from "@webhare/env";
 import { toAuthAuditContext, type HarescriptJSCallContext } from "@webhare/hscompat/src/context";
@@ -11,6 +11,8 @@ import { omit, pick, toCamelCase, toSnakeCase, typedEntries, typedFromEntries, t
 import * as v8 from "node:v8";
 import { decodeFromMessageTransfer, encodeforMessageTransfer } from "./nodeipchelper";
 import { runInSeparateWork } from "@webhare/whdb";
+import type { AsyncWorker } from "@mod-system/js/internal/worker";
+import * as jswork from "./calljs-jswork";
 
 
 const pickedV8HeapStats = [
@@ -45,10 +47,14 @@ export function filterObject<T extends object>(obj: T, filterFunc: (data: TypedE
 }
 
 //NOTE: This function runs *INSIDE* the calljs worker
-export async function workerHandleCall({ lib, name, stringifiedArgs, hscontext, options }: { lib: string; name: string; stringifiedArgs: unknown; hscontext: HarescriptJSCallContext; options: CallJSOptions }) {
-  await using context = new CodeContext(`CallJSService ${lib}#${name}`, { lib, name });
+export async function workerHandleCall({ lib, name, stringifiedArgs, hscontext, options, jsWorkId }: { lib: string; name: string; stringifiedArgs: unknown; hscontext: HarescriptJSCallContext; options: CallJSOptions; jsWorkId?: string }) {
+  //Calls made while HareScript has JavaScript work open run in the context of that work
+  await using ownContext = jsWorkId ? null : new CodeContext(`CallJSService ${lib}#${name}`, { lib, name });
+  const context = ownContext ?? jswork.getJSWorkSession(jsWorkId!).context;
   if (hscontext.auth)
     context.setScopedResource("platform:authcontext", toAuthAuditContext(hscontext.auth));
+  else if (!ownContext) //the context of JavaScript work is shared by all calls (they run one at a time), so clear the auth context of an earlier call
+    context.setScopedResource("platform:authcontext", undefined);
 
   const args = decodeFromMessageTransfer(stringifiedArgs) as unknown[];
 
@@ -101,27 +107,123 @@ export async function workerHandleCall({ lib, name, stringifiedArgs, hscontext, 
 }
 
 let workerPool: WorkerPool | undefined = undefined;
+
+function getWorkerPool() {
+  return workerPool ??= new WorkerPool("CallJSService", 5, 1000);
+}
+
+/** JavaScript work opened by HareScript with GetPrimary()->BeginWork([ js := TRUE ]). The worker stays reserved for
+    the connection until the HareScript side ends the work (after running its finish handlers) or disconnects */
+type JSWork = {
+  id: string;
+  /** Worker running the work, null when running inline */
+  worker: AsyncWorker | null;
+  /** Reservation of the worker, null when running inline */
+  reservation: WorkerReservation | null;
+};
+
+type JSWorkFunctions = typeof jswork;
+
 class CallJSService extends BackendServiceConnection {
   #runInline: boolean;
+  #jsWork: JSWork | null = null;
 
   constructor(alt: boolean) {
     super();
     this.#runInline = alt;
   }
 
+  async #callInWorker<T>(worker: AsyncWorker | null, func: keyof JSWorkFunctions & string, param: unknown): Promise<T> {
+    if (!worker)
+      return await (jswork[func] as (param: unknown) => Promise<T>)(param);
+    return await worker.callRemote<T>(`@mod-platform/js/nodeservices/calljs-jswork.ts#${func}`, param);
+  }
+
+  #getJSWork(): JSWork {
+    if (!this.#jsWork)
+      throw new Error(`No JavaScript work is open on this connection`);
+    return this.#jsWork;
+  }
+
+  async beginJSWork(options: { isolationlevel: string; mutexes: string[] }, hscontext: HarescriptJSCallContext): Promise<void> {
+    if (this.#jsWork)
+      throw new Error(`JavaScript work is already open on this connection`);
+
+    const id = `jswork-${bridge.getGroupId()}-${globalThis.$wh.nextId++}`;
+    //Keep the worker from being recycled until the work ends
+    const reservation = this.#runInline ? null : getWorkerPool().reserveWorker();
+    const worker = reservation?.worker ?? null;
+    this.#jsWork = { id, worker, reservation };
+    try {
+      await this.#callInWorker(worker, "workerBeginJSWork", {
+        sessionId: id,
+        isolationLevel: options.isolationlevel,
+        mutexes: options.mutexes,
+        hscontext
+      });
+    } catch (e) {
+      this.#jsWork = null;
+      reservation?.release();
+      throw e;
+    }
+  }
+
+  async runPGMessages(messages: string): Promise<string> {
+    const work = this.#getJSWork();
+    return await this.#callInWorker<string>(work.worker, "workerRunPGMessages", { sessionId: work.id, messages });
+  }
+
+  async commitJSWork() {
+    const work = this.#getJSWork();
+    return await this.#callInWorker<Awaited<ReturnType<JSWorkFunctions["workerCommitJSWork"]>>>(work.worker, "workerCommitJSWork", { sessionId: work.id });
+  }
+
+  async rollbackJSWork() {
+    const work = this.#getJSWork();
+    return await this.#callInWorker<Awaited<ReturnType<JSWorkFunctions["workerRollbackJSWork"]>>>(work.worker, "workerRollbackJSWork", { sessionId: work.id });
+  }
+
+  async hasJSWorkMutex(mutex: string): Promise<boolean> {
+    const work = this.#getJSWork();
+    return await this.#callInWorker<boolean>(work.worker, "workerHasJSWorkMutex", { sessionId: work.id, mutex });
+  }
+
+  async tryLockJSWorkMutex(mutex: string, waitUntil: Date): Promise<boolean> {
+    const work = this.#getJSWork();
+    return await this.#callInWorker<boolean>(work.worker, "workerTryLockJSWorkMutex", { sessionId: work.id, mutex, waitUntil });
+  }
+
+  /** End the JavaScript work (rolling it back if it's still open) and release the worker */
+  async endJSWork(): Promise<void> {
+    const work = this.#jsWork;
+    if (!work)
+      return;
+    this.#jsWork = null;
+    try {
+      await this.#callInWorker(work.worker, "workerEndJSWork", { sessionId: work.id });
+    } finally {
+      work.reservation?.release();
+    }
+  }
+
+  onClose() {
+    //The HareScript VM went away. Roll back its work
+    this.endJSWork().catch(e => bridge.logError(e as Error));
+  }
+
   async invoke(lib: string, name: string, args: unknown[], hscontext: HarescriptJSCallContext, options: CallJSOptions) {
+    const jsWorkId = this.#jsWork?.id;
     if (this.#runInline) {
       if (options.camelcase)
         args = toCamelCase(args);
 
-      const retval = await workerHandleCall({ lib, name, stringifiedArgs: (await encodeforMessageTransfer(args)).value, hscontext, options });
+      const retval = await workerHandleCall({ lib, name, stringifiedArgs: (await encodeforMessageTransfer(args)).value, hscontext, options, jsWorkId });
       const decodedRetval = decodeFromMessageTransfer(retval.value.returnValue);
 
       return options.camelcase && typeof decodedRetval === 'object' ? toSnakeCase(decodedRetval) : decodedRetval;
     }
 
-    workerPool ??= new WorkerPool("CallJSService", 5, 1000);
-    return await workerPool.runInWorker(async (worker) => {
+    const callInWorker = async (worker: AsyncWorker) => {
       if (options.camelcase)
         args = toCamelCase(args);
 
@@ -130,7 +232,7 @@ class CallJSService extends BackendServiceConnection {
       const retval: Awaited<ReturnType<typeof workerHandleCall>>["value"] = await worker.callRemote({
         ref: "@mod-platform/js/nodeservices/calljs.ts#workerHandleCall",
         transferList: encodedArgs.transferList,
-      }, { lib, name, stringifiedArgs: encodedArgs.value, hscontext, options });
+      }, { lib, name, stringifiedArgs: encodedArgs.value, hscontext, options, jsWorkId });
       if ("durationMs" in retval) {
         // If debugFlags.calljs is enabled, we log the call details
         bridge.logDebug("platform:calljsservice", {
@@ -141,7 +243,13 @@ class CallJSService extends BackendServiceConnection {
 
       const decodedRetval = decodeFromMessageTransfer(retval.returnValue);
       return options.camelcase && typeof decodedRetval === 'object' ? toSnakeCase(decodedRetval) : decodedRetval;
-    });
+    };
+
+    //Calls made while JavaScript work is open run in the worker holding that work
+    if (this.#jsWork?.worker)
+      return await callInWorker(this.#jsWork.worker);
+
+    return await getWorkerPool().runInWorker(callInWorker);
   }
 }
 

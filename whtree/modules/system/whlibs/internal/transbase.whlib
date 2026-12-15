@@ -502,6 +502,10 @@ PUBLIC STATIC OBJECTTYPE BuiltinTransactionBase
   {
     THROW NEW Exception("This transaction type does not support work");
   }
+  MACRO DoBeginJSWork(STRING ARRAY mutexes)
+  {
+    THROW NEW Exception("This transaction type does not support JavaScript work");
+  }
   OBJECT FUNCTION __DoLockMutex(STRING mutexname)
   {
     THROW NEW Exception("Global mutex not supported in wh::, must be explicitly added in system module (object: " || Detokenize(GetObjectExtendNames(this),',') || ")");
@@ -587,6 +591,17 @@ PUBLIC STATIC OBJECTTYPE BuiltinTransactionBase
   PUBLIC BOOLEAN FUNCTION IsWorkOpen()
   {
     RETURN this->pvt_numworks != 0;
+  }
+
+  /** Returns whether this transaction's work is run by JavaScript, so CallJS calls share the work.
+      This is always the case for the primary transaction in WASM mode. In native mode it's the case from
+      BeginWork([ js := TRUE ]) until that work is committed or rolled back. (CallJS calls from the work's finish
+      handlers still run in the JavaScript context of the work, but that work is closed then.)
+      @return TRUE if the work is run by JavaScript
+  */
+  PUBLIC BOOLEAN FUNCTION IsJSTransaction()
+  {
+    RETURN FALSE;
   }
 
   /** Returns TRUE when there is nested work open
@@ -675,12 +690,15 @@ PUBLIC STATIC OBJECTTYPE BuiltinTransactionBase
 
   /** Begins work
       @cell options.delayreadonlyerror If set, readonly errors are reported by commit, and we expect the caller to not do anything with irreversible sideeffects before commit (eg sending mail)
+      @cell options.js Run the work in JavaScript (primary transaction only), so HareScript and CallJS calls share it.
+          The JavaScript side locks the mutexes. See IsJSTransaction
   */
   PUBLIC MACRO BeginWork(RECORD options DEFAULTSTO DEFAULT RECORD)
   {
     options := ValidateOptions([ mutex := ""
                                , mutexes := STRING[]
                                , delayreadonlyerror := FALSE
+                               , js := FALSE
                                ], options);
     IF (this->IsWorkOpen())
       THROW NEW Exception("Cannot begin work: work is already open");
@@ -690,13 +708,23 @@ PUBLIC STATIC OBJECTTYPE BuiltinTransactionBase
 
     TRY
     {
-      IF(options.mutex != "")
-        INSERT this->__DoLockMutex(options.mutex) INTO this->pvt_worklocks AT END;
+      IF(options.js)
+      {
+        STRING ARRAY mutexes := options.mutexes;
+        IF(options.mutex != "")
+          INSERT options.mutex INTO mutexes AT 0;
+        this->DoBeginJSWork(mutexes);
+      }
+      ELSE
+      {
+        IF(options.mutex != "")
+          INSERT this->__DoLockMutex(options.mutex) INTO this->pvt_worklocks AT END;
 
-      FOREVERY(STRING mutex FROM options.mutexes)
-        INSERT this->__DoLockMutex(mutex) INTO this->pvt_worklocks AT END;
+        FOREVERY(STRING mutex FROM options.mutexes)
+          INSERT this->__DoLockMutex(mutex) INTO this->pvt_worklocks AT END;
 
-      this->DoBeginWork();
+        this->DoBeginWork();
+      }
       this->pvt_numworks := 1;
       this->pvt_localworkopened := TRUE;
     }
