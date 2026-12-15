@@ -287,6 +287,12 @@ test.runTests(
             clientY: rect.top + rect.height / 2
           }));
           await test.wait(() => test.getOpenMenuItem("T02"), "context menu should open");
+          await new Promise(resolve => setTimeout(resolve, 50)); //give a (wrong) blur and selection change time to arrive
+
+          // The iframe keeps the focus while the menu is open, so its selection stays and T02, which depends on it, is enabled
+          test.eq(iframe, test.getDoc().activeElement, "the iframe should keep the focus while the menu is open");
+          test.eq(focusNode, iframe.contentDocument!.activeElement, "the iframe's focused element should keep the focus while the menu is open");
+          test.assert(!test.getOpenMenuItem("T02")!.classList.contains("disabled"), "T02 depends on the iframe selection and should be enabled");
         }
 
         async function expectFocusRestored() {
@@ -313,6 +319,11 @@ test.runTests(
         await test.wait(() => test.compByName('callbacks').querySelector('textarea').value.includes('"contextaction":true'), "T02 should run after selecting it with the keyboard");
         await expectFocusRestored();
 
+        // A click in the iframe closes the menu
+        await openContextMenu();
+        test.click(focusNode);
+        await expectFocusRestored();
+
         // Select T02 with the mouse
         await openContextMenu();
         test.click(test.getOpenMenuItem("T02")!);
@@ -337,6 +348,13 @@ test.runTests(
       //the button's click handler is added on load
       const showMenu = await test.wait(() => iframe.contentDocument?.readyState === "complete" && iframe.contentDocument.getElementById('showmenu'), "show menu button should appear");
       test.click(showMenu);
+      test.eq(iframe, test.getDoc().activeElement, "clicking the button should focus the iframe");
       await test.wait(() => test.getOpenMenuItem("T01"), "context menu should open");
+
+      // This page doesn't use @webhare/tollium-iframe-api, so the menu takes the focus to get the keyboard, and gives it back
+      test.assert(test.getDoc().activeElement !== iframe, "the menu should have taken the focus from the iframe");
+      await test.pressKey("Escape");
+      await test.wait(() => !test.getOpenMenu(), "context menu should close");
+      test.eq(iframe, test.getDoc().activeElement, "the iframe should have focus again after the menu closed");
     }
   ]);

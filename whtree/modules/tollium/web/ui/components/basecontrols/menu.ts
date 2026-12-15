@@ -172,21 +172,55 @@ function keepOpenAfterPointerUp(menu: MenuList) {
   window.addEventListener("pointercancel", onEnd, { capture: true, signal: done.signal });
 }
 
+/** An iframe that can send us its keyboard events itself while a menu is open, so it can keep the focus */
+export interface IframeKeyCapture {
+  /** Start sending key events to the menu (by dispatching them on the iframe element) */
+  start(): void;
+  /** Stop sending key events */
+  stop(): void;
+}
+
+const iframeKeyCaptures = new WeakMap<HTMLIFrameElement, IframeKeyCapture>();
+
+/** Register (or with null, unregister) how an iframe can send us its key events while a menu is open */
+export function setIframeKeyCapture(iframe: HTMLIFrameElement, capture: IframeKeyCapture | null) {
+  if (capture)
+    iframeKeyCaptures.set(iframe, capture);
+  else
+    iframeKeyCaptures.delete(iframe);
+}
+
+//The iframe that's sending us its key events while the menus are open
+let activeKeyCapture: IframeKeyCapture | null = null;
 //The iframe we moved focus out of when opening the menus, to give it back when they close
 let iframeToRefocus: HTMLIFrameElement | null = null;
 
-/** Move focus out of an iframe, so the keyboard events reach the menu */
-function releaseIframeFocus() {
-  if (document.activeElement?.nodeName === 'IFRAME') {
-    iframeToRefocus = document.activeElement as HTMLIFrameElement;
-    (document.activeElement as HTMLIFrameElement).blur();
-    if (!document.activeElement || document.activeElement.nodeName === 'IFRAME')
-      window.focus();
+/** Make sure the keyboard events reach the menu if an iframe has focus. If the iframe can send us its key events, it
+    keeps the focus. Otherwise we move the focus out of it, and give it back when the menus close */
+function takeKeyboardFromIframe() {
+  if (activeKeyCapture || document.activeElement?.nodeName !== 'IFRAME')
+    return;
+
+  const iframe = document.activeElement as HTMLIFrameElement;
+  const capture = iframeKeyCaptures.get(iframe);
+  if (capture) {
+    activeKeyCapture = capture;
+    capture.start();
+    return;
   }
+
+  iframeToRefocus = iframe;
+  iframe.blur();
+  if (!document.activeElement || document.activeElement.nodeName === 'IFRAME')
+    window.focus();
 }
 
-/** Give focus back to the iframe we took it from, unless it has moved somewhere else in the meantime */
-function restoreIframeFocus() {
+/** Give the keyboard back to the iframe we took it from. Don't refocus it if the focus moved somewhere else meanwhile */
+function returnKeyboardToIframe() {
+  const capture = activeKeyCapture;
+  activeKeyCapture = null;
+  capture?.stop();
+
   const iframe = iframeToRefocus;
   iframeToRefocus = null;
   //If the window lost focus (eg. to another iframe) or the user focused another element, leave the focus there
@@ -220,7 +254,7 @@ function openAsList(submenu: MenuList, eventnode: HTMLElement, anchor: MenuPosit
   if (!submenu._fireOpenCloseEvent(true))
     return;
 
-  releaseIframeFocus();
+  takeKeyboardFromIframe();
   submenu._openMenu(anchor, preferreddirection, null, preferredalign, exitdirection, owner);
   if (pointerIsDown)
     keepOpenAfterPointerUp(submenu);
@@ -665,7 +699,7 @@ class MenuList {
     if (!activeMenus.length && tookfocus)
       releaseSemiFocus();
     if (!activeMenus.length)
-      restoreIframeFocus();
+      returnKeyboardToIframe();
 
     if (this.substitutionnode) {
       this.substitutionnode.replaceWith(this.el);

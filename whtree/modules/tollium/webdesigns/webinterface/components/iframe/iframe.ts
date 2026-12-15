@@ -83,6 +83,8 @@ export default class ObjIFrame extends ComponentBase {
   private postQueue: HostRuntimeMessage[] | null = [];
   /** Abort signal set up by onload events so we can cancel them if we change our mind */
   private abortLastLoad: AbortController | null = null;
+  /** Whether we asked the guest to send us its key events because a menu is open */
+  private capturingKeys = false;
 
   constructor(parentcomp: ToddCompBase, data: IframeAttributes) {
     super(parentcomp, data);
@@ -284,6 +286,9 @@ export default class ObjIFrame extends ComponentBase {
 
   gotIFrameLoad() {
     this.loaded = true;
+    //A new document is loaded. Until it sends us a requestInit, we don't know if it can capture keys
+    menus.setIframeKeyCapture(this.iframe, null);
+    this.capturingKeys = false;
     this.postQueuedMessages(true);
 
     try {
@@ -344,6 +349,17 @@ export default class ObjIFrame extends ComponentBase {
       }
 
       case "requestInit": {
+        //The guest runs @webhare/tollium-iframe-api, so it can send us its keys while a menu is open and keep the focus
+        menus.setIframeKeyCapture(this.iframe, {
+          start: () => {
+            this.capturingKeys = true;
+            this.postTypedMessage({ tollium_iframe: "captureKeys", capture: true });
+          },
+          stop: () => {
+            this.capturingKeys = false;
+            this.postTypedMessage({ tollium_iframe: "captureKeys", capture: false });
+          }
+        });
         this.postTypedMessage({ tollium_iframe: "init", initdata: this.initdata });
         if (this.postQueue) {
           this.postQueue.forEach(m => this.postTypedMessage(m));
@@ -435,6 +451,23 @@ export default class ObjIFrame extends ComponentBase {
 
       case "focused": {
         dompack.dispatchCustomEvent(this.iframe, "tollium:iframe_focus", { bubbles: true, cancelable: false });
+        return;
+      }
+
+      case "key": { //a key pressed in the guest while it lets the open menu handle the keyboard
+        if (!this.capturingKeys) //a late key after the menu closed, or the guest wasn't asked to capture
+          return;
+        this.iframe.dispatchEvent(new KeyboardEvent("keydown", {
+          key: msg.key,
+          code: msg.code,
+          ctrlKey: msg.ctrlKey,
+          shiftKey: msg.shiftKey,
+          altKey: msg.altKey,
+          metaKey: msg.metaKey,
+          repeat: msg.repeat,
+          bubbles: true,
+          cancelable: true
+        }));
         return;
       }
 
