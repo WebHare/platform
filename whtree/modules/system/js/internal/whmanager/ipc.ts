@@ -199,7 +199,7 @@ export class IPCEndPointImpl<SendType extends object | null, ReceiveType extends
   handleControlMessage(ctrlmsg: IPCEndPointImplControlMessage, isqueueitem?: boolean): boolean {
     if (envbackend.debugFlags.ipc) {
       const tolog = ctrlmsg.type === IPCEndPointImplControlMessageType.Message
-        ? { ...ctrlmsg, type: getIPCEndPointImplControlMessageTypeName(ctrlmsg.type), buffer: readMarshalPacket(Buffer.from(ctrlmsg.buffer)) }
+        ? { ...ctrlmsg, type: getIPCEndPointImplControlMessageTypeName(ctrlmsg.type), buffer: tryReadMarshalPacketForLog(ctrlmsg.buffer) }
         : { ...ctrlmsg, type: getIPCEndPointImplControlMessageTypeName(ctrlmsg.type) };
       console.log(`ipclink ${this.id} received ctrl msg`, tolog, { isqueueitem });
     }
@@ -223,11 +223,26 @@ export class IPCEndPointImpl<SendType extends object | null, ReceiveType extends
           }
         } break;
         case IPCEndPointImplControlMessageType.Message: {
-          const message = readMarshalPacket(Buffer.from(ctrlmsg.buffer));
+          const req = ctrlmsg.replyto && this.requests.get(ctrlmsg.replyto);
+          let message;
+          try {
+            message = readMarshalPacket(Buffer.from(ctrlmsg.buffer));
+          } catch (e) {
+            /* The packet holds a value we can't decode (eg. a HareScript OBJECT). Fail only this message: throwing here
+               would take down the whole process (eg. platform:nodeservices) */
+            console.error(`ipclink ${this.id} could not decode incoming message ${ctrlmsg.msgid} (reply to ${ctrlmsg.replyto}):`, e);
+            if (req) { //a reply to our own doRequest
+              this.requests.delete(ctrlmsg.replyto);
+              req.reject(e as Error);
+            } else if (ctrlmsg.replyto) //a reply the receiver matches itself (eg. WASM HareScript links): fail it locally
+              this.emit("exception", { msgid: ctrlmsg.msgid, replyto: ctrlmsg.replyto, message: encodeIPCException(e) });
+            else //a request or message from the peer: answer with the exception so a waiting sender fails instead of hanging
+              this.sendException(e, ctrlmsg.msgid);
+            return false;
+          }
           if (typeof message !== "object")
             return false;
 
-          const req = ctrlmsg.replyto && this.requests.get(ctrlmsg.replyto);
           if (req) {
             this.requests.delete(ctrlmsg.replyto);
             try {
@@ -566,6 +581,15 @@ export function createIPCEndPointPair<LinkType extends IPCLinkType<any, any> = I
   const id = generateRandomId();
   const { port1, port2 } = createTypedMessageChannel<IPCEndPointImplControlMessage, IPCEndPointImplControlMessage>(`${title} ${id}`);
   return [new IPCEndPointImpl(`${id} - port1`, port1, "direct"), new IPCEndPointImpl(`${id} - port2`, port2, "direct")];
+}
+
+/** Decode a packet for debug logging, without throwing on values we can't decode */
+function tryReadMarshalPacketForLog(buffer: ArrayBuffer): unknown {
+  try {
+    return readMarshalPacket(Buffer.from(buffer));
+  } catch (e) {
+    return `<cannot decode: ${(e as Error).message}>`;
+  }
 }
 
 export function encodeIPCException(error: Error | unknown): IPCExceptionMessage {
