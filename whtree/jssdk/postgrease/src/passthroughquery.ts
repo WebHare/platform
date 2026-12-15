@@ -1,3 +1,4 @@
+import { isError } from "@webhare/std";
 import { DatabaseError } from "./error";
 import { parseErrorResponse, parseNoticeResponse, parseParameterStatus } from "./response-parser";
 import type { Query, QueryInterface } from "./types/conn-types";
@@ -21,6 +22,21 @@ export class PassthroughQuery implements Query {
     if (!this.callback)
       throw new Error("PassthroughQuery requires a callback");
     this.queryStart = performance.now();
+  }
+
+  /** Deliver data to the callback. The callback is unregistered after the final delivery (an error or null) and
+   * when it throws, so it is never invoked again (eg. by gotConnectionClose when the exception terminates the connection)
+   */
+  private deliver(data: Buffer | Error | null) {
+    const callback = this.callback;
+    if (!data || isError(data))
+      this.callback = undefined;
+    try {
+      callback?.(data);
+    } catch (e) {
+      this.callback = undefined;
+      throw e;
+    }
   }
 
   checkQueryBuffer(queryBuffer: Buffer) {
@@ -52,6 +68,7 @@ export class PassthroughQuery implements Query {
       return this.writeQueryAsync();
 
     let registered = false;
+    let error: Error | undefined;
     try {
       let lastCode;
       for (const buffer of this.query) {
@@ -70,15 +87,18 @@ export class PassthroughQuery implements Query {
         this.conn["socket"].write(b => b.sync());
         ++this.expectedReadyForQueries;
       }
-      this.callback?.(e as Error);
-      this.callback = undefined;
+      error = e as Error;
     }
     this.queryComplete = true;
     this.conn["socket"].finishedQuery();
+    // Report the error after finishing the query administration, a throwing callback should not leave it incomplete
+    if (error)
+      this.deliver(error);
   }
 
   async writeQueryAsync(): Promise<undefined> {
     let registered = false;
+    let error: Error | undefined;
     try {
       let lastCode;
       this.maybeMoreIncomingSyncs = Promise.withResolvers();
@@ -103,11 +123,12 @@ export class PassthroughQuery implements Query {
         ++this.expectedReadyForQueries;
       }
       this.maybeMoreIncomingSyncs?.resolve(false);
-      this.callback?.(e as Error);
-      this.callback = undefined;
+      error = e as Error;
     }
     this.conn["socket"].finishedQuery();
     this.queryComplete = true;
+    if (error)
+      this.deliver(error);
   }
 
   async procesQuery(): Promise<void> {
@@ -123,7 +144,7 @@ export class PassthroughQuery implements Query {
       const res = socket.readPacket();
       if (res) {
         if (curOffset) {
-          this.callback?.(curBuffer!.subarray(0, curOffset));
+          this.deliver(curBuffer!.subarray(0, curOffset));
           curOffset = 0;
           curBuffer = null;
         }
@@ -160,20 +181,17 @@ export class PassthroughQuery implements Query {
       }
     }
     if (curOffset)
-      this.callback?.(curBuffer!.subarray(0, curOffset));
+      this.deliver(curBuffer!.subarray(0, curOffset));
 
     if (error) {
-      this.callback?.(error);
-      this.callback = undefined;
+      this.deliver(error);
       // fatal error occurred, stop connection processing
       throw error;
     }
-    this.callback?.(null);
-    this.callback = undefined;
+    this.deliver(null);
   }
 
   gotConnectionClose(err: Error) {
-    this.callback?.(err);
-    this.callback = undefined;
+    this.deliver(err);
   }
 }

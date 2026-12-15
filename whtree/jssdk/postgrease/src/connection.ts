@@ -209,18 +209,21 @@ export class PGConnection {
   }
 
   private scheduleQuery(query: Query) {
-    // do we need to wait for another query to be written?
+    // do we need to wait for another query to be written? A failed write (a callback that threw while being notified
+    // about a write error) must not stop later queries from being written
+    const write = () => query.writeQuery();
     if (!this.waitWriteQuery)
-      this.waitWriteQuery = query.writeQuery();
+      this.waitWriteQuery = write();
     else
-      this.waitWriteQuery = this.waitWriteQuery.then(() => query.writeQuery());
+      this.waitWriteQuery = this.waitWriteQuery.then(write, write);
     if (this.waitWriteQuery) {
       const currentWait = this.waitWriteQuery;
-      // Clear the waitWriteQuery when done and no other queries are waiting
-      void currentWait.then(() => {
+      // Clear the waitWriteQuery when done and no other queries are waiting. A failed write is not swallowed but
+      // reported as an unhandled rejection
+      void currentWait.finally(() => {
         if (this.waitWriteQuery === currentWait)
           this.waitWriteQuery = undefined;
-      }, () => 0);
+      });
     }
   }
 

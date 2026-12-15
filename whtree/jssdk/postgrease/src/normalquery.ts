@@ -92,17 +92,23 @@ export class NormalQuery implements Query {
     // no blocks. Do we have a cached description or are all paramCodecs known?
     this.haveRowDescription = this.desc.decoder !== undefined;
     if (!this.haveMissingParamCodec) {
-      this.writeIdx = this.conn["socket"].write(b => {
-        b.parse("", this.sql, this.paramOids);
-        b.bind("", "", this.params, this.desc?.params ?? this.paramCodecs as AnyCodec[]);
-        if (!this.haveRowDescription)
-          b.describe(true, "");
-        b.execute("", 0);
-        b.sync();
+      try {
+        this.writeIdx = this.conn["socket"].write(b => {
+          b.parse("", this.sql, this.paramOids);
+          b.bind("", "", this.params, this.desc?.params ?? this.paramCodecs as AnyCodec[]);
+          if (!this.haveRowDescription)
+            b.describe(true, "");
+          b.execute("", 0);
+          b.sync();
 
-        // request built correctly, schedule processing
-        this.conn["registerSentQuery"](this);
-      });
+          // request built correctly, schedule processing
+          this.conn["registerSentQuery"](this);
+        });
+      } catch (e) {
+        // Building the request failed (eg. a parameter its codec can't encode), so nothing was sent. Report it to the
+        // caller of query(), as a throw would be lost when this query was waiting for an earlier one to be written
+        this.response.reject(e as Error);
+      }
       this.conn["socket"].finishedQuery();
     } else {
       // Path taken when a codec could not be determined for at least one parameter.
