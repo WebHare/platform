@@ -161,6 +161,7 @@ async function findRightsTable(tableRef: string) {
     .where('ccu.table_schema', '=', schema)
     .where('ccu.table_name', '=', table)
     .where('ccu.column_name', '=', 'id')
+    .where('kcu.column_name', '=', 'object') //the rights tables also refer to system.authobjects for their grantee and grantor
     .where('tc.table_schema', '=', 'system_rights')
     .execute()).filter(r => r.referencing_table.match(/^o_\d*$/)); // HS also filters on o_(number)
 
