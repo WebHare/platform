@@ -1322,6 +1322,11 @@ void PGSQLTransactionDriverBase::PrepareForQuery()
 {
 }
 
+void PGSQLTransactionDriverBase::SetRemoteMode(bool)
+{
+        HSVM_ThrowException(*vm, "This PostgreSQL transaction doesn't support running its queries in a JavaScript transaction");
+}
+
 std::string_view PGSQLTransactionDriverBase::ReadResultCell(std::unique_ptr< QueryResult > &resultset, unsigned row, unsigned col)
 {
         auto colres = resultset->GetValue(row, col);
@@ -2308,6 +2313,19 @@ void PGSQL_SetWorkOpen(HSVM *hsvm)
         driver->SetWorkOpen(HSVM_BooleanGet(hsvm, HSVM_Arg(1)));
 }
 
+void PGSQL_SetRemoteMode(HSVM *hsvm)
+{
+        int32_t transid = HSVM_IntegerGet(hsvm, HSVM_Arg(0));
+        auto driver = dynamic_cast< PGSQLTransactionDriverBase *>(GetVirtualMachine(hsvm)->GetSQLSupport().GetTransaction(transid));
+        if (!driver)
+        {
+                HSVM_ThrowException(hsvm, "The specified transaction is not a PostgreSQL transaction");
+                return;
+        }
+
+        driver->SetRemoteMode(HSVM_BooleanGet(hsvm, HSVM_Arg(1)));
+}
+
 void PGSQL_SetAllowWriteErrorDelay(HSVM *hsvm)
 {
         int32_t transid = HSVM_IntegerGet(hsvm, HSVM_Arg(0));
@@ -2444,6 +2462,7 @@ void PGSQLRegisterSharedFunctions(HSVM_RegData *regdata) {
         HSVM_RegisterMacro(regdata, "__PGSQL_CLOSE:::I", PGSQL_Close);
         HSVM_RegisterFunction(regdata, "__PGSQL_EXEC::V:ISVAIABB", PGSQL_Exec);
         HSVM_RegisterMacro(regdata, "__PGSQL_SETWORKOPEN:::IB", PGSQL_SetWorkOpen);
+        HSVM_RegisterMacro(regdata, "__PGSQL_SETREMOTEMODE:::IB", PGSQL_SetRemoteMode);
         HSVM_RegisterMacro(regdata, "__PGSQL_SETALLOWWRITEERRRORDELAY:::IB", PGSQL_SetAllowWriteErrorDelay);
         HSVM_RegisterFunction(regdata, "__PGSQL_GETWORKOPEN::B:I", PGSQL_GetWorkOpen);
         HSVM_RegisterFunction(regdata, "__PGSQL_GETDEBUGSETTINGS::R:I", PGSQL_GetDebugSettings);

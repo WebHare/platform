@@ -367,6 +367,11 @@ class PGSQLTransactionDriverBase : public DatabaseTransactionDriverInterface
         virtual bool IsWorkOpen() = 0;
         virtual void SetWorkOpen(bool open) = 0;
 
+        /** Run queries in a JavaScript transaction (BeginWork([ js := TRUE ])): send them to wh::dbase/postgresql.whlib's
+            __SendRemotePGMessages instead of running them on our own connection
+        */
+        virtual void SetRemoteMode(bool remote);
+
         bool assumeblobsexist;
         /// Hold uploaded blobs by PGID until transaction ends so we can return the original blobs when they get selected again
         std::map< std::string, BlobRefPtr > uploaded_blob_cache;
