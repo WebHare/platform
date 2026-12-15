@@ -594,7 +594,14 @@ class IndyShell extends TolliumShell {
     this.transportmgr.prepareForUnload();
 
     // Apps started in the background may never have been on the activation stack.
-    $todd.applications.forEach(app => app.queueUnloadMessage());
+    $todd.applications.forEach(app => {
+      try {
+        app.queueUnloadMessage();
+      } catch (error) {
+        // A component may fail to submit its value. Still flush the other apps' termination messages.
+        console.error(`Failed to queue unload message for "${app.appname}"`, error);
+      }
+    });
     this.transportmgr.executeUnload();
 
     this.transportmgr.destroy();

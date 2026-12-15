@@ -17,6 +17,7 @@ test.runTests(
       const lockIds = [generateRandomId(), generateRandomId()];
       const url = new URL(await tt.getTestPortal());
       url.searchParams.set("transport", transport);
+      url.searchParams.append("app", "webhare_testsuite:appstarttest");
       for (const lockId of lockIds)
         url.searchParams.append("app", `webhare_testsuite:runscreen(tests/exclusive.exclusivetab,${lockId})`);
 
@@ -25,12 +26,24 @@ test.runTests(
       for (const lockId of lockIds)
         await test.wait(() => isScreenLocked(lockId), "Waiting for the screen to acquire exclusive access");
 
+      // Simulate an editor that throws when Tollium reads its pending value during unload.
+      const messages = await test.wait(() => test.qS("t-textarea[data-name$=':messages'] textarea"));
+      messages.dispatchEvent(new Event("input"));
+      let readOnUnload = false;
+      Object.defineProperty(messages, "value", {
+        get() {
+          readOnUnload = true;
+          throw new Error("Cannot read the message field");
+        }
+      });
+
       // Drop socket traffic in the frame about to be unloaded, so only the beacon can release the lock.
       if (transport === "websocket")
         test.getDoc().defaultView!.WebSocket.prototype.send = () => { };
 
       // Navigate away like a reload or a closed tab would. The app must be terminated right away, not by the link timeout 5 minutes later
       await test.load(test.getTestSiteRoot());
+      test.assert(readOnUnload, "The failing field should be read during unload");
       for (const lockId of lockIds)
         await test.wait(() => isScreenLocked(lockId), { test: locked => !locked, timeout: 30000, annotation: `Waiting for lock ${lockId} to be released` });
     }
