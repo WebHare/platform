@@ -38,9 +38,24 @@ paths:
           schema:
             type: string
             description: Set to '*' to get all instances of the object (if any)
+        - in: query
+          name: pageSize
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            description: The maximum number of children to return per page. Defaults to 1000. Requires `children`
+        - in: query
+          name: nextToken
+          schema:
+            type: string
+            description: The nextToken received with the previous page of children. Requires `children`
       responses:
         "200":
-          description: Returns the basic name and type info for any WHFS object and the children for WHFS folders
+          description: |
+            Returns the basic name and type info for any WHFS object and the children for WHFS folders.
+            Children are returned in pages, follow `nextToken` to get the next page. A page may hold fewer than
+            `pageSize` children (even none) while there are more: only a missing `nextToken` means you have them all
           content:
             application/json:
               schema:
@@ -55,6 +70,9 @@ paths:
                         description: Child objects in a folder.
                         items:
                           $ref: "#/components/schemas/RetrievedWHFSObject"
+                      nextToken:
+                        type: string
+                        description: A token to retrieve the next page of children. If not present, there are no more children.
                       instances:
                         $ref: "#/components/schemas/RetrievedWHFSInstances"
 
@@ -62,6 +80,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/notfound"
+        "400":
+          $ref: "#/components/responses/badrequest"
       x-webhare-implementation: "whfs.ts#getWHFSObject"
 
     post:
