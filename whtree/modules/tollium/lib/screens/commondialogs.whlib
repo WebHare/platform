@@ -712,6 +712,12 @@ PUBLIC OBJECTTYPE ProgressScreen EXTEND TolliumScreenBase
           this->pvt_firstprogress := GetCurrentDateTime();
 
         this->status->value := status.status;
+        //An optional second line, eg. for numbers that would otherwise push the status itself out of view. Once shown it
+        //stays visible (empty if the current status has no details), so the dialog doesn't grow and shrink between polls
+        STRING details := CellExists(status, "details") ? status.details : "";
+        this->details->value := details;
+        IF(details != "")
+          this->details->visible := TRUE;
         IF(CellExists(status,"progress"))
         {
           RECORD progressdiff := GetDatetimeDifference(this->pvt_firstprogress, GetCurrentDateTime());
