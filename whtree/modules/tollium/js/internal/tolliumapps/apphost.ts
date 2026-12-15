@@ -1,11 +1,15 @@
 /* The TypeScript application host: the managed service tollium:tsapphost, which the service manager starts on demand
    when BootApp starts an application declared with <application onstart="...">. Every application runs in a worker of
-   its own, so a crashing or hanging application can be terminated without affecting the others. */
+   its own, so a crashing or hanging application can be terminated without affecting the others.
 
-import { BackendServiceConnection, runBackendService } from "@webhare/services";
+   TODO: report the applications to tollium:apps like the application starters do, so they show up in
+   wh tollium:activeapps and the Applications and Users dashboard panels, and can be aborted there */
+
+import { BackendServiceConnection, logError, openBackendService, runBackendService } from "@webhare/services";
 import { AsyncWorker } from "@mod-system/js/internal/worker";
 import { generateRandomId } from "@webhare/std";
 import type { TSAppInvoke, TSAppStartResponse, TSAppWorkerHandle } from "./tsapp";
+import type { } from "./service"; //for the tollium:apps entry in BackendServices
 
 declare module "@webhare/services" {
   interface BackendServices {
@@ -15,6 +19,23 @@ declare module "@webhare/services" {
 
 /** Stop the host when it has had no applications and no connections for this long */
 const idleShutdownMs = 5 * 60_000;
+
+/** Tell the browser that an application ended, over the frontend's shell link, like the application starters do for
+    HareScript applications. The browser closes the application once it has this message and the application's link is
+    gone. Without it, the browser waits 5 seconds after the link is gone
+    @param frontendid - The frontend the application runs in
+    @param appId - The id of the application, which the browser got as 'appid' in the start response
+    @param error - The error the application crashed with, if any. The browser shows it */
+async function reportAppEnded(frontendid: string, appId: string, error?: unknown) {
+  try {
+    await using apps = await openBackendService("tollium:apps", [], { timeout: 5000 });
+    await apps.registerAppStarter("tollium:tsapphost");
+    const errors = error ? [{ message: String(error), filename: "", line: 0, col: 0, func: "" }] : [];
+    await apps.sendToFrontend(frontendid, { type: "error", appid: "A:" + appId, errors });
+  } catch (e) {
+    logError(e as Error);
+  }
+}
 
 interface RunningApp {
   appId: string;
@@ -58,23 +79,28 @@ class TSAppHost {
     this.apps.set(appId, app);
     this.scheduleIdleShutdown();
 
-    const stopApp = () => {
+    /** Set once the application has started: the browser knows about it then */
+    let started = false;
+    const stopApp = (error?: unknown) => {
       if (this.apps.get(appId) !== app)
         return;
       this.apps.delete(appId);
       worker.close();
       this.scheduleIdleShutdown();
+      if (started)
+        void reportAppEnded(invoke.frontendid, appId, error);
     };
     worker.on("error", error => {
       console.error(`TypeScript application '${app.appName}' (${appId}) failed: ${error}`);
-      stopApp();
+      stopApp(error);
     });
 
     try {
       const handle = await worker.callFactory<TSAppWorkerHandle>(require.resolve("./tsapp") + "#startAppInWorker", appId, onstart, invoke);
       const response = await handle.getStartResponse();
+      started = true;
       //Close the worker when the application ends. The handle is gone when the worker crashes, the error handler stops the app then
-      handle.waitForEnd().then(stopApp, stopApp);
+      handle.waitForEnd().then(() => stopApp(), error => stopApp(error));
       return response;
     } catch (e) {
       stopApp();

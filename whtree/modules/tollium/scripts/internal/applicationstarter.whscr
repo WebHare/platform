@@ -1,6 +1,5 @@
 ﻿<?wh
 
-LOADLIB "wh::crypto.whlib";
 LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::devsupport.whlib";
 LOADLIB "wh::ipc.whlib";
@@ -9,6 +8,8 @@ LOADLIB "wh::util/algorithms.whlib";
 LOADLIB "wh::internal/interface.whlib";
 LOADLIB "wh::internal/wasm.whlib";
 
+LOADLIB "mod::system/lib/logging.whlib";
+LOADLIB "mod::system/lib/services.whlib";
 LOADLIB "mod::system/lib/webserver/management.whlib";
 LOADLIB "mod::system/lib/internal/cluster/logwriter.whlib";
 
@@ -38,14 +39,13 @@ OBJECT commport;
 
 /* Interaction
 
-  Every frontend app has an ID which they speicify when starting a backendapplication. If none
-  is specified, the app generates one for them and gives it to the frontend.
+  Every frontend (shell page) has an id which it specifies when starting a backend application.
 
   After an application is started, the job is transferred to this script. This script will own
   that job, so it can access crash results.
 
-  The frontend connects to this script and listens on that id. Due to concurrency/restarts, etc.
-  a frontent may have multiple ids.
+  This script registers with the tollium:apps service and reports the applications it starts and stops. The status
+  of an application (eg. that it crashed) is sent to its frontend through that service, over the frontend's link.
 
   Crash-info is kept for X minutes.
 */
@@ -60,15 +60,21 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
 
   STRING localid;
 
-  OBJECT linkport;
-
-  OBJECT dispatcher;
-
   RECORD ARRAY apps;
 
-  RECORD ARRAY frontends;
-
   INTEGER cleanupcb;
+
+  /// Connection to the tollium:apps service, once established
+  OBJECT appsservice;
+
+  /// Promise for the connection to the tollium:apps service, while connecting or connected
+  OBJECT appsservicepromise;
+
+  /// Callback to connect to the tollium:apps service again
+  INTEGER appsserviceretrycb;
+
+  /// Messages for frontends that couldn't be sent to the tollium:apps service, sent again once we've reconnected
+  RECORD ARRAY pendingmessages;
 
   OBJECT parentlink;
   INTEGER parentlinkcb;
@@ -86,11 +92,6 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
     this->flat_responses := TRUE;
 
     this->localid := "O:" || GetCurrentGroupId();
-    STRING myportname := "tollium:link." || this->localid;
-    this->linkport := CreateGlobalIPCPort(myportname);
-    this->dispatcher := NEW ToddLinkDispatcher(this->localid || "(as)");
-
-    this->AddListeningPort(this->linkport);
     RegisterTimedCallback(AddTimeToDate(checkinterval*1000, GetCurrentDateTime()), PTR this->CleanupOldApps);
 
     this->parentlink := GetIPCLinkToParent();
@@ -98,7 +99,7 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
       this->parentlinkcb := RegisterHandleReadCallback(this->parentlink->handle, PTR this->GotParentMessage);
 
     IF (IsDebugTagEnabled("tollium:logappstarter"))
-      this->LogDebug("Started, my port: " || myportname);
+      this->LogDebug("Started, my id: " || this->localid);
 
     // Wait for queries for existance, and broadcast our own existance
     RegisterEventCallback("tollium:applicationstarter.query", PTR this->GotExistenceQuery);
@@ -152,6 +153,104 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
 
   // ---------------------------------------------------------------------------
   //
+  // The tollium:apps service
+  //
+
+  /// Get the connection to the tollium:apps service, connecting if needed
+  OBJECT FUNCTION GetAppsService()
+  {
+    IF (NOT ObjectExists(this->appsservicepromise))
+    {
+      this->appsservicepromise := this->ConnectAppsService();
+      this->appsservicepromise->OnError(PTR this->GotAppsServiceError);
+    }
+    RETURN this->appsservicepromise;
+  }
+
+  OBJECT ASYNC FUNCTION ConnectAppsService()
+  {
+    OBJECT service := AWAIT OpenWebHareService("tollium:apps");
+    AWAIT service->RegisterAppStarter(this->localid);
+    ScheduleCallbackOnServiceClose(service, PTR this->GotAppsServiceClose(service));
+
+    //Report the applications that are running (again, if the service restarted)
+    FOREVERY (RECORD app FROM SELECT * FROM this->apps WHERE stopped = MAX_DATETIME)
+      AWAIT service->AppStarted(app.appid, app.frontendid, app.job->userdata.app);
+
+    //Send the messages for frontends that we couldn't send before (eg. that an application crashed)
+    WHILE (LENGTH(this->pendingmessages) > 0)
+    {
+      AWAIT service->SendToFrontend(this->pendingmessages[0].frontendid, this->pendingmessages[0].message);
+      DELETE FROM this->pendingmessages AT 0;
+    }
+
+    IF (IsDebugTagEnabled("tollium:logappstarter"))
+      this->LogDebug("Connected to the tollium:apps service");
+    this->appsservice := service;
+    RETURN service;
+  }
+
+  MACRO GotAppsServiceError(OBJECT e)
+  {
+    LogHarescriptException(e);
+    this->appsservicepromise := DEFAULT OBJECT;
+    this->ScheduleAppsServiceReconnect();
+  }
+
+  MACRO GotAppsServiceClose(OBJECT service)
+  {
+    IF (this->appsservice != service)
+      RETURN;
+
+    IF (IsDebugTagEnabled("tollium:logappstarter"))
+      this->LogDebug("Lost the connection to the tollium:apps service");
+    this->appsservice := DEFAULT OBJECT;
+    this->appsservicepromise := DEFAULT OBJECT;
+    this->ScheduleAppsServiceReconnect();
+  }
+
+  /// Connect again, after the service restarted. Only needed while we have applications running or messages to send
+  MACRO ScheduleAppsServiceReconnect()
+  {
+    IF (this->appsserviceretrycb = 0
+        AND (RecordExists(SELECT FROM this->apps WHERE stopped = MAX_DATETIME) OR LENGTH(this->pendingmessages) > 0))
+      this->appsserviceretrycb := RegisterTimedCallback(AddTimeToDate(1000, GetCurrentDateTime()), PTR this->ReconnectAppsService);
+  }
+
+  MACRO ReconnectAppsService()
+  {
+    this->appsserviceretrycb := 0;
+    this->GetAppsService();
+  }
+
+  /// Tell the tollium:apps service something. Calls are sent in order
+  MACRO TellAppsService(STRING method, VARIANT ARRAY args)
+  {
+    this->DoTellAppsService(method, args)->OnError(PTR LogHarescriptException);
+  }
+
+  OBJECT ASYNC FUNCTION DoTellAppsService(STRING method, VARIANT ARRAY args)
+  {
+    OBJECT service := AWAIT this->GetAppsService();
+    AWAIT CallAnyPtrVA(GetObjectMethodPtr(service, method), args);
+    RETURN DEFAULT RECORD;
+  }
+
+  /// Send a message about an application to its frontend. If the service can't be reached, it's sent again later
+  MACRO SendToFrontend(STRING frontendid, RECORD message)
+  {
+    this->DoTellAppsService("SendToFrontend", VARIANT[ frontendid, message ])->OnError(PTR this->GotSendToFrontendError(frontendid, message, #1));
+  }
+
+  MACRO GotSendToFrontendError(STRING frontendid, RECORD message, OBJECT e)
+  {
+    LogHarescriptException(e);
+    INSERT CELL[ frontendid, message ] INTO this->pendingmessages AT END;
+    this->ScheduleAppsServiceReconnect();
+  }
+
+  // ---------------------------------------------------------------------------
+  //
   // Callbacks
   //
 
@@ -178,11 +277,7 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
       IF (NOT pos.found)
         RETURN;
 
-      RECORD fpos := RecordLowerBound(this->frontends, [ frontendid := this->apps[pos.position].frontendid ], [ "FRONTENDID" ]);
-      IF (NOT fpos.found)
-        RETURN;
-
-      this->frontends[fpos.position].msgqueue->QueueMessage(
+      this->SendToFrontend(this->apps[pos.position].frontendid,
           [ type :=     "debugstatus"
           , appid :=    "A:" || groupid
           , attached := event NOT LIKE "system:debugger.detach.*"
@@ -243,26 +338,13 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
     FOR (INTEGER i := 0; i < LENGTH(this->apps);)
     {
       IF (this->apps[i].stopped <= cutoff)
-      {
-        RECORD pos := RecordLowerBound(this->frontends, [ frontendid := this->apps[i].frontendid ], [ "FRONTENDID" ]);
-        this->frontends[pos.position].apps := this->frontends[pos.position].apps - 1;
-        IF (this->frontends[pos.position].apps = 0)
-        {
-          IF (IsDebugTagEnabled("tollium:logappstarter"))
-            this->LogDebug("No more apps for frontend " || this->apps[i].frontendid || ", destroying");
-
-          this->frontends[pos.position].msgqueue->Close();
-          DELETE FROM this->frontends AT pos.position;
-        }
-
         DELETE FROM this->apps AT i;
-      }
       ELSE
         i := i + 1;
     }
 
-    // Stop if we have been released has been and we don't have frontends anymore
-    IF (NOT ObjectExists(this->pvt_port) AND LENGTH(this->frontends) = 0)
+    // Stop if we have been released and don't have applications anymore
+    IF (NOT ObjectExists(this->pvt_port) AND LENGTH(this->apps) = 0)
       TerminateScript();
 
     RegisterTimedCallback(AddTimeToDate(checkinterval*1000, GetCurrentDateTime()), PTR this->CleanupOldApps);
@@ -360,40 +442,9 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
     STRING appid := jobrec.job->groupid;
     OBJECT job := jobrec.job;
 
-    STRING linkid;
-    OBJECT msgqueue;
-    RECORD pos := RecordLowerBound(this->frontends, [ frontendid := frontendid ], [ "FRONTENDID" ]);
-    IF (pos.found)
-    {
-      IF (IsDebugTagEnabled("tollium:logappstarter"))
-        this->LogDebug("Attach to existing message queue for frontendid " || frontendid || " (" || pos.position || ")");
-      msgqueue := this->frontends[pos.position].msgqueue;
-      linkid := this->frontends[pos.position].linkid;
-    }
-    ELSE
-    {
-      IF (IsDebugTagEnabled("tollium:logappstarter"))
-        this->LogDebug("Constructing new message queue for frontendid " || frontendid || " (" || pos.position || ")");
-
-      // Create unique link id (otherwise we might recreate a link with the same name)
-      linkid := this->localid || "/" || frontendid || "/" || GenerateUFS128BitId();
-      msgqueue := NEW ToddMessageLinkEndpoint(this->dispatcher, linkid, frontendid);
-
-      INSERT
-          [ frontendid := frontendid
-          , linkid :=     linkid
-          , msgqueue :=   msgqueue
-          , apps :=       0
-          , laststop :=   DEFAULT DATETIME
-          ] INTO this->frontends AT pos.position;
-    }
-
-    this->frontends[pos.position].apps := this->frontends[pos.position].apps + 1;
-
     job->userdata :=
         [ cbid :=         RegisterHandleReadCallback(job->handle, PTR this->GotJobSignalled(job))
         , lcbid :=        RegisterHandleReadCallback(job->ipclink->handle, PTR this->GetJobLinkSignalled(job))
-        , msgqueue :=     msgqueue
         , appid :=        appid
         , frontendid :=   frontendid
         , app :=          app
@@ -418,9 +469,11 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
     IF (IsDebugTagEnabled("tollium:logappstarter"))
       this->LogDebug("job " || job->groupid || " started");
 
+    this->TellAppsService("AppStarted", VARIANT[ appid, frontendid, app ]);
+
+    // The portal adds the link id of the frontend's link with the tollium:apps service
     this->SendPorthandlerReply(link,
         [ status :=     "ok"
-        , linkid :=     linkid
         , frontendid := frontendid
         , appdata :=    rec.msg
         , appid :=      appid
@@ -439,12 +492,6 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
   */
   UPDATE RECORD FUNCTION OnMessage(OBJECT link, RECORD message, INTEGER64 replyid)
   {
-    IF (CellExists(message, "TYPE") AND TypeID(message.type) = TypeID(STRING) AND message.type = "linkmessages")
-    {
-      this->dispatcher->RegisterLink(link, message);
-      RETURN [ result := "releaselink" ];
-    }
-
     IF (NOT this->IsCellOk(message, "TASK", TypeID(STRING)))
       THROW NEW Exception("Wrong message format, expected 'task' cell");
 
@@ -543,12 +590,13 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
       this->LogDebug("Application " || appname || " with id " || job->userdata.appid || " has terminated without errors");
 
     // Send error/expired message
-    job->userdata.msgqueue->QueueMessage(
+    this->SendToFrontend(job->userdata.frontendid,
         [ type :=     job->userdata.expired ? "expired" : "error"
         , appid :=    "A:" || job->userdata.appid
         , errors :=   errors
         , debugtimeout := this->debugconfig.keep_errorterminated_msecs
         ]);
+    this->TellAppsService("AppStopped", VARIANT[ job->userdata.appid ]);
 
     RECORD pos := RecordLowerBound(this->apps, [ appid := job->userdata.appid ], [ "APPID" ]);
     this->apps[pos.position].stopped := GetCurrentDateTime();
@@ -588,18 +636,6 @@ STATIC OBJECTTYPE AppOwnerPortHandler EXTEND IPCPortHandlerBase
         job->ipclink->SendReply([ type := "ok" ], rec.msgid);
       }
     }
-  }
-
-  UPDATE INTEGER FUNCTION WaitForEvent(INTEGER ARRAY default_handles, DATETIME wait_until)
-  {
-    RETURN IPCPortHandlerBase::WaitForEvent(default_handles CONCAT this->dispatcher->handles, wait_until);
-  }
-
-  UPDATE MACRO OnHandleSignalled(INTEGER handle)
-  {
-    IF (IsDebugTagEnabled("tollium:logappstarter"))
-      this->LogDebug("handlesignalled", handle);
-    this->dispatcher->ProcessSignalledHandle(handle);
   }
 >;
 

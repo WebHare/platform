@@ -40,7 +40,6 @@ async function testAppHost() {
   test.eqPartial({
     status: "ok",
     frontendid: "frontend1",
-    linkid: /^tsapp-.*\/meta$/,
     appid: /.+/,
     appdata: { type: "appstart", data: { linkid: /^tsapp-.*\/app$/, ack: 0, status: "response" } }
   }, response);

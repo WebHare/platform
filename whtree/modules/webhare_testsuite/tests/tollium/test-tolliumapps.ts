@@ -75,4 +75,51 @@ async function testFrontends() {
   unknown.link.close();
 }
 
-test.runTests([testFrontends]);
+async function testAppStarters() {
+  using service = await openBackendService("tollium:apps");
+  const frontendid = generateRandomId();
+  const userkey = "wts-user-" + generateRandomId();
+  const appid = "wts-app-" + generateRandomId();
+
+  //Only application starters can report applications
+  await test.throws(/Only an application starter/, service.appStarted(appid, frontendid, "wts:app"));
+
+  //A starter can send a message to a frontend before it registered (eg. after the service restarted), it's delivered later
+  const starter = await openBackendService("tollium:apps");
+  await starter.registerAppStarter("wts-starter");
+  await starter.appStarted(appid, frontendid, "wts:app");
+  test.eq([{ appid, frontendid, app: "wts:app", starterid: "wts-starter" }], (await service.listApps()).filter(a => a.appid === appid).map(a => ({ appid: a.appid, frontendid: a.frontendid, app: a.app, starterid: a.starterid })));
+  await starter.sendToFrontend(frontendid, { type: "debugstatus", appid: "A:" + appid, attached: true, paused: false });
+
+  const { linkid } = await service.registerFrontend(frontendid, userkey, []);
+  const conn = await connectFrontendLink(linkid, frontendid);
+  let response = await conn.nextResponse();
+  test.eq([{ seqnr: 1, data: { type: "debugstatus", appid: "A:" + appid, attached: true, paused: false } }], response.data.find(d => d.linkid === linkid)?.messages);
+
+  //When the starter's connection closes (eg. it crashed), its applications are reported gone
+  starter.close();
+  response = await conn.nextResponse();
+  test.eq([{ seqnr: 2, data: { type: "startergone", appid: "A:" + appid } }], response.data.find(d => d.linkid === linkid)?.messages);
+  test.eq([], (await service.listApps()).filter(a => a.appid === appid));
+
+  //A stopped application isn't reported gone
+  const starter2 = await openBackendService("tollium:apps");
+  await starter2.registerAppStarter("wts-starter2");
+  await starter2.appStarted(appid + "-2", frontendid, "wts:app");
+  await starter2.appStopped(appid + "-2");
+  test.eq([], (await service.listApps()).filter(a => a.appid === appid + "-2"));
+  starter2.close();
+
+  //A frontend without a user (portal without login) can log in, but not the other way around
+  const anonid = generateRandomId();
+  const anonlink = await service.registerFrontend(anonid, "", []);
+  const loggedin = await service.registerFrontend(anonid, userkey, []);
+  test.assert(anonlink.linkid !== loggedin.linkid);
+  await test.throws(/belongs to another user/, service.registerFrontend(anonid, "", []));
+
+  await service.unregisterFrontend(frontendid, userkey);
+  await service.unregisterFrontend(anonid, userkey);
+  conn.link.close();
+}
+
+test.runTests([testFrontends, testAppStarters]);

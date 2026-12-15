@@ -550,8 +550,7 @@ class IndyShell extends TolliumShell {
   onFrontendClose() {
   }
 
-  gotMetaClose(linkid: string, openapps: boolean) {
-    super.gotMetaClose(linkid, openapps);
+  gotAppsLost(openapps: boolean) {
     if (openapps) {
       const notification = {
         id: "tollium:shell.frontendclose",
