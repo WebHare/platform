@@ -85,7 +85,7 @@ PUBLIC RECORD FUNCTION RPC_RunToddComm(RECORD request)
   // Connect to all ports, distribute the links. If a port has gone, wait max 10 ms to report back to the client
   FOREVERY (RECORD port FROM ports)
   {
-    ports[#port].ipclink := ConnectToIPCPort("tollium:link." || port.portid);
+    ports[#port].ipclink := ConnectToIPCPort("tollium:link." || port.portid) ?? ConnectToGlobalIPCPort("tollium:link." || port.portid);
     IF (NOT ObjectExists(ports[#port].ipclink))
     {
       UPDATE links SET status := "gone" WHERE portid = port.portid;
