@@ -36,7 +36,7 @@ interface OutgoingLinkData {
   frontendid?: string;
 }
 
-type LinkProtocolIPC = IPCLinkType<{
+export type LinkProtocolIPC = IPCLinkType<{
   type: "linkmessages";
   data: IncomingLinkData[];
   ispersistentlink: boolean;
