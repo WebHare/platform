@@ -7,6 +7,12 @@
     <arg value="jsonrpc" />
   </jstest>
   <jstest file="testappstart.ts" />
+  <jstest name="testlinkprotocol-websocket" file="testlinkprotocol.ts">
+    <arg value="websocket" />
+  </jstest>
+  <jstest name="testlinkprotocol-jsonrpc" file="testlinkprotocol.ts">
+    <arg value="jsonrpc" />
+  </jstest>
   <jstest file="testupload.ts" tags="dragdrop" />
   <jstest file="testeventserver.ts" />
   <test script="testsvg.whscr" />
