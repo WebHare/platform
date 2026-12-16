@@ -794,7 +794,8 @@
           <xs:annotation>
             <xs:documentation>
               Describes an application in this module.
-              There are two ways to start an application: by screen and by library/startmacro
+              There are three ways to start an application: by screen, by library/startmacro and (experimental) by a
+              TypeScript onstart function
             </xs:documentation>
           </xs:annotation>
           <xs:complexType>
@@ -802,6 +803,15 @@
               <xs:element name="accesscheck" type="AccessCheck" minOccurs="1" />
             </xs:sequence>
             <xs:attributeGroup ref="AppAttributes" />
+            <xs:attribute name="onstart" type="xs:string">
+              <xs:annotation>
+                <xs:documentation>
+                  TypeScript function that starts this application (eg. "js/myapp.ts#startApp"). Such an application
+                  runs in the TypeScript application host instead of a HareScript application host. EXPERIMENTAL: the
+                  API that the function receives may still change
+                </xs:documentation>
+              </xs:annotation>
+            </xs:attribute>
             <xs:attribute name="gid" type="SimpleGid" use="optional" />
             <xs:attribute name="tid" type="SimpleTid" />
             <xs:attribute name="title" type="xs:string" />

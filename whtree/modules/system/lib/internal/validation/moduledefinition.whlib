@@ -86,6 +86,16 @@ PUBLIC STATIC OBJECTTYPE ModuleDefinitionValidator EXTEND ModuleDefParser
 
       IF(app.appfunction != "")
         this->VerifyFunctionExistenceForScope([ resourcename := this->respath, line := app.linenum, col := 0], app.appfunction);
+
+      IF(CellExists(app, "onstart") AND app.onstart != "") {
+        //We don't load the TypeScript application's code just to validate it, so we can only check that its file exists
+        IF(app.screen != "" OR app.appfunction != "")
+          this->AddErrorForLine(app.linenum, `Application '${app.name}' can't have both an onstart and a screen or startmacro`);
+        ELSE IF(Length(Tokenize(app.onstart, "#")) != 2)
+          this->AddErrorForLine(app.linenum, `Invalid onstart function reference '${app.onstart}'`);
+        ELSE IF(NOT RecordExists(RetrieveWebHareResource(Tokenize(app.onstart, "#")[0], [ allowmissing := TRUE ])))
+          this->AddErrorForLine(app.linenum, `Can't find the onstart library '${Tokenize(app.onstart, "#")[0]}'`);
+      }
     }
 
 

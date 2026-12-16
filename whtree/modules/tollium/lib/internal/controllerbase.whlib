@@ -140,7 +140,7 @@ PUBLIC RECORD FUNCTION FixupLaunchAppOptions(RECORD data)
   RETURN data;
 }
 
-STRING FUNCTION DescribeAccessCheck(RECORD accesscheck)
+PUBLIC STRING FUNCTION DescribeAccessCheck(RECORD accesscheck)
 {
   IF (NOT RecordExists(accesscheck))
     RETURN "";
