@@ -1294,6 +1294,7 @@ function parseSiteProfile(context: SiteProfileParserContext, options?: { onTid?:
       ctype.filetype = {
         blobiscontent: settings.metaType === "upload",
         browserpreview: (settings as Sp.UploadType).browserPreview || '',
+        onrenderpreview: context.resolve((settings as Sp.UploadType).onRenderPreview || ''),
         capturesubpaths: (settings as Sp.PageType).captureSubPaths === true,
         extensions: (settings as Sp.UploadType)?.extension ? [settings.extension as string] : [],
         generatepreview: isWidget,
