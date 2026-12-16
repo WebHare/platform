@@ -3,9 +3,11 @@
    Tollium application protocol on top of the link protocol (the counterpart of TolliumWebController in
    mod::tollium/lib/todd/internal/controller.whlib), and calls the application's onstart function.
 
-   Screens are sent as raw Todd component JSON for now: there's no TypeScript screen API yet. */
+   Screens are sent as raw Todd component JSON for now: there's no TypeScript screen API yet. An application can also open
+   HareScript screens with runHareScriptScreen, see hsscreen.ts */
 
 import { LinkDispatcher, type LinkEndpoint } from "./linkprotocol";
+import { HSScreenHost, type HSScreenHostApp, type ToddInstruction, type ToddRequest } from "./hsscreen";
 import { importJSFunction, logError } from "@webhare/services";
 import type { IPCMarshallableData, IPCMarshallableRecord } from "@webhare/hscompat/src/hson";
 import { HareScriptType, setHareScriptType } from "@webhare/hscompat";
@@ -35,17 +37,6 @@ export interface TSAppStartResponse {
     type: "appstart";
     data: IPCMarshallableRecord;
   };
-}
-
-/** An instruction for the browser, eg. { instr: "component", ... } */
-type ToddInstruction = { instr: string; window?: string } & { [key in string]: IPCMarshallableData };
-
-/** A message from the browser on the application link (see _sendQueuedEvents in application.tsx) */
-interface ToddRequest {
-  action: string;
-  param: unknown;
-  forms: unknown[];
-  requirereply?: boolean;
 }
 
 /** A Todd component as sent to the browser, without the 'instr' and 'window' cells the window adds */
@@ -91,7 +82,7 @@ export class TolliumWindow {
 }
 
 /** A running TypeScript Tollium application. Passed to the application's onstart function */
-export class TolliumTSApp {
+export class TolliumTSApp implements HSScreenHostApp {
   readonly appId: string;
   /** Name of the application, eg. "webhare_testsuite:tshelloworld" */
   readonly appName: string;
@@ -103,10 +94,18 @@ export class TolliumTSApp {
   private readonly appLink: LinkEndpoint;
   private readonly metaLink: LinkEndpoint;
   private readonly windows = new Map<string, TolliumWindow>();
+  private readonly invoke: TSAppInvoke;
   private instructions: ToddInstruction[] = [];
-  private replies: number[] = [];
-  private windowCounter = 0;
+  private replies: Array<{ seqnr: number; replydata: IPCMarshallableRecord | null }> = [];
+  /** @internal Number of the last window opened, by us or by a HareScript screen */
+  windowCounter = 0;
   private messageQueue = Promise.resolve();
+  /** Whether we're handling a message. Its handler sends the instructions queued meanwhile */
+  private handlingMessage = false;
+  /** Whether instructions queued outside a message handler are sent automatically. Not until the StartApp response is sent */
+  private autoFlush = false;
+  private flushScheduled = false;
+  private hsScreenHost: Promise<HSScreenHost> | null = null;
   private readonly ended = Promise.withResolvers<void>();
   private closed = false;
 
@@ -115,6 +114,7 @@ export class TolliumTSApp {
     this.appName = invoke.app;
     this.parameters = invoke.parameters;
     this.lang = invoke.lang;
+    this.invoke = invoke;
     this.dispatcher = dispatcher;
 
     //The meta link carries status messages about the application. We don't send any yet, but the browser closes the
@@ -123,7 +123,7 @@ export class TolliumTSApp {
     this.appLink = dispatcher.createEndpoint(`${dispatcher.portId}/app`, invoke.frontendid, linkTimeoutMs);
     this.appLink.onMessage = (data, seqnr) => {
       //Handle messages one at a time, in order, even if the application's handlers are asynchronous
-      this.messageQueue = this.messageQueue.then(() => this.handleMessage(data as unknown as ToddRequest, seqnr));
+      this.runInQueue(() => this.handleMessage(data as unknown as ToddRequest, seqnr));
     };
     this.appLink.onTimeout = () => this.close();
     this.metaLink.onTimeout = () => this.close();
@@ -143,11 +143,47 @@ export class TolliumTSApp {
     this.queueInstruction({ instr: "appupdate", type: "apptab", title, icon: "tollium:tollium/tollium", hasissues: false, appmenu: typedRecordArray([]) });
   }
 
+  /** Open a HareScript screen in a window of its own. The screen runs in a HareScript VM in this application's worker.
+      Nested modal screens (eg. RunMessageBox) and file transfers are not supported yet.
+
+      Don't await the result in an event handler: the screen opens after the handler finishes, so that would wait
+      forever. Start the screen from the handler and handle its result asynchronously instead.
+      @param screenref - The screen, eg. "mod::webhare_testsuite/screens/tests/tsbridge.xml#hello"
+      @param params - The parameters for the screen's Init
+      @returns The result of the screen once it closes, as RunScreen in HareScript returns it: the result of the screen's
+        Submit function, or the tolliumresult (eg. "ok" or "cancel") if Submit returns a BOOLEAN. An empty string if
+        the application closes first */
+  async runHareScriptScreen(screenref: string, params?: IPCMarshallableRecord): Promise<unknown> {
+    if (this.closed)
+      throw new Error(`Application '${this.appName}' has already closed`);
+
+    //Open the screen between the handling of other messages, so the HareScript VM handles one call at a time
+    const opened = Promise.withResolvers<{ result: Promise<unknown> }>();
+    this.runInQueue(async () => {
+      try {
+        const host = await this.getHSScreenHost();
+        opened.resolve(await host.openScreen(screenref, params ?? null));
+      } catch (e) {
+        opened.reject(e);
+      }
+    });
+    return await (await opened.promise).result;
+  }
+
+  private getHSScreenHost(): Promise<HSScreenHost> {
+    if (!this.hsScreenHost) {
+      this.hsScreenHost = HSScreenHost.create(this, this.invoke as unknown as IPCMarshallableRecord);
+      this.hsScreenHost.catch(() => this.hsScreenHost = null); //try again next time
+    }
+    return this.hsScreenHost;
+  }
+
   /** Close the application */
   close() {
     if (this.closed)
       return;
     this.closed = true;
+    this.hsScreenHost?.then(host => host.dispose(), () => { });
     this.appLink.close();
     this.metaLink.close();
     this.dispatcher.close();
@@ -162,6 +198,30 @@ export class TolliumTSApp {
   /** @internal Queue an instruction for the browser. Sent by flush() */
   queueInstruction(instr: ToddInstruction) {
     this.instructions.push(instr);
+    //Instructions queued outside a message handler (eg. after an asynchronous operation) are sent once the current code is done
+    if (this.autoFlush && !this.handlingMessage && !this.flushScheduled) {
+      this.flushScheduled = true;
+      setImmediate(() => {
+        this.flushScheduled = false;
+        if (!this.handlingMessage)
+          this.flush();
+      });
+    }
+  }
+
+  /** @internal Run a callback after the messages being handled, then send the instructions it queued */
+  runInQueue(callback: () => Promise<void>) {
+    this.messageQueue = this.messageQueue.then(async () => {
+      this.handlingMessage = true;
+      try {
+        await callback();
+      } catch (e) {
+        logError(e as Error);
+      } finally {
+        this.handlingMessage = false;
+        this.flush();
+      }
+    });
   }
 
   /** @internal Send the queued instructions and replies to the browser, in a 'response' like TransmitDirtyComponents */
@@ -169,7 +229,7 @@ export class TolliumTSApp {
     if (this.closed)
       return;
     //Replies go last, so the browser doesn't become idle before it has processed the rest
-    const instructions: ToddInstruction[] = [...this.instructions, ...this.replies.map(seqnr => ({ instr: "reply", seqnr, replydata: null }))];
+    const instructions: ToddInstruction[] = [...this.instructions, ...this.replies.map(reply => ({ instr: "reply", ...reply }))];
     this.instructions = [];
     this.replies = [];
     if (!instructions.length)
@@ -200,6 +260,7 @@ export class TolliumTSApp {
   /** @internal Get the response for the browser's StartApp call, with the messages queued so far */
   getStartResponse(): TSAppStartResponse {
     this.flush();
+    this.autoFlush = true;
     return {
       status: "ok",
       linkid: this.metaLink.linkId,
@@ -210,18 +271,42 @@ export class TolliumTSApp {
   }
 
   private async handleMessage(req: ToddRequest, seqnr: number) {
+    let replydata: IPCMarshallableRecord | null = null;
     try {
-      await this.executeMessage(req);
-    } catch (e) {
-      logError(e as Error);
+      replydata = await this.executeMessage(req);
     } finally {
+      //runInQueue logs the error and sends the reply
       if (req.requirereply)
-        this.replies.push(seqnr);
-      this.flush();
+        this.replies.push({ seqnr, replydata });
     }
   }
 
-  private async executeMessage(req: ToddRequest) {
+  /** Get the window a request is for */
+  private getRequestWindow(req: ToddRequest): string | null {
+    if (req.action === "componentmessage")
+      return (req.param as { window: string }).window;
+    const dotPos = req.action.indexOf(".");
+    return dotPos > 0 ? req.action.substring(0, dotPos) : null;
+  }
+
+  private async executeMessage(req: ToddRequest): Promise<IPCMarshallableRecord | null> {
+    //Requests for HareScript windows go to their VM, with the forms of HareScript windows. Pass those forms on with any
+    //other request too, so the HareScript screens always see the current state of their fields
+    const hsHost = this.hsScreenHost ? await this.hsScreenHost.catch(() => null) : null;
+    if (hsHost) {
+      const hsForms = req.forms?.filter(form => hsHost.ownsWindow(form.name)) ?? [];
+      const reqWindow = this.getRequestWindow(req);
+      if (reqWindow && hsHost.ownsWindow(reqWindow))
+        return await hsHost.deliverRequest({ action: req.action, param: req.param, forms: hsForms });
+      if (hsForms.length)
+        await hsHost.deliverRequest({ action: "$nop", param: "", forms: hsForms });
+    }
+
+    await this.executeTSMessage(req);
+    return null;
+  }
+
+  private async executeTSMessage(req: ToddRequest) {
     switch (req.action) {
       case "$nop": //sent to transfer form state, which we don't use yet
       case "$formstate":

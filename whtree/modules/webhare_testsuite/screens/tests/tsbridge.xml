@@ -1,0 +1,19 @@
+<screens xmlns="http://www.webhare.net/xmlns/tollium/screens" library="tsbridge.whlib">
+
+  <!-- Opened from a TypeScript application (tolliumapps/tshelloworld.ts) through TolliumJSHostedController -->
+  <screen name="hello" title="Hello from HareScript" interval="500" oninterval="OnInterval">
+    <actions>
+      <action name="greet" title="Greet" onexecute="DoGreet" />
+    </actions>
+    <body>
+      <text name="greeting" title="" />
+      <textedit name="name" title="Name" />
+      <text name="ticks" title="Ticks" value="0" />
+      <button name="greetbutton" action="greet" />
+    </body>
+    <footer>
+      <defaultformbuttons buttons="ok cancel" />
+    </footer>
+  </screen>
+
+</screens>

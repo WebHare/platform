@@ -30,6 +30,27 @@ test.runTests(
       test.eq("Hello, World!", test.compByName("greeting").textContent);
     },
 
+    "Open a HareScript screen",
+    async function () {
+      test.clickTolliumButton("Open HareScript screen");
+      await test.wait(() => test.getCurrentScreen().getFrameTitle() === "Hello from HareScript", "The HareScript screen should open");
+      test.eq("Hello from TypeScript", test.compByName("greeting").textContent);
+
+      //Form state and events reach the screen, and its changes come back
+      test.fill(test.compByName("name").querySelector("input")!, "Arnold");
+      test.clickTolliumButton("Greet");
+      await test.wait(() => test.compByName("greeting").textContent === "Hello, Arnold!", "The greeting should update");
+
+      //The interval runs, scheduled by JavaScript
+      await test.wait(() => Number(test.compByName("ticks").textContent) > 0, "The interval should run");
+
+      //Pressing OK closes the screen and gives its result to the TypeScript application
+      test.clickTolliumButton("OK");
+      await test.wait(() => test.getCurrentScreen().getFrameTitle() === "Hello, World", "The HareScript screen should close");
+      await test.wait(() => test.compByName("greeting").textContent === "The HareScript screen returned 'Arnold'", "The application should show the result");
+      test.eq(1, test.qSA(".t-screen").length);
+    },
+
     "Close the application with its Close button",
     async function () {
       test.clickTolliumButton("Close");

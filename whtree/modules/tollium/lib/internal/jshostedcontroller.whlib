@@ -1,0 +1,167 @@
+<?wh
+/* A Tollium controller that doesn't run its own event loop, so a TypeScript Tollium application can open HareScript
+   screens (EXPERIMENTAL). It runs in a HareScript VM inside the application's worker (see
+   mod::tollium/js/internal/tolliumapps/hsscreen.ts). JavaScript owns the link with the browser and the event loop: it
+   passes the browser's requests for HareScript windows to DeliverRequest, and sends the returned instructions.
+
+   Not supported yet: nested modal screens (RunModal, RunMessageBox and RunScreen in handlers), file transfers
+   (downloads, async downloads and callbacks), $devhook and path actions */
+
+LOADLIB "wh::datetime.whlib";
+
+LOADLIB "mod::system/lib/database.whlib";
+
+LOADLIB "mod::tollium/lib/gettid.whlib";
+LOADLIB "mod::tollium/lib/internal/appuser.whlib";
+LOADLIB "mod::tollium/lib/internal/controllerbase.whlib";
+
+
+PUBLIC STATIC OBJECTTYPE TolliumJSHostedController EXTEND TolliumControllerBase <
+  /// Number of the last window (screen) of the application. JavaScript windows and HareScript screens share it, so the client orders all windows correctly
+  INTEGER screencounter;
+
+  /// The screen opened by OpenScreen, until it closes
+  OBJECT screen;
+
+  /// The state of RunPendingWork for the screen
+  RECORD loopstate;
+
+  /// Set when the screen asked to close the application
+  BOOLEAN exitrequested;
+
+  MACRO NEW(OBJECT userapi, OBJECT wrdauthplugin)
+  : TolliumControllerBase(userapi, wrdauthplugin, FALSE) {
+    this->controllertype := "todd";
+  }
+
+  UPDATE PUBLIC STRING FUNCTION __AllocateScreenId() {
+    this->screencounter := this->screencounter + 1;
+    RETURN "todd" || Right("000000000" || this->screencounter, 10);
+  }
+
+  /** Open a screen as a top-level window
+      @param screenref The screen, eg "mod::webhare_testsuite/screens/tests/tsbridge.xml#hello"
+      @param params The parameters for the screen's Init
+      @param screencounter The number of the last window JavaScript opened
+      @return The changes, see GetChanges */
+  PUBLIC RECORD FUNCTION OpenScreen(STRING screenref, RECORD params, INTEGER screencounter) {
+    IF(ObjectExists(this->screen))
+      THROW NEW Exception(`Only one HareScript screen can be open at a time`);
+
+    this->SetScreenCounter(screencounter);
+    OBJECT newscreen := this->LoadScreen(screenref, params);
+    IF(NOT ObjectExists(newscreen))
+      THROW NEW Exception(`The screen '${screenref}' could not be loaded`);
+
+    this->screen := newscreen;
+    this->loopstate := this->CreateLoopState(TRUE);
+
+    //Init may already have closed the screen by setting its tolliumresult. GetChanges then reports it as closed
+    IF(newscreen->tolliumresult = "")
+      this->EnsureVisibleScreen(newscreen);
+
+    RETURN this->GetChanges(DEFAULT RECORD);
+  }
+
+  /** Execute a request from the browser for one of our windows
+      @param todd_request The request, with only the forms of our windows
+      @param screencounter The number of the last window JavaScript opened
+      @return The changes, see GetChanges */
+  PUBLIC RECORD FUNCTION DeliverRequest(RECORD todd_request, INTEGER screencounter) {
+    this->SetScreenCounter(screencounter);
+    RECORD replydata := this->ExecuteRequest(todd_request, RECORD ARRAY(todd_request.forms));
+    RETURN this->GetChanges(replydata);
+  }
+
+  /** Run the pending work, eg the interval when JavaScript's timer for nextwake went off
+      @param screencounter The number of the last window JavaScript opened
+      @return The changes, see GetChanges */
+  PUBLIC RECORD FUNCTION Tick(INTEGER screencounter) {
+    this->SetScreenCounter(screencounter);
+    RETURN this->GetChanges(DEFAULT RECORD);
+  }
+
+  MACRO SetScreenCounter(INTEGER screencounter) {
+    IF(screencounter > this->screencounter)
+      this->screencounter := screencounter;
+  }
+
+  /** Do the pending work and gather the instructions for the browser
+      @param replydata The data for the reply to the request
+      @return The changes
+      @cell(record array) return.instructions The instructions for the browser
+      @cell(record) return.replydata The data for the reply to the request
+      @cell(string array) return.windows The names of our open windows
+      @cell(boolean) return.closed TRUE if the screen has closed
+      @cell(variant) return.result The result of the screen once closed, as RunScreen would return it
+      @cell(integer) return.nextwake Milliseconds until Tick should be called, -1 if not needed
+      @cell(integer) return.screencounter The number of the last window opened
+      @cell(boolean) return.exitapplication TRUE if the application should close */
+  RECORD FUNCTION GetChanges(RECORD replydata) {
+    BOOLEAN closed;
+    VARIANT result := "";
+
+    IF(ObjectExists(this->screen)) {
+      IF(this->screen IN this->windowstack)
+        this->loopstate := this->RunPendingWork(this->screen, this->loopstate); //removes the screen from the window stack when it closes
+      IF(this->screen NOT IN this->windowstack) {
+        closed := TRUE;
+        result := this->screen->__GetTolliumScreenResult();
+        this->screen := DEFAULT OBJECT;
+      }
+    }
+
+    this->TransmitDirtyComponents();
+
+    RECORD ARRAY instructions := this->instructions;
+    this->instructions := RECORD[];
+
+    INTEGER nextwake := -1;
+    IF(ObjectExists(this->screen) AND this->loopstate.nextinterval != MAX_DATETIME) {
+      nextwake := GetMsecsDifference(GetCurrentDateTime(), this->loopstate.nextinterval);
+      IF(nextwake < 0)
+        nextwake := 0;
+    }
+
+    RETURN CELL[ instructions
+               , replydata
+               , windows := (SELECT AS STRING ARRAY win->frame->instancename FROM ToRecordArray(this->windowstack, "WIN"))
+               , closed
+               , result
+               , nextwake
+               , this->screencounter
+               , exitapplication := this->exitrequested
+               ];
+  }
+
+  UPDATE MACRO TerminateAfterConnectionLoss() {
+    //JavaScript owns the connection with the browser
+  }
+
+  UPDATE PUBLIC MACRO ExitApplication() {
+    TolliumControllerBase::ExitApplication();
+    this->exitrequested := TRUE;
+  }
+
+  UPDATE PUBLIC MACRO RunModalScreen(OBJECT screen) {
+    THROW NEW Exception(`HareScript screens opened from a TypeScript application can't run modal screens yet`);
+  }
+
+  UPDATE PUBLIC OBJECT FUNCTION GetAsyncObject(OBJECT component, STRING type, STRING ftid, BOOLEAN create) {
+    THROW NEW Exception(`HareScript screens opened from a TypeScript application don't support file transfers yet`);
+  }
+
+  PUBLIC RECORD FUNCTION GetWebserverRequestData() {
+    RETURN DEFAULT RECORD;
+  }
+>;
+
+/** Create the controller for the HareScript screens of a TypeScript application
+    @param invoke The start parameters BootApp got from WCS_StartApp
+    @return The controller */
+PUBLIC OBJECT FUNCTION CreateJSHostedController(RECORD invoke) {
+  OpenPrimary();
+  RECORD appuser := SetupApplicationUser(invoke, [ logstart := FALSE ]); //opening a screen doesn't start an application
+  SetTidLanguage(invoke.lang);
+  RETURN NEW TolliumJSHostedController(appuser.userapi, appuser.wrdauthplugin);
+}

@@ -1,0 +1,25 @@
+<?wh
+
+LOADLIB "mod::tollium/lib/screenbase.whlib";
+
+
+PUBLIC STATIC OBJECTTYPE Hello EXTEND TolliumScreenBase <
+  INTEGER ticks;
+
+  MACRO Init(RECORD data) {
+    ^greeting->value := data.greeting;
+  }
+
+  MACRO DoGreet() {
+    ^greeting->value := `Hello, ${^name->value}!`;
+  }
+
+  MACRO OnInterval() {
+    this->ticks := this->ticks + 1;
+    ^ticks->value := ToString(this->ticks);
+  }
+
+  STRING FUNCTION Submit() {
+    RETURN ^name->value;
+  }
+>;
