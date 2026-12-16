@@ -1,0 +1,78 @@
+<?wh
+
+LOADLIB "mod::system/lib/database.whlib";
+LOADLIB "mod::system/lib/logging.whlib";
+LOADLIB "mod::system/lib/internal/backend/users.whlib";
+
+LOADLIB "mod::tollium/lib/users.whlib";
+LOADLIB "mod::wrd/lib/auth.whlib";
+
+
+/** Set up the user an application runs as, from the parameters it was started with
+    @param appinfo The start parameters BootApp got from WCS_StartApp
+    @cell(boolean) options.logstart Log the start of the application in the audit log
+    @return The user API and WRDAuth plugin to construct the controller with
+    @cell(object) return.userapi
+    @cell(object) return.wrdauthplugin */
+PUBLIC RECORD FUNCTION SetupApplicationUser(RECORD appinfo, RECORD options DEFAULTSTO DEFAULT RECORD) {
+  options := ValidateOptions([ logstart := TRUE ], options);
+
+  OBJECT wrdauthplugin, userapi;
+  TRY {
+    OBJECT currentuser;
+    wrdauthplugin := GetWRDAuthPlugin(appinfo.url, [ clientwebserver := appinfo.requestdata.webserver ]);
+
+    IF(wrdauthplugin->HasFailed()) {
+      IF(appinfo.launchuserinfo.loggedin != -1)
+        ABORT("WRDAuthPlugin is broken: " || wrdauthplugin->GetFailReason());
+      currentuser := GetMagicSysopObject("<overrideuser>");
+    } ELSE {
+      userapi := wrdauthplugin->userapi;
+
+      IF(RecordExists(appinfo.launchuserinfo)) {
+        RECORD res := userapi->GetTolliumUserByIdAndImpersonation(appinfo.launchuserinfo.loggedin, appinfo.launchuserinfo.openas);
+        IF(ObjectExists(res.userobject))
+          UpdateAuditContext([
+            user_entityid :=          res.userobject->entityid
+          , user_login :=             res.userobject->login
+          ]);
+        currentuser := ObjectExists(res.userobject) ? res.userobject : userapi->GetAnonymousUser();
+        IF (ObjectExists(res.impersonatinguser)) {
+          UpdateAuditContext(
+              [ impersonator_entityid := res.impersonatinguser->entityid
+              , impersonator_login :=    res.impersonatinguser->login
+              ]);
+        }
+      } ELSE {
+        currentuser := userapi->GetAnonymousUser();
+      }
+    }
+
+    __SetEffectiveUser(currentuser);
+
+    UpdateAuditContext(CELL
+        [ appinfo.requestdata.remoteip
+        , appinfo.requestdata.browsertriplet
+        ]);
+
+    IF(options.logstart)
+      LogAuditEvent(
+                "tollium:applicationstart",
+                [ user :=         currentuser->GetUserEventIdentifier()
+                , app :=          appinfo.app
+                , appparams :=    [ calltype := "direct"
+                                  , params :=   appinfo.parameters
+                                  , target :=   appinfo.target
+                                  , message :=  appinfo.message
+                                  ]
+                ]);
+  } CATCH (OBJECT e) {
+    LogHarescriptException(e);
+    IF(appinfo.launchuserinfo.loggedin = -1)
+      __SetEffectiveUser(GetMagicSysopObject("<overrideuser>"));
+    ELSE //We don't really need the plugin, so let it go..
+      __SetEffectiveUser(NEW TolliumUser(DEFAULT OBJECT, DEFAULT OBJECT, 0, "<anonymous>"));
+  }
+
+  RETURN CELL[ userapi, wrdauthplugin ];
+}
