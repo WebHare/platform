@@ -967,6 +967,36 @@ PUBLIC MACRO TestRegressions()
   doc := MakeXMLDocumentFromHTML(StringToBlob("  "));
   TestEq(TRUE, ObjectExists(doc));
   TestEq(TRUE, ObjectExists(doc->body));
+  doc := MakeXMLDocumentFromHTML(StringToBlob(" "), "UTF-8", FALSE, TRUE);
+  TestEq(TRUE, ObjectExists(doc));
+  TestEq(TRUE, ObjectExists(doc->documentelement));
+
+  //Byte order mark followed by content forces UTF-8, even if another encoding is specified
+  doc := MakeXMLDocumentFromHTML(StringToBlob("\xEF\xBB\xBF<p>\xC3\xA9</p>"), "ISO-8859-1");
+  TestEq("é", doc->QuerySelector("p")->textcontent);
+  //An explicit UTF-8 encoding overrides a <meta charset>
+  doc := MakeXMLDocumentFromHTML(StringToBlob('<html><head><meta charset="iso-8859-1"></head><body><p>\xC3\xA9</p></body></html>'), "UTF-8");
+  TestEq("é", doc->QuerySelector("p")->textcontent);
+  //Without an explicit encoding, the <meta charset> is used
+  doc := MakeXMLDocumentFromHTML(StringToBlob('<html><head><meta charset="iso-8859-1"></head><body><p>\xE9</p></body></html>'), "");
+  TestEq("é", doc->QuerySelector("p")->textcontent);
+  //Content crossing the old 8KB read buffer and 16KB parser boundaries
+  doc := MakeXMLDocumentFromHTML(StringToBlob("<div>" || RepeatText("<p>abc&amp;\xC3\xA9</p>", 20000) || "</div>"));
+  OBJECT ARRAY bigparas := doc->QuerySelectorAll("p")->GetCurrentElements();
+  TestEq(20000, Length(bigparas));
+  TestEq("abc&é", bigparas[19999]->textcontent);
+
+  //Documents over 10MB must be parsed completely, also when converting from another encoding (libxml2 has a 10MB lookup limit)
+  STRING hugeitems := RepeatText("<item>abcdefghij&amp;klmnopqrstuvwxyz</item>", 300000);
+  doc := MakeXMLDocument(StringToBlob("<feed>" || hugeitems || "<last><![CDATA[" || RepeatText("x", 1000) || "]]></last></feed>"));
+  TestEq(RECORD[], doc->GetParseErrors());
+  TestEq(1000, Length(doc->documentelement->lastchild->textcontent));
+  doc := MakeXMLDocument(StringToBlob("<feed>" || hugeitems || "<last>\xE9</last></feed>"), "ISO-8859-1");
+  TestEq(RECORD[], doc->GetParseErrors());
+  TestEq("é", doc->documentelement->lastchild->textcontent);
+  doc := MakeXMLDocumentFromHTML(StringToBlob("<div>" || RepeatText("<span>abcdefghij&amp;klmnopqrstuvwxyz</span>", 300000) || "<p>\xE9</p></div>"), "ISO-8859-1");
+  TestEq(RECORD[], doc->GetParseErrors());
+  TestEq("é", doc->QuerySelector("div > p")->textcontent);
 
   ////////////
   // XML_XML_NAMESPACE overwrites
@@ -1044,6 +1074,10 @@ PUBLIC MACRO TestRegressions()
   TestEq("nl", attrnode->value);
 
   TestThrowsLike("Invalid XML attribute name *", PTR doc->documentelement->SetAttribute("fb:like", "1"));
+
+  // A </script> crossing the 16K boundary used to break the (chunked) push parser and swallow the rest of the document
+  OBJECT doc_16384 := MakeXMLDocumentFromHTML(GetWebHareResource(Resolve("data/html/test-16384.html")));
+  TestEq("LIBXML2 cannot see this paragraph", doc_16384->QuerySelector("p")->textcontent);
 
   CloseTest("TestRegressions");
 }

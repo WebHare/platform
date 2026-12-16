@@ -2355,7 +2355,7 @@ PUBLIC OBJECT FUNCTION MakeXMLDocument(BLOB xmlfile, STRING encoding DEFAULTSTO 
 PUBLIC OBJECT FUNCTION MakeXMLDocumentFromHTML(BLOB xmlfile, STRING encoding DEFAULTSTO "UTF-8", BOOLEAN readonly DEFAULTSTO FALSE, BOOLEAN noimplied DEFAULTSTO FALSE)
 {
   OBJECT doc := __MakeXMLDocumentFromHTML(xmlfile, encoding, readonly, noimplied);
-  IF(NOT ObjectExists(doc) OR NOT ObjectExists(doc->documentelement)) //work around cornercases in html parser..
-    doc := __MakeXMLDocumentFromHTML(StringToBlob(" "), encoding, readonly, noimplied);
+  IF(NOT ObjectExists(doc) OR NOT ObjectExists(doc->documentelement)) //empty or whitespace-only documents yield no (root element in the) document
+    doc := __MakeXMLDocumentFromHTML(StringToBlob("<html><body></body></html>"), "UTF-8", readonly, noimplied);
   RETURN doc;
 }
