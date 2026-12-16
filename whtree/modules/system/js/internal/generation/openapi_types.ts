@@ -170,6 +170,19 @@ export async function generateOpenAPITypes(parsed: OpenAPIV3.Document): Promise<
           return mapped;
         } },
         $resolvers: {
+          intersection: context => {
+            // allOf subtypes of a base with a discriminator get the base as Omit<Base, 'discriminator'>. When the base is
+            // nullable, keyof (Base | null) is never and Omit drops all its properties, so omit from NonNullable<Base>.
+            if (!context.schemas.some(schema => schema.$ref && schema.omit?.length))
+              return;
+            const { $ } = context;
+            return $.type.and(...context.schemas.map((schema, idx) => {
+              if (!schema.$ref || !schema.omit?.length)
+                return context.childResults[idx].type;
+              const base = $.type(context.plugin.referenceSymbol({ category: "type", resource: "definition", resourceId: schema.$ref }));
+              return $.type("Omit").generics($.type("NonNullable").generic(base), $.type.or(...schema.omit.map(key => $.type.literal(key))));
+            }));
+          },
           object: context => {
             const additional = context.schema.additionalProperties;
             const hasPatterns = Object.keys(context.schema.patternProperties ?? {}).length > 0;
