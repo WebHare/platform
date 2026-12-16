@@ -102,8 +102,9 @@ function addInternalFormatTags(root: object, node: object, path: string) {
 }
 
 /** Moves shared schema objects into components.schemas and replaces them with references, breaking dereferenced cycles.
+ * @param aliases - Names of component schemas that were only a reference to another schema before dereferencing
  */
-function moveSharedSchemaObjects(parsed: OpenAPIV3.Document) {
+function moveSharedSchemaObjects(parsed: OpenAPIV3.Document, aliases: Set<string>) {
   // Detect all shared schema objects
   const visited = new Set<object>;
   const shared = new Set<OpenAPIV3.SchemaObject>;
@@ -118,19 +119,42 @@ function moveSharedSchemaObjects(parsed: OpenAPIV3.Document) {
   if (!parsed.components.schemas)
     parsed.components.schemas = {};
 
+  /* Shared objects that are a component schema themselves keep the component name, so references to them stay
+     readable and discriminator mappings (which refer to component names, and aren't dereferenced) still match.
+     When several component schemas resolved to the same object, prefer the one that defines it over an alias. */
+  const componentNames = new Map<object, string>;
+  for (const [name, schema] of Object.entries(parsed.components.schemas))
+    if (schema && typeof schema === "object" && (!componentNames.has(schema) || aliases.has(componentNames.get(schema)!)))
+      componentNames.set(schema, name);
+
   let idx = 0;
   const defs: Record<string, OpenAPIV3.SchemaObject> = {};
   for (const node of shared) {
-    let defName;
-    do //guard against name clashes (reprocessing our own schema somehow?)
-      defName = `__sharedDef${++idx}`;
-    while (defName in parsed.components.schemas);
+    let defName = componentNames.get(node);
+    if (!defName) {
+      do //guard against name clashes (reprocessing our own schema somehow?)
+        defName = `__sharedDef${++idx}`;
+      while (defName in parsed.components.schemas);
 
-    defs[defName] = node; //we're not adding them to the openapi doc yet or we would reprocess them and point thme to themselves
-    remap.set(node, { $ref: `#/components/schemas/${defName}` });
+      defs[defName] = node; //we're not adding them to the openapi doc yet or we would reprocess them and point thme to themselves
+    }
+    remap.set(node, { $ref: `#/components/schemas/${encodeJSONReferenceProperty(defName)}` });
   }
 
+  //Detach the component schemas while processing the rest of the document, or they would be replaced by a reference to themselves
+  const componentSchemas = parsed.components.schemas;
+  parsed.components.schemas = {};
   replaceRefsIterate(parsed, remap, new Set, "#", true);
+  parsed.components.schemas = componentSchemas;
+  for (const [name, schema] of Object.entries(componentSchemas)) {
+    if (!schema || typeof schema !== "object")
+      continue;
+    const canonicalName = componentNames.get(schema);
+    if (canonicalName === name)
+      replaceRefsIterate(schema, remap, new Set, `#/components/schemas/${encodeJSONReferenceProperty(name)}`, true);
+    else if (canonicalName) //another component schema resolved to the same object
+      componentSchemas[name] = { $ref: `#/components/schemas/${encodeJSONReferenceProperty(canonicalName)}` };
+  }
   for (const movedValue of Object.values(defs))
     replaceRefsIterate(movedValue, remap, new Set, "#/components/schemas", true);
 
@@ -221,7 +245,8 @@ export async function createOpenAPITypeDocuments(openapifilepath: string | OpenA
   // Imported files can leave $defs on their root objects; their references have already been resolved.
   recursiveRemoveDefs(parsed, "", new Set<unknown>);
 
-  moveSharedSchemaObjects(parsed);
+  const aliases = new Set(Object.entries(bundled.components?.schemas ?? {}).filter(([, schema]) => schema && typeof schema === "object" && "$ref" in schema).map(([key]) => key));
+  moveSharedSchemaObjects(parsed, aliases);
 
   let result = await generateOpenAPITypes(parsed);
 
