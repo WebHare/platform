@@ -93,6 +93,9 @@
                  startmacro="lib/screens/tests/anycomponent.whlib#RunAnyComponent">
       <accesscheck />
     </application>
+    <application name="tshelloworld" onstart="tolliumapps/tshelloworld.ts#startHelloWorld" title="Hello, World (TypeScript)">
+      <accesscheck />
+    </application>
     <application name="appstarttest" screen="/screens/tests/comm.xml#appstart">
       <accesscheck />
     </application>
