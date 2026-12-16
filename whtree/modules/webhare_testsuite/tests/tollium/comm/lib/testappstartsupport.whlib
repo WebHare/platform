@@ -22,6 +22,19 @@ PUBLIC RECORD FUNCTION TestInvoke_SetupUsers()
       ];
 }
 
+PUBLIC RECORD FUNCTION TestInvoke_SetupUserWithoutRights()
+{
+  RunTestFramework(DEFAULT MACRO PTR ARRAY,
+        [ testusers := [[ login := "norights" ]]
+        , wrdauth := TRUE
+        ]);
+
+  RETURN
+      [ login    := testfw->GetUserLogin("norights")
+      , password := testfw->GetUserPassword("norights")
+      ];
+}
+
 PUBLIC RECORD FUNCTION TestInvoke_GetWRDAuthSessionExpiry(STRING url)
 {
   OpenPrimary();
