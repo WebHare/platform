@@ -151,6 +151,19 @@ export class LinkEndpoint {
     this.transport?.sendResponse();
   }
 
+  /** Whether there are messages the browser hasn't acknowledged yet */
+  hasMessagesInQueue(): boolean {
+    return this.queued.length > 0;
+  }
+
+  /** Take the messages queued so far out of the queue, to deliver them outside the link (eg. with the response that
+      starts an application). The browser then registers them with registerManuallyReceivedMessage */
+  getInitialMessage(): OutgoingLinkData {
+    const result = this.prepareWireMessage();
+    this.queued = [];
+    return result;
+  }
+
   /** Close the endpoint. A connected browser gets a 'gone' for this link */
   close() {
     if (this.closed)
