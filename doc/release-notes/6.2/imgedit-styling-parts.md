@@ -1,3 +1,11 @@
+## Breaking changes
+
+### Subclasses of `wh-imgedit` and `wh-fileedit` can't call `attachInternals()`
+`wh-imgedit` and `wh-fileedit` (`ImgEditElement` and `FileEditElement` in `@webhare/forms`) now use their
+`ElementInternals` themselves, for the new `filled` state. `attachInternals()` can only be called once per element,
+so a subclass that calls it itself now gets an error. Use the new protected `internals` getter of `JSFormElement`
+instead, which attaches the internals on first use and is shared by the element and its subclasses.
+
 ## Publisher and siteprofiles
 - The image upload field (`wh-imgedit`) can be restyled further from outside its shadow DOM, eg. as a single row with
   the filename, a small thumbnail and a delete button. Existing sites look the same, the new elements are hidden by
@@ -11,5 +19,3 @@
     group, eg. `.wh-form__fieldgroup:has(wh-imgedit:state(filled))`. Browsers before Chrome 125 and Safari 17.4 don't
     support custom states, so keep the default styling usable without it.
 - The upload placeholder of `wh-imgedit` is now announced as a button and can be activated with Enter or Space.
-- `attachInternals()` of a `JSFormElement` (eg. `wh-imgedit` and `wh-fileedit`) can be called more than once and always
-  returns the same `ElementInternals`, so a subclass can use them next to its base class.

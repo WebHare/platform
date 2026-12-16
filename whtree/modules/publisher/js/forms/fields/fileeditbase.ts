@@ -31,9 +31,6 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
   protected currentFiles = new Array<FormFileValue>;
   /** Maximum number of files */
   protected maxFiles;
-  /** Used to expose the `filled` custom state. Subclasses can still call attachInternals() themselves, JSFormElement
-      returns the same internals */
-  readonly #internals = this.attachInternals();
 
   constructor() {
     super();
@@ -79,9 +76,9 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
   #updateFilledState() {
     try {
       if (this.isSet())
-        this.#internals.states.add("filled");
+        this.internals.states.add("filled");
       else
-        this.#internals.states.delete("filled");
+        this.internals.states.delete("filled");
     } catch {
       /* Chrome < 125 only accepts '--' prefixed state names and Safari < 17.4 has no `states` at all. not worth a
          fallback, these browsers simply won't match :state(filled) */

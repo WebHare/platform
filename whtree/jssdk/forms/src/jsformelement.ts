@@ -16,10 +16,10 @@ export abstract class JSFormElement<ValueType> extends HTMLElement implements Fo
     super();
   }
 
-  /** Get the ElementInternals of this element. Unlike the native attachInternals() this can be called more than once,
-      so both a base class and its subclasses can use them */
-  attachInternals(): ElementInternals {
-    return this.#internals ??= super.attachInternals();
+  /** The ElementInternals of this element, attached on first use. Subclasses should use this instead of calling
+      attachInternals() themselves: that can only be called once, so it fails once a base class used the internals */
+  protected get internals(): ElementInternals {
+    return this.#internals ??= this.attachInternals();
   }
 
   get name() {
