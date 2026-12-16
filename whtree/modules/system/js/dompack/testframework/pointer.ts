@@ -783,6 +783,8 @@ function processGestureQueue() {
       }
 
       if (!mousestate.dndstate) {
+        //TODO mousedown/mouseup get the gesture's clickcount (or 1), but when two separate clicks are combined into a double click by timing,
+        //     only the click works that out (on mouseup). A browser would give the second mousedown/mouseup detail 2 as well
         const mousedown_dodefault = fireMouseEvent("mousedown", target.cx, target.cy, target.el, part.down, null, part);
         if (mousedown_dodefault) {
           mouseFocusTo(target.el);  //mousedown was not prevented, set focus
@@ -846,7 +848,9 @@ function processGestureQueue() {
               console.warn("[testfw] Sending click to common ancestor %o instead of mousedown target %o or mouseup target %o", toclick, mousestate.downel, target.el);
 
             let clickcount = 1;
-            if ((Date.now() - mousestate.previousclicktime) < 100
+            if (part.clickcount) //explicitly set by the gesture (eg doubleClick), don't depend on timing
+              clickcount = part.clickcount;
+            else if ((Date.now() - mousestate.previousclicktime) < 100
               && (Math.abs(mousestate.previousclickpos.cx - target.cx) <= 2)
               && (Math.abs(mousestate.previousclickpos.cy - target.cy) <= 2)) {
               clickcount = mousestate.previousclickpos.clickcount + 1;
@@ -858,11 +862,11 @@ function processGestureQueue() {
             //if element leaves dom, it should no longer receive clicks (confirmed at least for chrome in tollium testautosuggest
             if (isInDeepDom(toclick))
               // Native click activation handles popovertarget, including beforetoggle/toggle events and cancellation.
-              fireMouseEvent("click", target.cx, target.cy, toclick, part.up, null, part);
+              fireMouseEvent("click", target.cx, target.cy, toclick, part.up, null, { ...part, clickcount });
 
             //TODO these probably shouldn't be in the same gesture/tick?
             if (isInDeepDom(toclick) && clickcount === 2)
-              fireMouseEvent("dblclick", target.cx, target.cy, toclick, part.up, null, { clickcount: clickcount });
+              fireMouseEvent("dblclick", target.cx, target.cy, toclick, part.up, null, { ...part, clickcount });
             mousestate.downel = null;
           }
         } else if (mousestate.dndstate) {
@@ -945,7 +949,7 @@ function fireMouseEvent(eventtype: string, cx: number, cy: number, el: Element, 
     cancelable: true,
     composed: !["mouseenter", "mouseleave"].includes(eventtype), //makes sure the event bubbles out of shadow roots (which is the default for browser mouse events)
     view: (el.ownerDocument ? el.ownerDocument.defaultView : null) || window,
-    detail: options.clickcount || 1,
+    detail: (["mousedown", "mouseup", "click", "dblclick"].includes(eventtype) && options.clickcount) || 1,
     screenX: cx + 25,
     screenY: cy + 25,
     clientX: cx,
@@ -994,6 +998,8 @@ export type MouseGesture = ElementTargetOptions & ElementActionOptions & {
   clientx?: number; //absolute position X (overrides el/relx)
   clienty?: number; //absolute position X (overrides el/rely)
   transition?: (t: number) => number;
+  /** Position of this down/up in a multi-click sequence, used as the detail of its mousedown, mouseup and click events. If set on an 'up', it decides whether a dblclick is fired instead of the time since the previous click */
+  clickcount?: number;
 
   //NOTE below fields are set during gesture execution and should not be visible/settable in the API
   start?: number; //Date.now when to start this gesture
@@ -1001,17 +1007,28 @@ export type MouseGesture = ElementTargetOptions & ElementActionOptions & {
   starty?: number; //Mouse position Y at start
 };
 
-export function click(element: ValidElementTarget, options?: ElementClickOptions) {
-  element = _resolveToSingleElement(element);
-
+/** Build the down and up gesture parts for a single click on an element */
+function getClickGestures(element: Element, options: ElementClickOptions | undefined, clickcount?: number): MouseGesture[] {
   const x = options && "x" in options ? options.x : "50%";
   const y = options && "y" in options ? options.y : "50%";
   const button: MouseButton = options?.button ?? 0;
+  const modifiers = { cmd: options?.cmd, shift: options?.shift, alt: options?.alt, ctrl: options?.ctrl, meta: options?.meta };
 
-  void sendMouseGesture([
-    { el: element, down: button, cmd: options && options.cmd, shift: options && options.shift, alt: options && options.alt, ctrl: options && options.ctrl, meta: options && options.meta, x: x, y: y },
-    { up: button, cmd: options && options.cmd, shift: options && options.shift, alt: options && options.alt, ctrl: options && options.ctrl, meta: options && options.meta }
-  ]);
+  return [
+    { el: element, down: button, ...modifiers, x: x, y: y, clickcount },
+    { up: button, ...modifiers, clickcount }
+  ];
+}
+
+export function click(element: ValidElementTarget, options?: ElementClickOptions) {
+  void sendMouseGesture(getClickGestures(_resolveToSingleElement(element), options));
+}
+
+/** Double click an element: sends mousedown/mouseup/click twice (with detail 1 and 2) followed by a dblclick.
+ * Unlike two separate click() calls this doesn't depend on the time between the clicks */
+export function doubleClick(element: ValidElementTarget, options?: ElementClickOptions) {
+  const resolved = _resolveToSingleElement(element);
+  void sendMouseGesture([...getClickGestures(resolved, options, 1), ...getClickGestures(resolved, options, 2)]);
 }
 
 export function focus(target: ValidElementTarget) { //focus could have gone into either pointer.es or keyboard.es ... but we have _resolveToSingleElement
