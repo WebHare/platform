@@ -57,7 +57,8 @@ RECORD FUNCTION MakeAnalyzedImage(BLOB imgdata)
 {
   //TODO use coreservices, not the nodeservices invokeservice, so early startup code is safe
   RECORD analyzeresult := CallJS("@webhare/services/src/descriptor.ts#analyzeImage", imgdata);
-  IF(analyzeresult.mediatype NOT LIKE "image/*")
+  //analyzeImage returns an empty object if it can't read the image (eg. corrupt or too large to scan)
+  IF(NOT CellExists(analyzeresult, "mediatype") OR analyzeresult.mediatype NOT LIKE "image/*")
     RETURN DEFAULT RECORD;
 
   RETURN CELL [ ...MakeFile(analyzeresult.mediatype)
