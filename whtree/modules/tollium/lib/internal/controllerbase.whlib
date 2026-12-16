@@ -2061,6 +2061,13 @@ PUBLIC OBJECTTYPE TolliumControllerBase <
   }
 
 
+  /** Allocate the ID (window name) for a new screen
+      @return The ID, or an empty string to have the screen allocate one itself */
+  PUBLIC STRING FUNCTION __AllocateScreenId()
+  {
+    RETURN "";
+  }
+
   MACRO ValidateControllerSetup()
   {
     IF(NOT ObjectExists(this->user))
@@ -3031,15 +3038,7 @@ PUBLIC OBJECTTYPE TolliumControllerBase <
     RECORD replydata;
     TRY
     {
-      // Find window the form wants to update
-      IF (LENGTH(todd_request.forms) > 0) // Empty array from json has type VARIANT ARRAY, can't forevery through that.
-        this->DispatchForms(formupdates);
-
-      // $formstate is response to GetClientState call, does not indicate user activity
-      IF (this->onuseractivity != DEFAULT FUNCTION PTR AND todd_request.action != "$formstate")
-        this->onuseractivity();
-
-      replydata := this->ExecuteMessageAction(todd_request);
+      replydata := this->ExecuteRequest(todd_request, formupdates);
     }
     FINALLY
     {
@@ -3052,6 +3051,22 @@ PUBLIC OBJECTTYPE TolliumControllerBase <
         INSERT [ seqnr := seqnr, replydata := replydata ] INTO this->replies AT END;
       }
     }
+  }
+
+  /** Execute a single request from the client: apply its form updates and queue its action
+      @param todd_request The request
+      @param formupdates The form updates to apply (the forms of this request and of any skipped requests before it)
+      @return The data for the reply to this request */
+  RECORD FUNCTION ExecuteRequest(RECORD todd_request, RECORD ARRAY formupdates) {
+    // Find window the form wants to update
+    IF (LENGTH(todd_request.forms) > 0) // Empty array from json has type VARIANT ARRAY, can't forevery through that.
+      this->DispatchForms(formupdates);
+
+    // $formstate is response to GetClientState call, does not indicate user activity
+    IF (this->onuseractivity != DEFAULT FUNCTION PTR AND todd_request.action != "$formstate")
+      this->onuseractivity();
+
+    RETURN this->ExecuteMessageAction(todd_request);
   }
 
   MACRO DispatchForms(RECORD ARRAY formupdates)
@@ -3249,6 +3264,191 @@ PUBLIC OBJECTTYPE TolliumControllerBase <
     this->ControllerLoop(screen, DEFAULT RECORD);
   }
 
+  /** Create the state for RunPendingWork
+      @param run_intervals Whether to run the oninterval handler of the screen's frame
+      @return The loop state, to pass to RunPendingWork */
+  RECORD FUNCTION CreateLoopState(BOOLEAN run_intervals) {
+    RETURN [ run_intervals :=             run_intervals
+           , callbacks_start :=           DEFAULT DATETIME
+           , signalledeventhandle :=      -1
+           , signalledeventhandlewrite := FALSE
+           , nextinterval :=              MAX_DATETIME
+           , lastinterval :=              GetCurrentDateTime()
+           , expectformstate :=           -1
+           , result :=                    ""
+           ];
+  }
+
+  /** Do all work that's pending for a screen: events, the interval, internal callbacks, controller messages and path
+      actions, until none of them has anything to do anymore. Used by the controller loop, and by controllers that don't
+      run their own loop
+      @param screen The screen the loop runs for
+      @param loopstate The state from CreateLoopState, or from the previous call
+      @return The updated loopstate
+      @cell(string) return.result "closed" if the screen closed (and was removed from the window stack), "formstate" if
+          the expected form state arrived, "" otherwise
+      @cell(datetime) return.nextinterval When the interval should run next, MAX_DATETIME if it shouldn't */
+  RECORD FUNCTION RunPendingWork(OBJECT screen, RECORD loopstate) {
+    OBJECT modalframe := screen->frame;
+    loopstate.result := "";
+
+    // Handle all messages, timeouts and events (timeouts & event only for 200ms, to prevent starvation). ADDME: make configurable
+    IF(debug_logcontroller)
+      LogDebug("tollium:controller", "Enter event loop for frame " || modalframe->instancename);
+
+    DATETIME now := GetCurrentDateTime();
+    DATETIME sync_callbacks_limit := AddTimeToDate(200, now);
+    WHILE (TRUE) {
+      BOOLEAN didanything := FALSE;
+
+      // Do pending events and app events
+      IF(this->Tollium_ParsePendingEvents())
+      {
+        IF(debug_logcontroller)
+          LogDebug("tollium:controller", "Handled pending events");
+        didanything := TRUE;
+      }
+
+      // Do events & such
+      now := GetCurrentDateTime(); // Get updated time
+      DATETIME now_afteroninterval := now;
+
+      // Execute interval
+      IF(loopstate.nextinterval < now)
+      {
+        loopstate.lastinterval := loopstate.nextinterval;
+        loopstate.nextinterval := MAX_DATETIME;
+
+        IF(debug_logcontroller)
+          LogDebug("tollium:controller", "Invoking interval callback");
+        modalframe->OnInterval();
+
+        now_afteroninterval := GetCurrentDateTime();
+      }
+
+      // Calculate next interval
+      IF (loopstate.run_intervals AND modalframe->oninterval != DEFAULT MACRO PTR AND modalframe->interval > 0)
+      {
+        INTEGER interval := modalframe->interval;
+        loopstate.nextinterval := AddTimeToDate(interval, loopstate.lastinterval ?? now);
+
+        // When oninterval execution took longer than the interval period, add periods until past the current time.
+        IF (loopstate.nextinterval < now_afteroninterval)
+        {
+          RECORD diff := GetDateTimeDifference(loopstate.nextinterval, now_afteroninterval);
+          loopstate.nextinterval := AddTimeToDate(modalframe->interval * (diff.msecs / interval + 1), loopstate.nextinterval);
+        }
+
+        IF(debug_logcontroller)
+          LogDebug("tollium:controller", "Next interval calculated: " || (loopstate.nextinterval = MAX_DATETIME ? "MAX_DATETIME" : FormatISO8601DateTime(loopstate.nextinterval, "", "milliseconds")));
+      }
+      ELSE
+      {
+        loopstate.nextinterval := MAX_DATETIME;
+        loopstate.lastinterval := DEFAULT DATETIME;
+      }
+
+      IF (loopstate.callbacks_start <= now AND sync_callbacks_limit > now)
+      {
+        IF (HandleInternalCallbacks(loopstate.signalledeventhandle, loopstate.signalledeventhandlewrite, TRUE))
+        {
+          IF(debug_logcontroller)
+            LogDebug("tollium:controller", "Handled internal callbacks (" || loopstate.signalledeventhandle || ")");
+          loopstate.signalledeventhandle := -1;
+          loopstate.signalledeventhandlewrite := FALSE;
+          didanything := TRUE;
+        }
+        IF(this->ProcessIncomingControllerMessages())
+        {
+          IF(debug_logcontroller)
+            LogDebug("tollium:controller", "Handled controller messages");
+          didanything := TRUE;
+        }
+      }
+
+      //ADDME checks like these should be in the base class, not Todd
+
+      IF (loopstate.expectformstate >= 0 AND this->currentformstate >= loopstate.expectformstate)
+      {
+        loopstate.result := "formstate";
+        RETURN loopstate;
+      }
+
+      // Did we stop running of exit the current frame? Return to exit the modal loop.
+      IF (NOT this->running OR modalframe->owner->tolliumresult != "" OR screen NOT IN this->windowstack OR this->IsScreenStolen(screen))
+      {
+        //LogWebserverError("Not running or got tolliumresult");
+        IF(debug_logcontroller)
+          LogDebug("tollium:controller", "Exit message loop for " || modalframe->instancename || " - not running or tolliumresult set");
+
+        IF(screen NOT IN this->notifiedwindows)
+        {
+          this->EmitEvent("windowstack", CELL[ screen, isopening := TRUE, initialized := TRUE ]);
+          INSERT screen INTO this->notifiedwindows AT END;
+        }
+
+        //guess we're done
+        this->DeleteScreenFromWindowStack(MakePublicObjectReference(screen));
+        loopstate.result := "closed";
+        RETURN loopstate;
+      }
+
+      // Are there windows running on top of us? (the LoadScreen with dialog opening init, but without RunModal, scenario)
+      IF(this->windowstack[END-1] != screen)
+      {
+        IF(debug_logcontroller)
+          LogDebug("tollium:controller", "Closing " || this->windowstack[END-1]->frame->instancename || " - it's not supposed to be on the windowstack (Init without Runmodal)");
+
+        this->DeleteScreenFromWindowStack(this->windowstack[END-1]);
+        didanything := TRUE;
+        CONTINUE; //not safe to do anything else now, we might close another window!
+      }
+
+      // Are there any path actions ?
+      IF(Length(this->pvt_inapppath)>0) {
+        //Be careful to dequeue before processing, as the next commands may be processed by deeper control loops
+        STRING action := this->pvt_inapppath[0];
+        DELETE FROM this->pvt_inapppath AT 0;
+        didanything := TRUE;
+        IF (action != "")
+        {
+          STRING compname := Tokenize(action, '=')[0];
+          STRING compparams := Substring(action, Length(compname)+1);
+
+          TRY
+          {
+            OBJECT comp := MakeFunctionPTR("mod::tollium/lib/testframework.whlib#__LookupComponentByTestReference")(screen, compname);
+            comp->ExecutePathAction(compparams);
+          }
+          CATCH(OBJECT e)
+          {
+            this->pvt_inapppath := STRING[]; //reset all actions
+            RunExceptionReportDialog(screen ?? this, e, [ description := `Error executing path action '${action}'` ]);
+          }
+        }
+      }
+
+      IF (NOT didanything)
+        BREAK;
+    }
+
+    IF(debug_logcontroller)
+      LogDebug("tollium:controller", "Exited event loop for frame " || modalframe->instancename);
+
+    //Did the toplevel window change its title and icon ?
+    IF(Length(this->windowstack) > 0)
+    {
+      IF(this->windowstack[0]->frame->title != this->apptitle)
+        this->apptitle := this->windowstack[0]->frame->title;
+
+      STRING icon := this->windowstack[0]->frame->icon != "" ? this->windowstack[0]->frame->icon : "tollium:tollium/tollium";
+      IF(icon != this->appicon)
+        this->appicon := icon;
+    }
+
+    RETURN loopstate;
+  }
+
   STRING FUNCTION ControllerLoop(OBJECT newscreen, RECORD options) {
     // Time between sending data & accepting callbacks
     INTEGER callback_time := CellExists(options, "CALLBACK_TIME") ? options.callback_time : 1;
@@ -3265,172 +3465,22 @@ PUBLIC OBJECTTYPE TolliumControllerBase <
     IF(debug_logcontroller)
       LogDebug("tollium:controller", "Enter message loop for frame " || modalframe->instancename);
 
-    // Moment to start processing callbacks & such
-    DATETIME callbacks_start := DEFAULT DATETIME;
-
-    // Last signalled event handle
-    INTEGER signalledeventhandle := -1;
-    BOOLEAN signalledeventhandlewrite := FALSE;
-
     // First handle all pending events & async callbacks
-    DATETIME nextinterval := MAX_DATETIME;
-    DATETIME now := GetCurrentDateTime();
-    DATETIME lastinterval := now;
+    RECORD loopstate := this->CreateLoopState(run_intervals);
+    IF (CellExists(options, "EXPECTFORMSTATE"))
+      loopstate.expectformstate := options.expectformstate;
+
     WHILE (TRUE) {
-      // Handle all messages, timeouts and events (timeouts & event only for 200ms, to prevent starvation). ADDME: make configurable
-      IF(debug_logcontroller)
-        LogDebug("tollium:controller", "Enter event loop for frame " || modalframe->instancename);
+      loopstate := this->RunPendingWork(screen, loopstate);
+      IF (loopstate.result != "")
+        RETURN loopstate.result;
 
-      DATETIME sync_callbacks_limit := AddTimeToDate(200, now);
-      WHILE (TRUE) {
-        BOOLEAN didanything := FALSE;
-
-        // Do pending events and app events
-        IF(this->Tollium_ParsePendingEvents())
-        {
-          IF(debug_logcontroller)
-            LogDebug("tollium:controller", "Handled pending events");
-          didanything := TRUE;
-        }
-
-        // Do events & such
-        now := GetCurrentDateTime(); // Get updated time
-        DATETIME now_afteroninterval := now;
-
-        // Execute interval
-        IF(nextinterval < now)
-        {
-          lastinterval := nextinterval;
-          nextinterval := MAX_DATETIME;
-
-          IF(debug_logcontroller)
-            LogDebug("tollium:controller", "Invoking interval callback");
-          modalframe->OnInterval();
-
-          now_afteroninterval := GetCurrentDateTime();
-        }
-
-        // Calculate next interval
-        IF (run_intervals AND modalframe->oninterval != DEFAULT MACRO PTR AND modalframe->interval > 0)
-        {
-          INTEGER interval := modalframe->interval;
-          nextinterval := AddTimeToDate(interval, lastinterval ?? now);
-
-          // When oninterval execution took longer than the interval period, add periods until past the current time.
-          IF (nextinterval < now_afteroninterval)
-          {
-            RECORD diff := GetDateTimeDifference(nextinterval, now_afteroninterval);
-            nextinterval := AddTimeToDate(modalframe->interval * (diff.msecs / interval + 1), nextinterval);
-          }
-
-          IF(debug_logcontroller)
-            LogDebug("tollium:controller", "Next interval calculated: " || (nextinterval = MAX_DATETIME ? "MAX_DATETIME" : FormatISO8601DateTime(nextinterval, "", "milliseconds")));
-        }
-        ELSE
-        {
-          nextinterval := MAX_DATETIME;
-          lastinterval := DEFAULT DATETIME;
-        }
-
-        IF (callbacks_start <= now AND sync_callbacks_limit > now)
-        {
-          IF (HandleInternalCallbacks(signalledeventhandle, signalledeventhandlewrite, TRUE))
-          {
-            IF(debug_logcontroller)
-              LogDebug("tollium:controller", "Handled internal callbacks (" || signalledeventhandle || ")");
-            signalledeventhandle := -1;
-            signalledeventhandlewrite := FALSE;
-            didanything := TRUE;
-          }
-          IF(this->ProcessIncomingControllerMessages())
-          {
-            IF(debug_logcontroller)
-              LogDebug("tollium:controller", "Handled controller messages");
-            didanything := TRUE;
-          }
-        }
-
-        //ADDME checks like these should be in the base class, not Todd
-
-        IF (CellExists(options, "EXPECTFORMSTATE") AND this->currentformstate >= options.expectformstate)
-          RETURN "formstate";
-
-        // Did we stop running of exit the current frame? Return to exit the modal loop.
-        IF (NOT this->running OR modalframe->owner->tolliumresult != "" OR screen NOT IN this->windowstack OR this->IsScreenStolen(screen))
-        {
-          //LogWebserverError("Not running or got tolliumresult");
-          IF(debug_logcontroller)
-            LogDebug("tollium:controller", "Exit message loop for " || modalframe->instancename || " - not running or tolliumresult set");
-
-          IF(screen NOT IN this->notifiedwindows)
-          {
-            this->EmitEvent("windowstack", CELL[ screen, isopening := TRUE, initialized := TRUE ]);
-            INSERT screen INTO this->notifiedwindows AT END;
-          }
-
-          //guess we're done
-          this->DeleteScreenFromWindowStack(MakePublicObjectReference(screen));
-          RETURN "closed";
-        }
-
-        // Are there windows running on top of us? (the LoadScreen with dialog opening init, but without RunModal, scenario)
-        IF(this->windowstack[END-1] != screen)
-        {
-          IF(debug_logcontroller)
-            LogDebug("tollium:controller", "Closing " || this->windowstack[END-1]->frame->instancename || " - it's not supposed to be on the windowstack (Init without Runmodal)");
-
-          this->DeleteScreenFromWindowStack(this->windowstack[END-1]);
-          didanything := TRUE;
-          CONTINUE; //not safe to do anything else now, we might close another window!
-        }
-
-        // Are there any path actions ?
-        IF(Length(this->pvt_inapppath)>0) {
-          //Be careful to dequeue before processing, as the next commands may be processed by deeper control loops
-          STRING action := this->pvt_inapppath[0];
-          DELETE FROM this->pvt_inapppath AT 0;
-          didanything := TRUE;
-          IF (action != "")
-          {
-            STRING compname := Tokenize(action, '=')[0];
-            STRING compparams := Substring(action, Length(compname)+1);
-
-            TRY
-            {
-              OBJECT comp := MakeFunctionPTR("mod::tollium/lib/testframework.whlib#__LookupComponentByTestReference")(screen, compname);
-              comp->ExecutePathAction(compparams);
-            }
-            CATCH(OBJECT e)
-            {
-              this->pvt_inapppath := STRING[]; //reset all actions
-              RunExceptionReportDialog(screen ?? this, e, [ description := `Error executing path action '${action}'` ]);
-            }
-          }
-        }
-
-        IF (NOT didanything)
-          BREAK;
-      }
-
-      IF(debug_logcontroller)
-        LogDebug("tollium:controller", "Exited event loop for frame " || modalframe->instancename);
-
-      //Did the toplevel window change its title and icon ?
-      IF(Length(this->windowstack) > 0)
-      {
-        IF(this->windowstack[0]->frame->title != this->apptitle)
-          this->apptitle := this->windowstack[0]->frame->title;
-
-        STRING icon := this->windowstack[0]->frame->icon != "" ? this->windowstack[0]->frame->icon : "tollium:tollium/tollium";
-        IF(icon != this->appicon)
-          this->appicon := icon;
-      }
-
+      DATETIME now;
       IF(this->TransmitAnyPendingData())
       {
         // Wait for 100ms after sending a message before starting to process async callbacks again. ADDME: make configurable
         now := GetCurrentDateTime();
-        callbacks_start := AddTimeToDate(callback_time, now);
+        loopstate.callbacks_start := AddTimeToDate(callback_time, now);
       }
 
       IF(screen NOT IN this->notifiedwindows)
@@ -3441,13 +3491,13 @@ PUBLIC OBJECTTYPE TolliumControllerBase <
 
       // Go into wait for some event to occur (new client message, timeout, event)
       IF(debug_logcontroller)
-        LogDebug("tollium:controller", "Wait for event. Next interval: " || (nextinterval = MAX_DATETIME ? "MAX_DATETIME" : FormatISO8601DateTime(nextinterval, "", "milliseconds")));
+        LogDebug("tollium:controller", "Wait for event. Next interval: " || (loopstate.nextinterval = MAX_DATETIME ? "MAX_DATETIME" : FormatISO8601DateTime(loopstate.nextinterval, "", "milliseconds")));
 
       // Calc next timeout/interval position
-      DATETIME wait_until := nextinterval > looptimeout ? looptimeout : nextinterval;
+      DATETIME wait_until := loopstate.nextinterval > looptimeout ? looptimeout : loopstate.nextinterval;
 
       // Wait for next events. Defer actual waiting until after callbacks_start.
-      RECORD response := this->WaitForEvent(callbacks_start, wait_until);
+      RECORD response := this->WaitForEvent(loopstate.callbacks_start, wait_until);
       now := GetCurrentDateTime();
 
       IF (response.status = "timeout")
@@ -3457,9 +3507,9 @@ PUBLIC OBJECTTYPE TolliumControllerBase <
           RETURN "timeout";
 
         // Did we hit callbacks start?
-        IF (callbacks_start != DEFAULT DATETIME AND now >= callbacks_start)
+        IF (loopstate.callbacks_start != DEFAULT DATETIME AND now >= loopstate.callbacks_start)
         {
-          callbacks_start := DEFAULT DATETIME;
+          loopstate.callbacks_start := DEFAULT DATETIME;
           response := this->WaitForEvent(DEFAULT DATETIME, wait_until);
 
           now := GetCurrentDateTime();
@@ -3470,13 +3520,13 @@ PUBLIC OBJECTTYPE TolliumControllerBase <
 
       IF (response.status = "extra")
       {
-        signalledeventhandle := response.handle;
-        signalledeventhandlewrite := response.write;
+        loopstate.signalledeventhandle := response.handle;
+        loopstate.signalledeventhandlewrite := response.write;
       }
       ELSE
       {
-        signalledeventhandle := -1;
-        signalledeventhandlewrite := FALSE;
+        loopstate.signalledeventhandle := -1;
+        loopstate.signalledeventhandlewrite := FALSE;
       }
     }
 
