@@ -1134,7 +1134,15 @@ export class BackendApplication extends ApplicationBase {
       return;
 
     // The event queue runs after the unload handler has destroyed the transports. Send directly, including the screen state for RTE autosave.
-    const forms = Object.entries(this.screenmap).map(([name, screen]) => ({ name, fields: screen.getSubmitVariables() }));
+    const forms = [];
+    for (const [name, screen] of Object.entries(this.screenmap)) {
+      try {
+        forms.push({ name, fields: screen.getSubmitVariables() });
+      } catch (error) {
+        // Skip only this screen's state so the app still releases its locks.
+        console.error(`Failed to collect the state of screen "${name}" during unload`, error);
+      }
+    }
     this.appcomm.queueMessageWithSeqnr(this.appcomm.allocMessageNr(), { action: "$terminate", param: "", forms, requirereply: true });
   }
 }

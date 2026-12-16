@@ -17,17 +17,15 @@ test.runTests(
       const lockIds = [generateRandomId(), generateRandomId()];
       const url = new URL(await tt.getTestPortal());
       url.searchParams.set("transport", transport);
-      url.searchParams.append("app", "webhare_testsuite:appstarttest");
       for (const lockId of lockIds)
         url.searchParams.append("app", `webhare_testsuite:runscreen(tests/exclusive.exclusivetab,${lockId})`);
 
       await test.load(url);
-      await test.wait(() => test.qSA(".t-screen").filter(screen => screen.textContent?.includes("This screen holds exclusive access")).length === lockIds.length);
+      const [messages] = await test.wait(() => test.qSA("t-textarea[data-name$=':messages'] textarea"), { test: fields => fields.length === lockIds.length });
       for (const lockId of lockIds)
         await test.wait(() => isScreenLocked(lockId), "Waiting for the screen to acquire exclusive access");
 
-      // Simulate an editor that throws when Tollium reads its pending value during unload.
-      const messages = await test.wait(() => test.qS("t-textarea[data-name$=':messages'] textarea"));
+      // One exclusive screen fails to submit its pending value. Both apps must still release their locks.
       messages.dispatchEvent(new Event("input"));
       let readOnUnload = false;
       Object.defineProperty(messages, "value", {

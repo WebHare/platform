@@ -14,7 +14,7 @@
 
   <screen name="exclusivetab" footerbuttons="ok" title="Exclusive Tab Test">
     <body>
-      <text value="This screen holds exclusive access" />
+      <textarea name="messages" height="100px" title="Messages" />
     </body>
   </screen>
 
