@@ -4,6 +4,7 @@ import * as tt from "@mod-webhare_testsuite/js/tolliumtest-wts";
 import { generateRandomId } from "@webhare/std";
 
 const transport = getTestArgument(0);
+const rejectBatch = getTestArgument(1) === "rejectbatch";
 
 async function isScreenLocked(lockId: string): Promise<boolean> {
   return await test.invoke("mod::webhare_testsuite/lib/screens/tests/exclusive.whlib#IsExclusiveTabLocked", lockId);
@@ -36,12 +37,29 @@ test.runTests(
       });
 
       // Drop socket traffic in the frame about to be unloaded, so only the beacon can release the lock.
+      const frame = test.getDoc().defaultView!;
       if (transport === "websocket")
-        test.getDoc().defaultView!.WebSocket.prototype.send = () => { };
+        frame.WebSocket.prototype.send = () => { };
+
+      // A synchronous error sending the batch must still allow the individual links to be sent.
+      let rejectedBatch = false;
+      if (rejectBatch) {
+        const sendBeacon = frame.navigator.sendBeacon.bind(frame.navigator);
+        frame.navigator.sendBeacon = (beaconUrl, data) => {
+          if (beaconUrl === "/wh_services/tollium/todd/RunToddComm") {
+            rejectedBatch = true;
+            frame.navigator.sendBeacon = sendBeacon;
+            throw new TypeError("Cannot send the batch");
+          }
+          return sendBeacon(beaconUrl, data);
+        };
+      }
 
       // Navigate away like a reload or a closed tab would. The app must be terminated right away, not by the link timeout 5 minutes later
       await test.load(test.getTestSiteRoot());
       test.assert(readOnUnload, "The failing field should be read during unload");
+      if (rejectBatch)
+        test.assert(rejectedBatch, "The first beacon should have failed");
       for (const lockId of lockIds)
         await test.wait(() => isScreenLocked(lockId), { test: locked => !locked, timeout: 30000, annotation: `Waiting for lock ${lockId} to be released` });
     }

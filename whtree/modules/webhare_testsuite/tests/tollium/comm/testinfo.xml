@@ -9,6 +9,10 @@
   <jstest name="testunload-websocket" file="testunload.ts">
     <arg value="websocket" />
   </jstest>
+  <jstest name="testunload-websocket-retry" file="testunload.ts">
+    <arg value="websocket" />
+    <arg value="rejectbatch" />
+  </jstest>
   <jstest name="testunload-jsonrpc" file="testunload.ts">
     <arg value="jsonrpc" />
   </jstest>

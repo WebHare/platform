@@ -142,9 +142,15 @@ export default class WebSocketTransport extends TransportBase {
       return;
 
     function send(links: LinkWireMessage[]) {
-      const request = { links, frontendids: [...new Set(links.map(link => link.frontendid))], unloading: true };
-      const body = JSON.stringify({ id: 1, method: "RunToddComm", params: [request] });
-      return navigator.sendBeacon("/wh_services/tollium/todd/RunToddComm", new Blob([body], { type: "application/json" }));
+      try {
+        const request = { links, frontendids: [...new Set(links.map(link => link.frontendid))], unloading: true };
+        const body = JSON.stringify({ id: 1, method: "RunToddComm", params: [request] });
+        return navigator.sendBeacon("/wh_services/tollium/todd/RunToddComm", new Blob([body], { type: "application/json" }));
+      } catch (error) {
+        // A message that cannot be serialized must not prevent other links from unloading.
+        console.error("Failed to send Tollium unload beacon", error);
+        return false;
+      }
     }
 
     // One large editor state can exceed the beacon quota. Still try to terminate the other apps.
