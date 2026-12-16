@@ -122,59 +122,23 @@ jobs:
           path: artifacts/
           if-no-files-found: ignore
 
-  test-vscode-extension:
-    name: VS Code extension tests
-    needs: [prepare]
-    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name && vars.WHBUILD_RUNNER && fromJSON(vars.WHBUILD_RUNNER) || 'ubuntu-26.04' }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          allow-unsafe-pr-checkout: true # Needed to be able to pull for Fork PRs
-          submodules: recursive
-      - run: addons/vscode-extension/scripts/run-extension-tests.sh
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: vscode-extension-artifacts${{ inputs.scheduled && format('-{0}', needs.prepare.outputs.CI_COMMIT_REF_SLUG) || '' }}
-          path: artifacts/
-          if-no-files-found: ignore
-
   testcontainers:
-    name: ${{ matrix.name }}
+    name: "${{ matrix.suite.name }} #${{ matrix.run }}"
     needs: [prepare,buildcontainer]
     if: needs.buildcontainer.result == 'success'
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name && vars.WHBUILD_RUNNER && fromJSON(vars.WHBUILD_RUNNER) || 'ubuntu-26.04' }}
-    continue-on-error: ${{ matrix.allow_failure }}
+    continue-on-error: ${{ matrix.suite.allow_failure }}
     env:
       CI_COMMIT_REF_SLUG: ${{ needs.prepare.outputs.CI_COMMIT_REF_SLUG }}
       TESTSECRET_SECRETSURL: ${{ secrets.TESTSECRET_SECRETSURL }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: baselibs, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external baselibs', allow_failure: false }
-          - { name: modules, command: 'addons/docker-build/testcontainer.sh --podman --tag=-external checkmodules', allow_failure: false }
-            #We need --noautomoduledir to prevent testmodule just using CI_PROJECT_DIR (which takes precedence over $1)
-            #We need --webhareimage because --module makes webhareimage default to 'main'
-          - { name: devkit, command: 'TESTFW_WEBHARE_ENABLE_DEVKIT=1 addons/docker-build/testcontainer.sh --podman --noautomoduledir --webhareimage "$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-$CI_COMMIT_SHA" --module "$(pwd)/whtree/modules/devkit"', allow_failure: false }
-          - { name: publisher, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external,-forms publisher,socialite', allow_failure: false }
-          - { name: publisher-forms, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=forms publisher', allow_failure: false }
-          - { name: system, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external,-nodejs system', allow_failure: false }
-          - { name: system-nodejs, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external,nodejs system', allow_failure: false }
-          - { name: webdesign, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external publisher-webdesign', allow_failure: false }
-          - { name: database, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external wh.database', allow_failure: false }
-          - { name: tollium, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external tollium', allow_failure: false }
-          - { name: consilio, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external consilio', allow_failure: false }
-          - { name: core, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external --generatexmltests wh.hscore', allow_failure: false }
-          - { name: webserver, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external wh.webserver', allow_failure: false }
-          - { name: wrd, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external,-wrd-legacy,-wrd-nodejs wrd', allow_failure: false }
+        # NOMERGE: only run the WRD TS API tests, 5 times each, to hit the timing bug in the WRD tests
+        run: [1, 2, 3, 4, 5]
+        suite:
           - { name: wrd-legacy, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external,wrd-legacy wrd', allow_failure: false }
           - { name: wrd-nodejs, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external,wrd-nodejs wrd', allow_failure: false }
-          - { name: jscomponents, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=-external wh.jscomponents', allow_failure: false }
-          - { name: external, command: 'addons/docker-build/testcontainer.sh --podman --nocheckmodule --tag=external', allow_failure: true }
-          - { name: two-hares, command: 'WEBHARE_DEBUG=openid,$WEBHARE_DEBUG addons/docker-build/testcontainer.sh --podman --nocheckmodule --twohares --testscript $PWD/whtree/modules/webhare_testsuite/scripts/whcommands/twoharetests.sh', allow_failure: false }
-          - { name: backup-restore, command: 'TESTFW_SKIP_FINALIZE_CI=1 addons/docker-build/testcontainer.sh --podman --nocheckmodule --testscript $PWD/whtree/modules/webhare_testsuite/scripts/whcommands/backup-restore-test.sh', allow_failure: false }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -189,17 +153,17 @@ jobs:
           username: ${{ secrets.cache_user }}
           password: ${{ secrets.cache_password }}
       - name: Run test container
-        run: BUILD_IMAGE="$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-$CI_COMMIT_SHA" ${{ matrix.command }}
+        run: BUILD_IMAGE="$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-$CI_COMMIT_SHA" ${{ matrix.suite.command }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: test-${{ matrix.name }}-artifacts${{ inputs.scheduled && format('-{0}', needs.prepare.outputs.CI_COMMIT_REF_SLUG) || '' }}
+          name: test-${{ matrix.suite.name }}-${{ matrix.run }}-artifacts${{ inputs.scheduled && format('-{0}', needs.prepare.outputs.CI_COMMIT_REF_SLUG) || '' }}
           path: artifacts/
           if-no-files-found: ignore
 
   # we need this step for our GitHub approval settings to have some clear check they can require
   all-tests-passed:
-    needs: [buildcontainer, test-vscode-extension, testcontainers]
+    needs: [buildcontainer, testcontainers]
     # The gate must run even when a dependency fails so the required check reports failure rather than skipped.
     if: always()
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name && vars.WHBUILD_RUNNER && fromJSON(vars.WHBUILD_RUNNER) || 'ubuntu-26.04' }}
@@ -207,65 +171,6 @@ jobs:
       - name: Verify all tests passed
         if: >-
           needs.buildcontainer.result != 'success' ||
-          needs.test-vscode-extension.result != 'success' ||
           needs.testcontainers.result != 'success'
         run: exit 1
       - run: echo "All tests passed successfully."
-
-  deploy:
-    name: Deploy container
-    needs: [prepare, all-tests-passed]
-    if: github.event_name == 'push' && !inputs.scheduled
-    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name && vars.WHBUILD_RUNNER && fromJSON(vars.WHBUILD_RUNNER) || 'ubuntu-26.04' }}
-    permissions: # job-level permissions replace the workflow-level ones. Callers must grant pull-requests: write too
-      contents: read
-      packages: write
-      id-token: write
-      pull-requests: write # to comment the deployed images on the PR
-    env:
-      CI_COMMIT_REF_SLUG: ${{ needs.prepare.outputs.CI_COMMIT_REF_SLUG }}
-      DOCKERHUB_REGISTRY_PASSWORD: ${{ secrets.DOCKERHUB_REGISTRY_PASSWORD }}
-      PUBLIC_REGISTRY_IMAGE: ${{ needs.prepare.outputs.PUBLIC_REGISTRY_IMAGE }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          repository: ${{ github.repository }}
-          ref: ${{ inputs.ref || github.sha }}
-          allow-unsafe-pr-checkout: true # Needed to be able to pull for Fork PRs
-          submodules: false
-      - uses: ./.github/actions/checkout-and-login
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          registry: ${{ secrets.cache_registry || vars.CI_REGISTRY_IMAGE }}
-          username: ${{ secrets.cache_user }}
-          password: ${{ secrets.cache_password }}
-      - id: deploydocker
-        run: BUILD_IMAGE="$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-$CI_COMMIT_SHA" addons/docker-build/deploydocker.sh
-        env:
-          PUSH_BUILD_IMAGES: "1"
-          USEPODMAN: "1"
-      - name: Comment deployed images on PR
-        # Also stores the image list so pr-image-comment.yml can comment on PRs opened after this deploy finished
-        uses: actions/github-script@v7
-        env:
-          BUILD_IMAGE: ${{ steps.deploydocker.outputs.build_image }}
-          BRANCH_IMAGES: ${{ steps.deploydocker.outputs.branch_images }}
-          PUBLIC_IMAGES: ${{ steps.deploydocker.outputs.public_images }}
-        with:
-          script: await require('./.github/scripts/deployed-images-comment.cjs').afterDeploy({ github, context, core })
-      - uses: actions/upload-artifact@v7
-        with:
-          name: deployed-images
-          path: deployed-images/
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: deploy-artifacts
-          path: artifacts/
-          if-no-files-found: ignore
-      - name: Deploy test scripts used by GitLab CI
-        env:
-          WHBUILD_BUILDBOTPASSWORD: ${{ secrets.WHBUILD_BUILDBOTPASSWORD }}
-        # only default branch should deploy test scripts
-        if: github.ref == 'refs/heads/main' && !inputs.scheduled && env.WHBUILD_BUILDBOTPASSWORD != ''
-        run: addons/deploy_testscripts.sh
