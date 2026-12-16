@@ -370,12 +370,14 @@ MACRO AsyncFunctionsTest()
   {
     pair := CreateLinkPair();
 
-    RegisterTimedCallback(AddTimeToDate(10, GetCurrentDateTime()), PTR pair.first->SendMessage([ type := "msg" ]));
-    OBJECT promise := pair.second->AsyncReceiveMessage(AddTimeToDate(5, GetCurrentDateTime()));
+    // Keep the message well after the timeout, a busy CI runner may otherwise process both in the same loop iteration
+    DATETIME start := GetCurrentDateTime();
+    RegisterTimedCallback(AddTimeToDate(500, start), PTR pair.first->SendMessage([ type := "msg" ]));
+    OBJECT promise := pair.second->AsyncReceiveMessage(AddTimeToDate(5, start));
     RECORD retval := WaitForPromise(promise);
     TestEQ("timeout", retval.status);
 
-    promise := pair.second->AsyncReceiveMessage(AddTimeToDate(10, GetCurrentDateTime()));
+    promise := pair.second->AsyncReceiveMessage(AddTimeToDate(5000, start));
     retval := WaitForPromise(promise);
     TestEQ("ok", retval.status);
     TestEQ([ type := "msg" ], retval.msg);
