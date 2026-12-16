@@ -60,8 +60,8 @@ export class LinkEndpoint {
   readonly linkId: string;
   readonly frontendId: string;
 
-  /** Called for every message from the browser, in order */
-  onMessage: ((data: IPCMarshallableRecord) => void) | null = null;
+  /** Called for every message from the browser, in order, with its sequence number */
+  onMessage: ((data: IPCMarshallableRecord, seqnr: number) => void) | null = null;
   /** Called when the endpoint had no transport for 'timeoutMs' */
   onTimeout: (() => void) | null = null;
 
@@ -118,7 +118,7 @@ export class LinkEndpoint {
         continue; //already seen (resent after a reconnect)
       ++this.lastReceivedSeqNr;
       try {
-        this.onMessage?.(msg.data);
+        this.onMessage?.(msg.data, msg.seqnr);
       } catch (e) {
         bridge.logError(e as Error);
       }
