@@ -11,6 +11,16 @@ PUBLIC RECORD FUNCTION BootApp(RECORD app, RECORD invoke)
   IF(RecordExists(firstmessage))
     RETURN firstmessage;
 
+  IF(CellExists(app, "onstart") AND app.onstart != "")
+  {
+    //TypeScript applications run in the TypeScript application host, which the service manager starts on demand
+    OBJECT apphost := WaitForPromise(OpenWebHareService("tollium:tsapphost"));
+    TRY
+      RETURN WaitForPromise(apphost->StartApp(app.onstart, invoke));
+    FINALLY
+      apphost->CloseService();
+  }
+
   STRING engine := app.engine ?? (IsDebugTagEnabled("tollium:usewasm") ? "wasm" : "native");
   STRING appstarterport := engine = "native" ? "tollium:appstarter" : "tollium:wasm-appstarter";
 
