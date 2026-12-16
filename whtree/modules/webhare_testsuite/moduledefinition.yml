@@ -43,6 +43,8 @@ backendServices:
     onCreateClient: js/demoservice.ts#openDemoService
   controlleddemoservice:
     onCreateController: js/demoservice.ts#createDemoMain
+  linkecho:
+    onCreateController: tests/tollium/comm/lib/linkecho.ts#createLinkEchoService
 
 openApiServices:
   testservice:
