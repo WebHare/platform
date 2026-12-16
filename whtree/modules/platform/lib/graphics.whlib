@@ -8,7 +8,8 @@
 LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::files.whlib";
 LOADLIB "wh::internal/graphics.whlib" EXPORT GfxCreateColor, GfxCreateColorFromCSS, GfxColorAlpha, GfxRGB2HSV, GfxHSV2RGB,
-                                             GfxHSL2RGB, GfxUnpackColor;
+                                             GfxHSL2RGB, GfxUnpackColor, GfxGetRelativeLuminance, GfxGetWCAGContrastRatio,
+                                             GfxGetAPCAContrast, GfxPreferLightText;
 LOADLIB "wh::graphics/canvas.whlib" EXPORT ColorBlackTransparent, ColorWhiteTransparent, ColorBlack, ColorWhite;
 
 
