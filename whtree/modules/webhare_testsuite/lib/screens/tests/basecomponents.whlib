@@ -410,6 +410,10 @@ PUBLIC STATIC OBJECTTYPE IFrameTest EXTEND TolliumScreenBase
   {
     ^iframe->UpdateInitData([ my_init_info := "another greeting" ]);
   }
+  MACRO DoContextAction()
+  {
+    ^callbacks->value := TrimWhitespace(^callbacks->value || "\n" || EncodeJSON([ contextaction := TRUE ]));
+  }
   MACRO DoLoadPlaceholder() {
     ^iframe->src := "x-webhare:placeholder";
   }
