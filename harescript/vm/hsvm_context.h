@@ -452,8 +452,6 @@ class ColumnNameCache
         ColumnNameId col_code;
         ColumnNameId col_codeptr;
         ColumnNameId col_col;
-        ColumnNameId col_columnid;
-        ColumnNameId col_columnname;
         ColumnNameId col_columns;
         ColumnNameId col_compile_id;
         ColumnNameId col_condition;
@@ -479,8 +477,6 @@ class ColumnNameCache
         ColumnNameId col_func;
         ColumnNameId col_functionid;
         ColumnNameId col_groupid;
-        ColumnNameId col_handled;
-        ColumnNameId col_has_fase1_hscode;
         ColumnNameId col_has_hs_code;
         ColumnNameId col_hat;
         ColumnNameId col_highpriority;
@@ -491,7 +487,6 @@ class ColumnNameCache
         ColumnNameId col_istable;
         ColumnNameId col_istrace;
         ColumnNameId col_iswarning;
-        ColumnNameId col_join_conditions;
         ColumnNameId col_length;
         ColumnNameId col_libid;
         ColumnNameId col_liburi;
@@ -499,10 +494,7 @@ class ColumnNameCache
         ColumnNameId col_limitblocksize;
         ColumnNameId col_line;
         ColumnNameId col_manual;
-        ColumnNameId col_match_double_null;
-        ColumnNameId col_match_null;
         ColumnNameId col_max;
-        ColumnNameId col_max_block_rows;
         ColumnNameId col_message;
         ColumnNameId col_messages;
         ColumnNameId col_min;
@@ -511,7 +503,6 @@ class ColumnNameCache
         ColumnNameId col_msecond;
         ColumnNameId col_name;
         ColumnNameId col_nulldefault;
-        ColumnNameId col_nulldefault_valid;
         ColumnNameId col_objectid;
         ColumnNameId col_objecttypes;
         ColumnNameId col_param1;
@@ -522,7 +513,6 @@ class ColumnNameCache
         ColumnNameId col_pointer;
         ColumnNameId col_position;
         ColumnNameId col_privileged;
-        ColumnNameId col_query_limit;
         ColumnNameId col_querytype;
         ColumnNameId col_read;
         ColumnNameId col_realstatus;
@@ -534,7 +524,6 @@ class ColumnNameCache
         ColumnNameId col_script;
         ColumnNameId col_second;
         ColumnNameId col_single;
-        ColumnNameId col_single_conditions;
         ColumnNameId col_source;
         ColumnNameId col_sourcetime;
         ColumnNameId col_stack;
@@ -542,14 +531,6 @@ class ColumnNameCache
         ColumnNameId col_stacktrace;
         ColumnNameId col_statistics;
         ColumnNameId col_status;
-        ColumnNameId col_t1_columnid;
-        ColumnNameId col_t1_columnname;
-        ColumnNameId col_t2_columnid;
-        ColumnNameId col_t2_columnname;
-        ColumnNameId col_table1_id;
-        ColumnNameId col_table2_id;
-        ColumnNameId col_table_sources;
-        ColumnNameId col_tableid;
         ColumnNameId col_tablenr1;
         ColumnNameId col_tablenr2;
         ColumnNameId col_tablenr;

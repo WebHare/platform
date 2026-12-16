@@ -8,9 +8,10 @@ BOOLEAN debug := FALSE;
 BOOLEAN debug_encode := FALSE;
 
 /* The BER (Basic Encoding Rules) is part of ASN.1 and documented in X209.pdf
-   The code here aims to implement the minimum necessary of BER to implement
-   LDAP, and will not implement anything unnecessary for LDAP support.
-   LDAP (RFC 2251) limits BER in the following way:
+   The code here was written to implement the minimum necessary of BER for
+   LDAP (no longer supported) and is now used to decode and encode X.509
+   certificates, keys and JWTs. It still follows the limits LDAP (RFC 2251)
+   puts on BER:
    - Only the definite form of length encoding will be used.
    - OCTET STRING values will be encoded in the primitive form only.
    - If the value of a BOOLEAN type is true, the encoding MUST have
@@ -76,7 +77,6 @@ PUBLIC OBJECTTYPE StaticBERDecoder
 
   MACRO NEW(STRING data, INTEGER begin DEFAULTSTO 0, INTEGER endpos DEFAULTSTO 2147483646)
   {
-    // endpos = 2147483647: dynamic decoder
     this->data := data;
     this->begin := begin;
     this->endpos := endpos = 2147483646 ? LENGTH(data) : endpos;
@@ -116,17 +116,15 @@ PUBLIC OBJECTTYPE StaticBERDecoder
         IF (debug)
           PrintTo(2,'  Read tag, value='||this->tag.value||', tag_class='||this->tag.tag_class||', constructed='||(this->tag.constructed?'TRUE':'FALSE')||', length='||this->len||', complete='||(this->complete?'TRUE':'FALSE')||', contents="'||UCTruncate(EncodeBase16(SubString(this->data, this->begin, this->len)), 12) || '"\n');
 
-        IF (NOT this->complete AND this->endpos != 2147483647)
-        {
+        IF (NOT this->complete)
           THROW NEW Exception("Item has been truncated");
-        }
 
         RETURN;
       }
-      ELSE IF (this->endpos != 2147483647)
+      ELSE
         THROW NEW Exception("Reached end of buffer when reading length");
     }
-    ELSE IF (this->endpos != 2147483647)
+    ELSE
       THROW NEW Exception("Reached end of buffer when reading tag");
   }
 
@@ -382,32 +380,6 @@ PUBLIC OBJECTTYPE StaticBERDecoder
     RETURN oid;
   }
 >;
-
-/** BER decoder that allows extra data to be added
-*/
-PUBLIC OBJECTTYPE DynamicBERDecoder EXTEND StaticBERDecoder
-<
-  MACRO NEW(STRING initialidata)
-  : StaticBERDecoder(initialidata, 0, 2147483647)
-  {
-  }
-
-  PUBLIC MACRO AddData(STRING newdata)
-  {
-    this->data := this->data || newdata;
-    IF (NOT this->complete)
-      this->Init();
-  }
->;
-
-PUBLIC OBJECTTYPE BERDecoder EXTEND DynamicBERDecoder
-<
-  MACRO NEW(STRING initialidata)
-  : DynamicBERDecoder(initialidata)
-  {
-  }
->;
-
 
 PUBLIC OBJECTTYPE BEREncoder
 < STRING request;

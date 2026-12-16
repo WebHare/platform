@@ -525,7 +525,7 @@ PUBLIC STATIC OBJECTTYPE BuiltinTransactionBase
   PUBLIC PROPERTY id(pvt_sqllib_transid, -);
 
 
-  /** Type of this transaction (STRING, for example 'postgresql', 'ldap', 'wrd')
+  /** Type of this transaction (STRING, for example 'postgresql', 'wrd')
   */
   PUBLIC PROPERTY type(GetType, -);
 
@@ -564,7 +564,7 @@ PUBLIC STATIC OBJECTTYPE BuiltinTransactionBase
   }
 
   /** Returns the type of this transaction
-      @return Type of this transaction (eg 'postgreqsql', 'ldap')
+      @return Type of this transaction (eg 'postgresql', 'wrd')
   */
   STRING FUNCTION GetType()
   {

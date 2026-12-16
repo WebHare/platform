@@ -4368,8 +4368,6 @@ ColumnNameCache::ColumnNameCache(ColumnNames::LocalMapper &columnnamemapper)
         col_code = columnnamemapper.GetMapping("CODE");
         col_codeptr = columnnamemapper.GetMapping("CODEPTR");
         col_col = columnnamemapper.GetMapping("COL");
-        col_columnid = columnnamemapper.GetMapping("COLUMNID");
-        col_columnname = columnnamemapper.GetMapping("COLUMNNAME");
         col_columns = columnnamemapper.GetMapping("COLUMNS");
         col_compile_id = columnnamemapper.GetMapping("COMPILE_ID");
         col_condition = columnnamemapper.GetMapping("CONDITION");
@@ -4395,8 +4393,6 @@ ColumnNameCache::ColumnNameCache(ColumnNames::LocalMapper &columnnamemapper)
         col_func = columnnamemapper.GetMapping("FUNC");
         col_functionid = columnnamemapper.GetMapping("FUNCTIONID");
         col_groupid = columnnamemapper.GetMapping("GROUPID");
-        col_handled = columnnamemapper.GetMapping("HANDLED");
-        col_has_fase1_hscode = columnnamemapper.GetMapping("HAS_FASE1_HSCODE");
         col_has_hs_code = columnnamemapper.GetMapping("HAS_HS_CODE");
         col_hat = columnnamemapper.GetMapping("^");
         col_highpriority = columnnamemapper.GetMapping("HIGHPRIORITY");
@@ -4407,7 +4403,6 @@ ColumnNameCache::ColumnNameCache(ColumnNames::LocalMapper &columnnamemapper)
         col_istable = columnnamemapper.GetMapping("ISTABLE");
         col_istrace = columnnamemapper.GetMapping("ISTRACE");
         col_iswarning = columnnamemapper.GetMapping("ISWARNING");
-        col_join_conditions = columnnamemapper.GetMapping("JOINCONDITIONS");
         col_length = columnnamemapper.GetMapping("LENGTH");
         col_libid = columnnamemapper.GetMapping("LIBID");
         col_liburi = columnnamemapper.GetMapping("LIBURI");
@@ -4415,10 +4410,7 @@ ColumnNameCache::ColumnNameCache(ColumnNames::LocalMapper &columnnamemapper)
         col_limitblocksize = columnnamemapper.GetMapping("LIMITBLOCKSIZE");
         col_line = columnnamemapper.GetMapping("LINE");
         col_manual = columnnamemapper.GetMapping("MANUAL");
-        col_match_double_null = columnnamemapper.GetMapping("MATCH_DOUBLE_NULL");
-        col_match_null = columnnamemapper.GetMapping("MATCH_NULL");
         col_max = columnnamemapper.GetMapping("MAX");
-        col_max_block_rows = columnnamemapper.GetMapping("MAXBLOCKROWS");
         col_message = columnnamemapper.GetMapping("MESSAGE");
         col_messages  = columnnamemapper.GetMapping("MESSAGES");
         col_min = columnnamemapper.GetMapping("MIN");
@@ -4427,7 +4419,6 @@ ColumnNameCache::ColumnNameCache(ColumnNames::LocalMapper &columnnamemapper)
         col_msecond = columnnamemapper.GetMapping("MSECOND");
         col_name = columnnamemapper.GetMapping("NAME");
         col_nulldefault = columnnamemapper.GetMapping("NULLDEFAULT");
-        col_nulldefault_valid = columnnamemapper.GetMapping("NULLDEFAULT_VALID");
         col_objectid = columnnamemapper.GetMapping("OBJECTID");
         col_objecttypes = columnnamemapper.GetMapping("OBJECTTYPES");
         col_param = columnnamemapper.GetMapping("PARAM");
@@ -4438,7 +4429,6 @@ ColumnNameCache::ColumnNameCache(ColumnNames::LocalMapper &columnnamemapper)
         col_pointer = columnnamemapper.GetMapping("POINTER");
         col_position = columnnamemapper.GetMapping("POSITION");
         col_privileged = columnnamemapper.GetMapping("PRIVILEGED");
-        col_query_limit = columnnamemapper.GetMapping("QUERY_LIMIT");
         col_querytype = columnnamemapper.GetMapping("QUERYTYPE");
         col_read = columnnamemapper.GetMapping("READ");
         col_realstatus = columnnamemapper.GetMapping("REALSTATUS");
@@ -4450,7 +4440,6 @@ ColumnNameCache::ColumnNameCache(ColumnNames::LocalMapper &columnnamemapper)
         col_script = columnnamemapper.GetMapping("SCRIPT");
         col_second = columnnamemapper.GetMapping("SECOND");
         col_single = columnnamemapper.GetMapping("SINGLE");
-        col_single_conditions = columnnamemapper.GetMapping("SINGLECONDITIONS");
         col_source = columnnamemapper.GetMapping("SOURCE");
         col_sourcetime = columnnamemapper.GetMapping("SOURCETIME");
         col_stack = columnnamemapper.GetMapping("STACK");
@@ -4458,14 +4447,6 @@ ColumnNameCache::ColumnNameCache(ColumnNames::LocalMapper &columnnamemapper)
         col_stacktrace = columnnamemapper.GetMapping("STACKTRACE");
         col_statistics = columnnamemapper.GetMapping("STATISTICS");
         col_status = columnnamemapper.GetMapping("STATUS");
-        col_t1_columnid = columnnamemapper.GetMapping("T1_COLUMNID");
-        col_t1_columnname = columnnamemapper.GetMapping("T1_COLUMNNAME");
-        col_t2_columnid = columnnamemapper.GetMapping("T2_COLUMNID");
-        col_t2_columnname = columnnamemapper.GetMapping("T2_COLUMNNAME");
-        col_table1_id = columnnamemapper.GetMapping("TABLE1_ID");
-        col_table2_id = columnnamemapper.GetMapping("TABLE2_ID");
-        col_table_sources = columnnamemapper.GetMapping("TABLESOURCES");
-        col_tableid = columnnamemapper.GetMapping("TABLEID");
         col_tablenr = columnnamemapper.GetMapping("TABLENR");
         col_tablenr1 = columnnamemapper.GetMapping("TABLENR1");
         col_tablenr2 = columnnamemapper.GetMapping("TABLENR2");

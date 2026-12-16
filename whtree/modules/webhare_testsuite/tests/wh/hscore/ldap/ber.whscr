@@ -1,6 +1,5 @@
 <?wh
 LOADLIB "wh::internal/ber.whlib";
-LOADLIB "wh::internal/ldap.whlib";
 LOADLIB "wh::internal/testfuncs.whlib";
 
 LOADLIB "mod::system/lib/testframework.whlib";
@@ -10,90 +9,27 @@ OpenTest("TestBERLimits");
 
 STRING bind_request_buffer := "\x30\x0c\x02\x01\x01\x60\x07\x02\x01\x03\x04\x00\x80\x00";
 
-//Try various buffer lengths, make sure they all indicate they're invalid
-FOR (INTEGER i := 0; i < 14; i := i + 1)
+//Try various buffer lengths, make sure they are all rejected
+FOR (INTEGER i := 1; i < 14; i := i + 1)
 {
-  OBJECT incomplete_decoder := NEW BERDecoder(Substring(bind_request_buffer, 0, i));
-  TestEq(FALSE, incomplete_decoder->IsComplete());
+  BOOLEAN threw;
+  TRY
+  {
+    NEW StaticBERDecoder(Substring(bind_request_buffer, 0, i));
+  }
+  CATCH (OBJECT e)
+  {
+    threw := TRUE;
+  }
+  TestEq(TRUE, threw, `Truncated to ${i} bytes`);
 }
 
 //The complete buffer should be complete
-OBJECT complete_decoder := NEW BERDecoder(bind_request_buffer);
+OBJECT complete_decoder := NEW StaticBERDecoder(bind_request_buffer);
 TestEq(TRUE, complete_decoder->IsComplete());
 
 CloseTest("TestBERLimits");
 
-
-OpenTest("TestBERSearchRequest");
-
-//A simple search request
-STRING search_request_verify := "\x30\x3f\x02\x01\x02\x63\x3a\x04\x0d\x6f\x3d\x42\x2d\x4c\x65\x78\x2c\x20\x63\x3d\x4e\x4c\x0a\x01\x02\x0a\x01\x00\x02\x01\x00\x02\x01\x00\x01\x01\x00\xa0\x18\xa3\x0a\x04\x02\x6f\x75\x04\x04\x50\x72\x6f\x67\xa3\x0a\x04\x02\x73\x6e\x04\x04\x4e\x6f\x6f\x74\x30\x00";
-
-OBJECT encode_search_request := NEW BEREncoder();
-encode_search_request->StartConstruction(BER_Class_Universal, BER_Universal_Sequence); // LDAPMessage
-encode_search_request->AddInteger(2); // MessageID
-encode_search_request->StartConstruction(BER_Class_Application, LDAP_protocolOp_searchRequest); // SearchRequest
-encode_search_request->AddOctetString("o=B-Lex, c=NL"); // baseObject
-INTEGER i := encode_search_request->AddInteger(LDAP_scope_wholeSubtree); // scope
-encode_search_request->OverwriteTagType(i, BER_Class_Universal, BER_Universal_Enumerated);
-i := encode_search_request->AddInteger(LDAP_derefAliases_neverDerefAliases); // derefAliases
-encode_search_request->OverwriteTagType(i, BER_Class_Universal, BER_Universal_Enumerated);
-encode_search_request->AddInteger(0); // sizeLimit
-encode_search_request->AddInteger(0); // timeLimit
-encode_search_request->AddBoolean(FALSE); // attrsOnly
-encode_search_request->StartConstruction(BER_Class_ContextSpecific, LDAP_Filter_and); // and Filter
-encode_search_request->StartConstruction(BER_Class_ContextSpecific, LDAP_Filter_equalityMatch); // equalityMatch Filter
-encode_search_request->AddOctetString("ou"); // attributeType
-encode_search_request->AddOctetString("Prog"); // attributeValue
-encode_search_request->EndConstruction(); // equalityMatch Filter
-encode_search_request->StartConstruction(BER_Class_ContextSpecific, LDAP_Filter_equalityMatch); // equalityMatch Filter
-encode_search_request->AddOctetString("sn"); // attributeType
-encode_search_request->AddOctetString("Noot"); // attributeValue
-encode_search_request->EndConstruction(); // equalityMatch Filter
-encode_search_request->EndConstruction(); // and Filter
-encode_search_request->StartConstruction(BER_Class_Universal, BER_Universal_Sequence); // attributes
-encode_search_request->EndConstruction(); // attributes
-encode_search_request->EndConstruction(); // SearchRequest
-encode_search_request->EndConstruction(); // LDAPMessage
-
-STRING search_request_constructed := encode_search_request->GetRequest();
-TestEq(65, Length(search_request_constructed));
-TestEq(search_request_verify, search_request_constructed);
-
-OBJECT decode_search_request := NEW BERDecoder(search_request_constructed);
-TestEq(TRUE, ObjectExists(decode_search_request));
-TestEq(TRUE, decode_search_request->IsComplete());
-
-OBJECT decode_ldapmessage := decode_search_request->ReadConstruction();
-TestEq(TRUE, ObjectExists(decode_ldapmessage));
-TestEq(2, decode_ldapmessage->ReadInteger());
-
-OBJECT decode_searchrequest := decode_ldapmessage->ReadConstruction();
-TestEq(TRUE, ObjectExists(decode_searchrequest));
-TestEq("o=B-Lex, c=NL", decode_searchrequest->ReadOctetString());
-TestEq(2, decode_searchrequest->ReadInteger());
-TestEq(0, decode_searchrequest->ReadInteger());
-TestEq(0, decode_searchrequest->ReadInteger());
-TestEq(0, decode_searchrequest->ReadInteger());
-TestEq(FALSE, decode_searchrequest->ReadInteger() = 0xFF);
-
-OBJECT decode_and := decode_searchrequest->ReadConstruction();
-TestEq(TRUE, ObjectExists(decode_and));
-
-OBJECT decode_equality_1 := decode_and->ReadConstruction();
-TestEq(TRUE, ObjectExists(decode_equality_1));
-TestEq("ou", decode_equality_1->ReadOctetString());
-TestEq("Prog", decode_equality_1->ReadOctetString());
-
-OBJECT decode_equality_2 := decode_and->ReadConstruction();
-TestEq(TRUE, ObjectExists(decode_equality_2));
-TestEq("sn", decode_equality_2->ReadOctetString());
-TestEq("Noot", decode_equality_2->ReadOctetString());
-
-OBJECT decode_attributes := decode_searchrequest->ReadConstruction();
-TestEq(TRUE, ObjectExists(decode_attributes));
-
-CloseTest("TestBERSearchRequest");
 
 {
   OpenTest("TestBERIntegerEncoding");
@@ -164,7 +100,7 @@ CloseTest("TestBERSearchRequest");
       , [ write := "FFFFFFFFFFFFFFFF", read := -1 ]
       ];
 
-  encode_int->StartConstruction(BER_Class_Universal, BER_Universal_Sequence); // LDAPMessage
+  encode_int->StartConstruction(BER_Class_Universal, BER_Universal_Sequence);
   FOREVERY (VARIANT val FROM vals)
   {
     VARIANT towrite := TypeID(val) = TypeID(RECORD) ? val.write : val;
@@ -173,9 +109,9 @@ CloseTest("TestBERSearchRequest");
     ELSE
       encode_int->AddBigInteger(towrite);
   }
-  encode_int->EndConstruction(); // LDAPMessage
+  encode_int->EndConstruction();
 
-  OBJECT decode_outer := NEW BERDecoder(encode_int->GetRequest());
+  OBJECT decode_outer := NEW StaticBERDecoder(encode_int->GetRequest());
   OBJECT decode_int := decode_outer->ReadConstruction();
   FOREVERY (VARIANT val FROM vals)
   {

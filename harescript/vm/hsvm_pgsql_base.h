@@ -350,8 +350,6 @@ class PGSQLTransactionDriverBase : public DatabaseTransactionDriverInterface
         CursorId OpenCursor(DatabaseQuery &query, CursorType cursortype);
         unsigned RetrieveNextBlock(CursorId id, VarId recarr);
         void RetrieveFase2Records(CursorId id, VarId recarr, Blex::PodVector< Fase2RetrieveRow > &rowlist, bool is_last_fase2_req_for_block);
-        LockResult LockRow(CursorId id, VarId recarr, unsigned row);
-        void UnlockRow(CursorId id, unsigned row);
         void DeleteRecord(CursorId id, unsigned row);
         void UpdateRecord(CursorId id, unsigned row, VarId newfields);
         void CloseCursor(CursorId id);

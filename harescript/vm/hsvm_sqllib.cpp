@@ -339,8 +339,6 @@ void HS_SQL_Insert(VirtualMachine *vm)
         {
                 InitNullHandling(vm, query);
                 DeleteNullDefaults(varmem, query.tables[0], HSVM_Arg(2));
-                if (table.driver->description.add_missing_default_columns)
-                    AddMissingDefaultColumns(varmem, query.tables[0], HSVM_Arg(2));
         }
 
         table.driver->ExecuteInsert(query, HSVM_Arg(2));
@@ -356,8 +354,6 @@ void RunMultipleInserts(StackMachine &varmem, HSBindDef &table, DatabaseQuery &q
         {
                 VarId elt = varmem.ArrayElementGet(records, row);
                 DeleteNullDefaults(varmem, query.tables[0], elt);
-                if (table.driver->description.add_missing_default_columns)
-                    AddMissingDefaultColumns(varmem, query.tables[0], elt);
         }
         table.driver->ExecuteInserts(query, records);
 }
