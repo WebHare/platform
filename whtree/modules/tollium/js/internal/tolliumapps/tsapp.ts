@@ -106,6 +106,8 @@ export class TolliumTSApp implements HSScreenHostApp {
   private autoFlush = false;
   private flushScheduled = false;
   private hsScreenHost: Promise<HSScreenHost> | null = null;
+  /** The screen host once it's created */
+  private hsScreenHostReady: HSScreenHost | null = null;
   private readonly ended = Promise.withResolvers<void>();
   private closed = false;
 
@@ -152,7 +154,8 @@ export class TolliumTSApp implements HSScreenHostApp {
       @param params - The parameters for the screen's Init
       @returns The result of the screen once it closes, as RunScreen in HareScript returns it: the result of the screen's
         Submit function, or the tolliumresult (eg. "ok" or "cancel") if Submit returns a BOOLEAN. An empty string if
-        the application closes first */
+        the application closes first.
+      @throws If the screen fails, eg. when its Init or one of its handlers throws. Its window is closed then */
   async runHareScriptScreen(screenref: string, params?: IPCMarshallableRecord): Promise<unknown> {
     if (this.closed)
       throw new Error(`Application '${this.appName}' has already closed`);
@@ -172,10 +175,25 @@ export class TolliumTSApp implements HSScreenHostApp {
 
   private getHSScreenHost(): Promise<HSScreenHost> {
     if (!this.hsScreenHost) {
-      this.hsScreenHost = HSScreenHost.create(this, this.invoke as unknown as IPCMarshallableRecord);
-      this.hsScreenHost.catch(() => this.hsScreenHost = null); //try again next time
+      const created = HSScreenHost.create(this, this.invoke as unknown as IPCMarshallableRecord);
+      this.hsScreenHost = created;
+      created.then(host => {
+        if (this.hsScreenHost === created)
+          this.hsScreenHostReady = host;
+      }, () => {
+        if (this.hsScreenHost === created)
+          this.hsScreenHost = null; //try again next time
+      });
     }
     return this.hsScreenHost;
+  }
+
+  /** @internal The VM of a screen host failed, so the next HareScript screen needs a new one */
+  hsScreenHostFailed(host: HSScreenHost) {
+    if (this.hsScreenHostReady === host) {
+      this.hsScreenHostReady = null;
+      this.hsScreenHost = null;
+    }
   }
 
   /** Close the application */

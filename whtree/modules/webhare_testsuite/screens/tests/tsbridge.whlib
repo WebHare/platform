@@ -11,6 +11,8 @@ PUBLIC STATIC OBJECTTYPE Hello EXTEND TolliumScreenBase <
   }
 
   MACRO DoGreet() {
+    IF(^name->value = "fail")
+      THROW NEW Exception(`Greeting '${^name->value}' failed on purpose`);
     ^greeting->value := `Hello, ${^name->value}!`;
   }
 

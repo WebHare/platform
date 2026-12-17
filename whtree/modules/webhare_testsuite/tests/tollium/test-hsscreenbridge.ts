@@ -11,6 +11,7 @@ class FakeApp implements HSScreenHostApp {
   windowCounter = 0;
   instructions: ToddInstruction[] = [];
   closed = false;
+  failed = false;
   queue = Promise.resolve();
 
   queueInstruction(instr: ToddInstruction) {
@@ -18,6 +19,9 @@ class FakeApp implements HSScreenHostApp {
   }
   runInQueue(callback: () => Promise<void>) {
     this.queue = this.queue.then(callback);
+  }
+  hsScreenHostFailed() {
+    this.failed = true;
   }
   close() {
     this.closed = true;
@@ -124,4 +128,35 @@ async function testHSScreenBridge() {
   }
 }
 
-test.runTests([testHSScreenBridge]);
+async function testHSScreenFailure() {
+  const app = new FakeApp();
+  const host = await HSScreenHost.create(app, makeInvoke());
+  try {
+    ////////////////////////////////////////////////////////////////
+    // STORY: An exception in a handler terminates the VM. The window closes, the screen and the request fail, and
+    // the application is told to use a new host
+    const opened = await host.openScreen(helloScreen, { greeting: "Hello" });
+    const windowName = "todd0000000001";
+    const instructions = app.grab();
+    const nameTarget = String(getComponent(instructions, windowName, "name").target);
+    const greetTarget = String(getComponent(instructions, windowName, "greetbutton").target);
+    const result = test.throws(/failed on purpose/, opened.result);
+
+    await test.throws(/failed on purpose/, host.deliverRequest({
+      action: `${windowName}.${greetTarget}`,
+      param: "click",
+      forms: [{ name: windowName, fields: { [nameTarget]: { value: "fail", selection: "" } } }]
+    }));
+    await result;
+    test.assert(app.failed);
+    test.assert(!app.closed, "The application itself keeps running");
+    test.assert(!host.ownsWindow(windowName));
+    test.eqPartial([{ instr: "appupdate", type: "closescreen", screen: windowName }], app.grab());
+
+    await test.throws(/already been closed/, host.openScreen(helloScreen, { greeting: "Again" }));
+  } finally {
+    await host.dispose();
+  }
+}
+
+test.runTests([testHSScreenBridge, testHSScreenFailure]);

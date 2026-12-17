@@ -44,6 +44,8 @@ export interface HSScreenHostApp {
   queueInstruction(instr: ToddInstruction): void;
   /** Run a callback after the requests being handled, then send the instructions it queued */
   runInQueue(callback: () => Promise<void>): void;
+  /** Called when the host's VM failed. The host can't be used anymore */
+  hsScreenHostFailed(host: HSScreenHost): void;
   close(): void;
 }
 
@@ -85,12 +87,13 @@ export class HSScreenHost {
   /** Open a screen as a top-level window
       @param screenref - The screen, eg. "mod::webhare_testsuite/screens/tests/tsbridge.xml#hello"
       @param params - The parameters for the screen's Init
-      @returns A promise for the result of the screen once it closes, as RunScreen returns it. An empty string if the application closes first */
+      @returns A promise for the result of the screen once it closes, as RunScreen returns it. An empty string if the
+        application closes first. It rejects if the screen fails later, eg. when one of its handlers throws */
   async openScreen(screenref: string, params: IPCMarshallableRecord | null): Promise<{ result: Promise<unknown> }> {
     if (this.screenClosed)
       throw new Error(`Only one HareScript screen can be open at a time`);
 
-    const changes = await this.controller.OpenScreen(screenref, params, this.app.windowCounter) as HSScreenChanges;
+    const changes = await this.callVM(() => this.controller.OpenScreen(screenref, params, this.app.windowCounter)) as HSScreenChanges;
     const screen = Promise.withResolvers<unknown>();
     this.screenClosed = screen;
     this.applyChanges(changes);
@@ -101,7 +104,7 @@ export class HSScreenHost {
       @param req - The request. Its forms should only contain those of our windows
       @returns The data for the reply */
   async deliverRequest(req: ToddRequest): Promise<IPCMarshallableRecord | null> {
-    const changes = await this.controller.DeliverRequest(req, this.app.windowCounter) as HSScreenChanges;
+    const changes = await this.callVM(() => this.controller.DeliverRequest(req, this.app.windowCounter)) as HSScreenChanges;
     this.applyChanges(changes);
     return changes.replydata;
   }
@@ -109,7 +112,26 @@ export class HSScreenHost {
   private async tick() {
     if (!this.vm)
       return;
-    this.applyChanges(await this.controller.Tick(this.app.windowCounter) as HSScreenChanges);
+    this.applyChanges(await this.callVM(() => this.controller.Tick(this.app.windowCounter)) as HSScreenChanges);
+  }
+
+  /** Call the controller. An exception the HareScript code doesn't catch terminates the VM, so then close our windows,
+      fail the open screen and dispose of the VM */
+  private async callVM(call: () => Promise<unknown>): Promise<unknown> {
+    if (!this.vm)
+      throw new Error(`The HareScript VM for the screens of this application has already been closed`);
+    try {
+      return await call();
+    } catch (e) {
+      for (const screen of this.windows)
+        this.app.queueInstruction({ instr: "appupdate", type: "closescreen", screen });
+      this.windows.clear();
+      this.screenClosed?.reject(e);
+      this.screenClosed = null;
+      this.app.hsScreenHostFailed(this);
+      void this.dispose();
+      throw e;
+    }
   }
 
   private applyChanges(changes: HSScreenChanges) {
@@ -132,6 +154,8 @@ export class HSScreenHost {
 
   /** Close the screens and the VM */
   async dispose() {
+    if (!this.vm)
+      return;
     if (this.wakeTimer)
       clearTimeout(this.wakeTimer);
     this.wakeTimer = null;
