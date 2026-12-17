@@ -12,7 +12,8 @@ Modules can offer MCP (Model Context Protocol) servers, so AI assistants can cal
   of the backend (the primary user management schema) sign in.
 - The server is offered at `/.wh/mcp/<module>/<server>` on the host of that identity provider.
 - MCP clients register themselves with the identity provider, also when the schema's dynamic client registration is
-  disabled. They can only use the redirect URIs of local applications (loopback addresses) and known hosted clients
+  disabled. The server's metadata sends them to a separate issuer for MCP clients (`/.wh/openid/<module>/<schema>/mcp`)
+  to register. They can only use the redirect URIs of local applications (loopback addresses) and known hosted clients
   (eg claude.ai, ChatGPT, Gemini, Microsoft 365 Copilot, vscode.dev), and only get tokens for the schema's MCP
   servers. `wh mcp setup` can turn this off or allow more redirect URIs for a schema.
 - Because of `platform:webhare` (below), every backend now accepts such registrations by default. Each registration

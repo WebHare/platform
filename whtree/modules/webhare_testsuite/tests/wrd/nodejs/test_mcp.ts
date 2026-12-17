@@ -47,6 +47,9 @@ async function getMCPURLs() {
   const origin = new URL(testsite.webRoot).origin;
   return {
     issuer: testsite.webRoot.replace(/\/$/, ""),
+    //The issuer MCP clients are sent to, where they register. Its metadata is at the well-known path inserted before its path
+    mcpIssuer: origin + "/.wh/openid/webhare_testsuite/testschema/mcp",
+    mcpIssuerMetadataUrl: origin + "/.well-known/oauth-authorization-server/.wh/openid/webhare_testsuite/testschema/mcp",
     mcpUrl: origin + "/.wh/mcp/webhare_testsuite/testserver",
     protectedResourceUrl: origin + "/.well-known/oauth-protected-resource/.wh/mcp/webhare_testsuite/testserver"
   };
@@ -251,19 +254,40 @@ async function printConnectionInfo() {
 }
 
 async function testProtectedResourceMetadata() {
-  const { issuer, mcpUrl, protectedResourceUrl } = await getMCPURLs();
+  const { issuer, mcpIssuer, mcpIssuerMetadataUrl, mcpUrl, protectedResourceUrl } = await getMCPURLs();
 
+  //MCP clients are sent to the schema's MCP issuer, not to the schema's own issuer
   const metadataResponse = await fetch(protectedResourceUrl);
   test.assert(metadataResponse.ok, "Cannot find protected resource metadata on " + metadataResponse.url);
   test.eq({
     resource: mcpUrl,
-    authorization_servers: [issuer],
+    authorization_servers: [mcpIssuer],
     bearer_methods_supported: ["header"],
     scopes_supported: []
   }, await metadataResponse.json());
 
-  /* The authorization server advertised in the protected resource metadata must offer its metadata. The issuer has a path, so
-     RFC 8414 clients look for it with the well-known path inserted, OpenID clients with the well-known path appended */
+  /* The MCP issuer has a path, so RFC 8414 clients look for its metadata with the well-known path inserted. It shares the
+     schema's endpoints, except for its registration endpoint. It's plain OAuth2, without OpenID Connect fields */
+  const mcpIssuerMetadataResponse = await fetch(mcpIssuerMetadataUrl);
+  test.assert(mcpIssuerMetadataResponse.ok, "Cannot find authorization server metadata on " + mcpIssuerMetadataUrl);
+  const mcpIssuerMetadata = await mcpIssuerMetadataResponse.json() as Record<string, unknown>;
+  const issuerMetadata = await (await fetch(issuer + "/.well-known/oauth-authorization-server")).json() as Record<string, unknown>;
+  test.eqPartial({
+    issuer: mcpIssuer,
+    authorization_endpoint: issuerMetadata.authorization_endpoint,
+    token_endpoint: issuerMetadata.token_endpoint,
+    registration_endpoint: mcpIssuer + "/register",
+    code_challenge_methods_supported: ["S256"]
+  }, mcpIssuerMetadata);
+  test.eq(false, "jwks_uri" in mcpIssuerMetadata);
+  //Unknown schemas have no MCP issuer, and invalid paths are a 404, not a crash
+  for (const issuerPath of ["webhare_testsuite/nosuchschema/mcp", "webhare_testsuite/test%3Aschema/mcp"]) {
+    const metadataUrl = mcpIssuerMetadataUrl.replace("webhare_testsuite/testschema/mcp", issuerPath);
+    test.eq(404, (await fetch(metadataUrl)).status, `Expected a 404 for ${metadataUrl}`);
+  }
+
+  /* The schema's own issuer still offers its metadata. It has a path, so RFC 8414 clients look for it with the well-known
+     path inserted, OpenID clients with the well-known path appended */
   const issuerUrl = new URL(issuer);
   const insertedMetadataUrl = issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname;
   test.assert(issuerUrl.pathname.length > 1, "This test expects an issuer with a path");
@@ -286,7 +310,7 @@ async function testProtectedResourceMetadata() {
 
   //Browser based MCP clients read all metadata with cross-origin requests
   const browserHeaders = { origin: "https://claude.ai" };
-  for (const metadataUrl of [protectedResourceUrl, insertedMetadataUrl, issuerUrl.origin + "/.well-known/oauth-authorization-server", issuer + "/.well-known/openid-configuration"])
+  for (const metadataUrl of [protectedResourceUrl, mcpIssuerMetadataUrl, insertedMetadataUrl, issuerUrl.origin + "/.well-known/oauth-authorization-server", issuer + "/.well-known/openid-configuration"])
     test.eq("*", (await fetch(metadataUrl, { headers: browserHeaders })).headers.get("access-control-allow-origin"), `Missing CORS headers on ${metadataUrl}`);
 
   //Servers that aren't declared have no metadata
@@ -295,10 +319,11 @@ async function testProtectedResourceMetadata() {
 }
 
 async function testMCPClientRegistration() {
-  const { issuer, mcpUrl, protectedResourceUrl } = await getMCPURLs();
+  const { issuer, mcpIssuerMetadataUrl, mcpUrl, protectedResourceUrl } = await getMCPURLs();
   const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
   const issuerUrl = new URL(issuer);
-  const getMetadata = async () => await (await fetch(issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname)).json() as { registration_endpoint?: string };
+  const getMetadata = async () => await (await fetch(mcpIssuerMetadataUrl)).json() as { registration_endpoint?: string };
+  const getIssuerMetadata = async () => await (await fetch(issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname)).json() as { registration_endpoint?: string };
   const register = async (registrationEndpoint: string, redirectURIs: string[]) => await fetch(registrationEndpoint, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -309,7 +334,12 @@ async function testMCPClientRegistration() {
   // STORY: A schema with MCP servers lets MCP clients register, even though its dynamic registration isn't enabled
   test.eq({ dynamicRegistration: null }, await getSchemaSettings(testSchema, ["dynamicRegistration"]));
   const registrationEndpoint = (await getMetadata()).registration_endpoint;
-  test.assert(registrationEndpoint, "The schema has an MCP server, so its metadata should offer a registration_endpoint");
+  test.assert(registrationEndpoint, "The schema has an MCP server, so its MCP issuer should offer a registration_endpoint");
+
+  /* The schema's own issuer doesn't offer one, and its endpoint refuses MCP clients. Only clients that came through an MCP
+     server's metadata register as MCP clients: WebHare peers on a development server use a loopback redirect URI too */
+  test.eq(undefined, (await getIssuerMetadata()).registration_endpoint);
+  test.eq(403, (await register(issuerUrl.origin + "/.wh/openid/webhare_testsuite/testschema/register", [mcpClientCallback])).status);
 
   //Only redirect URIs listed for MCP clients are accepted, and all redirect URIs must be. Others get a 403, like when registration is disabled
   for (const redirectURIs of [["https://www.example.net/callback"], [mcpClientCallback, "https://www.example.net/callback"], ["http://192.168.1.1:33418/callback"]]) {
@@ -351,7 +381,7 @@ async function testMCPClientRegistration() {
 
   //Without any registration, MCP clients can't connect, so the MCP server is unavailable
   await runInWork(() => updateSchemaSettings(testSchema, { dynamicRegistration: { enabled: false, mcp: { enabled: false } } }));
-  test.eq(undefined, (await getMetadata()).registration_endpoint);
+  test.eq(404, (await fetch(mcpIssuerMetadataUrl)).status);
   test.eq(403, (await register(registrationEndpoint, [mcpClientCallback])).status);
   test.eq(404, (await fetch(protectedResourceUrl)).status);
   test.eq(404, (await test.throws(/HTTP status 404/, createMCPClient(mcpUrl).ping()) as MCPHTTPError).status);
@@ -361,14 +391,15 @@ async function testMCPClientRegistration() {
 }
 
 async function testDynamicRegistration() {
-  const { issuer, mcpUrl, protectedResourceUrl } = await getMCPURLs();
+  const { issuer, mcpIssuerMetadataUrl, mcpUrl, protectedResourceUrl } = await getMCPURLs();
   const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
   const issuerUrl = new URL(issuer);
   const insertedMetadataUrl = issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname;
   const getMetadata = async () => await (await fetch(insertedMetadataUrl)).json() as { registration_endpoint?: string };
 
-  //Open dynamic registration is up to the admin. The metadata already offers the endpoint for MCP clients (testMCPClientRegistration)
+  //Open dynamic registration is up to the admin. Until then, the schema's own metadata offers no registration endpoint (MCP clients register with the MCP issuer, see testMCPClientRegistration)
   test.eq({ dynamicRegistration: null }, await getSchemaSettings(testSchema, ["dynamicRegistration"]));
+  test.eq(undefined, (await getMetadata()).registration_endpoint);
 
   //The MCP server doesn't need it, as MCP clients can register anyway
   test.eq(200, (await fetch(protectedResourceUrl)).status);
@@ -387,6 +418,18 @@ async function testDynamicRegistration() {
   const registered = await registration.json() as { client_id: string; client_secret: string; client_name: string; redirect_uris: string[] };
   test.eqPartial({ client_name: "test_mcp", redirect_uris: [mcpClientCallback] }, registered);
   mcpClient = { clientId: registered.client_id, clientSecret: registered.client_secret };
+
+  //With open registration, MCP clients registering with the MCP issuer aren't limited to MCP redirect URIs and servers either
+  const mcpRegistrationEndpoint = (await (await fetch(mcpIssuerMetadataUrl)).json() as { registration_endpoint: string }).registration_endpoint;
+  const openMCPRegistration = await fetch(mcpRegistrationEndpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: "test_mcp (open registration)", redirect_uris: ["https://www.example.net/callback"] })
+  });
+  test.eq(201, openMCPRegistration.status);
+  const { client_id: openClientId } = await openMCPRegistration.json() as { client_id: string };
+  const [openClient] = await testSchema.query("wrdauthApplication").where("wrdGuid", "=", decompressUUID(openClientId)).select(["dynamicRegistration"]).execute();
+  test.eq(undefined, openClient.dynamicRegistration?.mcpOnly);
 }
 
 async function testMCPEndpoint() {

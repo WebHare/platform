@@ -37,9 +37,11 @@ hasn't been declared.
 
 ## Client registration
 
-MCP clients register themselves with the schema's identity provider (RFC 7591 dynamic client registration). A schema
-with MCP servers accepts such registrations even when its dynamic registration (`wh auth setup --dynamic-registrations`)
-is disabled, with two restrictions:
+MCP clients register themselves with the schema's identity provider (RFC 7591 dynamic client registration). The
+server's protected resource metadata sends them to a separate issuer for MCP clients,
+`/.wh/openid/<module>/<schema>/mcp`, which shares the schema's authorize and token endpoints but has its own
+registration endpoint. A schema with MCP servers accepts registrations there even when its dynamic registration
+(`wh auth setup --dynamic-registrations`) is disabled, with two restrictions:
 
 - Every redirect URI must be listed in `mod::platform/data/facts/mcp-clients.yml`: a loopback address with any port
   (for local applications such as Claude Code and VS Code), or the callback of a known hosted client (eg claude.ai,
@@ -47,7 +49,10 @@ is disabled, with two restrictions:
 - The client can only get tokens for the schema's MCP servers, without scopes. It can't get tokens for the schema's
   other APIs.
 
-Clients registered while dynamic registration is enabled have neither restriction.
+Clients registered while dynamic registration is enabled have neither restriction. The schema's own registration
+endpoint only accepts registrations, and is only listed in its metadata, while dynamic registration is enabled: we can't
+tell MCP clients from other clients by their redirect URIs (eg. WebHare peers on a development server use loopback
+redirect URIs too).
 
 `wh mcp setup <server>` configures this per schema, so for all servers of the schema: `--registration=false` stops MCP
 clients from registering (and makes the servers unavailable unless dynamic registration is enabled), and
