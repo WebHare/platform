@@ -10,9 +10,11 @@ import { generateRandomId, omit } from "@webhare/std";
 import { unpackArchive } from "@webhare/zip";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import {
-  paddockSchemaPrefix, defaultMaxFiles, defaultMaxSize, includesRight, isValidPaddockName, normalizeFilePath, checkAllowedFile,
+  paddockSchemaPrefix, defaultMaxFiles, defaultMaxSize, includesRight, isValidPaddockName, normalizeFilePath, checkAllowedFile, PaddockError,
   type PaddockRight, type PaddockVersionState
 } from "./support";
+
+export { PaddockError, type PaddockErrorCode } from "./support";
 
 export type PaddockSchemaType = WRDSchemaLike["platform:paddock.*"];
 
@@ -81,17 +83,6 @@ const versionFields = {
   folder: "folder",
   assetSecret: "assetSecret",
 } as const;
-
-export type PaddockErrorCode = "not-found" | "access-denied" | "conflict" | "invalid" | "limit-exceeded";
-
-export class PaddockError extends Error {
-  readonly code: PaddockErrorCode;
-
-  constructor(code: PaddockErrorCode, message: string) {
-    super(message);
-    this.code = code;
-  }
-}
 
 /** Get the WRD schema name of a paddock */
 export function getPaddockSchemaName(name: string): string {

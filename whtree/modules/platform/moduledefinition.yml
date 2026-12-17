@@ -77,6 +77,189 @@ mcpServers:
   webhare: # offered at /.wh/mcp/platform/webhare on the backend
     primaryUserSchema: true
     title: WebHare
+  paddocks: # offered at /.wh/mcp/platform/paddocks on the backend, to build and publish paddock apps. See js/paddocks/
+    primaryUserSchema: true
+    title: WebHare Paddocks
+
+mcpTools:
+  list_paddocks:
+    addToServers: [paddocks]
+    title: List paddocks
+    description: "Lists the paddocks (apps) you may develop or publish: name, title, your right (developer or publisher), the number of the draft and the published version (null if none), and the URLs of the pages that show the app"
+    annotations:
+      readOnlyHint: true
+    onCall: js/paddocks/mcp-tools.ts#listPaddocksTool
+  get_paddock:
+    addToServers: [paddocks]
+    title: Get paddock
+    description: "Details of a paddock: your right, its limits (total size in bytes, number of files, allowed file extensions), all versions with their state (draft, published, archived), author, creation date and live period, and the URLs of the pages that show it"
+    annotations:
+      readOnlyHint: true
+    inputSchema:
+      type: object
+      required: [paddock]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+    onCall: js/paddocks/mcp-tools.ts#getPaddockTool
+  create_draft:
+    addToServers: [paddocks]
+    title: Create draft
+    description: "Creates the paddock's draft, the only version that can be changed. It starts as a copy of the published version, or of 'fromVersion' (eg. to roll back to an archived version), or empty if there is no version yet. Fails if a draft exists: the draft is shared by all developers of the paddock"
+    inputSchema:
+      type: object
+      required: [paddock]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+        fromVersion: { type: integer, minimum: 1, description: "Number of the version to copy" }
+    onCall: js/paddocks/mcp-tools.ts#createDraftTool
+  discard_draft:
+    addToServers: [paddocks]
+    title: Discard draft
+    description: "Throws away the paddock's draft and all its files. The draft is shared by all developers of the paddock, so only do this when the user asks for it"
+    annotations:
+      destructiveHint: true
+    inputSchema:
+      type: object
+      required: [paddock]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+    onCall: js/paddocks/mcp-tools.ts#discardDraftTool
+  list_files:
+    addToServers: [paddocks]
+    title: List files
+    description: "Lists the files of a version of a paddock (the draft by default): path, size in bytes, modification date and SHA-256 hash (UFS encoded)"
+    annotations:
+      readOnlyHint: true
+    inputSchema:
+      type: object
+      required: [paddock]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+        version: { description: "The version: its number, or \"draft\" (default) or \"published\"", oneOf: [{ type: integer, minimum: 1 }, { enum: [draft, published] }] }
+    onCall: js/paddocks/mcp-tools.ts#listFilesTool
+  read_file:
+    addToServers: [paddocks]
+    title: Read file
+    description: "Returns a file of a version of a paddock (the draft by default). Text files (up to 1 MB) are returned with their content, other files only with their size and hash"
+    annotations:
+      readOnlyHint: true
+    inputSchema:
+      type: object
+      required: [paddock, path]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+        path: { type: string, description: "Path of the file, relative to the version's root, eg. index.html or assets/app.js" }
+        version: { description: "The version: its number, or \"draft\" (default) or \"published\"", oneOf: [{ type: integer, minimum: 1 }, { enum: [draft, published] }] }
+    onCall: js/paddocks/mcp-tools.ts#readFileTool
+  write_file:
+    addToServers: [paddocks]
+    title: Write file
+    description: "Writes one file in the paddock's draft, replacing it if it exists. Meant for small files and clients without a shell; to upload a build, use create_upload_url with a ZIP"
+    inputSchema:
+      type: object
+      required: [paddock, path, content]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+        path: { type: string, description: "Path of the file, relative to the version's root, eg. index.html or assets/app.js" }
+        content: { type: string, description: "The file's content: text, or base64 encoded with encoding 'base64'" }
+        encoding: { enum: [text, base64], description: "Encoding of content. Defaults to text" }
+    onCall: js/paddocks/mcp-tools.ts#writeFileTool
+  delete_files:
+    addToServers: [paddocks]
+    title: Delete files
+    description: "Deletes files from the paddock's draft. Folders that become empty are deleted too. Returns the paths that didn't exist"
+    annotations:
+      destructiveHint: true
+    inputSchema:
+      type: object
+      required: [paddock, paths]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+        paths: { type: array, minItems: 1, items: { type: string }, description: "Paths of the files, relative to the version's root" }
+    onCall: js/paddocks/mcp-tools.ts#deleteFilesTool
+  create_upload_url:
+    addToServers: [paddocks]
+    title: Create upload URL
+    description: "Returns a URL, valid for 10 minutes, to which you PUT a ZIP file (eg. with curl) to put its files in the paddock's draft. Mode 'replace' replaces the whole draft, 'merge' adds and overwrites files. A ZIP whose files are all in one folder containing index.html (eg. dist/) is imported without that folder. The response of the PUT includes the result of check_draft"
+    inputSchema:
+      type: object
+      required: [paddock, mode]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+        mode: { enum: [replace, merge] }
+    onCall: js/paddocks/mcp-tools.ts#createUploadURLTool
+  check_draft:
+    addToServers: [paddocks]
+    title: Check draft
+    description: "Checks the paddock's draft against the rules of the sandbox it runs in: index.html present, no absolute URLs, no external scripts or stylesheets, only allowed file types, within the limits. Returns errors (which you must fix) and warnings. Run it before asking the user to test or publish the draft"
+    annotations:
+      readOnlyHint: true
+    inputSchema:
+      type: object
+      required: [paddock]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+    onCall: js/paddocks/mcp-tools.ts#checkDraftTool
+  get_preview_url:
+    addToServers: [paddocks]
+    title: Get preview URL
+    description: "Returns the URLs at which the user can test the paddock's draft. They only work for a developer of the paddock who is logged in to the site, so you usually can't open them yourself: give them to the user"
+    annotations:
+      readOnlyHint: true
+    inputSchema:
+      type: object
+      required: [paddock]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+    onCall: js/paddocks/mcp-tools.ts#getPreviewURLTool
+  publish_draft:
+    addToServers: [paddocks]
+    title: Publish draft
+    description: "Publishes the paddock's draft, so all users of the app get this version. The previously published version is archived. Requires the publisher right. Only call this when the user explicitly asks you to publish"
+    annotations:
+      destructiveHint: true
+    inputSchema:
+      type: object
+      required: [paddock]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+        note: { type: string, description: "What changed in this version, shown in the version history" }
+    onCall: js/paddocks/mcp-tools.ts#publishDraftTool
+
+mcpInstructions:
+  paddocks:
+    addToServers: [paddocks]
+    instructions: |
+      This server lets you build and publish paddocks: small web apps (static files, starting at index.html) that run
+      sandboxed inside a WebHare site. You only ever change a paddock's draft, which all developers of the paddock share.
+      Before building or changing an app, load the paddock-workflow and paddock-sandbox skills (get_skill). Run
+      check_draft and fix its errors before handing the draft to the user to test (get_preview_url). Only call
+      publish_draft when the user explicitly asks you to publish.
+
+mcpSkills:
+  paddock-workflow:
+    addToServers: [paddocks]
+    path: data/skills/paddock-workflow/
+  paddock-sandbox:
+    addToServers: [paddocks]
+    path: data/skills/paddock-sandbox/
+  paddock-build:
+    addToServers: [paddocks]
+    path: data/skills/paddock-build/
+  paddock-api:
+    addToServers: [paddocks]
+    path: data/skills/paddock-api/
 
 selfChecks:
   - checker: js/checks/servicechecks.ts#checkMissingServices

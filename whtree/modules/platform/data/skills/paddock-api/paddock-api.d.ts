@@ -1,5 +1,5 @@
 /* Types for the `paddock` global that the paddock page injects into every paddock app. Copy this file into the app's
-   source (eg. src/paddock-api.d.ts) to use the API from TypeScript. See injected.ts for the implementation */
+   source (eg. src/paddock-api.d.ts) to use the API from TypeScript. Implemented by mod::platform/js/paddocks/injected.ts */
 
 declare global {
   /** The API of the WebHare paddock the app runs in */

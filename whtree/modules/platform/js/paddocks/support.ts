@@ -1,5 +1,17 @@
 /* Shared definitions for paddocks: naming, file rules and limits */
 
+export type PaddockErrorCode = "not-found" | "access-denied" | "conflict" | "invalid" | "limit-exceeded";
+
+/** An error the user (or the AI tool) can act on, eg. no access, no draft or a limit exceeded */
+export class PaddockError extends Error {
+  readonly code: PaddockErrorCode;
+
+  constructor(code: PaddockErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 /** Prefix of the WRD schema of every paddock */
 export const paddockSchemaPrefix = "platform:paddock.";
 
@@ -88,7 +100,7 @@ export function normalizeFilePath(path: string): string {
   const parts = path.replace(/^\/+/, "").split("/");
   for (const part of parts)
     if (!isValidPathPart(part))
-      throw new Error(`Invalid path '${path}'`);
+      throw new PaddockError("invalid", `Invalid path '${path}'`);
   return parts.join("/");
 }
 
@@ -104,5 +116,5 @@ function isValidPathPart(part: string): boolean {
 /** Check that a file may be stored in a paddock. Throws if not */
 export function checkAllowedFile(path: string) {
   if (!getContentType(path))
-    throw new Error(`Files of type '${getExtension(path) || "(none)"}' are not allowed in a paddock: '${path}'`);
+    throw new PaddockError("invalid", `Files of type '${getExtension(path) || "(none)"}' are not allowed in a paddock: '${path}'`);
 }
