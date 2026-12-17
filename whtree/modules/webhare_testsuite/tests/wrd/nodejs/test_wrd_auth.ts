@@ -477,6 +477,9 @@ async function testAuthAPI() {
   const reset3tok = new URL(reset3.link).searchParams.get("_ed")!;
   test.eq({ link: _ => _.startsWith(returnTo), verifier: null }, reset3);
 
+  //The link can be opened in a specific language
+  test.eq("nl", new URL((await provider.createPasswordResetLink(returnTo, testuser, { lang: "nl", skipAuditLog: true })).link).searchParams.get("lang"));
+
   //Verify these links
   test.eq({ result: "ok", returnTo, needsVerifier: false, isSetPassword: false, login: "jonshow@beta.webhare.net", user: testuser }, await provider.verifyPasswordReset(reset1tok, null));
   test.eq({ result: "badverifier", returnTo, isSetPassword: true }, await provider.verifyPasswordReset(reset2tok, null));
