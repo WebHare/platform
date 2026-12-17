@@ -39,7 +39,23 @@ export function handleCrossOriginResourceSharing(webreq: WebRequest, { crossdoma
   // Check if one the supplied origin is allowed by one of the cross-domain origins
   // For preflight requests (using method "OPTIONS"), only one origin is permitted
   for (let checkOrigin of result.preflight ? [originHeaderValue] : originHeaderValue.split(" ")) {
-    const originInfo = new URL(checkOrigin);
+    /* An opaque origin (eg. a sandboxed document or a file: URL) sends 'Origin: null'. Only accept it if explicitly listed,
+       and never with credentials: anything can have an opaque origin */
+    if (checkOrigin === "null") {
+      if (crossdomainOrigins.includes("null")) {
+        result.origin = "null";
+        result.success = true;
+        break;
+      }
+      continue;
+    }
+
+    let originInfo;
+    try {
+      originInfo = new URL(checkOrigin);
+    } catch {
+      continue; //not a valid origin
+    }
 
     // Always allow current host
     if (urlInfo.host === originInfo.host && urlInfo.port === originInfo.port && urlInfo.protocol === originInfo.protocol) {
@@ -101,7 +117,8 @@ export function handleCrossOriginResourceSharing(webreq: WebRequest, { crossdoma
     result.headers["Access-Control-Allow-Methods"] = ACCESSCONTROL_ALLOWEDMETHODS.join(", ");
     result.headers["Access-Control-Allow-Headers"] = ACCESSCONTROL_ALLOWEDHEADERS.join(", ");
     result.headers["Access-Control-Expose-Headers"] = ACCESSCONTROL_EXPOSEDHEADERS.join(", ");
-    result.headers["Access-Control-Allow-Credentials"] = "true"; // Allow, not require credentials, set just in case authentication is required
+    if (result.origin !== "null")
+      result.headers["Access-Control-Allow-Credentials"] = "true"; // Allow, not require credentials, set just in case authentication is required
     result.headers["Access-Control-Max-Age"] = MAXSERVICEDEFINITIONAGE.toString();
   }
   return result;
