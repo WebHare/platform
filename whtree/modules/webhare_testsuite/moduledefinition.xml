@@ -96,6 +96,9 @@
     <application name="tshelloworld" onstart="tolliumapps/tshelloworld.ts#startHelloWorld" title="Hello, World (TypeScript)">
       <accesscheck />
     </application>
+    <application name="tseventloop" onstart="tolliumapps/tseventloop.ts#startEventLoop" title="Event loop (TypeScript)">
+      <accesscheck />
+    </application>
     <application name="tshelloworld_sysop" onstart="tolliumapps/tshelloworld.ts#startHelloWorld" title="Hello, World (TypeScript, sysops only)">
       <accesscheck>
         <requireright right="system:sysop" />
