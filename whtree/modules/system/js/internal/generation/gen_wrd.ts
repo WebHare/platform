@@ -19,7 +19,7 @@ export function generateTypeName(str: string) {
   else if (str.startsWith("webhare"))
     str = "WebHare_" + str.substring(7);
 
-  str = str.split(/-|_/).filter(e => e).map(e => e[0].toUpperCase() + e.substring(1)).join("");
+  str = str.split(/[-_.]/).filter(e => e).map(e => e[0].toUpperCase() + e.substring(1)).join("");
   str = str.replaceAll("*", "Wildcard");
   return str;
 }
@@ -34,7 +34,7 @@ export function generatePropertyName(str: string) {
   else if (str.startsWith("webhare"))
     str = "webhare" + generateTypeName(str.substring(7));
 
-  str = str.split(/-|_/).filter(e => e).map((e, idx) => idx ? e[0].toUpperCase() + e.substring(1) : e).join("");
+  str = str.split(/[-_.]/).filter(e => e).map((e, idx) => idx ? e[0].toUpperCase() + e.substring(1) : e).join("");
   str = str.replaceAll("*", "Wildcard");
   return str;
 }
