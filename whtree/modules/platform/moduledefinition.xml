@@ -242,6 +242,33 @@
     <right name="debug" descriptiontid="module.rights.debug-description" tid="module.rights.debug">
       <impliedby right="system:sysop" />
     </right>
+
+    <!-- Paddock rights are granted on the paddock's WRD schema (wrd.schemas). Its describer only offers paddock schemas -->
+    <objecttype name="paddock"
+                describer="lib/internal/paddocks.whlib#PaddockObjectTypeDescriber"
+                icon="tollium:objects/box"
+                table="wrd.schemas"
+                tid="module.rights.paddock" />
+    <right name="paddockpublisher"
+           descriptiontid="module.rights.paddockpublisher-description"
+           objecttype="paddock"
+           tid="module.rights.paddockpublisher">
+      <impliedby right="system:sysop" />
+    </right>
+    <right name="paddockdeveloper"
+           descriptiontid="module.rights.paddockdeveloper-description"
+           objecttype="paddock"
+           showafter="paddockpublisher"
+           tid="module.rights.paddockdeveloper">
+      <impliedby right="paddockpublisher" />
+    </right>
+    <right name="paddockuser"
+           descriptiontid="module.rights.paddockuser-description"
+           objecttype="paddock"
+           showafter="paddockdeveloper"
+           tid="module.rights.paddockuser">
+      <impliedby right="paddockdeveloper" />
+    </right>
   </rights>
 
   <documentation>

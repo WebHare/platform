@@ -1,0 +1,26 @@
+<!-- Base definition of every paddock schema (platform:paddock.<name>). See @mod-platform/js/paddocks/ -->
+<schemadefinition xmlns="http://www.webhare.net/xmlns/wrd/schemadefinition">
+
+  <object tag="wrd_settings">
+    <attributes>
+      <integer64 tag="paddock_max_size" description="Maximum total size of a version's files in bytes. 0 to use the default" />
+      <integer tag="paddock_max_files" description="Maximum number of files in a version. 0 to use the default" />
+    </attributes>
+  </object>
+
+  <object tag="paddock_versions" title="Paddock versions">
+    <attributes>
+      <integer tag="number" description="Version number, counting from 1" required="true" unique="true" />
+      <enum tag="state" allowedvalues="draft published archived" required="true" />
+      <domain tag="based_on" description="The version this version was created from" domain="paddock_versions" />
+      <free tag="author" description="wrdGuid of the user who created the version" />
+      <free tag="published_by" description="wrdGuid of the user who published the version" />
+      <datetime tag="live_from" description="When the version was published" />
+      <datetime tag="live_until" description="When the version was replaced by a newer published version" />
+      <whfslink tag="folder" description="The WHFS folder holding the version's files" />
+      <free tag="asset_secret" description="Secret part of the URL the version's assets are served from" unsafetocopy="true" />
+      <free tag="note" description="Note by the publisher" multiline="true" />
+    </attributes>
+  </object>
+
+</schemadefinition>

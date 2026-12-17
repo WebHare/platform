@@ -48,6 +48,13 @@
       <text tid="api-description">Has access to the WebHare Platform API</text>
       <text tid="debug">WebHare debugging</text>
       <text tid="debug-description">Has access to debugging options</text>
+      <text tid="paddock">Paddock</text>
+      <text tid="paddockpublisher">Paddock publisher</text>
+      <text tid="paddockpublisher-description">Can publish a paddock's draft so it becomes the version users see</text>
+      <text tid="paddockdeveloper">Paddock developer</text>
+      <text tid="paddockdeveloper-description">Can create, change and test a paddock's draft</text>
+      <text tid="paddockuser">Paddock user</text>
+      <text tid="paddockuser-description">Can use the published version of a paddock</text>
     </textgroup>
     <textgroup gid="serverroles">   <!-- module.serverroles -->
       <text tid="acceptance">Acceptance server</text>

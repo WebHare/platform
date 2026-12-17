@@ -21,6 +21,7 @@
   <test name="userrights" path="userrights/" />
   <test name="whfs" path="whfs/" />
   <test name="whapi" path="whapi/" />
+  <test name="paddocks" path="paddocks/" />
   <test name="queues" path="queues/" />
   <test name="twohare" path="twohare/" />
   <test script="test_logfile.whscr" />

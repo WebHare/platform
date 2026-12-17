@@ -1,0 +1,36 @@
+<?wh
+/** Rights support for paddocks. The paddock code itself is in TypeScript (mod::platform/js/paddocks/) */
+
+LOADLIB "mod::system/lib/userrights.whlib";
+LOADLIB "mod::wrd/lib/database.whlib";
+
+
+/** Describes the paddocks (their WRD schemas) for the paddock rights. Only offers paddock schemas */
+PUBLIC OBJECTTYPE PaddockObjectTypeDescriber EXTEND ObjectTypeDescriber
+< PUBLIC UPDATE RECORD FUNCTION DescribeObject(INTEGER objectid)
+  {
+    RETURN
+        SELECT id
+             , name := Substring(name, Length("platform:paddock."))
+             , icon := "tollium:objects/box"
+             , wrdschemaid := id
+          FROM wrd.schemas
+         WHERE id = objectid
+               AND name LIKE "platform:paddock.*";
+  }
+
+  PUBLIC UPDATE INTEGER ARRAY FUNCTION GetRootObjects(OBJECT user)
+  {
+    RETURN
+        SELECT AS INTEGER ARRAY id
+          FROM wrd.schemas
+         WHERE name LIKE "platform:paddock.*"
+               AND user->HasRightOn("platform:paddockuser", id);
+  }
+
+  PUBLIC UPDATE BOOLEAN FUNCTION IsObjectVisibleForUser(INTEGER id, OBJECT user)
+  {
+    RETURN RecordExists(SELECT FROM wrd.schemas WHERE schemas.id = VAR id AND name LIKE "platform:paddock.*")
+           AND user->HasRightOn("platform:paddockuser", id);
+  }
+>;

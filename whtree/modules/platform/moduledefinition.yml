@@ -173,6 +173,9 @@ wrdSchemas:
   basewrdschema:
     abstract: true
     schema: mod::wrd/data/wrdschemas/base.wrdschema.xml
+  paddock.*: # paddocks, created with createPaddock() in js/paddocks/
+    schema: data/wrdschemas/paddock.wrdschema.xml
+    title: Paddock
 
 rpcServices:
   authservice:
