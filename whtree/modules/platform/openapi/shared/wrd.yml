@@ -1,0 +1,25 @@
+# Definitions shared by the WebHare API (openapi/api/) and the paddock API (openapi/paddock/)
+openapi: 3.1.0
+info:
+  title: Shared WRD definitions
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    User:
+      type: object
+      additionalProperties: false
+      properties:
+        guid:
+          type: string
+          description: User's unique identifier
+          format: uuid
+        email:
+          type: string
+          description: The email address of the user
+        firstName:
+          type: string
+          description: The first name of the user
+        lastName:
+          type: string
+          description: The last name of the user
