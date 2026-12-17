@@ -87,6 +87,9 @@ properties:
   mcpInstructions:
     description: Instructions for the clients of MCP servers
     $ref: "#/$defs/McpInstructions"
+  mcpSkills:
+    description: Skills offered by MCP servers
+    $ref: "#/$defs/McpSkills"
   serverRoles:
     description: Server roles offered by this module
     $ref: "#/$defs/ServerRoles"
@@ -833,6 +836,28 @@ $defs:
             description: "Guidance for the client (and its model) on using the server and its tools. Every user of the server gets it"
             pattern: "\\S" # May not be empty or only whitespace
             maxLength: 2000 # Instructions cost context in every session, and clients may truncate long ones
+
+  McpSkills:
+    type: object
+    description: "Offer skills (folders with a SKILL.md in the Agent Skills format) on MCP servers"
+    additionalProperties: false
+    propertyNames:
+      maxLength: 64 # Agent Skills limit on names
+    patternProperties:
+      "^[a-z0-9]+(-[a-z0-9]+)*$": # Skill name (Agent Skills rules), must equal the name in the frontmatter of its SKILL.md
+        type: object
+        additionalProperties: false
+        required: [addToServers, path]
+        properties:
+          addToServers:
+            type: array
+            description: "MCP servers offering this skill. Unqualified names refer to servers of this module"
+            items:
+              type: string
+          path:
+            type: string
+            minLength: 1
+            description: "Folder containing the skill's SKILL.md and supporting files, relative to the module, eg. data/skills/orders/"
 
   ServerRoles:
     type: object

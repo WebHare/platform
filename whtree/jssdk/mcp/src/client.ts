@@ -249,7 +249,7 @@ export class MCPClient {
     return tools;
   }
 
-  /** List the resources offered by the server */
+  /** List the resources offered by the server. WebHare's MCP servers offer the files of their skills as resources */
   async listResources(): Promise<MCPResource[]> {
     const resources: MCPResource[] = [];
     let cursor: string | undefined;
@@ -264,13 +264,13 @@ export class MCPClient {
   /** Read a resource
    * @param uri - URI of the resource
    * @returns The resource's contents. Text resources have a text, others a base64 encoded blob
-   * @throws MCPProtocolError if the resource doesn't exist
+   * @throws MCPProtocolError if the resource doesn't exist (code -32002 on WebHare's MCP servers)
    */
   async readResource(uri: string): Promise<MCPResourceContents[]> {
     return (await this.request<{ contents: MCPResourceContents[] }>("resources/read", { uri })).contents;
   }
 
-  /** List the prompts offered by the server */
+  /** List the prompts offered by the server. WebHare's MCP servers offer every skill as a prompt */
   async listPrompts(): Promise<MCPPrompt[]> {
     const prompts: MCPPrompt[] = [];
     let cursor: string | undefined;
