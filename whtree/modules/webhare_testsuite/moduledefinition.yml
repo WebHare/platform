@@ -182,6 +182,11 @@ mcpInstructions:
     addToServers: [nosuchmodule:nosuchserver]
     instructions: "These instructions are for a server that doesn't exist, so no server returns them."
 
+mcpSkills:
+  test-skill: # tests/wrd/nodejs/test_mcp.ts
+    addToServers: [testserver]
+    path: data/mcp-skills/test-skill/
+
 pxlEvents:
   aa:
     fields:

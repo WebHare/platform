@@ -11,10 +11,10 @@ import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import type { MCPServerDescriptor } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { getMCPAuthServerMetadataURL, getMCPIssuer } from "@mod-platform/js/auth/openid";
 import { formatTable } from "@mod-platform/js/cli/output";
-import { getMCPServerInstructions } from "@mod-platform/js/mcp/tools";
+import { getMCPServerInstructions, getTools } from "@mod-platform/js/mcp/tools";
+import { getOfferedSkills } from "@mod-platform/js/mcp/skills";
 import { getMCPServersForSchema, getMCPServerWRDSchema, mcpPathPrefix } from "@mod-platform/js/mcp/servers";
 import { getMCPRegistrationSettings } from "@mod-platform/js/mcp/registration";
-import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 
 function getServers(): MCPServerDescriptor[] {
   return getExtractedConfig("mcp").servers ?? [];
@@ -54,15 +54,23 @@ async function describeServer(server: MCPServerDescriptor) {
 
 /** List the tools an MCP server offers, under the names its clients see */
 function getServerTools(server: string) {
-  return (getExtractedConfig("mcp").tools ?? [])
-    .filter(tool => tool.addToServers.includes(server))
-    .map(tool => ({
-      name: getMCPToolName(tool.module, tool.toolName, server),
+  return getTools(server)
+    .map(({ name, tool }) => ({
+      name,
       module: tool.module,
       title: tool.title,
       readOnly: tool.annotations.readOnlyHint === true
     }))
     .toSorted((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+}
+
+/** List the skills an MCP server offers. Skills without a valid SKILL.md aren't offered to clients, so they're left out */
+function getServerSkills(server: string) {
+  return getOfferedSkills(server).map(({ skill }) => ({
+    name: skill.skillName,
+    module: skill.module,
+    path: skill.path
+  }));
 }
 
 function describeRegistration(info: Awaited<ReturnType<typeof describeServer>>): string {
@@ -106,7 +114,7 @@ runCli({
           const info = await describeServer(server);
           if (opts.schema && info.wrdSchema !== opts.schema)
             continue;
-          servers.push({ ...info, tools: getServerTools(server.name).length });
+          servers.push({ ...info, tools: getServerTools(server.name).length, skills: getServerSkills(server.name).length });
         }
 
         if (opts.json) {
@@ -122,6 +130,7 @@ runCli({
           title: info.title,
           wrdSchema: info.wrdSchema + (info.primaryUserSchema ? " (primary)" : ""),
           tools: info.tools,
+          skills: info.skills,
           registration: describeRegistration(info),
           url: info.url ?? ""
         }))));
@@ -129,16 +138,17 @@ runCli({
     },
     describe: {
       shortDescription: "Describe an MCP server",
-      description: "Show where an MCP server is offered, its OAuth2 metadata, its tools (under the names its clients see) and its instructions",
+      description: "Show where an MCP server is offered, its OAuth2 metadata, its tools (under the names its clients see), its skills and its instructions",
       arguments: [{ name: "<server>", description: "Server, eg. platform:webhare" }],
       main: async ({ opts, args }) => {
         const server = getServer(args.server);
         const info = await describeServer(server);
         const tools = getServerTools(server.name);
+        const skills = getServerSkills(server.name);
         const instructions = getMCPServerInstructions(getExtractedConfig("mcp").instructions ?? [], server.name) ?? null;
 
         if (opts.json) {
-          console.log(JSON.stringify({ ...info, tools, instructions }, null, 2));
+          console.log(JSON.stringify({ ...info, tools, skills, instructions }, null, 2));
           return;
         }
         console.log("MCP server:       " + info.name + (info.title ? ` (${info.title})` : ""));
@@ -153,6 +163,8 @@ runCli({
 
         console.log("\nTools:");
         console.log(tools.length ? formatTable(tools.map(tool => ({ ...tool, readOnly: tool.readOnly ? "yes" : "" }))) : "none");
+        console.log("\nSkills:");
+        console.log(skills.length ? formatTable(skills) : "none");
         console.log("\nInstructions:");
         console.log(instructions ?? "none");
       }
