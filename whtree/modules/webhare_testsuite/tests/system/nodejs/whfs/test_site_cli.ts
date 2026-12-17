@@ -1,5 +1,6 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { YAML } from "@webhare/deps";
+import { readLogLines } from "@webhare/services";
 import { openSite } from "@webhare/whfs";
 import { spawnSync } from "node:child_process";
 
@@ -94,6 +95,40 @@ async function testSiteCli() {
     const setResult = spawnSync("wh", ["site", "update", testSite.name, "--field", "description", "Described by the CLI"], { shell: false });
     test.eq(0, setResult.status, "update command should succeed");
     test.eq("Described by the CLI", (await openSite(testSite.id)).description);
+  }
+
+  // STORY: only apply the subsystems affected by what actually changed
+  {
+    //returns the subsystems applied during the update, one entry per applyConfiguration call
+    const getAppliedSubsystems = async (args: string[], input?: string) => {
+      const start = new Date();
+      const result = spawnSync("wh", ["site", "update", testSite.name, ...args], { shell: false, encoding: "utf-8", input });
+      test.eq(0, result.status, `update ${args.join(" ")} should succeed: ${result.stderr}`);
+
+      const applied: string[][] = [];
+      for await (const line of readLogLines<{ source: string; data: { type?: string; source?: string; subsystems?: string[] } }>("system:debug", { start }))
+        if (line.source === "platform:configuration" && line.data?.type === "apply" && line.data.source === "whfsFinishHandler")
+          applied.push([...line.data.subsystems!].sort());
+      return applied;
+    };
+
+    //setting values the site already has shouldn't reconfigure anything
+    test.eq([], await getAppliedSubsystems(["--field", "webRoot", oldWebRoot!]), "unchanged webRoot");
+    test.eq([], await getAppliedSubsystems(["--field", "webFeatures", (webFeatures || []).join(",")]), "unchanged webFeatures");
+    test.eq([], await getAppliedSubsystems(["--field", "webDesign", await testSite.getWebDesign()]), "unchanged webDesign");
+    test.eq([], await getAppliedSubsystems(["--field", "description", "Described by the CLI"]), "unchanged description");
+    test.eq([], await getAppliedSubsystems(["--field", "description", "Changed again"]), "description doesn't need a subsystem");
+
+    //changing the web features only needs the siteprofile references
+    test.eq([["siteprofilerefs"]], await getAppliedSubsystems(["--field", "webFeatures", [...webFeatures || [], "webhare_testsuite:actions"].join(",")]), "changed webFeatures");
+
+    //changing the web root only needs the webserver
+    test.eq([["webserver"]], await getAppliedSubsystems(["--field", "webRoot", oldWebRoot + "deeper/"]), "changed webRoot");
+
+    //changing both in one go applies both, in a single call
+    test.eq([["siteprofilerefs", "webserver"]], await getAppliedSubsystems(["-"], YAML.stringify({ webFeatures, webRoot: oldWebRoot })), "changed webFeatures and webRoot");
+
+    test.eq(oldWebRoot, (await openSite(testSite.id)).webRoot);
   }
 
   // STORY: refuse an output location that's already in use
