@@ -1,0 +1,19 @@
+gid: siteprofiles.paddocks
+types:
+  filetypes.paddock:
+    comment: Serves the published version of a paddock (an application built and published by users). See mod::platform/js/paddocks/
+    tid: .paddock
+    icon: tollium:objects/box
+    metaType: page
+    workflow: false
+    useWebDesign: false
+    dynamicExecution:
+      onRenderContent: mod::platform/js/paddocks/page.ts#renderPaddockPage
+    members:
+      paddock:
+        type: string
+        tid: .paddockname
+    apply:
+      editProps:
+        - type: filetypes.paddock
+          layout: [paddock]

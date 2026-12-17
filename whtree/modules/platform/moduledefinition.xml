@@ -71,6 +71,9 @@
       <addheader header="Content-Security-Policy" value="" />
     </webrule>
     <webrule path="allroots:/.wh/endpoints/" match="initial" router="/js/endpoints/endpoints.ts#endPointRouter" />
+    <!-- Paddocks: the assets of the apps (sandboxed, readable from their opaque origins) and the API they use with their token -->
+    <webrule path="allroots:/.wh/ea/paddock/" match="initial" router="/js/paddocks/page.ts#paddockAssetsRouter" />
+    <openapi path="allroots:/.wh/paddock/api/" service="paddock" />
     <!-- MCP clients running in a browser (eg. claude.ai) detect and use the OAuth setup of an MCP server with cross-origin requests. Bearer tokens
          are sent in a header, not in cookies, so allowing any origin is safe. Expose WWW-Authenticate to let them read the 401 challenge. -->
     <webrule path="allroots:/.wh/mcp/" match="initial" router="/js/mcp/router.ts#mcpRouter">

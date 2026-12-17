@@ -66,6 +66,14 @@
     </textgroup>
   </textgroup>
   <textgroup gid="siteprofiles" limitlanguages="en nl">   <!-- siteprofiles -->
+    <textgroup gid="paddocks">   <!-- siteprofiles.paddocks -->
+      <textgroup gid="filetypes">   <!-- siteprofiles.paddocks.filetypes -->
+        <textgroup gid="paddock">   <!-- siteprofiles.paddocks.filetypes.paddock -->
+          <text tid="paddock">Paddock</text>
+          <text tid="paddockname">Paddock name</text>
+        </textgroup>
+      </textgroup>
+    </textgroup>
     <textgroup gid="types">   <!-- siteprofiles.types -->
       <textgroup gid="filetypes">   <!-- siteprofiles.types.filetypes -->
         <textgroup gid="archive">   <!-- siteprofiles.types.filetypes.archive -->

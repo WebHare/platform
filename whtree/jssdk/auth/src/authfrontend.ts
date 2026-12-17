@@ -22,7 +22,7 @@ async function getUserForAccessToken(accessToken: string, wrdSchema: AnyWRDSchem
   const provider = new IdentityProvider(wrdSchema);
   const tokeninfo = await provider.verifyAccessToken("id", accessToken);
   if (!("error" in tokeninfo))
-    return { user: tokeninfo.entity, claims: jwt.decode(accessToken) as JWTPayload }; // TODO accountStatus: tokeninfo.accountStatus - but only useful if we also accept 'ignoreAccountStatus' and return whether this field was actually present in the schema?
+    return { user: tokeninfo.entity, claims: jwt.decode(accessToken) as JWTPayload, tokenId: tokeninfo.tokenId }; // TODO accountStatus: tokeninfo.accountStatus - but only useful if we also accept 'ignoreAccountStatus' and return whether this field was actually present in the schema?
 
   return null;
 }

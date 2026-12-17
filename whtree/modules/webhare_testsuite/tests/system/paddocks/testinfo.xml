@@ -1,3 +1,7 @@
-<group xmlns="http://www.webhare.net/xmlns/system/testinfo">
+<group xmlns="http://www.webhare.net/xmlns/system/testinfo" ignoremasks="paddocktest-support.ts">
   <test script="test_paddocks.ts" />
+  <test script="test_paddockpage.ts" />
+  <group name="js" site="webhare_testsuite.testsitejs">
+    <jstest file="testpaddock-frontend.ts" />
+  </group>
 </group>

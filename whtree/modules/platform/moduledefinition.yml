@@ -69,6 +69,9 @@ backendServices:
 openApiServices:
   api:
     spec: openapi/api/api.yml
+  paddock: # the API for paddock apps, which run sandboxed with an opaque origin ('null') and authenticate with a token (see js/paddocks/)
+    spec: openapi/paddock/paddock.yml
+    crossDomainOrigins: ["null"]
 
 mcpServers:
   webhare: # offered at /.wh/mcp/platform/webhare on the backend
@@ -106,6 +109,7 @@ siteProfiles:
   - path: data/siteprofiles/widgets.siteprl.yml
   - path: data/siteprofiles/wrd.siteprl.yml
   - path: data/siteprofiles/contentlibraries.siteprl.yml
+  - path: data/siteprofiles/paddocks.siteprl.yml
   - path: mod::publisher/widgets/widgets.siteprl.xml
   - path: mod::tollium/data/tollium.siteprl.xml
 

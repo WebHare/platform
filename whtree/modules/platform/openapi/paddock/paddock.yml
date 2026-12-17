@@ -1,0 +1,78 @@
+---
+openapi: 3.1.0
+info:
+  title: WebHare Paddock API
+  version: 1.0.0
+  description: |
+    The API for paddock apps. Apps don't call it directly, but through the `paddock` global that the paddock page
+    injects (see mod::platform/js/paddocks/). Requests authenticate with the token in that script.
+
+servers:
+- url: "."
+  description: WebHare Paddock API
+
+x-webhare-authorization: "paddock.ts#verifyPaddockRequest"
+
+paths:
+  "/meta":
+    get:
+      responses:
+        "200":
+          description: Describes the user, paddock and version of the app
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Meta"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+      x-webhare-implementation: "paddock.ts#getMeta"
+
+components:
+  responses:
+    unauthorized:
+      description: The token is missing, invalid or no longer valid (eg. the user logged out)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/defaulterror"
+
+  schemas:
+    defaulterror: # This schema must be declared to use TypedRestRequest.createErrorResponse in TypeScript
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+        status:
+          type: number
+
+    Meta:
+      type: object
+      additionalProperties: false
+      required: [user, paddock, version]
+      properties:
+        user:
+          $ref: "../shared/wrd.yml#/components/schemas/User"
+        paddock:
+          type: object
+          additionalProperties: false
+          required: [name, title]
+          properties:
+            name:
+              type: string
+              description: Name of the paddock
+            title:
+              type: string
+        version:
+          type: object
+          additionalProperties: false
+          required: [number, state]
+          properties:
+            number:
+              type: integer
+              description: The version number
+            state:
+              type: string
+              enum: [draft, published, archived]
+              description: The state of the version. Users only get the published version, developers may also open the draft and archived versions

@@ -1,0 +1,260 @@
+import * as test from "@mod-webhare_testsuite/js/wts-backend";
+import { loadlib, type HSVMObject } from "@webhare/harescript";
+import { db, runInWork } from "@webhare/whdb";
+import { whfsType } from "@webhare/whfs";
+import { prepareLogin } from "@webhare/auth/src/identity";
+import { prepAuthForURL } from "@webhare/auth/src/support";
+import { throwError } from "@webhare/std";
+import { describeEntity } from "@webhare/wrd";
+import type { PlatformDB } from "@mod-platform/generated/db/platform";
+import { createPaddock, deletePaddock, listPaddocks, openPaddock } from "@mod-platform/js/paddocks/paddocks";
+import { insertIntoHead } from "@mod-platform/js/paddocks/injected";
+import { handleCrossOriginResourceSharing } from "@mod-platform/js/webserver/cors";
+import { IncomingWebRequest } from "@webhare/router/src/request";
+
+/* Tests the paddock page, the assets router and the paddock API, as a browser would use them: the page with the
+   login cookie, the API and the assets without cookies and with 'Origin: null' */
+
+const wrdSchemaTag = "webhare_testsuite:testschema";
+let pageURL = "", otherPageURL = "";
+
+/** Log in a user on the JS test site
+ * @returns The cookie header to send
+ */
+async function login(user: string): Promise<string> {
+  const prepped = await prepAuthForURL(pageURL, null);
+  const setAuth = await prepareLogin(prepped, test.getUser(user).wrdId);
+  return `${setAuth.idCookie}=${encodeURIComponent(setAuth.value)}`;
+}
+
+/** Get the page as a user, and extract the injected configuration */
+async function getPage(cookie: string | null, query = "", url = pageURL) {
+  const response = await fetch(url + query, { headers: cookie ? { Cookie: cookie } : {}, redirect: "manual" });
+  const html = await response.text();
+  const config = html.match(/const config = ({.*?});/)?.[1];
+  return {
+    response,
+    html,
+    base: html.match(/<base href="([^"]+)">/)?.[1] ?? null,
+    config: config ? JSON.parse(config) as { token: string; apiBase: string } : null,
+  };
+}
+
+async function getMeta(apiBase: string, token: string) {
+  return await fetch(apiBase + "meta", { headers: { Authorization: "Bearer " + token, Origin: "null" } });
+}
+
+async function setup() {
+  await test.resetWTS({
+    users: {
+      sysop: { grantRights: ["system:sysop"] },
+      publisher: {},
+      developer: {},
+      user: {},
+      nobody: {}
+    },
+    wrdSchema: wrdSchemaTag, //the schema the JS test site logs in to
+    schemaDefinitionResource: "mod::webhare_testsuite/tests/wrd/data/js-auth.wrdschema.xml"
+  });
+
+  await runInWork(async () => {
+    for (const paddock of await listPaddocks())
+      if (paddock.name.startsWith("wts-"))
+        await deletePaddock(paddock.name);
+  });
+
+  const { id } = await runInWork(() => createPaddock("wts-page", { title: "Page test" }));
+  const { id: otherId } = await runInWork(() => createPaddock("wts-other"));
+
+  //Grant the rights on wts-page. Only the publisher may use wts-other
+  const hsWRDSchema = await loadlib("mod::wrd/lib/api.whlib").openWRDSchema(wrdSchemaTag);
+  const rightsApi = await loadlib("mod::wrd/lib/auth.whlib").GetWRDAuthUserAPI(hsWRDSchema);
+  const sysop = await rightsApi.GetUser(test.getUser("sysop").wrdId) as HSVMObject;
+  await runInWork(async () => {
+    for (const [login, right] of [["publisher", "platform:paddockpublisher"], ["developer", "platform:paddockdeveloper"], ["user", "platform:paddockuser"]]) {
+      const grantee = await rightsApi.GetUser(test.getUser(login).wrdId) as HSVMObject;
+      await sysop.UpdateGrant("grant", right, id, grantee, {});
+    }
+    await sysop.UpdateGrant("grant", "platform:paddockuser", otherId, await rightsApi.GetUser(test.getUser("publisher").wrdId) as HSVMObject, {});
+  });
+
+  //Publish a version of each paddock, and create a draft of wts-page
+  const paddock = await openPaddock("wts-page");
+  await paddock.createDraft();
+  await paddock.writeFiles([
+    { path: "index.html", data: `<!DOCTYPE html><html><head><title>v1</title><script type="module" src="./assets/app.js"></script></head><body>published</body></html>` },
+    { path: "assets/app.js", data: `console.log("v1");` },
+    { path: "README.md", data: "# Not served" },
+  ]);
+  await paddock.publishDraft();
+  await paddock.createDraft();
+  await paddock.writeFiles([{ path: "index.html", data: `<!DOCTYPE html><html><head><title>v2</title></head><body>draft</body></html>` }]);
+
+  const other = await openPaddock("wts-other");
+  await other.createDraft();
+  await other.writeFiles([{ path: "index.html", data: `<!DOCTYPE html><html><body>other</body></html>` }]);
+  await other.publishDraft();
+
+  //Create the pages
+  const tmp = await test.getTestSiteJSTemp();
+  const pages = await runInWork(async () => {
+    const created = [
+      await tmp.createFile("paddock-page", { type: "platform:filetypes.paddock", publish: true }),
+      await tmp.createFile("paddock-other", { type: "platform:filetypes.paddock", publish: true })
+    ];
+    await whfsType("platform:filetypes.paddock").set(created[0].id, { paddock: "wts-page" });
+    await whfsType("platform:filetypes.paddock").set(created[1].id, { paddock: "wts-other" });
+    return created;
+  });
+  await test.waitForPublishCompletion(tmp.id);
+  pageURL = (await pages[0].refresh(), pages[0].link) ?? throwError("No URL for the paddock page");
+  otherPageURL = (await pages[1].refresh(), pages[1].link) ?? throwError("No URL for the other paddock page");
+}
+
+function testInsertIntoHead() {
+  test.eq(`<!DOCTYPE html><html><head lang="en">X<title>t</title></head></html>`, insertIntoHead(`<!DOCTYPE html><html><head lang="en"><title>t</title></head></html>`, "X"));
+  test.eq(`<html><head>X</head><body><header>h</header></body></html>`, insertIntoHead(`<html><body><header>h</header></body></html>`, "X"));
+  test.eq(`<!doctype html><head>X</head><p>hi`, insertIntoHead(`<!doctype html><p>hi`, "X"));
+}
+
+function testCORS() {
+  const url = "https://www.example.net/.wh/paddock/api/meta";
+  const preflight = (origin: string) => new IncomingWebRequest(url, { method: "OPTIONS", headers: { "Origin": origin, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization" } });
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An opaque origin is only accepted where explicitly allowed, and never with credentials
+  test.eqPartial({ success: true, origin: "null", headers: { "Access-Control-Allow-Origin": "null" } }, handleCrossOriginResourceSharing(preflight("null"), { crossdomainOrigins: ["null"] }));
+  test.eq(undefined, handleCrossOriginResourceSharing(preflight("null"), { crossdomainOrigins: ["null"] })?.headers["Access-Control-Allow-Credentials"]);
+  test.eqPartial({ success: false }, handleCrossOriginResourceSharing(preflight("null"), { crossdomainOrigins: [] }));
+  test.eqPartial({ success: false }, handleCrossOriginResourceSharing(preflight("null"), { crossdomainOrigins: ["*"] }), "A wildcard doesn't include opaque origins");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Normal origins work as before, and invalid ones are refused instead of throwing
+  test.eqPartial({ success: true, headers: { "Access-Control-Allow-Credentials": "true" } }, handleCrossOriginResourceSharing(preflight("https://app.example.org"), { crossdomainOrigins: ["*.example.org"] }));
+  test.eqPartial({ success: false }, handleCrossOriginResourceSharing(preflight("not a url"), { crossdomainOrigins: ["*"] }));
+}
+
+async function testPage() {
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without a login, or without a right on the paddock, there's no app (and no token)
+  const anonymous = await getPage(null);
+  test.eq(401, anonymous.response.status);
+  test.eq(null, anonymous.config);
+  const nobody = await getPage(await login("nobody"));
+  test.eq(404, nobody.response.status);
+  test.eq(null, nobody.config);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A user gets the published version, sandboxed, with a token and the assets path as <base>
+  const userCookie = await login("user");
+  const page = await getPage(userCookie);
+  test.eq(200, page.response.status);
+  test.eq("no-store", page.response.headers.get("cache-control"));
+  const csp = page.response.headers.get("content-security-policy") ?? "";
+  test.eq(/^sandbox allow-scripts allow-forms /, csp);
+  test.assert(!csp.includes("allow-same-origin"), "The app must get an opaque origin");
+  test.eq(/<title>v1<\/title>/, page.html);
+  test.eq(/^https?:\/\/[^/]+\/\.wh\/ea\/paddock\/wts-page\/1-[^/]+\/$/, page.base);
+  test.assert(page.config);
+  test.eq(new URL(pageURL).origin + "/.wh/paddock/api/", page.config.apiBase);
+  test.assert(page.html.indexOf("<base") < page.html.indexOf("<title>"), "The injected code must come before the app's own head");
+  test.eq(/connect-src [^;]*\/\.wh\/paddock\/api\//, csp);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Users don't get the draft, developers do
+  test.eq(404, (await getPage(userCookie, "?version=draft")).response.status);
+  test.eq(404, (await getPage(userCookie, "?version=2")).response.status);
+  test.eq(404, (await getPage(userCookie, "?version=bad")).response.status);
+
+  const developerCookie = await login("developer");
+  const draft = await getPage(developerCookie, "?version=draft");
+  test.eq(200, draft.response.status);
+  test.eq(/<title>v2<\/title>/, draft.html);
+  test.eq(/\/wts-page\/2-[^/]+\/$/, draft.base);
+  test.eq(/<title>v1<\/title>/, (await getPage(developerCookie, "?version=1")).html);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A right on one paddock gives no access to another
+  test.eq(404, (await getPage(userCookie, "", otherPageURL)).response.status);
+  test.eq(200, (await getPage(await login("publisher"), "", otherPageURL)).response.status);
+}
+
+async function testAssets() {
+  const page = await getPage(await login("user"));
+  test.assert(page.base);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Assets load without cookies, readable from the app's opaque origin, and sandboxed themselves
+  const asset = await fetch(page.base + "assets/app.js", { headers: { Origin: "null" } });
+  test.eq(200, asset.status);
+  test.eq(`console.log("v1");`, await asset.text());
+  test.eq("text/javascript; charset=utf-8", asset.headers.get("content-type"));
+  test.eq("*", asset.headers.get("access-control-allow-origin"));
+  test.eq(/^sandbox /, asset.headers.get("content-security-policy"));
+  test.eq(/immutable/, asset.headers.get("cache-control"), "Published versions don't change");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Files for the building tool, unknown files and wrong secrets give a 404
+  test.eq(404, (await fetch(page.base + "README.md")).status);
+  test.eq(404, (await fetch(page.base + "assets/nosuchfile.js")).status);
+  test.eq(404, (await fetch(page.base.replace(/\/1-[^/]+\/$/, "/1-wrongsecret/") + "assets/app.js")).status);
+  test.eq(404, (await fetch(page.base.replace(/\/1-/, "/2-") + "assets/app.js")).status, "The secret is per version");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The draft's assets aren't cached
+  const draft = await getPage(await login("developer"), "?version=draft");
+  const draftAsset = await fetch(draft.base + "assets/app.js");
+  test.eq(200, draftAsset.status);
+  test.eq("no-store", draftAsset.headers.get("cache-control"));
+}
+
+async function testAPI() {
+  const page = await getPage(await login("user"));
+  test.assert(page.config);
+  const { apiBase, token } = page.config;
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The app's preflight from its opaque origin is accepted, without credentials
+  const preflight = await fetch(apiBase + "meta", {
+    method: "OPTIONS",
+    headers: { "Origin": "null", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization" }
+  });
+  test.eq(200, preflight.status);
+  test.eq("null", preflight.headers.get("access-control-allow-origin"));
+  test.eq(/authorization/, preflight.headers.get("access-control-allow-headers"));
+  test.eq(null, preflight.headers.get("access-control-allow-credentials"));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: /meta describes the user, paddock and version
+  const meta = await getMeta(apiBase, token);
+  test.eq(200, meta.status);
+  test.eq("null", meta.headers.get("access-control-allow-origin"));
+  const { wrdGuid } = await describeEntity(test.getUser("user").wrdId) ?? throwError("User not found");
+  test.eqPartial({
+    user: { guid: wrdGuid },
+    paddock: { name: "wts-page", title: "Page test" },
+    version: { number: 1, state: "published" }
+  }, await meta.json());
+
+  const draft = await getPage(await login("developer"), "?version=draft");
+  test.eqPartial({ version: { number: 2, state: "draft" } }, await (await getMeta(draft.config!.apiBase, draft.config!.token)).json());
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Without a valid token there's no access
+  test.eq(401, (await fetch(apiBase + "meta")).status);
+  test.eq(401, (await getMeta(apiBase, token + "x")).status);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Logging out (ending the session) ends the token
+  await runInWork(() => db<PlatformDB>().deleteFrom("wrd.tokens").where("entity", "=", test.getUser("user").wrdId).where("type", "=", "id").execute());
+  test.eq(401, (await getMeta(apiBase, token)).status);
+}
+
+test.runTests([
+  setup,
+  testInsertIntoHead,
+  testCORS,
+  testPage,
+  testAssets,
+  testAPI,
+]);
