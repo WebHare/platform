@@ -22,6 +22,7 @@ export {
 } from './response';
 export type { WebDesignFunction, SiteRequest, ResponseBuilder, PageBuildRequest, PagePartRequest, RenderRTDOptions, LinkResolverContext, ContentBuilderFunction, PagePluginRequest, PagePluginInit, PagePluginFunction, LinkResolverFunction } from './siterequest';
 export { createContentPageRequest } from './siterequest';
+export type { PreviewRequest, PreviewRendererFunction } from "./preview";
 export type { ConsilioFieldValue, PageTranslation } from './metadata';
 export {
   RestRequest,

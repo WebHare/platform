@@ -20,6 +20,7 @@ LOADLIB "mod::system/lib/webserver.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
 LOADLIB "mod::system/lib/webserver/whdebug.whlib";
 LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
+LOADLIB "mod::system/lib/internal/modules/bridgesupport.whlib";
 LOADLIB "mod::system/lib/internal/webserver/whfsexecute.whlib";
 LOADLIB "mod::system/lib/internal/whfs/drafts.whlib";
 
@@ -60,6 +61,13 @@ MACRO RunPublisherPreview(RECORD targetobject, RECORD contentobject, BOOLEAN isp
      and inspect the result of noindex/nofollow settings on the document */
   AddHTTPHeader("X-Robots-Tag", "noindex, nofollow", FALSE);
 
+  RECORD contenttypeinfo := DescribeContentTypeById(contentobject.type, [ isfolder := FALSE, mockifmissing := TRUE ]);
+  IF(contenttypeinfo.onrenderpreview != "") {
+    //The type renders its own preview. We send its response from this URL so it stays behind the preview's password and expiry
+    RECORD response := CallJS([ service := "platform:webjs" ], "mod::publisher/js/internal/previewrenderer.ts#renderPreviewHS", contenttypeinfo.onrenderpreview, targetobject.id, contentobject.id, EncodeWebRequestForJS());
+    ExecuteWebResponse(response);
+  }
+
   OBJECT applytester := GetApplyTesterForObject(targetobject.id);
   IF(NOT ObjectExists(applytester))
     THROW NEW Exception("Unable to locate the webdesign for #" || targetobject.id);
@@ -73,7 +81,6 @@ MACRO RunPublisherPreview(RECORD targetobject, RECORD contentobject, BOOLEAN isp
     RETURN;
   }
 
-  RECORD contenttypeinfo := DescribeContentTypeById(contentobject.type, [ isfolder := FALSE, mockifmissing := TRUE ]);
   IF(contenttypeinfo.browserpreview != "") {
     //TODO The problem is, this is just an URL to a script. So we can't easily capture its output and password protect it. We need a HTML-generating callback instead
     //     pdf.shtml can't just be embeddewd

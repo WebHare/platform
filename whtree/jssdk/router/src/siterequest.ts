@@ -4,7 +4,7 @@
 */
 
 import { describeWHFSType, openFileOrFolder, openFolder, openSite, whfsType, type Site, type WHFSFolder, type WHFSObject, type WHFSTypeName } from "@webhare/whfs";
-import type { WebRequest } from "./request";
+import { IncomingWebRequest, type WebRequest } from "./request";
 import { getApplyTesterForObject, getRTDTypeStructure, type WHFSApplyTester } from "@webhare/whfs/src/applytester";
 import { renderHSWidget, runHareScriptPage, wrapHSWebdesign } from "./hswebdesigndriver";
 import { importJSFunction, type IntExtLink, type RichTextDocument } from "@webhare/services";
@@ -868,3 +868,34 @@ export type SiteRequest = Pick<CPageRequest, "createComposer" | "contentObject" 
 
 /** @deprecated ResponseBuilder experiment failed. Replace with SiteRequest  */
 export type ResponseBuilder = Omit<PageBuildRequest, "_prepareResponse" | "_insertions" | "_frontendConfig">;
+
+/** Options for renderContentPage */
+export type RenderContentPageOptions = {
+  /** URL to render the page for: the page's own URL or, for a page with captureSubPaths, a URL below it. Defaults to the page's link.
+   * Dynamic pages see it as a GET request for this URL, static pages ignore it. */
+  url?: string;
+  /** Render the page for the Publisher preview (see ContentPageRequest.isPublisherPreview) */
+  isPublisherPreview?: boolean;
+};
+
+/** Render a WHFS page in its own site and design, the way WebHare would serve it at a URL.
+ * Internal for now: not exported from @webhare/router until we know how it fits with other page rendering APIs
+ * @param page - The page to render. A draft or older version renders that version in the place of the file it belongs to
+ * @param options - Rendering options
+ * @returns The response the page renderer built
+ * @remarks This sets the language for translated texts (getTid) and the asset base of the current code context to those of the page's site.
+ *   Run it in a separate code context if the caller needs to keep its own.
+ *   The page gets a new GET request for the URL without any headers or cookies, so it renders as if an anonymous visitor requested it,
+ *   even when the caller (eg. an editor previewing a file) is signed in on that site. Pages that depend on the visitor (eg. wrdauth or
+ *   Accept-Language) won't see that state
+ */
+export async function renderContentPage(page: WHFSObject, options?: RenderContentPageOptions): Promise<WebResponse> {
+  const url = options?.url ?? page.link ?? (page.snapshotFor ? (await openFileOrFolder(page.snapshotFor, { allowHistoric: true })).link : null);
+  if (!url)
+    throw new Error(`Page '${page.whfsPath}' (#${page.id}) has no URL to render it for`);
+
+  const req = await createContentPageRequest(page, { webRequest: new IncomingWebRequest(url), isPublisherPreview: options?.isPublisherPreview });
+  const renderer = await (req as CPageRequest).getPageRenderer();
+  req.applyToCurrentContext();
+  return await renderer(req);
+}
