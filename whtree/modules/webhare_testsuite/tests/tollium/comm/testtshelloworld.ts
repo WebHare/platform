@@ -44,6 +44,14 @@ test.runTests(
       //The interval runs, scheduled by JavaScript
       await test.wait(() => Number(test.compByName("ticks").textContent) > 0, "The interval should run");
 
+      //A handler can open a modal screen, and continues with its answer
+      test.clickTolliumButton("Ask");
+      await test.wait(() => test.qSA(".t-screen").length === 3, "The confirmation dialog should open");
+      test.clickTolliumButton("Yes");
+      await test.wait(() => test.qSA(".t-screen").length === 2, "The confirmation dialog should close");
+      test.eq("Hello from HareScript", test.getCurrentScreen().getFrameTitle());
+      await test.wait(() => test.compByName("greeting").textContent === "You answered 'yes'", "The handler should get the answer");
+
       //Pressing OK closes the screen and gives its result to the TypeScript application
       test.clickTolliumButton("OK");
       await test.wait(() => test.getCurrentScreen().getFrameTitle() === "Hello, World", "The HareScript screen should close");

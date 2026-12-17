@@ -31,8 +31,9 @@ MACRO SendDownloadError(RECORD errorinfo)
 BOOLEAN debug_logcontroller := IsDebugTagEnabled("tollium:logcontroller");
 STRING portid := GetWebVariable("l");
 STRING type := GetWebVariable("t");
+//Applications that share a port (eg. TypeScript applications) have link ids '<portid>/<link>'. Their port handles file transfers
 IF (portid LIKE "*/*")
-  ABORT("Can only connect to normal applications!");
+  portid := Left(portid, SearchSubstring(portid, "/"));
 
 IF(debug_logcontroller)
   LogDebug("filetransfer", `Incoming request of type '${type}' for application ${portid}'`);

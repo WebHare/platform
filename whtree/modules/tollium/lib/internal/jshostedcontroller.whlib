@@ -4,10 +4,14 @@
    mod::tollium/js/internal/tolliumapps/hsscreen.ts). JavaScript owns the link with the browser and the event loop: it
    passes the browser's requests for HareScript windows to DeliverRequest, and sends the returned instructions.
 
-   Not supported yet: nested modal screens (RunModal, RunMessageBox and RunScreen in handlers), file transfers
-   (downloads, async downloads and callbacks), $devhook and path actions */
+   Modal screens (RunModal, RunMessageBox, RunScreen in handlers) run a loop of their own in RunModalScreen: it gives
+   JavaScript its changes and waits for the next request for its windows through CallJS, while the call that started
+   the handler is still running.
+
+   Not supported yet: $devhook and path actions */
 
 LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 
@@ -16,9 +20,24 @@ LOADLIB "mod::tollium/lib/internal/appuser.whlib";
 LOADLIB "mod::tollium/lib/internal/controllerbase.whlib";
 
 
+/// The JavaScript side of the controller
+CONSTANT STRING hostlib := "mod::tollium/js/internal/tolliumapps/hsscreen.ts";
+
+/// An asynchronous callback (eg. for an <iframe>): like an asynchronous window open, with the data the browser sent
+STATIC OBJECTTYPE JSHostedAsyncCallback EXTEND TolliumAsyncWindowOpenBase <
+  PUBLIC RECORD data;
+
+  MACRO NEW(OBJECT target, STRING id)
+  : TolliumAsyncWindowOpenBase(target, id) {
+  }
+>;
+
 PUBLIC STATIC OBJECTTYPE TolliumJSHostedController EXTEND TolliumControllerBase <
   /// Number of the last window (screen) of the application. JavaScript windows and HareScript screens share it, so the client orders all windows correctly
   INTEGER screencounter;
+
+  /// Id under which JavaScript registered its HSScreenHost, for the CallJS calls of modal screens
+  STRING hostid;
 
   /// The screen opened by OpenScreen, until it closes
   OBJECT screen;
@@ -29,9 +48,29 @@ PUBLIC STATIC OBJECTTYPE TolliumJSHostedController EXTEND TolliumControllerBase 
   /// Set when the screen asked to close the application
   BOOLEAN exitrequested;
 
-  MACRO NEW(OBJECT userapi, OBJECT wrdauthplugin)
+  /// Whether the last executed request has a reply that hasn't been passed to JavaScript yet
+  BOOLEAN hasreply;
+
+  /// The data for that reply
+  RECORD replydata;
+
+  /** File transfers waiting for their response
+      @cell(object) obj The asynchronous file transfer object
+      @cell(integer) transferid The id JavaScript gave the request of filetransfer.shtml */
+  RECORD ARRAY transferwaiters;
+
+  /** Responses for file transfers, to pass to JavaScript
+      @cell(integer) transferid The id JavaScript gave the request
+      @cell(record) response The response for filetransfer.shtml. A non-existing record if there's nothing to send */
+  RECORD ARRAY transferresponses;
+
+  MACRO NEW(OBJECT userapi, OBJECT wrdauthplugin, RECORD options)
   : TolliumControllerBase(userapi, wrdauthplugin, FALSE) {
     this->controllertype := "todd";
+    this->hostid := options.hostid;
+    //filetransfer.shtml connects to the port of the application's link dispatcher, which runs in JavaScript
+    this->applicationid := options.portid;
+    this->pvt_baseurl := Tokenize(options.url, '?')[0];
   }
 
   UPDATE PUBLIC STRING FUNCTION __AllocateScreenId() {
@@ -60,17 +99,28 @@ PUBLIC STATIC OBJECTTYPE TolliumJSHostedController EXTEND TolliumControllerBase 
     IF(newscreen->tolliumresult = "")
       this->EnsureVisibleScreen(newscreen);
 
-    RETURN this->GetChanges(DEFAULT RECORD);
+    RETURN this->GetChanges();
   }
 
   /** Execute a request from the browser for one of our windows
       @param todd_request The request, with only the forms of our windows
       @param screencounter The number of the last window JavaScript opened
-      @return The changes, see GetChanges */
+      @return The changes, see GetChanges. Includes the reply to the request, unless a modal screen already passed it on */
   PUBLIC RECORD FUNCTION DeliverRequest(RECORD todd_request, INTEGER screencounter) {
     this->SetScreenCounter(screencounter);
-    RECORD replydata := this->ExecuteRequest(todd_request, RECORD ARRAY(todd_request.forms));
-    RETURN this->GetChanges(replydata);
+    this->ExecuteJSRequest(todd_request);
+    RETURN this->GetChanges();
+  }
+
+  /** Handle a request of filetransfer.shtml for a component of one of our windows
+      @param request The request ([ type, window, component, data, id ])
+      @param transferid The id JavaScript gave the request, to match the response with it
+      @param screencounter The number of the last window JavaScript opened
+      @return The changes, see GetChanges. Its transfers cell has the response once it's available */
+  PUBLIC RECORD FUNCTION FileTransfer(RECORD request, INTEGER transferid, INTEGER screencounter) {
+    this->SetScreenCounter(screencounter);
+    this->HandleFileTransfer(request, transferid);
+    RETURN this->GetChanges();
   }
 
   /** Run the pending work, eg the interval when JavaScript's timer for nextwake went off
@@ -78,7 +128,7 @@ PUBLIC STATIC OBJECTTYPE TolliumJSHostedController EXTEND TolliumControllerBase 
       @return The changes, see GetChanges */
   PUBLIC RECORD FUNCTION Tick(INTEGER screencounter) {
     this->SetScreenCounter(screencounter);
-    RETURN this->GetChanges(DEFAULT RECORD);
+    RETURN this->GetChanges();
   }
 
   MACRO SetScreenCounter(INTEGER screencounter) {
@@ -86,18 +136,50 @@ PUBLIC STATIC OBJECTTYPE TolliumJSHostedController EXTEND TolliumControllerBase 
       this->screencounter := screencounter;
   }
 
-  /** Do the pending work and gather the instructions for the browser
-      @param replydata The data for the reply to the request
+  MACRO ExecuteJSRequest(RECORD todd_request) {
+    this->replydata := this->ExecuteRequest(todd_request, RECORD ARRAY(todd_request.forms));
+    this->hasreply := TRUE;
+  }
+
+  MACRO HandleFileTransfer(RECORD request, INTEGER transferid) {
+    OBJECT comp := this->LookupFileTransferComponent(request);
+    IF(NOT ObjectExists(comp)) {
+      INSERT CELL[ transferid, response := DEFAULT RECORD ] INTO this->transferresponses AT END;
+      RETURN;
+    }
+
+    SWITCH(request.type) {
+      CASE "download" {
+        INSERT CELL[ transferid, response := this->ExecuteDownloadRequest(request) ] INTO this->transferresponses AT END;
+      }
+      CASE "asyncdownload", "asyncwindowopen", "asynccallback" {
+        //The object was usually created when the user triggered the action. GetChanges sends the response once it's there
+        OBJECT obj := this->GetAsyncObject(comp, request.type, request.id, TRUE);
+        INSERT CELL[ obj, transferid ] INTO this->transferwaiters AT END;
+        IF(request.type = "asynccallback") {
+          obj->data := request.data;
+          comp->HandleCallback(obj);
+        }
+      }
+      DEFAULT {
+        THROW NEW Exception(`Unknown file transfer type '${request.type}'`);
+      }
+    }
+  }
+
+  /** Do the pending work and gather the changes for the browser
       @return The changes
       @cell(record array) return.instructions The instructions for the browser
-      @cell(record) return.replydata The data for the reply to the request
+      @cell(boolean) return.hasreply TRUE if the reply to the last request JavaScript passed us is in replydata
+      @cell(record) return.replydata The data for that reply
       @cell(string array) return.windows The names of our open windows
       @cell(boolean) return.closed TRUE if the screen has closed
       @cell(variant) return.result The result of the screen once closed, as RunScreen would return it
       @cell(integer) return.nextwake Milliseconds until Tick should be called, -1 if not needed
       @cell(integer) return.screencounter The number of the last window opened
-      @cell(boolean) return.exitapplication TRUE if the application should close */
-  RECORD FUNCTION GetChanges(RECORD replydata) {
+      @cell(boolean) return.exitapplication TRUE if the application should close
+      @cell(record array) return.transfers Responses for file transfers ([ transferid, response ]) */
+  RECORD FUNCTION GetChanges() {
     BOOLEAN closed;
     VARIANT result := "";
 
@@ -111,27 +193,48 @@ PUBLIC STATIC OBJECTTYPE TolliumJSHostedController EXTEND TolliumControllerBase 
       }
     }
 
+    RETURN this->CollectChanges(closed, result, ObjectExists(this->screen) ? this->loopstate.nextinterval : MAX_DATETIME);
+  }
+
+  RECORD FUNCTION CollectChanges(BOOLEAN closed, VARIANT result, DATETIME nextinterval) {
     this->TransmitDirtyComponents();
 
     RECORD ARRAY instructions := this->instructions;
     this->instructions := RECORD[];
 
     INTEGER nextwake := -1;
-    IF(ObjectExists(this->screen) AND this->loopstate.nextinterval != MAX_DATETIME) {
-      nextwake := GetMsecsDifference(GetCurrentDateTime(), this->loopstate.nextinterval);
+    IF(nextinterval != MAX_DATETIME) {
+      nextwake := GetMsecsDifference(GetCurrentDateTime(), nextinterval);
       IF(nextwake < 0)
         nextwake := 0;
     }
 
-    RETURN CELL[ instructions
-               , replydata
-               , windows := (SELECT AS STRING ARRAY win->frame->instancename FROM ToRecordArray(this->windowstack, "WIN"))
-               , closed
-               , result
-               , nextwake
-               , this->screencounter
-               , exitapplication := this->exitrequested
-               ];
+    //Pass on the responses of file transfers that got them
+    FOR(INTEGER i := 0; i < Length(this->transferwaiters);) {
+      IF(this->transferwaiters[i].obj->status != "pending") {
+        INSERT CELL[ this->transferwaiters[i].transferid, this->transferwaiters[i].obj->response ] INTO this->transferresponses AT END;
+        DELETE FROM this->transferwaiters AT i;
+      } ELSE {
+        i := i + 1;
+      }
+    }
+    RECORD ARRAY transfers := this->transferresponses;
+    this->transferresponses := RECORD[];
+
+    RECORD changes := CELL[ instructions
+                          , this->hasreply
+                          , this->replydata
+                          , windows := (SELECT AS STRING ARRAY win->frame->instancename FROM ToRecordArray(this->windowstack, "WIN"))
+                          , closed
+                          , result
+                          , nextwake
+                          , this->screencounter
+                          , exitapplication := this->exitrequested
+                          , transfers
+                          ];
+    this->hasreply := FALSE;
+    this->replydata := DEFAULT RECORD;
+    RETURN changes;
   }
 
   UPDATE MACRO TerminateAfterConnectionLoss() {
@@ -143,12 +246,59 @@ PUBLIC STATIC OBJECTTYPE TolliumJSHostedController EXTEND TolliumControllerBase 
     this->exitrequested := TRUE;
   }
 
-  UPDATE PUBLIC MACRO RunModalScreen(OBJECT screen) {
-    THROW NEW Exception(`HareScript screens opened from a TypeScript application can't run modal screens yet`);
+  /** Run a modal screen until it closes. Like ControllerLoop, but JavaScript waits for the requests: we pass it our
+      changes and get the next request for our windows (or file transfer) back. JavaScript sends them to us directly,
+      while the call that started the handler that opened this screen is still running */
+  UPDATE PUBLIC MACRO RunModalScreen(OBJECT newscreen) {
+    OBJECT modalscreen := MakePublicObjectReference(newscreen ?? this->windowstack[END - 1]);
+    RECORD modalloopstate := this->CreateLoopState(TRUE);
+
+    WHILE(TRUE) {
+      modalloopstate := this->RunPendingWork(modalscreen, modalloopstate);
+      IF(modalloopstate.result = "closed")
+        RETURN;
+
+      RECORD next := CallJS(hostlib || "#exchangeModalChanges", this->hostid, this->CollectChanges(FALSE, "", modalloopstate.nextinterval));
+      SWITCH(next.type) {
+        CASE "request" {
+          this->ExecuteJSRequest(next.request);
+        }
+        CASE "filetransfer" {
+          this->HandleFileTransfer(next.request, next.transferid);
+        }
+        CASE "terminate" {
+          this->ExitApplication();
+        }
+        //"timeout": just run the pending work (eg. the interval)
+      }
+    }
   }
 
   UPDATE PUBLIC OBJECT FUNCTION GetAsyncObject(OBJECT component, STRING type, STRING ftid, BOOLEAN create) {
-    THROW NEW Exception(`HareScript screens opened from a TypeScript application don't support file transfers yet`);
+    FOREVERY(OBJECT obj FROM this->asyncobjects)
+      IF(obj->id = ftid)
+        RETURN obj;
+
+    IF(NOT create)
+      RETURN DEFAULT OBJECT;
+
+    OBJECT req;
+    SWITCH(type) {
+      CASE "asyncdownload" {
+        req := NEW TolliumAsyncDownloadBase(component, ftid);
+      }
+      CASE "asyncwindowopen" {
+        req := NEW TolliumAsyncWindowOpenBase(component, ftid);
+      }
+      CASE "asynccallback" {
+        req := NEW JSHostedAsyncCallback(component, ftid);
+      }
+      DEFAULT {
+        THROW NEW Exception(`Unknown asynchronous file transfer type '${type}'`);
+      }
+    }
+    INSERT req INTO this->asyncobjects AT END;
+    RETURN req;
   }
 
   PUBLIC RECORD FUNCTION GetWebserverRequestData() {
@@ -158,10 +308,16 @@ PUBLIC STATIC OBJECTTYPE TolliumJSHostedController EXTEND TolliumControllerBase 
 
 /** Create the controller for the HareScript screens of a TypeScript application
     @param invoke The start parameters BootApp got from WCS_StartApp
+    @param options Options
+    @cell(string) options.hostid Id under which JavaScript registered the HSScreenHost
+    @cell(string) options.portid Id of the IPC port of the application's link dispatcher ('tollium:link.<portid>')
     @return The controller */
-PUBLIC OBJECT FUNCTION CreateJSHostedController(RECORD invoke) {
+PUBLIC OBJECT FUNCTION CreateJSHostedController(RECORD invoke, RECORD options) {
+  options := ValidateOptions([ hostid := "", portid := "" ], options);
+  IF(options.hostid = "" OR options.portid = "")
+    THROW NEW Exception(`CreateJSHostedController requires a hostid and a portid`);
   OpenPrimary();
   RECORD appuser := SetupApplicationUser(invoke, [ logstart := FALSE ]); //opening a screen doesn't start an application
   SetTidLanguage(invoke.lang);
-  RETURN NEW TolliumJSHostedController(appuser.userapi, appuser.wrdauthplugin);
+  RETURN NEW TolliumJSHostedController(appuser.userapi, appuser.wrdauthplugin, CELL[ options.hostid, options.portid, invoke.url ]);
 }

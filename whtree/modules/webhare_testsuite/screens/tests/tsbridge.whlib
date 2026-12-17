@@ -1,5 +1,7 @@
 <?wh
 
+LOADLIB "wh::files.whlib";
+
 LOADLIB "mod::tollium/lib/screenbase.whlib";
 
 
@@ -14,6 +16,16 @@ PUBLIC STATIC OBJECTTYPE Hello EXTEND TolliumScreenBase <
     IF(^name->value = "fail")
       THROW NEW Exception(`Greeting '${^name->value}' failed on purpose`);
     ^greeting->value := `Hello, ${^name->value}!`;
+  }
+
+  /// Opens a modal screen from a handler
+  MACRO DoAsk() {
+    STRING answer := this->RunSimpleScreen("confirm", `Greet ${^name->value}?`);
+    ^greeting->value := `You answered '${answer}'`;
+  }
+
+  MACRO DoDownload(OBJECT download) {
+    download->SendFile(StringToBlob(`Hello, ${^name->value}!`), "text/plain", "hello.txt");
   }
 
   MACRO OnInterval() {

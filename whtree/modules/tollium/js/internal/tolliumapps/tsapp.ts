@@ -7,7 +7,7 @@
    HareScript screens with runHareScriptScreen, see hsscreen.ts */
 
 import { LinkDispatcher, type LinkEndpoint } from "./linkprotocol";
-import { HSScreenHost, type HSScreenHostApp, type ToddInstruction, type ToddRequest } from "./hsscreen";
+import { getRequestWindow, HSScreenHost, type FileTransferRequest, type HSScreenHostApp, type ReplyCallback, type ToddInstruction, type ToddRequest } from "./hsscreen";
 import { importJSFunction, logError } from "@webhare/services";
 import type { IPCMarshallableData, IPCMarshallableRecord } from "@webhare/hscompat/src/hson";
 import { HareScriptType, setHareScriptType } from "@webhare/hscompat";
@@ -124,9 +124,21 @@ export class TolliumTSApp implements HSScreenHostApp {
     this.metaLink = dispatcher.createEndpoint(`${dispatcher.portId}/meta`, invoke.frontendid, linkTimeoutMs);
     this.appLink = dispatcher.createEndpoint(`${dispatcher.portId}/app`, invoke.frontendid, linkTimeoutMs);
     this.appLink.onMessage = (data, seqnr) => {
+      const req = data as unknown as ToddRequest;
+      const reply = this.createReply(req, seqnr);
       //Handle messages one at a time, in order, even if the application's handlers are asynchronous
-      this.runInQueue(() => this.handleMessage(data as unknown as ToddRequest, seqnr));
+      const queue = () => this.runInQueue(() => this.handleMessage(req, reply));
+      //While the HareScript VM is busy, a modal HareScript screen may be waiting for this request: our queue is still
+      //busy with the request that opened it
+      if (this.hsScreenHostReady?.offerRequest(req, reply, queue))
+        return;
+      if (req.action === "$terminate" && this.hsScreenHostReady?.isBusy()) { //don't wait for a modal screen to close
+        this.close();
+        return;
+      }
+      queue();
     };
+    dispatcher.onFileTransfer = request => this.handleFileTransfer(request);
     this.appLink.onTimeout = () => this.close();
     this.metaLink.onTimeout = () => this.close();
 
@@ -146,7 +158,8 @@ export class TolliumTSApp implements HSScreenHostApp {
   }
 
   /** Open a HareScript screen in a window of its own. The screen runs in a HareScript VM in this application's worker.
-      Nested modal screens (eg. RunMessageBox) and file transfers are not supported yet.
+      Its handlers can open modal screens (eg. RunMessageBox) and transfer files as usual. Only one HareScript screen
+      (with its modal screens) can be open at a time.
 
       Don't await the result in an event handler: the screen opens after the handler finishes, so that would wait
       forever. Start the screen from the handler and handle its result asynchronously instead.
@@ -186,6 +199,11 @@ export class TolliumTSApp implements HSScreenHostApp {
       });
     }
     return this.hsScreenHost;
+  }
+
+  /** @internal Id of the IPC port of our link dispatcher */
+  get portId(): string {
+    return this.dispatcher.portId;
   }
 
   /** @internal The VM of a screen host failed, so the next HareScript screen needs a new one */
@@ -288,40 +306,46 @@ export class TolliumTSApp implements HSScreenHostApp {
     };
   }
 
-  private async handleMessage(req: ToddRequest, seqnr: number) {
-    let replydata: IPCMarshallableRecord | null = null;
-    try {
-      replydata = await this.executeMessage(req);
-    } finally {
-      //runInQueue logs the error and sends the reply
+  /** Create the callback that queues the reply to a request, if it requires one. Only its first call counts */
+  private createReply(req: ToddRequest, seqnr: number): ReplyCallback {
+    let replied = false;
+    return replydata => {
+      if (replied)
+        return;
+      replied = true;
       if (req.requirereply)
-        this.replies.push({ seqnr, replydata });
+        this.replies.push({ seqnr, replydata }); //flush() sends it
+    };
+  }
+
+  private async handleMessage(req: ToddRequest, reply: ReplyCallback) {
+    try {
+      await this.executeMessage(req, reply);
+    } finally {
+      reply(null); //runInQueue logs any error. The reply must go out anyway
     }
   }
 
-  /** Get the window a request is for */
-  private getRequestWindow(req: ToddRequest): string | null {
-    if (req.action === "componentmessage")
-      return (req.param as { window: string }).window;
-    const dotPos = req.action.indexOf(".");
-    return dotPos > 0 ? req.action.substring(0, dotPos) : null;
-  }
-
-  private async executeMessage(req: ToddRequest): Promise<IPCMarshallableRecord | null> {
+  private async executeMessage(req: ToddRequest, reply: ReplyCallback): Promise<void> {
     //Requests for HareScript windows go to their VM, with the forms of HareScript windows. Pass those forms on with any
     //other request too, so the HareScript screens always see the current state of their fields
     const hsHost = this.hsScreenHost ? await this.hsScreenHost.catch(() => null) : null;
     if (hsHost) {
       const hsForms = req.forms?.filter(form => hsHost.ownsWindow(form.name)) ?? [];
-      const reqWindow = this.getRequestWindow(req);
+      const reqWindow = getRequestWindow(req);
       if (reqWindow && hsHost.ownsWindow(reqWindow))
-        return await hsHost.deliverRequest({ action: req.action, param: req.param, forms: hsForms });
+        return await hsHost.deliverRequest({ action: req.action, param: req.param, forms: hsForms }, reply);
       if (hsForms.length)
-        await hsHost.deliverRequest({ action: "$nop", param: "", forms: hsForms });
+        await hsHost.deliverRequest({ action: "$nop", param: "", forms: hsForms }, () => { });
     }
 
     await this.executeTSMessage(req);
-    return null;
+  }
+
+  /** Handle a request of filetransfer.shtml. Only HareScript screens have components that transfer files */
+  private async handleFileTransfer(request: FileTransferRequest): Promise<IPCMarshallableRecord | null> {
+    const hsHost = this.hsScreenHostReady;
+    return hsHost && !this.closed ? await hsHost.fileTransfer(request) : null;
   }
 
   private async executeTSMessage(req: ToddRequest) {

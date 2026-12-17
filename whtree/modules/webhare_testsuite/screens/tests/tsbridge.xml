@@ -4,12 +4,16 @@
   <screen name="hello" title="Hello from HareScript" interval="500" oninterval="OnInterval">
     <actions>
       <action name="greet" title="Greet" onexecute="DoGreet" />
+      <action name="ask" title="Ask" onexecute="DoAsk" />
+      <downloadaction name="download" ondownload="DoDownload" title="Download" />
     </actions>
     <body>
       <text name="greeting" title="" />
       <textedit name="name" title="Name" />
       <text name="ticks" title="Ticks" value="0" />
       <button name="greetbutton" action="greet" />
+      <button name="askbutton" action="ask" />
+      <button name="downloadbutton" action="download" />
     </body>
     <footer>
       <defaultformbuttons buttons="ok cancel" />

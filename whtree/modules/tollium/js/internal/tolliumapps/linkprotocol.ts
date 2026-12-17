@@ -7,7 +7,7 @@
 
 import bridge, { type IPCLinkType } from "@mod-system/js/internal/whmanager/bridge";
 import { HareScriptType, setHareScriptType } from "@webhare/hscompat";
-import type { IPCMarshallableRecord } from "@webhare/hscompat/src/hson";
+import type { IPCMarshallableData, IPCMarshallableRecord } from "@webhare/hscompat/src/hson";
 
 /** Acknowledge received messages after at most this many milliseconds */
 const ackTimeoutMs = 100;
@@ -36,16 +36,25 @@ interface OutgoingLinkData {
   frontendid?: string;
 }
 
+/** A request of filetransfer.shtml, which connects to the same port (see ProcessLinkMessage in controllerbase.whlib) */
+export interface FileTransferLinkRequest {
+  type: "download" | "asyncdownload" | "asyncwindowopen" | "asynccallback";
+  window: string;
+  component: string;
+  data: IPCMarshallableData;
+  id?: string;
+}
+
 export type LinkProtocolIPC = IPCLinkType<{
   type: "linkmessages";
   data: IncomingLinkData[];
   ispersistentlink: boolean;
   frontendids: string[];
-}, {
+} | FileTransferLinkRequest, {
   type: "linkmessages" | "cancel";
   data: OutgoingLinkData[];
   forcesend: boolean;
-}>;
+} | { [key in string]: IPCMarshallableData }>;
 
 type AcceptedLink = LinkProtocolIPC["AcceptEndPoint"];
 
@@ -314,6 +323,9 @@ export class LinkDispatcher {
   private port: LinkProtocolIPC["Port"] | null = null;
 
   readonly portId: string;
+  /** Handles requests of filetransfer.shtml. Returns the response, or null to close the link without one (the
+      transfer then fails) */
+  onFileTransfer: ((request: FileTransferLinkRequest) => Promise<IPCMarshallableRecord | null>) | null = null;
 
   constructor(portId: string) {
     this.portId = portId;
@@ -331,9 +343,15 @@ export class LinkDispatcher {
     this.pendingLinks.add(link);
     link.on("message", packet => {
       try {
+        const msg = packet.message;
+        if (msg.type !== "linkmessages") {
+          //filetransfer.shtml sends a single request and waits for its reply
+          if (!transport)
+            void this.handleFileTransfer(link, packet.msgid, msg);
+          return;
+        }
         if (!transport) {
           //The first message sets up the transport. Only one transport per frontend, so close older ones
-          const msg = packet.message;
           for (const other of this.transports)
             if (other.frontendIds.some(id => msg.frontendids.includes(id)))
               other.close();
@@ -341,7 +359,7 @@ export class LinkDispatcher {
           this.pendingLinks.delete(link);
           this.transports.add(transport);
         }
-        transport.processMessage(packet.message);
+        transport.processMessage(msg);
       } catch (e) {
         bridge.logError(e as Error);
       }
@@ -354,6 +372,19 @@ export class LinkDispatcher {
       bridge.logError(e as Error);
       link.close();
     });
+  }
+
+  private async handleFileTransfer(link: AcceptedLink, msgid: bigint, request: FileTransferLinkRequest) {
+    try {
+      const response = await this.onFileTransfer?.(request) ?? null;
+      if (response)
+        link.send(response, msgid);
+      else
+        link.close();
+    } catch (e) {
+      bridge.logError(e as Error);
+      link.close();
+    }
   }
 
   /** Create a link endpoint. Its link id starts with this dispatcher's port id
