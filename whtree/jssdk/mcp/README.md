@@ -169,6 +169,9 @@ mcpSkills:
 - The files are read when clients ask for them, so changes to a skill don't need a `wh apply config`. Adding or
   removing a skill in `mcpSkills` does.
 
+`wh validate` checks that the folder has a `SKILL.md` whose frontmatter has the right name and a description, and that
+the skill stays within the limits of the Skills extension (512 files, 16 MiB).
+
 A server offers its skills in several ways, as MCP clients differ in what they support:
 
 - The MCP Skills extension (`io.modelcontextprotocol/skills`): `skills/list` and `skills/get`. The extension is
