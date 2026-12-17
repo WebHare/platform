@@ -284,6 +284,84 @@
         <text tid="newobject-name">Nieuw <param p="1"/></text>
       </textgroup>
     </textgroup>
+    <textgroup gid="paddocks">   <!-- tolliumapps.paddocks -->
+      <text tid="basedon">van <param p="1"/></text>
+      <text tid="checkdraft">Concept controleren</text>
+      <text tid="checkfailed">Het concept bevat fouten (<param p="1"/> bestanden, <param p="2"/> bytes)</text>
+      <text tid="checkok">Het concept is in orde (<param p="1"/> bestanden, <param p="2"/> bytes)</text>
+      <text tid="confirmdelete">Paddock '<param p="1"/>' met al zijn versies verwijderen? Apps die hem gebruiken werken dan niet meer.</text>
+      <text tid="confirmdiscard">Het concept en al zijn bestanden weggooien? Andere ontwikkelaars werken er misschien aan.</text>
+      <text tid="createdraft">Concept aanmaken</text>
+      <text tid="discarddraft">Concept weggooien</text>
+      <text tid="dropondraft">Selecteer het concept om er bestanden aan toe te voegen</text>
+      <text tid="files">Bestanden</text>
+      <text tid="limits">Limieten</text>
+      <text tid="newpaddock">Nieuwe paddock</text>
+      <text tid="preview">Bekijken</text>
+      <text tid="publishdraft">Publiceren</text>
+      <text tid="title">Paddocks</text>
+      <text tid="uploaded"><param p="1"/> bestanden zijn in het concept gezet</text>
+      <text tid="uploadmerge">Uploaden (aan concept toevoegen)</text>
+      <text tid="uploadreplace">Uploaden (concept vervangen)</text>
+      <textgroup gid="filesdialog">   <!-- tolliumapps.paddocks.filesdialog -->
+        <textgroup gid="columns">   <!-- tolliumapps.paddocks.filesdialog.columns -->
+          <text tid="modified">Gewijzigd</text>
+          <text tid="path">Pad</text>
+          <text tid="size">Grootte</text>
+        </textgroup>
+        <text tid="confirmdeletefiles"><param p="1"/> bestanden uit het concept verwijderen?</text>
+        <text tid="filesof">Bestanden van paddock '<param p="1"/>', versie <param p="2"/></text>
+        <text tid="title">Bestanden</text>
+      </textgroup>
+      <textgroup gid="issue">   <!-- tolliumapps.paddocks.issue -->
+        <text tid="error">Fout</text>
+        <text tid="warning">Waarschuwing</text>
+      </textgroup>
+      <textgroup gid="limitsdialog">   <!-- tolliumapps.paddocks.limitsdialog -->
+        <text tid="limitsexplanation">0 gebruikt de standaard: 50 MB en 2000 bestanden</text>
+        <text tid="limitsfor">Limieten van paddock '<param p="1"/>'</text>
+        <text tid="maxfiles">Maximaal aantal bestanden</text>
+        <text tid="maxsize">Maximale grootte (MB)</text>
+        <text tid="title">Limieten</text>
+      </textgroup>
+      <textgroup gid="newpaddockdialog">   <!-- tolliumapps.paddocks.newpaddockdialog -->
+        <text tid="name">Naam</text>
+        <text tid="paddocktitle">Titel</text>
+        <text tid="title">Nieuwe paddock</text>
+      </textgroup>
+      <textgroup gid="paddockcolumns">   <!-- tolliumapps.paddocks.paddockcolumns -->
+        <text tid="draft">Concept</text>
+        <text tid="name">Naam</text>
+        <text tid="published">Gepubliceerd</text>
+        <text tid="title">Titel</text>
+        <text tid="userright">Jouw recht</text>
+      </textgroup>
+      <textgroup gid="publishdialog">   <!-- tolliumapps.paddocks.publishdialog -->
+        <text tid="note">Notitie</text>
+        <text tid="publishexplanation">Het concept van paddock '<param p="1"/>' publiceren? Alle gebruikers van de app krijgen deze versie meteen, en de huidige versie wordt gearchiveerd.</text>
+        <text tid="title">Publiceren</text>
+      </textgroup>
+      <textgroup gid="rights">   <!-- tolliumapps.paddocks.rights -->
+        <text tid="developer">Ontwikkelaar</text>
+        <text tid="publisher">Publisher</text>
+        <text tid="user">Gebruiker</text>
+      </textgroup>
+      <textgroup gid="states">   <!-- tolliumapps.paddocks.states -->
+        <text tid="archived">Gearchiveerd</text>
+        <text tid="draft">Concept</text>
+        <text tid="published">Gepubliceerd</text>
+      </textgroup>
+      <textgroup gid="versioncolumns">   <!-- tolliumapps.paddocks.versioncolumns -->
+        <text tid="author">Auteur</text>
+        <text tid="created">Aangemaakt</text>
+        <text tid="livefrom">Live vanaf</text>
+        <text tid="liveuntil">Live tot</text>
+        <text tid="note">Notitie</text>
+        <text tid="number">Versie</text>
+        <text tid="publishedby">Gepubliceerd door</text>
+        <text tid="state">Status</text>
+      </textgroup>
+    </textgroup>
     <textgroup gid="userrights">   <!-- tolliumapps.userrights -->
       <text tid="openidproviders">OpenID providers</text>
     </textgroup>

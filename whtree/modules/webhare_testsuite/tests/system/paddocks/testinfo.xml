@@ -2,6 +2,7 @@
   <test script="test_paddocks.ts" />
   <test script="test_paddockpage.ts" />
   <test script="test_paddockmcp.ts" />
+  <test script="test_paddockapp.ts" />
   <group name="js" site="webhare_testsuite.testsitejs">
     <jstest file="testpaddock-frontend.ts" />
   </group>

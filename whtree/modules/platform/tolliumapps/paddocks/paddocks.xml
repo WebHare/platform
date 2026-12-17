@@ -1,0 +1,131 @@
+<screens xmlns="http://www.webhare.net/xmlns/tollium/screens" gid="tolliumapps.paddocks" library="paddocks.whlib">
+
+  <screen name="main" width="140x" height="40x" allowresize="true" flags="issysop" icon="tollium:objects/box" savestate="size" tid=".title">
+    <actions>
+      <action name="newpaddock" frameflags="issysop" onexecute="donewpaddock" />
+      <action name="deletepaddock" frameflags="issysop" onexecute="dodeletepaddock" tid="~delete">
+        <enableon source="paddocks" min="1" max="1" />
+      </action>
+      <action name="limits" frameflags="issysop" onexecute="dolimits">
+        <enableon source="paddocks" min="1" max="1" />
+      </action>
+      <action name="createdraft" onexecute="docreatedraft">
+        <enableon source="paddocks" min="1" max="1" checkflags="!hasdraft" />
+      </action>
+      <action name="discarddraft" onexecute="dodiscarddraft">
+        <enableon source="versions" min="1" max="1" checkflags="isdraft" />
+      </action>
+      <action name="publishdraft" onexecute="dopublishdraft">
+        <enableon source="versions" min="1" max="1" checkflags="isdraft canpublish" />
+      </action>
+      <action name="checkdraft" onexecute="docheckdraft">
+        <enableon source="versions" min="1" max="1" checkflags="isdraft" />
+      </action>
+      <action name="files" onexecute="dofiles">
+        <enableon source="versions" min="1" max="1" />
+      </action>
+      <uploadaction name="uploadreplace" multiple="true" onupload="onuploadreplace">
+        <enableon source="versions" min="1" max="1" checkflags="isdraft" />
+      </uploadaction>
+      <uploadaction name="uploadmerge" multiple="true" onupload="onuploadmerge">
+        <enableon source="versions" min="1" max="1" checkflags="isdraft" />
+      </uploadaction>
+      <windowopenaction name="preview" onwindowopen="dopreview">
+        <enableon source="versions" min="1" max="1" checkflags="haspage" />
+      </windowopenaction>
+    </actions>
+
+    <toolbar>
+      <button action="newpaddock" icon="tollium:actions/add" />
+      <button action="limits" icon="tollium:actions/edit" />
+      <button action="deletepaddock" icon="tollium:actions/delete" />
+      <divider />
+      <button action="createdraft" icon="tollium:actions/add" />
+      <button action="uploadreplace" icon="tollium:actions/upload" />
+      <button action="files" icon="tollium:folders/normal" />
+      <button action="checkdraft" icon="tollium:status/checked" />
+      <button action="preview" icon="tollium:filemgr/previewsite" />
+      <button action="publishdraft" icon="tollium:actions/publish" />
+      <button action="discarddraft" icon="tollium:actions/delete" />
+    </toolbar>
+
+    <body height="1pr" spacers="none">
+      <list name="paddocks"
+            height="1pr"
+            borders="bottom"
+            flags="hasdraft"
+            gid=".paddockcolumns"
+            onselect="onpaddockselect"
+            rowkeytype="string"
+            selectmode="single"
+            sortcolumn="name">
+        <column name="name" type="text" width="20x" />
+        <column name="title" type="text" width="1pr" />
+        <column name="userright" type="text" width="15x" />
+        <column name="published" type="text" width="12x" />
+        <column name="draft" type="text" width="12x" />
+      </list>
+      <list name="versions"
+            height="2pr"
+            borders="none"
+            flags="isdraft canpublish haspage"
+            gid=".versioncolumns"
+            openaction="files"
+            rowkeytype="integer"
+            selectmode="single">
+        <acceptdrops ondrop="ondrop">
+          <acceptfile />
+        </acceptdrops>
+        <column name="number" type="text" width="14x" />
+        <column name="state" type="text" width="12x" />
+        <column name="author" type="text" width="20x" />
+        <column name="created" type="datetime" width="17x" precision="minutes" storeutc="true" />
+        <column name="livefrom" type="datetime" width="17x" precision="minutes" storeutc="true" />
+        <column name="liveuntil" type="datetime" width="17x" precision="minutes" storeutc="true" />
+        <column name="publishedby" type="text" width="20x" />
+        <column name="note" type="text" width="1pr" />
+      </list>
+    </body>
+  </screen>
+
+  <screen name="newpaddock" minwidth="70x" footerbuttons="ok cancel" gid=".newpaddockdialog" tid=".title">
+    <body>
+      <textedit name="name" width="30x" maxlength="64" required="true" />
+      <textedit name="paddocktitle" width="1pr" maxlength="256" />
+    </body>
+  </screen>
+
+  <screen name="limits" minwidth="70x" footerbuttons="ok cancel" gid=".limitsdialog" tid=".title">
+    <body>
+      <textedit name="maxsize" width="10x" emptyvalue="0" valuetype="integer" />
+      <textedit name="maxfiles" width="10x" emptyvalue="0" valuetype="integer" />
+      <text name="limitsexplanation" title="" />
+    </body>
+  </screen>
+
+  <screen name="publish" minwidth="70x" footerbuttons="ok cancel" gid=".publishdialog" tid=".title">
+    <body>
+      <text name="publishexplanation" title="" />
+      <textarea name="note" width="1pr" minheight="4gr" />
+    </body>
+  </screen>
+
+  <screen name="files" width="100x" height="30x" allowresize="true" footerbuttons="close" gid=".filesdialog" tid=".title">
+    <actions>
+      <action name="deletefiles" onexecute="dodeletefiles" tid="~delete">
+        <enableon source="files" min="1" />
+      </action>
+    </actions>
+    <toolbar>
+      <button action="deletefiles" icon="tollium:actions/delete" />
+    </toolbar>
+    <body height="1pr" spacers="none">
+      <list name="files" height="1pr" borders="none" gid=".columns" rowkeytype="string" selectmode="multiple" sortcolumn="path">
+        <column name="path" type="text" width="1pr" />
+        <column name="size" type="integer" width="12x" align="right" />
+        <column name="modified" type="datetime" width="17x" precision="minutes" storeutc="true" />
+      </list>
+    </body>
+  </screen>
+
+</screens>

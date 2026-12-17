@@ -47,6 +47,13 @@
       <accesscheck />
     </application>
 
+    <application name="paddocks" group="system:apps" icon="tollium:objects/box" screen="tolliumapps/paddocks/paddocks.xml#main" tid="tolliumapps.paddocks.title">
+      <accesscheck combine="or">
+        <requireright right="system:sysop" />
+        <requireright right="paddockdeveloper" />
+      </accesscheck>
+    </application>
+
     <dashboardgroup name="ai" orderafter="system:ap" tid="tolliumapps.dashboard.groups.ai" />
     <dashboardpanel name="mcptools"
                     group="ai"

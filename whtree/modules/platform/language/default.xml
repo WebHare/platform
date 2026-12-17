@@ -295,6 +295,84 @@
         <text tid="newobject-name">New <param p="1"/></text>
       </textgroup>
     </textgroup>
+    <textgroup gid="paddocks">   <!-- tolliumapps.paddocks -->
+      <text tid="basedon">from <param p="1"/></text>
+      <text tid="checkdraft">Check draft</text>
+      <text tid="checkfailed">The draft has errors (<param p="1"/> files, <param p="2"/> bytes)</text>
+      <text tid="checkok">The draft is fine (<param p="1"/> files, <param p="2"/> bytes)</text>
+      <text tid="confirmdelete">Delete paddock '<param p="1"/>' with all its versions? Apps using it will stop working.</text>
+      <text tid="confirmdiscard">Discard the draft and all its files? Other developers may be working on it.</text>
+      <text tid="createdraft">Create draft</text>
+      <text tid="discarddraft">Discard draft</text>
+      <text tid="dropondraft">Select the draft to add files to it</text>
+      <text tid="files">Files</text>
+      <text tid="limits">Limits</text>
+      <text tid="newpaddock">New paddock</text>
+      <text tid="preview">Preview</text>
+      <text tid="publishdraft">Publish</text>
+      <text tid="title">Paddocks</text>
+      <text tid="uploaded"><param p="1"/> files were put in the draft</text>
+      <text tid="uploadmerge">Upload (add to draft)</text>
+      <text tid="uploadreplace">Upload (replace draft)</text>
+      <textgroup gid="filesdialog">   <!-- tolliumapps.paddocks.filesdialog -->
+        <textgroup gid="columns">   <!-- tolliumapps.paddocks.filesdialog.columns -->
+          <text tid="modified">Modified</text>
+          <text tid="path">Path</text>
+          <text tid="size">Size</text>
+        </textgroup>
+        <text tid="confirmdeletefiles">Delete <param p="1"/> files from the draft?</text>
+        <text tid="filesof">Files of paddock '<param p="1"/>', version <param p="2"/></text>
+        <text tid="title">Files</text>
+      </textgroup>
+      <textgroup gid="issue">   <!-- tolliumapps.paddocks.issue -->
+        <text tid="error">Error</text>
+        <text tid="warning">Warning</text>
+      </textgroup>
+      <textgroup gid="limitsdialog">   <!-- tolliumapps.paddocks.limitsdialog -->
+        <text tid="limitsexplanation">0 uses the default: 50 MB and 2000 files</text>
+        <text tid="limitsfor">Limits of paddock '<param p="1"/>'</text>
+        <text tid="maxfiles">Maximum number of files</text>
+        <text tid="maxsize">Maximum size (MB)</text>
+        <text tid="title">Limits</text>
+      </textgroup>
+      <textgroup gid="newpaddockdialog">   <!-- tolliumapps.paddocks.newpaddockdialog -->
+        <text tid="name">Name</text>
+        <text tid="paddocktitle">Title</text>
+        <text tid="title">New paddock</text>
+      </textgroup>
+      <textgroup gid="paddockcolumns">   <!-- tolliumapps.paddocks.paddockcolumns -->
+        <text tid="draft">Draft</text>
+        <text tid="name">Name</text>
+        <text tid="published">Published</text>
+        <text tid="title">Title</text>
+        <text tid="userright">Your right</text>
+      </textgroup>
+      <textgroup gid="publishdialog">   <!-- tolliumapps.paddocks.publishdialog -->
+        <text tid="note">Note</text>
+        <text tid="publishexplanation">Publish the draft of paddock '<param p="1"/>'? All users of the app get this version right away, and the current version is archived.</text>
+        <text tid="title">Publish</text>
+      </textgroup>
+      <textgroup gid="rights">   <!-- tolliumapps.paddocks.rights -->
+        <text tid="developer">Developer</text>
+        <text tid="publisher">Publisher</text>
+        <text tid="user">User</text>
+      </textgroup>
+      <textgroup gid="states">   <!-- tolliumapps.paddocks.states -->
+        <text tid="archived">Archived</text>
+        <text tid="draft">Draft</text>
+        <text tid="published">Published</text>
+      </textgroup>
+      <textgroup gid="versioncolumns">   <!-- tolliumapps.paddocks.versioncolumns -->
+        <text tid="author">Author</text>
+        <text tid="created">Created</text>
+        <text tid="livefrom">Live from</text>
+        <text tid="liveuntil">Live until</text>
+        <text tid="note">Note</text>
+        <text tid="number">Version</text>
+        <text tid="publishedby">Published by</text>
+        <text tid="state">State</text>
+      </textgroup>
+    </textgroup>
     <textgroup gid="userrights">   <!-- tolliumapps.userrights -->
       <text tid="openidproviders">OpenID providers</text>
     </textgroup>

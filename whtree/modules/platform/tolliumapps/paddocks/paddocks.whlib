@@ -1,0 +1,257 @@
+<?wh
+/** The Paddocks app: manage paddocks (sysops), and their versions, drafts and publishing (developers and publishers).
+    The work is done in TypeScript (mod::platform/js/paddocks/tollium.ts), which checks the user's rights */
+
+LOADLIB "wh::javascript.whlib";
+
+LOADLIB "mod::tollium/lib/screenbase.whlib";
+
+
+CONSTANT STRING bridge := "mod::platform/js/paddocks/tollium.ts";
+
+/** Call the TypeScript side of the app with a record of arguments. Names are converted between snake_case and camelCase */
+VARIANT FUNCTION CallPaddocks(STRING func, RECORD args) {
+  RETURN CallJS([ camelcase := TRUE ], `${bridge}#${func}`, args);
+}
+
+/** Show an error from an action, if any
+    @return TRUE if the action succeeded */
+BOOLEAN FUNCTION HandleResult(OBJECT screen, RECORD result) {
+  IF (result.error = "")
+    RETURN TRUE;
+  screen->RunSimpleScreen("error", result.error);
+  RETURN FALSE;
+}
+
+PUBLIC STATIC OBJECTTYPE Main EXTEND TolliumScreenBase <
+  /// Details of the selected paddock
+  RECORD paddock;
+
+  MACRO Init(RECORD data) {
+    this->ReloadPaddocks();
+  }
+
+  PROPERTY userid(GetUserId, -);
+  INTEGER FUNCTION GetUserId() {
+    RETURN this->tolliumuser->entityid;
+  }
+
+  MACRO ReloadPaddocks() {
+    RECORD info := CallPaddocks("getPaddocksForHS", [ user_id := this->userid ]);
+    this->frame->flags.issysop := info.is_sysop;
+    ^paddocks->rows :=
+        SELECT rowkey := name
+             , name
+             , title
+             , userright := paddock_right = "" ? "" : this->GetTid(".rights." || paddock_right)
+             , published := published = 0 ? "" : ToString(published)
+             , draft := draft = 0 ? "" : ToString(draft)
+             , hasdraft := draft != 0
+          FROM info.paddocks;
+    this->OnPaddockSelect();
+  }
+
+  MACRO OnPaddockSelect() {
+    RECORD selection := ^paddocks->selection;
+    this->paddock := RecordExists(selection) ? CallPaddocks("getPaddockForHS", [ user_id := this->userid, name := selection.rowkey ]) : DEFAULT RECORD;
+    INTEGER current := ^versions->value;
+    ^versions->rows := RecordExists(this->paddock)
+        ? SELECT rowkey := number
+               , number := ToString(number) || (based_on != 0 ? ` (${this->GetTid(".basedon", ToString(based_on))})` : "")
+               , state := this->GetTid(".states." || state)
+               , statecode := state
+               , author
+               , created
+               , livefrom := live_from
+               , liveuntil := live_until
+               , publishedby := published_by
+               , note
+               , isdraft := state = "draft"
+               , canpublish := this->paddock.paddock_right = "publisher"
+               , haspage := Length(this->paddock.page_urls) > 0
+            FROM this->paddock.versions
+        : RECORD[];
+    IF (current != 0 AND RecordExists(SELECT FROM ^versions->rows WHERE rowkey = current))
+      ^versions->value := current;
+  }
+
+  /// Reload the paddocks and the selected paddock's versions, selecting a version if set
+  MACRO Refresh(INTEGER selectversion DEFAULTSTO 0) {
+    STRING current := ^paddocks->value;
+    this->ReloadPaddocks();
+    ^paddocks->value := current;
+    this->OnPaddockSelect();
+    IF (selectversion != 0)
+      ^versions->value := selectversion;
+  }
+
+  MACRO DoNewPaddock() {
+    OBJECT dialog := this->LoadScreen(".newpaddock");
+    IF (dialog->RunModal() != "ok")
+      RETURN;
+    this->ReloadPaddocks();
+    ^paddocks->value := dialog->created;
+    this->OnPaddockSelect();
+  }
+
+  MACRO DoDeletePaddock() {
+    IF (this->RunSimpleScreen("confirm", this->GetTid(".confirmdelete", ^paddocks->value)) != "yes")
+      RETURN;
+    IF (HandleResult(this, CallPaddocks("deletePaddockForHS", [ user_id := this->userid, name := ^paddocks->value ])))
+      this->ReloadPaddocks();
+  }
+
+  MACRO DoLimits() {
+    this->LoadScreen(".limits", [ paddock := this->paddock ])->RunModal();
+    this->Refresh();
+  }
+
+  MACRO DoCreateDraft() {
+    //Start from the selected version, or else the published one
+    RECORD result := CallPaddocks("createDraftForHS", [ user_id := this->userid, name := ^paddocks->value, from_version := ^versions->value ]);
+    IF (HandleResult(this, result))
+      this->Refresh(result.result);
+  }
+
+  MACRO DoDiscardDraft() {
+    IF (this->RunSimpleScreen("confirm", this->GetTid(".confirmdiscard")) != "yes")
+      RETURN;
+    IF (HandleResult(this, CallPaddocks("discardDraftForHS", [ user_id := this->userid, name := ^paddocks->value ])))
+      this->Refresh();
+  }
+
+  MACRO DoPublishDraft() {
+    IF (this->LoadScreen(".publish", [ paddock := this->paddock ])->RunModal() = "ok")
+      this->Refresh(^versions->value);
+  }
+
+  MACRO DoCheckDraft() {
+    RECORD result := CallPaddocks("checkDraftForHS", [ user_id := this->userid, name := ^paddocks->value ]);
+    STRING ARRAY lines := SELECT AS STRING ARRAY this->GetTid(".issue." || severity) || ": " || (CellExists(issues, "path") AND issues.path != "" ? issues.path || ": " : "") || message
+                            FROM result.issues;
+    STRING summary := this->GetTid(result.ok ? ".checkok" : ".checkfailed", ToString(result.file_count), ToString(result.total_size));
+    this->RunSimpleScreen(result.ok ? "info" : "error", Detokenize([ summary, ...lines ], "\n"));
+  }
+
+  MACRO DoFiles() {
+    this->LoadScreen(".files", [ paddock := this->paddock, version := ^versions->selection ])->RunModal();
+    this->Refresh(^versions->value);
+  }
+
+  MACRO DoPreview(OBJECT openhandler) {
+    STRING url := this->paddock.page_urls[0];
+    RECORD selection := ^versions->selection;
+    IF (selection.statecode = "draft")
+      url := url || "?version=draft";
+    ELSE IF (selection.statecode = "archived")
+      url := url || "?version=" || ToString(selection.rowkey);
+    openhandler->SendURL(url);
+  }
+
+  MACRO Upload(RECORD ARRAY files, BOOLEAN replace) {
+    RECORD result := CallPaddocks("uploadFilesForHS", [ user_id := this->userid, name := ^paddocks->value, files := (SELECT filename, data FROM files), replace := replace ]);
+    this->tolliumcontroller->CloseUploadFor(files[0]);
+    IF (HandleResult(this, result))
+      this->RunSimpleScreen("info", this->GetTid(".uploaded", ToString(result.result)));
+    this->Refresh(^versions->value);
+  }
+
+  MACRO OnUploadReplace(RECORD ARRAY files) {
+    this->Upload(files, TRUE);
+  }
+
+  MACRO OnUploadMerge(RECORD ARRAY files) {
+    this->Upload(files, FALSE);
+  }
+
+  /// Files or a ZIP dropped on the versions list are added to the draft
+  MACRO OnDrop(RECORD dragdata, RECORD droptarget, STRING dropaction, STRING droptype) {
+    RECORD ARRAY files := SELECT filename := name, data FROM dragdata.items WHERE type = "file";
+    IF (Length(files) = 0 OR NOT RecordExists(^versions->selection) OR NOT ^versions->selection.isdraft) {
+      this->tolliumcontroller->CloseUploadFor(dragdata);
+      this->RunSimpleScreen("error", this->GetTid(".dropondraft"));
+      RETURN;
+    }
+    RECORD result := CallPaddocks("uploadFilesForHS", [ user_id := this->userid, name := ^paddocks->value, files := files, replace := FALSE ]);
+    this->tolliumcontroller->CloseUploadFor(dragdata);
+    IF (HandleResult(this, result))
+      this->RunSimpleScreen("info", this->GetTid(".uploaded", ToString(result.result)));
+    this->Refresh(^versions->value);
+  }
+>;
+
+PUBLIC STATIC OBJECTTYPE NewPaddock EXTEND TolliumScreenBase <
+  PUBLIC STRING created;
+
+  BOOLEAN FUNCTION Submit() {
+    OBJECT work := this->BeginFeedback();
+    RECORD result := CallPaddocks("createPaddockForHS", [ user_id := this->tolliumuser->entityid, name := ^name->value, title := ^paddocktitle->value ]);
+    IF (result.error != "")
+      work->AddErrorFor(^name, result.error);
+    ELSE
+      this->created := ^name->value;
+    RETURN work->Finish();
+  }
+>;
+
+PUBLIC STATIC OBJECTTYPE Limits EXTEND TolliumScreenBase <
+  STRING paddockname;
+
+  MACRO Init(RECORD data) {
+    this->paddockname := data.paddock.name;
+    this->frame->title := this->GetTid(".limitsfor", data.paddock.name);
+    ^maxsize->value := data.paddock.limits.max_size / (1024 * 1024);
+    ^maxfiles->value := data.paddock.limits.max_files;
+    ^limitsexplanation->value := this->GetTid(".limitsexplanation");
+  }
+
+  BOOLEAN FUNCTION Submit() {
+    OBJECT work := this->BeginFeedback();
+    RECORD result := CallPaddocks("setPaddockLimitsForHS", [ user_id := this->tolliumuser->entityid, name := this->paddockname, max_size := ^maxsize->value * 1024 * 1024, max_files := ^maxfiles->value ]);
+    IF (result.error != "")
+      work->AddError(result.error);
+    RETURN work->Finish();
+  }
+>;
+
+PUBLIC STATIC OBJECTTYPE Publish EXTEND TolliumScreenBase <
+  STRING paddockname;
+
+  MACRO Init(RECORD data) {
+    this->paddockname := data.paddock.name;
+    ^publishexplanation->value := this->GetTid(".publishexplanation", data.paddock.name);
+  }
+
+  BOOLEAN FUNCTION Submit() {
+    OBJECT work := this->BeginFeedback();
+    RECORD result := CallPaddocks("publishDraftForHS", [ user_id := this->tolliumuser->entityid, name := this->paddockname, note := ^note->value ]);
+    IF (result.error != "")
+      work->AddError(result.error);
+    RETURN work->Finish();
+  }
+>;
+
+PUBLIC STATIC OBJECTTYPE Files EXTEND TolliumScreenBase <
+  STRING paddockname;
+  INTEGER version;
+
+  MACRO Init(RECORD data) {
+    this->paddockname := data.paddock.name;
+    this->version := data.version.rowkey;
+    this->frame->title := this->GetTid(".filesof", data.paddock.name, ToString(data.version.rowkey));
+    ^deletefiles->visible := data.version.isdraft;
+    this->ReloadFiles();
+  }
+
+  MACRO ReloadFiles() {
+    ^files->rows := SELECT rowkey := path, path, size, modified
+                      FROM CallPaddocks("getFilesForHS", [ user_id := this->tolliumuser->entityid, name := this->paddockname, version := this->version ]);
+  }
+
+  MACRO DoDeleteFiles() {
+    IF (this->RunSimpleScreen("confirm", this->GetTid(".confirmdeletefiles", ToString(Length(^files->value)))) != "yes")
+      RETURN;
+    HandleResult(this, CallPaddocks("deleteFilesForHS", [ user_id := this->tolliumuser->entityid, name := this->paddockname, paths := ^files->value ]));
+    this->ReloadFiles();
+  }
+>;
