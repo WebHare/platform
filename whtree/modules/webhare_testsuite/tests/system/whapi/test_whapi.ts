@@ -120,6 +120,9 @@ async function tryWHAPI() {
     }
   }, meta);
   test.assert(meta.status === 200 && meta.body.applicability);
+  const sysopId = await jsAuthSchema.find("wrdPerson", { wrdContactEmail: "sysop@beta.webhare.net" }) ?? throwError("No sysop");
+  const sysopNames = await jsAuthSchema.getFields("wrdPerson", sysopId, { firstName: "wrdFirstName", lastName: "wrdLastName" });
+  test.eqPartial({ user: sysopNames }, meta.body);
   const applicability = meta.body.applicability;
   test.eq(/^\d+\.\d+\.\d+$/, applicability.modules.webhare_testsuite, "Module versions should be included");
   test.assert(!("env" in applicability), "Environment variables should not be shared");
