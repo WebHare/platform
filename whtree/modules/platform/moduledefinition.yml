@@ -236,6 +236,36 @@ mcpTools:
         paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
         note: { type: string, description: "What changed in this version, shown in the version history" }
     onCall: js/paddocks/mcp-tools.ts#publishDraftTool
+  describe_data_model:
+    addToServers: [paddocks]
+    title: Describe data model
+    description: "Lists the paddock's data types (the WRD types in its schema that the app can use with paddock.wrd) with their fields: tag, attribute type, whether required or read-only, and for references the type they refer to. A sysop sets up the types and fields; ask the user to have them added if the app needs more"
+    annotations:
+      readOnlyHint: true
+    inputSchema:
+      type: object
+      required: [paddock]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+    onCall: js/paddocks/mcp-tools.ts#describeDataModelTool
+  import_entities:
+    addToServers: [paddocks]
+    title: Import entities
+    description: "Imports existing data into one of the paddock's data types: up to 1000 entities per call, all or nothing. Unlike the app, an import may set wrdGuid and wrdCreationDate (eg. to keep the original dates). Dates are ISO 8601 strings. The data is shared by all versions of the app, so it's live right away"
+    inputSchema:
+      type: object
+      required: [paddock, type, entities]
+      additionalProperties: false
+      properties:
+        paddock: { type: string, description: "Name of the paddock", pattern: "^[a-z0-9][-a-z0-9_]*[a-z0-9]$" }
+        type: { type: string, description: "The data type, as listed by describe_data_model" }
+        entities:
+          type: array
+          maxItems: 1000
+          description: "The entities to create, each with its fields by tag"
+          items: { type: object }
+    onCall: js/paddocks/mcp-tools.ts#importEntitiesTool
 
 mcpInstructions:
   paddocks:
@@ -245,7 +275,8 @@ mcpInstructions:
       sandboxed inside a WebHare site. You only ever change a paddock's draft, which all developers of the paddock share.
       Before building or changing an app, load the paddock-workflow and paddock-sandbox skills (get_skill). Run
       check_draft and fix its errors before handing the draft to the user to test (get_preview_url). Only call
-      publish_draft when the user explicitly asks you to publish.
+      publish_draft when the user explicitly asks you to publish. Apps store data in the paddock's WRD types with
+      paddock.wrd (see the paddock-api skill); describe_data_model lists them.
 
 mcpSkills:
   paddock-workflow:

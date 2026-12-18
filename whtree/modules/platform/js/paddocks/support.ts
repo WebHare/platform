@@ -118,3 +118,12 @@ export function checkAllowedFile(path: string) {
   if (!getContentType(path))
     throw new PaddockError("invalid", `Files of type '${getExtension(path) || "(none)"}' are not allowed in a paddock: '${path}'`);
 }
+
+/** Whether a type in a paddock's schema holds the app's own data. The app may never use wrdSettings and the paddock*
+    types (the paddock's configuration and versions), nor WRD's other built-in types (wrdPerson, wrdOrganization...) */
+export function isPaddockAppType(tag: string): boolean {
+  return !/^(wrd|paddock)[A-Z]/.test(tag);
+}
+
+/** Fields that WRD maintains itself, which apps may not set (including their legacy names) */
+export const paddockReadOnlyFields: readonly string[] = ["wrdId", "wrdType", "wrdCreated", "wrdCreationDate", "wrdModified", "wrdModificationDate"];

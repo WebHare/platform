@@ -5,9 +5,9 @@ import { whfsType } from "@webhare/whfs";
 import { prepareLogin } from "@webhare/auth/src/identity";
 import { getPrimaryUserSchemaTag, prepAuthForURL } from "@webhare/auth/src/support";
 import { throwError } from "@webhare/std";
-import { describeEntity } from "@webhare/wrd";
+import { describeEntity, wrd } from "@webhare/wrd";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
-import { createPaddock, deletePaddock, listPaddocks, openPaddock } from "@mod-platform/js/paddocks/paddocks";
+import { createPaddock, deletePaddock, listPaddocks, openPaddock, type PaddockSchemaType } from "@mod-platform/js/paddocks/paddocks";
 import { insertIntoHead } from "@mod-platform/js/paddocks/injected";
 import { handleCrossOriginResourceSharing } from "@mod-platform/js/webserver/cors";
 import { IncomingWebRequest } from "@webhare/router/src/request";
@@ -66,6 +66,14 @@ async function setup() {
   });
 
   const { id } = await runInWork(() => createPaddock("wts-page", { title: "Page test" }));
+  //The app's data model, set up by hand (or in the WRD browser) as a sysop would
+  await runInWork(async () => {
+    const schema = wrd<PaddockSchemaType>("platform:paddock.wts-page", { writeMetadata: true });
+    const links = await schema.createType("utmLink", { metaType: "object" });
+    await links.createAttribute("baseUrl", { attributeType: "string" });
+    await links.createAttribute("campaign", { attributeType: "string" });
+    await (await schema.createType("utmSettings", { metaType: "object" })).createAttribute("presets", { attributeType: "string" });
+  });
   const { id: otherId } = await runInWork(() => createPaddock("wts-other"));
 
   //Grant the rights on wts-page. Only the publisher may use wts-other
@@ -129,6 +137,11 @@ function testCORS() {
   test.eq(undefined, handleCrossOriginResourceSharing(preflight("null"), { crossdomainOrigins: ["null"] })?.headers["Access-Control-Allow-Credentials"]);
   test.eqPartial({ success: false }, handleCrossOriginResourceSharing(preflight("null"), { crossdomainOrigins: [] }));
   test.eqPartial({ success: false }, handleCrossOriginResourceSharing(preflight("null"), { crossdomainOrigins: ["*"] }), "A wildcard doesn't include opaque origins");
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Apps update data with PATCH and a JSON body
+  const patchPreflight = new IncomingWebRequest(url, { method: "OPTIONS", headers: { "Origin": "null", "Access-Control-Request-Method": "PATCH", "Access-Control-Request-Headers": "authorization, content-type" } });
+  test.eqPartial({ success: true, headers: { "Access-Control-Allow-Methods": /PATCH/ } }, handleCrossOriginResourceSharing(patchPreflight, { crossdomainOrigins: ["null"] }));
 
   ////////////////////////////////////////////////////////////////
   // STORY: Normal origins work as before, and invalid ones are refused instead of throwing
@@ -252,6 +265,74 @@ async function testAPI() {
   test.eq(401, (await getMeta(apiBase, token)).status);
 }
 
+/** Call the paddock API with a token, as the injected script does */
+async function callAPI(apiBase: string, token: string, method: string, path: string, body?: unknown) {
+  const response = await fetch(apiBase + path, {
+    method,
+    headers: { "Authorization": "Bearer " + token, "Origin": "null", ...body !== undefined ? { "Content-Type": "application/json" } : {} },
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  return { status: response.status, body: response.status === 204 ? null : await response.json() as Record<string, unknown> };
+}
+
+async function testWRD() {
+  const page = await getPage(await login("user"));
+  const { apiBase, token } = page.config ?? throwError("No config");
+  const call = (method: string, path: string, body?: unknown) => callAPI(apiBase, token, method, path, body);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The app sees its own types with their fields, but not the paddock's configuration
+  const types = await call("GET", "type");
+  test.eq(200, types.status, JSON.stringify(types.body));
+  test.eq(["utmLink", "utmSettings"], Object.keys(types.body!).sort());
+  const utmLink = types.body!.utmLink as { metaType: string; fields: Array<{ tag: string; attributeType: string; isRequired: boolean; isReadOnly: boolean }> };
+  test.eqPartial({ metaType: "object", fields: [{ tag: "baseUrl", attributeType: "string", isRequired: false, isReadOnly: false }] }, { ...utmLink, fields: utmLink.fields.filter(_ => _.tag === "baseUrl") });
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Users of the app create, query and update its data. WRD sets the creation date
+  const before = new Date;
+  const created = await call("POST", "type/utmLink/entity", { fields: { baseUrl: "https://www.example.net/", campaign: "spring" } });
+  test.eq(201, created.status);
+  const wrdGuid = created.body!.wrdGuid as string;
+  test.eq(201, (await call("POST", "type/utmLink/entity", { fields: { baseUrl: "https://www.example.org/", campaign: "summer" } })).status);
+
+  const queried = await call("POST", "type/utmLink/query", { fields: ["wrdGuid", "baseUrl", "wrdCreated"], filters: [{ field: "campaign", matchType: "=", value: "spring" }] });
+  test.eq(200, queried.status);
+  test.eqPartial([{ wrdGuid, baseUrl: "https://www.example.net/" }], queried.body!.results);
+  test.assert(new Date((queried.body!.results as Array<{ wrdCreated: string }>)[0].wrdCreated) >= new Date(before.getTime() - 1000));
+
+  test.eq(204, (await call("PATCH", `type/utmLink/entity/${wrdGuid}`, { fields: { campaign: "autumn" } })).status);
+  test.eqPartial({ results: [{ campaign: "autumn" }] }, (await call("POST", "type/utmLink/query", { fields: ["campaign"], filters: [{ field: "wrdGuid", matchType: "=", value: wrdGuid }] })).body);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Settings live in their own type, in one entity with a fixed wrdTag
+  test.eq(201, (await call("POST", "type/utmSettings/entity", { fields: { wrdTag: "SETTINGS", presets: "{}" } })).status);
+  test.eqPartial({ results: [{ presets: "{}" }] }, (await call("POST", "type/utmSettings/query", { fields: ["presets"], filters: [{ field: "wrdTag", matchType: "=", value: "SETTINGS" }] })).body);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Results come in pages, and a page token only works for the query it came from
+  const firstPage = await call("POST", "type/utmLink/query", { fields: ["wrdGuid"], pageSize: 1 });
+  test.eq(1, (firstPage.body!.results as unknown[]).length);
+  test.assert(firstPage.body!.nextToken);
+  test.eq(1, ((await call("POST", "type/utmLink/query", { fields: ["wrdGuid"], pageSize: 1, nextToken: firstPage.body!.nextToken })).body!.results as unknown[]).length);
+  test.eq(400, (await call("POST", "type/utmSettings/query", { fields: ["wrdGuid"], nextToken: firstPage.body!.nextToken })).status);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The app can't reach the paddock's configuration, nor set the fields WRD maintains
+  test.eq(404, (await call("POST", "type/wrdSettings/query", { fields: ["paddockMaxSize"] })).status);
+  test.eq(404, (await call("POST", "type/paddockVersions/query", { fields: ["wrdGuid"] })).status);
+  test.eq(404, (await call("POST", "type/paddockVersions/entity", { fields: {} })).status);
+  test.eq(404, (await call("PATCH", "type/wrdSettings/entity/" + wrdGuid, { fields: {} })).status);
+  test.eq(404, (await call("POST", "type/noSuchType/query", { fields: [] })).status);
+  test.eq(400, (await call("POST", "type/utmLink/entity", { fields: { baseUrl: "x", wrdCreated: "2020-01-01T00:00:00Z" } })).status);
+  test.eq(400, (await call("POST", "type/utmLink/entity", { fields: { baseUrl: "x", wrdCreationDate: "2020-01-01T00:00:00Z" } })).status);
+  test.eq(404, (await call("POST", "type/wrdPerson/query", { fields: ["wrdGuid"] })).status);
+  test.eq(400, (await call("PATCH", `type/utmLink/entity/${wrdGuid}`, { fields: { wrdCreated: "2020-01-01T00:00:00Z" } })).status);
+  test.eq(400, (await call("POST", "type/utmLink/entity", { fields: { noSuchField: "x" } })).status);
+  test.eq(404, (await call("PATCH", "type/utmLink/entity/" + crypto.randomUUID(), { fields: { campaign: "x" } })).status);
+  test.eq(401, (await callAPI(apiBase, token + "x", "GET", "type")).status);
+}
+
 async function testPreview() {
   //Backend users: a developer of wts-page and a user without rights. Test users grant the paddock right to themselves
   const developer = await createTestUser();
@@ -303,5 +384,6 @@ test.runTests([
   testPage,
   testAssets,
   testAPI,
+  testWRD,
   testPreview,
 ]);

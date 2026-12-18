@@ -27,8 +27,126 @@ paths:
           $ref: "#/components/responses/unauthorized"
       x-webhare-implementation: "paddock.ts#getMeta"
 
+  "/type":
+    get:
+      description: List the paddock's own types and their fields. The paddock's configuration (wrdSettings and the paddock* types) and WRD's other built-in types aren't included
+      responses:
+        "200":
+          description: The types
+          content:
+            application/json:
+              schema:
+                $ref: "../shared/wrd.yml#/components/schemas/Types"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+      x-webhare-implementation: "paddock.ts#listTypes"
+
+  "/type/{type}/query":
+    post:
+      description: Query the entities of a type
+      parameters:
+        - $ref: "#/components/parameters/type"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../shared/wrd.yml#/components/schemas/TypeQuery"
+      responses:
+        "200":
+          description: The query result
+          content:
+            application/json:
+              schema:
+                $ref: "../shared/wrd.yml#/components/schemas/TypeQueryResult"
+        "400":
+          $ref: "#/components/responses/badrequest"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "404":
+          $ref: "#/components/responses/notfound"
+      x-webhare-implementation: "paddock.ts#queryType"
+
+  "/type/{type}/entity":
+    post:
+      description: Create an entity. WRD sets wrdCreated and wrdModified, the app can't
+      parameters:
+        - $ref: "#/components/parameters/type"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../shared/wrd.yml#/components/schemas/CreateEntityBody"
+      responses:
+        "201":
+          description: The created entity
+          content:
+            application/json:
+              schema:
+                $ref: "../shared/wrd.yml#/components/schemas/CreateEntityResult"
+        "400":
+          $ref: "#/components/responses/badrequest"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "404":
+          $ref: "#/components/responses/notfound"
+      x-webhare-implementation: "paddock.ts#createEntity"
+
+  "/type/{type}/entity/{entity}":
+    patch:
+      description: Update an entity
+      parameters:
+        - $ref: "#/components/parameters/type"
+        - $ref: "#/components/parameters/entity"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../shared/wrd.yml#/components/schemas/UpdateEntityBody"
+      responses:
+        "204":
+          description: The entity is updated
+        "400":
+          $ref: "#/components/responses/badrequest"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "404":
+          $ref: "#/components/responses/notfound"
+      x-webhare-implementation: "paddock.ts#updateEntity"
+
 components:
+  parameters:
+    type:
+      in: path
+      name: type
+      required: true
+      schema:
+        type: string
+        description: WRD type name, camel-cased
+    entity:
+      in: path
+      name: entity
+      required: true
+      schema:
+        type: string
+        description: wrdGuid of the entity (UUID format)
+        format: uuid
+
   responses:
+    badrequest:
+      description: The request is invalid (eg. an unknown field, or a field the app may not set)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/defaulterror"
+    notfound:
+      description: The type or entity doesn't exist, or the app has no access to it
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/defaulterror"
     unauthorized:
       description: The token is missing, invalid or no longer valid (eg. the user logged out)
       content:

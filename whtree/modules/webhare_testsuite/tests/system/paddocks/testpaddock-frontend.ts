@@ -9,6 +9,8 @@ interface TestAppResult {
   origin?: string;
   meta?: { paddock: { name: string }; version: { number: number; state: string } };
   metaError?: string;
+  wrd?: { types: string[]; found: boolean; fields: unknown; all: unknown[]; protectedType: string };
+  wrdError?: string;
   localStorage?: string;
   cookies?: string;
   otherPage?: string;
@@ -31,10 +33,13 @@ async function testPaddockApp() {
   await test.wait(() => results.moduleLoaded && "otherPage" in results, { timeout: 30000 });
 
   ////////////////////////////////////////////////////////////////
-  // STORY: The app runs sandboxed, with the paddock API, and can't get the token of another paddock
+  // STORY: The app runs sandboxed, with the paddock API (including its data), and can't get the token of another paddock
   test.eq("null", results.origin, "The app must have an opaque origin");
   test.eq(undefined, results.metaError);
   test.eqPartial({ paddock: { name: "wts-frontend" }, version: { number: 1, state: "published" } }, results.meta);
+  test.eq(undefined, results.wrdError);
+  test.eqPartial({ types: ["utmLink"], found: true, fields: { baseUrl: "https://www.example.org/" }, all: [{ baseUrl: "https://www.example.org/" }] }, results.wrd);
+  test.eq(/No such type 'paddockVersions'/, results.wrd?.protectedType);
   test.eq("value", results.localStorage, "The in-memory localStorage replaces the one that throws in a sandbox");
   test.eq("blocked", results.cookies);
   test.assert(!results.otherPage?.includes("const config"), "The app must not get the token of another paddock");

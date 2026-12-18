@@ -3,10 +3,11 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { loadlib, type HSVMObject } from "@webhare/harescript";
 import { runInWork } from "@webhare/whdb";
+import { wrd } from "@webhare/wrd";
 import { whfsType } from "@webhare/whfs";
 import { throwError } from "@webhare/std";
 import { createTestUser, createTestUserLoginLink } from "@webhare/auth/src/testusers";
-import { createPaddock, deletePaddock, listPaddocks, openPaddock } from "@mod-platform/js/paddocks/paddocks";
+import { createPaddock, deletePaddock, listPaddocks, openPaddock, type PaddockSchemaType } from "@mod-platform/js/paddocks/paddocks";
 
 const wrdSchemaTag = "webhare_testsuite:testschema";
 
@@ -24,6 +25,24 @@ function getTestApp(otherPageURL: string) {
           result.meta = await paddock.getMeta();
         } catch (e) {
           result.metaError = String(e);
+        }
+        try { //the paddock's data, through paddock.wrd
+          const guid = await paddock.wrd.insert("utmLink", { baseUrl: "https://www.example.net/" });
+          await paddock.wrd.update("utmLink", guid, { baseUrl: "https://www.example.org/" });
+          result.wrd = {
+            types: Object.keys(await paddock.wrd.listTypes()),
+            found: (await paddock.wrd.find("utmLink", { baseUrl: "https://www.example.org/" })) === guid,
+            fields: await paddock.wrd.getFields("utmLink", guid, ["baseUrl"]),
+            all: await paddock.wrd.query("utmLink").select(["baseUrl"]).execute()
+          };
+          try {
+            await paddock.wrd.query("paddockVersions").select(["wrdGuid"]).execute();
+            result.wrd.protectedType = "readable";
+          } catch (e) {
+            result.wrd.protectedType = String(e);
+          }
+        } catch (e) {
+          result.wrdError = String(e);
         }
         try {
           localStorage.setItem("key", "value");
@@ -67,6 +86,10 @@ async function setupPaddockFrontendTest(): Promise<{ loginLink: string; pageURL:
         await deletePaddock(paddock.name);
   });
   const { id } = await runInWork(() => createPaddock("wts-frontend"));
+  await runInWork(async () => { //the app's data model
+    const schema = wrd<PaddockSchemaType>("platform:paddock.wts-frontend", { writeMetadata: true });
+    await (await schema.createType("utmLink", { metaType: "object" })).createAttribute("baseUrl", { attributeType: "string" });
+  });
   await runInWork(() => createPaddock("wts-frontend-other"));
 
   const tmp = await test.getTestSiteJSTemp();

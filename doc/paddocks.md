@@ -58,7 +58,30 @@ the root of a version are stored but never served.
 The injected token is encrypted for this server and bound to the paddock, version, user and the user's wrdauth session:
 it stops working when the user logs out or loses access to the version. The paddock API (`platform:paddock`, spec
 `mod::platform/openapi/paddock/paddock.yml`, at `/.wh/paddock/api/` on every host) accepts it as a bearer token and
-accepts `Origin: null` without credentials.
+accepts `Origin: null` without credentials. Besides `GET /meta` it offers the WRD endpoints described below.
+
+## The app's data
+
+A paddock's data lives in WRD types in the paddock's own schema (`platform:paddock.<name>`). A sysop sets them up, eg.
+in the WRD browser; there's no schema definition for them yet. Apps use them with `paddock.wrd` (`listTypes`, `query`,
+`find`, `getFields`, `insert`, `update`), which calls the WRD endpoints of the paddock API: `GET /type`,
+`POST /type/{type}/query`, `POST /type/{type}/entity` and `PATCH /type/{type}/entity/{entity}`.
+
+These share their definitions (`mod::platform/openapi/shared/wrd.yml`) and implementation
+(`mod::platform/openapi/shared/wrd.ts`) with the WRD endpoints of the WebHare API. The paddock API checks the token
+itself and filters the requests:
+
+- apps only see their own types: never `wrdSettings`, the `paddock*` types (the paddock's configuration and versions) or
+  WRD's other built-in types (`wrdPerson`, `wrdOrganization`, `wrdRelation`);
+- apps can't set the fields WRD maintains (`wrdId`, `wrdType`, `wrdCreated`, `wrdModified` and their legacy names), so
+  `wrdCreated` always tells when an entity was created;
+- otherwise every user of the app has full access to the app's types. Access rules per type are a later phase.
+
+All versions of an app share the same data. Settings that users change without a new version can be kept in a type of
+their own, in one entity with a fixed `wrdTag`.
+
+Developers use the MCP tools `describe_data_model` to see the types and fields, and `import_entities` to import existing
+data. Unlike the app, an import may set `wrdGuid` and `wrdCreated`.
 
 ## The paddock MCP server
 
@@ -67,7 +90,8 @@ registration is enabled for the primary user schema (`wh auth setup --dynamic-re
 `wh mcp describe platform:paddocks`.
 
 Its tools (`list_paddocks`, `get_paddock`, `create_draft`, `discard_draft`, `list_files`, `read_file`, `write_file`,
-`delete_files`, `create_upload_url`, `check_draft`, `get_preview_url`, `publish_draft`) check the user's paddock
+`delete_files`, `create_upload_url`, `check_draft`, `get_preview_url`, `publish_draft`, `describe_data_model`,
+`import_entities`) check the user's paddock
 rights. `create_upload_url` returns a signed URL, valid for 10 minutes, to which a ZIP can be PUT. The skills
 `paddock-workflow`, `paddock-sandbox`, `paddock-build` and `paddock-api` (in `mod::platform/data/skills/`) tell the AI
 how to work with drafts and what works in the sandbox; `paddock-api` includes `paddock-api.d.ts` with the types of the

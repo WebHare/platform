@@ -32,8 +32,11 @@ const script = `(() => {
     }
   }
 
-  async function call(method, path) {
-    const response = await fetch(config.apiBase + path, { method, headers: { Authorization: "Bearer " + config.token } });
+  async function call(method, path, body) {
+    const headers = { Authorization: "Bearer " + config.token };
+    if (body !== undefined)
+      headers["Content-Type"] = "application/json";
+    const response = await fetch(config.apiBase + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (!response.ok) {
       let message = response.statusText;
       try {
@@ -43,11 +46,75 @@ const script = `(() => {
       }
       throw new Error("Paddock API '" + path + "' failed: " + message);
     }
-    return await response.json();
+    return response.status === 204 ? null : await response.json();
   }
+
+  const typePath = (type) => "type/" + encodeURIComponent(type);
+
+  /* A query on a type, modelled on @webhare/wrd's query builder. Every call returns a new query */
+  class Query {
+    #type; #fields; #filters; #historyMode;
+    constructor(type, fields, filters, historyMode) {
+      this.#type = type;
+      this.#fields = fields;
+      this.#filters = filters;
+      this.#historyMode = historyMode;
+    }
+    select(fields) {
+      return new Query(this.#type, [...this.#fields, ...(typeof fields === "string" ? [fields] : fields)], this.#filters, this.#historyMode);
+    }
+    where(field, matchType, value) {
+      return new Query(this.#type, this.#fields, [...this.#filters, { field, matchType, value }], this.#historyMode);
+    }
+    historyMode(mode) {
+      return new Query(this.#type, this.#fields, this.#filters, mode);
+    }
+    /** Iterate over the pages of results */
+    async *iterate(options) {
+      let nextToken;
+      do {
+        const page = await call("POST", typePath(this.#type) + "/query", {
+          fields: this.#fields,
+          filters: this.#filters,
+          ...(this.#historyMode ? { historyMode: this.#historyMode } : {}),
+          ...(options?.pageSize ? { pageSize: options.pageSize } : {}),
+          ...(nextToken ? { nextToken } : {})
+        });
+        yield page.results;
+        nextToken = page.nextToken;
+      } while (nextToken);
+    }
+    async execute() {
+      const results = [];
+      for await (const page of this.iterate())
+        results.push(...page);
+      return results;
+    }
+  }
+
+  const wrd = {
+    listTypes: () => call("GET", "type"),
+    query: (type) => new Query(type, [], [], null),
+    async find(type, match) {
+      let query = wrd.query(type).select(["wrdGuid"]);
+      for (const [field, value] of Object.entries(match))
+        query = query.where(field, "=", value);
+      const page = (await query.iterate({ pageSize: 2 }).next()).value ?? [];
+      if (page.length > 1)
+        throw new Error("Multiple '" + type + "' entities match " + JSON.stringify(match));
+      return page[0]?.wrdGuid ?? null;
+    },
+    async getFields(type, wrdGuid, fields) {
+      const results = await wrd.query(type).select(fields).where("wrdGuid", "=", wrdGuid).historyMode("all").execute();
+      return results[0] ?? null;
+    },
+    insert: async (type, fields) => (await call("POST", typePath(type) + "/entity", { fields })).wrdGuid,
+    update: async (type, wrdGuid, fields) => { await call("PATCH", typePath(type) + "/entity/" + encodeURIComponent(wrdGuid), { fields }); }
+  };
 
   const paddock = {
     getMeta: () => call("GET", "meta"),
+    wrd: Object.freeze(wrd),
   };
   Object.defineProperty(window, "paddock", { value: Object.freeze(paddock), enumerable: true });
 })();`;

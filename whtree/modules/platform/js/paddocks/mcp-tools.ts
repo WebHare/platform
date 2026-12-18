@@ -2,13 +2,18 @@
    behalf of a backend user. All tools check the user's paddock rights through the versions library */
 
 import type { MCPToolContext, MCPToolHandler, MCPToolResult } from "@webhare/mcp";
-import { describeEntity } from "@webhare/wrd";
+import { describeEntity, wrd, type AnySchemaType } from "@webhare/wrd";
+import { runInWork } from "@webhare/whdb";
+import { listWRDTypes } from "../../openapi/shared/wrd";
 import { listWHFSObjects, whfsType } from "@webhare/whfs";
 import { backendConfig, encryptForThisServer, type ResourceDescriptor } from "@webhare/services";
 import { listPaddocks, openPaddock, getPaddockRight, PaddockError, type Paddock, type PaddockActor, type VersionSelector } from "./paddocks";
 import { checkPaddockVersion } from "./checks";
 import { getPaddockPreviewURL } from "./page";
-import { allowedFileTypes, getExtension, textFileTypes } from "./support";
+import { allowedFileTypes, getExtension, isPaddockAppType, textFileTypes } from "./support";
+
+/** Maximum number of entities per import_entities call */
+const maxImportEntities = 1000;
 
 /** How long an upload URL is valid */
 const uploadURLValidity = 10 * 60_000;
@@ -193,3 +198,40 @@ export const publishDraftTool = (async (input, context) => run(async () => {
   const published = await paddock.publishDraft(input.note ? { note: input.note } : {});
   return { published, pageURLs: await getPaddockPageURLs(paddock.name) };
 })) satisfies MCPToolHandler<{ paddock: string; note?: string }>;
+
+export const describeDataModelTool = (async (input, context) => run(async () => {
+  const paddock = await openForTool(context, input.paddock);
+  paddock.requireRight("developer");
+  return { types: await listWRDTypes(paddock.schema.tag, { filterType: isPaddockAppType, includeFields: true }) };
+})) satisfies MCPToolHandler<{ paddock: string }>;
+
+export const importEntitiesTool = (async (input, context) => run(async () => {
+  const paddock = await openForTool(context, input.paddock);
+  paddock.requireRight("developer");
+  if (!isPaddockAppType(input.type) || !await paddock.schema.hasType(input.type))
+    throw new PaddockError("not-found", `No such type '${input.type}' in paddock '${paddock.name}'. Use describe_data_model to list the types`);
+  if (input.entities.length > maxImportEntities)
+    throw new PaddockError("invalid", `At most ${maxImportEntities} entities can be imported per call`);
+  for (const entity of input.entities)
+    for (const field of ["wrdId", "wrdType", "wrdModified", "wrdModificationDate"])
+      if (field in entity)
+        throw new PaddockError("invalid", `The field '${field}' can't be imported`);
+
+  const schema = wrd<AnySchemaType>(paddock.schema.tag);
+  try {
+    const wrdGuids = await runInWork(async () => {
+      const guids = [];
+      for (const entity of input.entities) {
+        const wrdGuid = typeof entity.wrdGuid === "string" && entity.wrdGuid ? entity.wrdGuid : schema.getNextGuid(input.type);
+        await schema.insert(input.type, { ...entity, wrdGuid });
+        guids.push(wrdGuid);
+      }
+      return guids;
+    });
+    return { imported: wrdGuids.length, wrdGuids };
+  } catch (e) {
+    if (e instanceof PaddockError)
+      throw e;
+    throw new PaddockError("invalid", `Nothing was imported: ${(e as Error).message}`);
+  }
+})) satisfies MCPToolHandler<{ paddock: string; type: string; entities: Array<Record<string, unknown>> }>;

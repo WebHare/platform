@@ -6,10 +6,11 @@ import { throwError } from "@webhare/std";
 import { createArchive } from "@webhare/zip";
 import { openMCPServer, type MCPServerConnection, type MCPToolOutput } from "@webhare/mcp";
 import { createTestUser } from "@webhare/auth/src/testusers";
+import { wrd, type AnySchemaType } from "@webhare/wrd";
 import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
-import { createPaddock, deletePaddock, listPaddocks } from "@mod-platform/js/paddocks/paddocks";
+import { createPaddock, deletePaddock, listPaddocks, type PaddockSchemaType } from "@mod-platform/js/paddocks/paddocks";
 import { getPaddockPreviewURL } from "@mod-platform/js/paddocks/page";
-import { getPaddockUploadURL, type checkDraftTool, type createUploadURLTool, type getPaddockTool, type getPreviewURLTool, type listFilesTool, type listPaddocksTool, type readFileTool } from "@mod-platform/js/paddocks/mcp-tools";
+import { getPaddockUploadURL, type checkDraftTool, type createUploadURLTool, type describeDataModelTool, type getPaddockTool, type getPreviewURLTool, type importEntitiesTool, type listFilesTool, type listPaddocksTool, type readFileTool } from "@mod-platform/js/paddocks/mcp-tools";
 
 /* Tests the paddock MCP server (platform:paddocks) as the developer and publisher of a paddock, who are backend users */
 
@@ -48,7 +49,7 @@ async function setup() {
 
 async function testServer() {
   const tools = (await asDeveloper.listTools()).map(tool => tool.name);
-  for (const tool of ["list_paddocks", "get_paddock", "create_draft", "discard_draft", "list_files", "read_file", "write_file", "delete_files", "create_upload_url", "check_draft", "get_preview_url", "publish_draft", "get_skill"])
+  for (const tool of ["list_paddocks", "get_paddock", "describe_data_model", "import_entities", "create_draft", "discard_draft", "list_files", "read_file", "write_file", "delete_files", "create_upload_url", "check_draft", "get_preview_url", "publish_draft", "get_skill"])
     test.assert(tools.includes(tool), `Tool '${tool}' should be offered`);
   test.eqPartial({ annotations: { destructiveHint: true } }, (await asDeveloper.listTools()).find(tool => tool.name === "publish_draft"));
   test.eq(/load the paddock-workflow and paddock-sandbox skills/, asDeveloper.instructions);
@@ -172,6 +173,39 @@ async function testPublishing() {
   test.eqPartial({ isError: true, content: [{ text: /no draft/ }] }, await asDeveloper.callTool("get_preview_url", { paddock: "wts-mcp" }));
 }
 
+async function testData() {
+  await runInWork(async () => {
+    const schema = wrd<PaddockSchemaType>("platform:paddock.wts-mcp", { writeMetadata: true });
+    await (await schema.createType("utmLink", { metaType: "object" })).createAttribute("baseUrl", { attributeType: "string" });
+  });
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Developers see the paddock's data model, without its configuration or WRD's built-in types
+  const model = await asDeveloper.callTool<MCPToolOutput<typeof describeDataModelTool>>("describe_data_model", { paddock: "wts-mcp" });
+  test.eq(["utmLink"], Object.keys(model.structuredContent?.types ?? {}));
+  test.eqPartial({ isError: true }, await asNobody.callTool("describe_data_model", { paddock: "wts-mcp" }));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Developers import existing data, keeping its guids and creation dates
+  const legacyGuid = crypto.randomUUID();
+  const imported = await asDeveloper.callTool<MCPToolOutput<typeof importEntitiesTool>>("import_entities", {
+    paddock: "wts-mcp", type: "utmLink", entities: [
+      { wrdGuid: legacyGuid, baseUrl: "https://www.example.net/", wrdCreated: "2026-08-01T10:00:00Z" },
+      { baseUrl: "https://www.example.org/" }
+    ]
+  });
+  test.eqPartial({ imported: 2, wrdGuids: [legacyGuid] }, { ...imported.structuredContent, wrdGuids: imported.structuredContent?.wrdGuids.slice(0, 1) });
+  const rows = await wrd<AnySchemaType>("platform:paddock.wts-mcp").query("utmLink").select(["wrdGuid", "wrdCreated"]).where("wrdGuid", "=", legacyGuid).execute();
+  test.eq("2026-08-01T10:00:00Z", rows[0].wrdCreated?.toString());
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An import is all or nothing, and only into the app's own types
+  test.eqPartial({ isError: true, content: [{ text: /Nothing was imported/ }] }, await asDeveloper.callTool("import_entities", { paddock: "wts-mcp", type: "utmLink", entities: [{ baseUrl: "ok" }, { noSuchField: "x" }] }));
+  test.eq(2, (await wrd<AnySchemaType>("platform:paddock.wts-mcp").query("utmLink").select("wrdId").execute()).length);
+  test.eqPartial({ isError: true, content: [{ text: /No such type 'paddockVersions'/ }] }, await asDeveloper.callTool("import_entities", { paddock: "wts-mcp", type: "paddockVersions", entities: [{}] }));
+  test.eqPartial({ isError: true, content: [{ text: /'wrdId' can't be imported/ }] }, await asDeveloper.callTool("import_entities", { paddock: "wts-mcp", type: "utmLink", entities: [{ wrdId: 1 }] }));
+}
+
 test.runTests([
   setup,
   testServer,
@@ -179,4 +213,5 @@ test.runTests([
   testPreviewURL,
   testUploadURL,
   testPublishing,
+  testData,
 ]);
