@@ -522,10 +522,6 @@ components:
         $ref: "#/components/schemas/WHFSInstance"
 
     ## WRD API
-    MetaType:
-      type: string
-      enum: [object, attachment, link, domain]
-
     WRDSchema:
       type: object
       additionalProperties: false
@@ -535,125 +531,24 @@ components:
           type: string
           description: The name of the WRD schema
 
+    MetaType:
+      $ref: "../shared/wrd.yml#/components/schemas/MetaType"
     CreateEntityBody:
-      type: object
-      additionalProperties: false
-      required: [fields]
-      properties: # NOTE wrap the fields so we have room for other import parameters, eg 'temp' or something like ifnew/entitykey for upsert like actions
-        fields:
-          $ref: "#/components/schemas/EntityFields"
-
+      $ref: "../shared/wrd.yml#/components/schemas/CreateEntityBody"
     UpdateEntityBody:
-      type: object
-      additionalProperties: false
-      required: [fields]
-      properties: # NOTE wrap the fields so we have room for other import parameters, eg de-temp. historymode?
-        fields:
-          $ref: "#/components/schemas/EntityFields"
-
+      $ref: "../shared/wrd.yml#/components/schemas/UpdateEntityBody"
     EntityFields:
-      type: object
-      additionalProperties: true
-      properties:
-        wrdGuid:
-          type: string
-          description: The entity's guid
-          format: uuid
-        wrdTag:
-          type: string
-          description: The entity's tag
-          pattern: "^[A-Z][A-Z0-9_]{1,63}$"
-
+      $ref: "../shared/wrd.yml#/components/schemas/EntityFields"
     CreateEntityResult:
-      type: object
-      additionalProperties: false
-      properties:
-        wrdGuid:
-          type: string
-          description: The new entity's guid
-          format: uuid
-
+      $ref: "../shared/wrd.yml#/components/schemas/CreateEntityResult"
     Type:
-      type: object
-      additionalProperties: false
-      required: [metaType]
-      properties:
-        metaType:
-          $ref: "#/components/schemas/MetaType"
-
+      $ref: "../shared/wrd.yml#/components/schemas/Type"
     Types:
-      type: object
-      #patternProperties: # "^[a-z][A-Z0-9_]{0,63}$": # the type's camelcased tag
-      additionalProperties: # the type's camelcased tag
-        $ref: "#/components/schemas/Type"
-
+      $ref: "../shared/wrd.yml#/components/schemas/Types"
     TypeQuery:
-      type: object
-      additionalProperties: false
-      properties:
-        filters:
-          type: array
-          items:
-            type: object
-            additionalProperties: false
-            required:
-              - field
-              - matchType
-              - value
-            properties:
-              field:
-                type: string
-                description: The field to filter on
-              matchType:
-                type: string
-                description: The match type (e.g., '=', '!=', '>', '<', etc.)
-              value:
-                oneOf:
-                  - const: null
-                  - type: string
-                  - type: number
-                  - type: boolean
-                  - type: array
-                    items:
-                      type: string
-                  - type: array
-                    items:
-                      type: number
-                description: The value to match against the field
-        fields:
-          type: array
-          items:
-            type: string
-        historyMode:
-          type: string
-          enum: [now, active, all, unfiltered]
-          description: |
-            Which entities to consider. Defaults to 'now' (entities that are live right now).
-            'active' adds temporary entities, 'all' returns all non-temporary entities including closed and
-            future ones, 'unfiltered' returns everything
-        pageSize:
-          type: integer
-          minimum: 1
-          maximum: 1000
-          description: The number of results to return per page. Defaults to 1000
-        nextToken:
-          type: string
-          description: The token received from your previous query. The rest of the query should be resent unchanged.
-
+      $ref: "../shared/wrd.yml#/components/schemas/TypeQuery"
     TypeQueryResult:
-      type: object
-      additionalProperties: false
-      required: [results]
-      properties:
-        results:
-          type: array
-          description: The matching entities, each containing the requested fields
-          items:
-            type: object
-            additionalProperties: true
-        nextToken:
-          type: string
-          description: A token to retrieve the next page of results. If not present, there are no more results.
+      $ref: "../shared/wrd.yml#/components/schemas/TypeQueryResult"
 
     CreateApiTokenBody:
       type: object
