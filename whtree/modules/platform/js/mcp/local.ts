@@ -2,13 +2,15 @@
    a chatbot offering them to a model) without going through the HTTP endpoint and OAuth2 */
 
 import { describeEntity, wrd } from "@webhare/wrd";
+import { throwError } from "@webhare/std";
 import { getOpenIDIssuer, type WRDAuthAccountStatus } from "@webhare/auth";
 import { getAuthSettings } from "@webhare/auth/src/support";
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
-import type { MCPToolDefinition, MCPToolResult } from "@webhare/mcp";
+import type { MCPPrompt, MCPPromptResult, MCPResource, MCPResourceContents, MCPSkill, MCPToolDefinition, MCPToolResult } from "@webhare/mcp";
 import { MCPProtocolError } from "@webhare/mcp/src/client";
 import { getMCPServerDeclaration, getMCPServerURL, getMCPServerWRDSchema } from "./servers";
 import { callTool, describeTool, getMCPServerInstructions, getTools, JSONRPCErrors, prepareToolCall } from "./tools";
+import { getSkillEntry, getSkillPrompt, listSkillEntries, listSkillPrompts, listSkillResources, readSkillResource } from "./skills";
 
 /** Description of a declared MCP server, as returned by {@link describeMCPServer} */
 export type MCPServerDescription = {
@@ -93,6 +95,22 @@ export interface MCPServerConnection {
       @param args - Arguments for the tool
       @throws MCPProtocolError (code -32602) if the server offers no tool with this name */
   callTool<Structured extends Record<string, unknown> = Record<string, unknown>>(name: string, args?: Record<string, unknown>): Promise<MCPToolResult<Structured>>;
+  /** List the resources offered by the server (the files of its skills), as resources/list does over HTTP */
+  listResources(): Promise<MCPResource[]>;
+  /** Read a resource, as resources/read does over HTTP
+      @throws MCPProtocolError (code -32002) if the server has no such resource */
+  readResource(uri: string): Promise<MCPResourceContents[]>;
+  /** List the prompts offered by the server (its skills), as prompts/list does over HTTP */
+  listPrompts(): Promise<MCPPrompt[]>;
+  /** Get a prompt, as prompts/get does over HTTP
+      @throws MCPProtocolError (code -32602) if the server has no such prompt */
+  getPrompt(name: string): Promise<MCPPromptResult>;
+  /** List the skills offered by the server, as skills/list does over HTTP */
+  listSkills(): Promise<MCPSkill[]>;
+  /** Get a skill, as skills/get does over HTTP
+      @param uri - URI of the skill's SKILL.md
+      @throws MCPProtocolError (code -32602) if the server has no such skill */
+  getSkill(uri: string): Promise<MCPSkill>;
 }
 
 class LocalMCPServerConnection implements MCPServerConnection {
@@ -127,6 +145,33 @@ class LocalMCPServerConnection implements MCPServerConnection {
       user: this.user,
       scopes: [...this.scopes]
     }) as MCPToolResult<Structured>;
+  }
+
+  async listResources(): Promise<MCPResource[]> {
+    return await listSkillResources(this.server);
+  }
+
+  async readResource(uri: string): Promise<MCPResourceContents[]> {
+    const contents = await readSkillResource(this.server, uri);
+    if (!contents)
+      throw new MCPProtocolError("resources/read", JSONRPCErrors.ResourceNotFound, `Resource not found: ${uri}`);
+    return [contents];
+  }
+
+  async listPrompts(): Promise<MCPPrompt[]> {
+    return listSkillPrompts(this.server);
+  }
+
+  async getPrompt(name: string): Promise<MCPPromptResult> {
+    return await getSkillPrompt(this.server, name) ?? throwError(new MCPProtocolError("prompts/get", JSONRPCErrors.InvalidParams, `Unknown prompt: ${name}`));
+  }
+
+  async listSkills(): Promise<MCPSkill[]> {
+    return await listSkillEntries(this.server);
+  }
+
+  async getSkill(uri: string): Promise<MCPSkill> {
+    return await getSkillEntry(this.server, uri) ?? throwError(new MCPProtocolError("skills/get", JSONRPCErrors.InvalidParams, `Unknown skill: ${uri}`));
   }
 }
 
