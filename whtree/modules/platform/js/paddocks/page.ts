@@ -2,13 +2,17 @@
 
    The page serves the app's index.html to users with a right on the paddock, sandboxed (an opaque origin of its own),
    with the `paddock` script and a token injected. The app's other files are served from an unguessable path per
-   version below /.wh/ea/paddock/, which the page sets as the document's <base>. */
+   version below /.wh/ea/paddock/, which the page sets as the document's <base>.
 
-import { createWebResponse, HTTPErrorCode, type ContentPageRequest, type WebRequest, type WebResponse } from "@webhare/router";
+   Developers can also preview a paddock without a page, at /.wh/paddock/preview/<paddock>/ on the backend. */
+
+import { createRedirectResponse, createWebResponse, HTTPErrorCode, type ContentPageRequest, type WebRequest, type WebResponse } from "@webhare/router";
 import type { CPageRequest } from "@webhare/router/src/siterequest";
 import { wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { getCookieBasedUser } from "@webhare/auth/src/authfrontend";
 import { encodeString } from "@webhare/std";
+import { backendConfig } from "@webhare/services";
+import { getApplyTesterForURL, type WRDAuthPluginSettings } from "@webhare/whfs/src/applytester";
 import { openPaddock, PaddockError, type Paddock, type VersionSelector } from "./paddocks";
 import { createPaddockToken } from "./token";
 import { getInjectedScript, insertIntoHead } from "./injected";
@@ -19,6 +23,8 @@ import { timingSafeEqual } from "node:crypto";
 export const paddockAssetsPath = "/.wh/ea/paddock/";
 /** Path at which the paddock API is mounted (on every host) */
 export const paddockAPIPath = "/.wh/paddock/api/";
+/** Path below which developers can preview paddocks (on the backend only) */
+export const paddockPreviewPath = "/.wh/paddock/preview/";
 
 /** The sandbox the app runs in. No allow-same-origin: the app gets an opaque origin of its own */
 const sandboxPolicy = "sandbox allow-scripts allow-forms allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox";
@@ -74,20 +80,49 @@ export async function renderPaddockPage(req: ContentPageRequest): Promise<WebRes
     throw new Error(`The paddock page must be rendered dynamically`);
 
   const url = new URL(req.webRequest.url);
-
   const { paddock: paddockName } = await req.getInstance("platform:filetypes.paddock");
   if (!isValidPaddockName(paddockName))
     return errorPage(HTTPErrorCode.NotFound, "This page doesn't refer to a paddock", url.origin);
 
   const wrdauth = await (req as CPageRequest)._applyTester.getWRDAuth();
-  if (!wrdauth.wrdSchema || !wrdauth.cookieName)
+  return serveApp(req.webRequest, url, paddockName, wrdauth, { requireDeveloper: false });
+}
+
+/** Get the URL at which developers can preview a paddock on the backend (without a paddock page)
+ * @param version - The version to preview: the published version if not set
+ */
+export function getPaddockPreviewURL(paddockName: string, version?: VersionSelector): string {
+  const url = new URL(`${paddockPreviewPath}${paddockName}/`, backendConfig.backendURL);
+  if (version !== undefined && version !== "published")
+    url.searchParams.set("version", String(version));
+  return url.toString();
+}
+
+/** Serve the previews of paddocks on the backend: /.wh/paddock/preview/<paddock>/. Only developers and publishers of a
+    paddock may use it, logged in to the backend */
+export async function paddockPreviewRouter(req: WebRequest): Promise<WebResponse> {
+  const url = new URL(req.url);
+  const backendURL = new URL(backendConfig.backendURL);
+  const parts = /^\/\.wh\/paddock\/preview\/([^/]+)(\/?)$/.exec(url.pathname);
+  if (url.origin !== backendURL.origin || !parts || !isValidPaddockName(parts[1]))
+    return errorPage(HTTPErrorCode.NotFound, "Not found", url.origin);
+  if (!parts[2]) //the app's relative URLs need the slash
+    return createRedirectResponse(url.origin + url.pathname + "/" + url.search);
+
+  const wrdauth = await (await getApplyTesterForURL(backendURL.toString()))?.getWRDAuth();
+  return serveApp(req, url, parts[1], wrdauth ?? null, { requireDeveloper: true });
+}
+
+/** Serve a paddock app's index.html to the user logged in with the wrdauth settings, if the user may see the requested version */
+async function serveApp(webRequest: WebRequest, url: URL, paddockName: string, wrdauth: WRDAuthPluginSettings | null, options: { requireDeveloper: boolean }): Promise<WebResponse> {
+  if (!wrdauth?.wrdSchema || !wrdauth.cookieName)
     return errorPage(HTTPErrorCode.InternalServerError, "Paddocks require a site with wrdauth", url.origin);
   if (wrdauth.sameSite === "None") //the browser would send the login cookie along with the app's own requests
     return errorPage(HTTPErrorCode.InternalServerError, "Paddocks can't be used on sites with SameSite=None login cookies", url.origin);
 
-  const session = await getCookieBasedUser(req.webRequest, wrd<WRDSchemaLike["wrd:idp"]>(wrdauth.wrdSchema), wrdauth);
+  const session = await getCookieBasedUser(webRequest, wrd<WRDSchemaLike["wrd:idp"]>(wrdauth.wrdSchema), wrdauth);
   if (!session)
-    return errorPage(HTTPErrorCode.Unauthorized, "You need to log in to use this application", url.origin);
+    return errorPage(HTTPErrorCode.Unauthorized, options.requireDeveloper ? "You need to log in to the WebHare backend to preview this application" : "You need to log in to use this application", url.origin);
 
   const versionParam = parseVersionParam(url.searchParams.get("version"));
   if (!versionParam)
@@ -97,10 +132,12 @@ export async function renderPaddockPage(req: ContentPageRequest): Promise<WebRes
   try {
     const { wrdGuid } = await wrd<WRDSchemaLike["wrd:idp"]>(wrdauth.wrdSchema).getFields("wrdPerson", session.user, ["wrdGuid"], { allowMissing: true }) ?? { wrdGuid: "" };
     paddock = await openPaddock(paddockName, { actor: { userId: session.user, userGuid: wrdGuid } });
+    if (options.requireDeveloper)
+      paddock.requireRight("developer");
     version = await paddock.getVersion(versionParam);
   } catch (e) {
     if (e instanceof PaddockError && e.code === "access-denied")
-      return errorPage(HTTPErrorCode.NotFound, "No such version", url.origin); //users may not know whether a draft exists
+      return errorPage(HTTPErrorCode.NotFound, options.requireDeveloper ? "No such paddock, or you may not preview it" : "No such version", url.origin); //users may not know whether a draft exists
     if (e instanceof PaddockError && e.code === "not-found")
       return errorPage(HTTPErrorCode.NotFound, versionParam === "published" ? "This application hasn't been published yet, or you don't have access to it" : "No such version", url.origin);
     throw e;

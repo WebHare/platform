@@ -27,8 +27,8 @@ Versions are numbered 1, 2, 3...
      stale files from earlier builds disappear. The response includes the check results.
    - **Without a shell**: `write_file` per file (`encoding: "base64"` for binary files) and `delete_files`.
 1. Run `check_draft` and fix all errors. Fix warnings unless you know they don't matter.
-1. Give the user the URL from `get_preview_url` to test the draft. It only works for a developer who is logged in to
-   the site, so you usually can't open it yourself.
+1. Give the user the preview URL from `get_preview_url` to test the draft. It only works for a developer who is logged
+   in to the WebHare backend, so you usually can't open it yourself.
 1. Publish with `publish_draft` **only when the user explicitly asks for it**, with a short note of what changed.
    All users of the app get the new version right away. After publishing there is no draft until someone creates a
    new one.

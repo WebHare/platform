@@ -308,7 +308,7 @@
       <text tid="files">Files</text>
       <text tid="limits">Limits</text>
       <text tid="newpaddock">New paddock</text>
-      <text tid="nopage">(none yet: create a Paddock page in a site to preview)</text>
+      <text tid="nopage">(none)</text>
       <text tid="preview">Preview</text>
       <text tid="publishdraft">Publish</text>
       <text tid="title">Paddocks</text>

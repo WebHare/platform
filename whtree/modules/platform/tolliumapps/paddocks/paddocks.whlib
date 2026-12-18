@@ -69,7 +69,6 @@ PUBLIC STATIC OBJECTTYPE Main EXTEND TolliumScreenBase <
                , note
                , isdraft := state = "draft"
                , canpublish := this->paddock.paddock_right = "publisher"
-               , haspage := Length(this->paddock.page_urls) > 0
             FROM this->paddock.versions
         : RECORD[];
     IF (current != 0 AND RecordExists(SELECT FROM ^versions->rows WHERE rowkey = current))
@@ -140,7 +139,7 @@ PUBLIC STATIC OBJECTTYPE Main EXTEND TolliumScreenBase <
   }
 
   MACRO DoPreview(OBJECT openhandler) {
-    STRING url := this->paddock.page_urls[0];
+    STRING url := this->paddock.preview_url;
     RECORD selection := ^versions->selection;
     IF (selection.statecode = "draft")
       url := url || "?version=draft";

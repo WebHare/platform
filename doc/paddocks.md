@@ -26,11 +26,13 @@ the backend app; `openPaddock(name, { actor })` checks every operation against t
 
 1. Create the paddock in the **Paddocks** app (sysops), or with `createPaddock()`.
 2. Grant `platform:paddockuser`, `-developer` or `-publisher` on it to users or roles in the user management.
-3. Add a page of type **Paddock** (`platform:filetypes.paddock`) to a site with wrdauth, and enter the paddock's name.
-   The site decides the app's URL. Sites with `SameSite=None` login cookies are refused.
-4. Developers build the app with an AI tool connected to the paddock MCP server (see below), or upload a ZIP in the
-   Paddocks app. They test the draft at the page's URL with `?version=draft`.
-5. A publisher publishes the draft in the app or through the MCP server.
+3. Developers build the app with an AI tool connected to the paddock MCP server (see below), or upload a ZIP in the
+   Paddocks app. They test the draft at its preview URL on the backend, `/.wh/paddock/preview/<paddock>/?version=draft`
+   (the Preview button in the app), while logged in to the backend.
+4. A publisher publishes the draft in the app or through the MCP server.
+5. Add a page of type **Paddock** (`platform:filetypes.paddock`) to a site with wrdauth, and enter the paddock's name,
+   to make the published version available to its users. The site decides the app's URL. Sites with `SameSite=None`
+   login cookies are refused.
 
 ## How an app is served
 
@@ -46,7 +48,11 @@ The paddock page checks the wrdauth session and the user's right, and serves the
   `localStorage` and `sessionStorage`;
 - `Cache-Control: no-store`.
 
-`?version=draft` or `?version=<number>` opens other versions for developers and sysops. `README.md` and `AGENTS.md` in
+`?version=draft` or `?version=<number>` opens other versions for developers and sysops.
+
+The preview at `/.wh/paddock/preview/<paddock>/` on the backend serves the app in the same way, without a paddock page,
+to developers and publishers of the paddock who are logged in to the backend (`system:usermgmt`). It's meant for
+testing: the app sees the backend user, not a user of the site where it will be published. `README.md` and `AGENTS.md` in
 the root of a version are stored but never served.
 
 The injected token is encrypted for this server and bound to the paddock, version, user and the user's wrdauth session:

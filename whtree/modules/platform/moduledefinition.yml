@@ -85,14 +85,14 @@ mcpTools:
   list_paddocks:
     addToServers: [paddocks]
     title: List paddocks
-    description: "Lists the paddocks (apps) you may develop or publish: name, title, your right (developer or publisher), the number of the draft and the published version (null if none), and the URLs of the pages that show the app"
+    description: "Lists the paddocks (apps) you may develop or publish: name, title, your right (developer or publisher), the number of the draft and the published version (null if none), the URL to preview it on the backend and the URLs of the pages that show the app"
     annotations:
       readOnlyHint: true
     onCall: js/paddocks/mcp-tools.ts#listPaddocksTool
   get_paddock:
     addToServers: [paddocks]
     title: Get paddock
-    description: "Details of a paddock: your right, its limits (total size in bytes, number of files, allowed file extensions), all versions with their state (draft, published, archived), author, creation date and live period, and the URLs of the pages that show it"
+    description: "Details of a paddock: your right, its limits (total size in bytes, number of files, allowed file extensions), all versions with their state (draft, published, archived), author, creation date and live period, the URL to preview it on the backend and the URLs of the pages that show it"
     annotations:
       readOnlyHint: true
     inputSchema:
@@ -212,7 +212,7 @@ mcpTools:
   get_preview_url:
     addToServers: [paddocks]
     title: Get preview URL
-    description: "Returns the URLs at which the user can test the paddock's draft. They only work for a developer of the paddock who is logged in to the site, so you usually can't open them yourself: give them to the user"
+    description: "Returns the URL at which the user can test the paddock's draft on the WebHare backend, and the URLs of the pages that show the paddock. They only work for a developer of the paddock who is logged in (to the backend for the preview URL, to the site for the pages), so you usually can't open them yourself: give them to the user"
     annotations:
       readOnlyHint: true
     inputSchema:

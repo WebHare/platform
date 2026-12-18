@@ -11,6 +11,7 @@ import { decodeWRDGuid } from "@webhare/wrd/src/wrdsupport";
 import { createPaddock, deletePaddock, getPaddockRight, listPaddocks, openPaddock, PaddockError, type Paddock } from "./paddocks";
 import { checkPaddockVersion } from "./checks";
 import { getPaddockPageURLs } from "./mcp-tools";
+import { getPaddockPreviewURL } from "./page";
 
 async function isSysop(userId: number) {
   return await getAuthorizationInterface(userId).hasRight("system:sysop");
@@ -83,6 +84,7 @@ export async function getPaddockForHS({ userId, name }: { userId: number; name: 
     paddockRight: paddock.right,
     limits: await paddock.getLimits(),
     pageUrls: await getPaddockPageURLs(paddock.name),
+    previewUrl: getPaddockPreviewURL(paddock.name),
     versions: versions.map(version => ({
       number: version.number,
       state: version.state,

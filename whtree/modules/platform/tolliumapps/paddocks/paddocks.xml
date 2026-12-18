@@ -31,7 +31,7 @@
         <enableon source="versions" min="1" max="1" checkflags="isdraft" />
       </uploadaction>
       <windowopenaction name="preview" onwindowopen="dopreview">
-        <enableon source="versions" min="1" max="1" checkflags="haspage" />
+        <enableon source="versions" min="1" max="1" />
       </windowopenaction>
     </actions>
 
@@ -69,7 +69,7 @@
       <list name="versions"
             height="2pr"
             borders="none"
-            flags="isdraft canpublish haspage"
+            flags="isdraft canpublish"
             gid=".versioncolumns"
             openaction="files"
             rowkeytype="integer"

@@ -3,7 +3,7 @@ import { loadlib, type HSVMObject } from "@webhare/harescript";
 import { db, runInWork } from "@webhare/whdb";
 import { whfsType } from "@webhare/whfs";
 import { prepareLogin } from "@webhare/auth/src/identity";
-import { prepAuthForURL } from "@webhare/auth/src/support";
+import { getPrimaryUserSchemaTag, prepAuthForURL } from "@webhare/auth/src/support";
 import { throwError } from "@webhare/std";
 import { describeEntity } from "@webhare/wrd";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
@@ -11,6 +11,8 @@ import { createPaddock, deletePaddock, listPaddocks, openPaddock } from "@mod-pl
 import { insertIntoHead } from "@mod-platform/js/paddocks/injected";
 import { handleCrossOriginResourceSharing } from "@mod-platform/js/webserver/cors";
 import { IncomingWebRequest } from "@webhare/router/src/request";
+import { getPaddockPreviewURL } from "@mod-platform/js/paddocks/page";
+import { createTestUser } from "@webhare/auth/src/testusers";
 
 /* Tests the paddock page, the assets router and the paddock API, as a browser would use them: the page with the
    login cookie, the API and the assets without cookies and with 'Origin: null' */
@@ -71,8 +73,8 @@ async function setup() {
   const rightsApi = await loadlib("mod::wrd/lib/auth.whlib").GetWRDAuthUserAPI(hsWRDSchema);
   const sysop = await rightsApi.GetUser(test.getUser("sysop").wrdId) as HSVMObject;
   await runInWork(async () => {
-    for (const [login, right] of [["publisher", "platform:paddockpublisher"], ["developer", "platform:paddockdeveloper"], ["user", "platform:paddockuser"]]) {
-      const grantee = await rightsApi.GetUser(test.getUser(login).wrdId) as HSVMObject;
+    for (const [username, right] of [["publisher", "platform:paddockpublisher"], ["developer", "platform:paddockdeveloper"], ["user", "platform:paddockuser"]]) {
+      const grantee = await rightsApi.GetUser(test.getUser(username).wrdId) as HSVMObject;
       await sysop.UpdateGrant("grant", right, id, grantee, {});
     }
     await sysop.UpdateGrant("grant", "platform:paddockuser", otherId, await rightsApi.GetUser(test.getUser("publisher").wrdId) as HSVMObject, {});
@@ -250,6 +252,50 @@ async function testAPI() {
   test.eq(401, (await getMeta(apiBase, token)).status);
 }
 
+async function testPreview() {
+  //Backend users: a developer of wts-page and a user without rights. Test users grant the paddock right to themselves
+  const developer = await createTestUser();
+  const nobody = await createTestUser();
+  const hsWRDSchema = await loadlib("mod::wrd/lib/api.whlib").openWRDSchema(await getPrimaryUserSchemaTag());
+  const rightsApi = await loadlib("mod::wrd/lib/auth.whlib").GetWRDAuthUserAPI(hsWRDSchema);
+  const { id } = await openPaddock("wts-page");
+  await runInWork(async () => {
+    const user = await rightsApi.GetUser(developer.wrdId) as HSVMObject;
+    await user.UpdateGrant("grant", "platform:paddockdeveloper", id, user, { allowselfassignment: true });
+  });
+
+  const previewURL = getPaddockPreviewURL("wts-page");
+  const backendLogin = async (userId: number) => {
+    const setAuth = await prepareLogin(await prepAuthForURL(previewURL, null), userId);
+    return `${setAuth.idCookie}=${encodeURIComponent(setAuth.value)}`;
+  };
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Developers logged in to the backend preview a paddock without a paddock page
+  const developerCookie = await backendLogin(developer.wrdId);
+  const published = await getPage(developerCookie, "", previewURL);
+  test.eq(200, published.response.status);
+  test.eq(/<title>v1<\/title>/, published.html);
+  test.eq(/sandbox allow-scripts/, published.response.headers.get("Content-Security-Policy"));
+  test.eq(new URL(previewURL).origin + "/.wh/ea/paddock/wts-page/", published.base!.replace(/1-[^/]+\/$/, ""));
+
+  const draft = await getPage(developerCookie, "", getPaddockPreviewURL("wts-page", "draft"));
+  test.eq(/<body>draft<\/body>/, draft.html);
+  test.eqPartial({ version: { number: 2, state: "draft" } }, await (await getMeta(draft.config!.apiBase, draft.config!.token)).json());
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Others get nothing: without a login, without the developer right, or with a site login only
+  test.eq(401, (await getPage(null, "", previewURL)).response.status);
+  test.eq(404, (await getPage(await backendLogin(nobody.wrdId), "", previewURL)).response.status);
+  test.eq(401, (await getPage(await login("developer"), "", previewURL)).response.status, "A login on the site isn't a backend login");
+  test.eq(404, (await getPage(developerCookie, "", getPaddockPreviewURL("wts-other"))).response.status);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The URL needs its slash, as the app's relative URLs depend on it
+  const noSlash = await fetch(previewURL.replace(/\/$/, "") + "?version=draft", { headers: { Cookie: developerCookie }, redirect: "manual" });
+  test.eq(previewURL + "?version=draft", noSlash.headers.get("Location"));
+}
+
 test.runTests([
   setup,
   testInsertIntoHead,
@@ -257,4 +303,5 @@ test.runTests([
   testPage,
   testAssets,
   testAPI,
+  testPreview,
 ]);

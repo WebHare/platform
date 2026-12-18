@@ -7,6 +7,7 @@ import { listWHFSObjects, whfsType } from "@webhare/whfs";
 import { backendConfig, encryptForThisServer, type ResourceDescriptor } from "@webhare/services";
 import { listPaddocks, openPaddock, getPaddockRight, PaddockError, type Paddock, type PaddockActor, type VersionSelector } from "./paddocks";
 import { checkPaddockVersion } from "./checks";
+import { getPaddockPreviewURL } from "./page";
 import { allowedFileTypes, getExtension, textFileTypes } from "./support";
 
 /** How long an upload URL is valid */
@@ -79,6 +80,7 @@ export const listPaddocksTool = (async (_input, context) => run(async () => {
       right,
       draft: versions.find(_ => _.state === "draft")?.number ?? null,
       published: versions.find(_ => _.state === "published")?.number ?? null,
+      previewURL: getPaddockPreviewURL(info.name),
       pageURLs: await getPaddockPageURLs(info.name)
     });
   }
@@ -94,6 +96,7 @@ export const getPaddockTool = (async (input, context) => run(async () => {
     right: paddock.right,
     limits: { ...await paddock.getLimits(), allowedExtensions: Object.keys(allowedFileTypes) },
     versions: await paddock.listVersions(),
+    previewURL: getPaddockPreviewURL(paddock.name),
     pageURLs: await getPaddockPageURLs(paddock.name)
   };
 })) satisfies MCPToolHandler<{ paddock: string }>;
@@ -178,11 +181,10 @@ export const getPreviewURLTool = (async (input, context) => run(async () => {
   const paddock = await openForTool(context, input.paddock);
   paddock.requireRight("developer");
   const draft = await paddock.getVersion("draft");
-  const urls = (await getPaddockPageURLs(paddock.name)).map(url => url + "?version=draft");
   return {
     draft: draft.number,
-    urls,
-    ...urls.length ? {} : { note: "No page in a site shows this paddock yet. Ask a site editor or sysop to add a paddock page for it" }
+    previewURL: getPaddockPreviewURL(paddock.name, "draft"),
+    pageURLs: (await getPaddockPageURLs(paddock.name)).map(url => url + "?version=draft")
   };
 })) satisfies MCPToolHandler<{ paddock: string }>;
 

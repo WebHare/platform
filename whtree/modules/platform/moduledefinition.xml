@@ -82,6 +82,7 @@
     <webrule path="allroots:/.wh/ea/paddock/" match="initial" router="/js/paddocks/page.ts#paddockAssetsRouter" />
     <openapi path="allroots:/.wh/paddock/api/" service="paddock" />
     <webrule path="allroots:/.wh/paddock/upload/" match="initial" allowallmethods="true" router="/js/paddocks/upload.ts#paddockUploadRouter" />
+    <webrule path="allroots:/.wh/paddock/preview/" match="initial" router="/js/paddocks/page.ts#paddockPreviewRouter" />
     <!-- MCP clients running in a browser (eg. claude.ai) detect and use the OAuth setup of an MCP server with cross-origin requests. Bearer tokens
          are sent in a header, not in cookies, so allowing any origin is safe. Expose WWW-Authenticate to let them read the 401 challenge. -->
     <webrule path="allroots:/.wh/mcp/" match="initial" router="/js/mcp/router.ts#mcpRouter">

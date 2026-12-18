@@ -8,6 +8,7 @@ import { openMCPServer, type MCPServerConnection, type MCPToolOutput } from "@we
 import { createTestUser } from "@webhare/auth/src/testusers";
 import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
 import { createPaddock, deletePaddock, listPaddocks } from "@mod-platform/js/paddocks/paddocks";
+import { getPaddockPreviewURL } from "@mod-platform/js/paddocks/page";
 import { getPaddockUploadURL, type checkDraftTool, type createUploadURLTool, type getPaddockTool, type getPreviewURLTool, type listFilesTool, type listPaddocksTool, type readFileTool } from "@mod-platform/js/paddocks/mcp-tools";
 
 /* Tests the paddock MCP server (platform:paddocks) as the developer and publisher of a paddock, who are backend users */
@@ -110,7 +111,8 @@ async function testPreviewURL() {
   ////////////////////////////////////////////////////////////////
   // STORY: Without a paddock page there's no preview URL
   const none = await asDeveloper.callTool<MCPToolOutput<typeof getPreviewURLTool>>("get_preview_url", { paddock: "wts-mcp" });
-  test.eqPartial({ draft: 1, urls: [], note: /No page in a site shows this paddock/ }, none.structuredContent);
+  test.eqPartial({ draft: 1, previewURL: getPaddockPreviewURL("wts-mcp", "draft"), pageURLs: [] }, none.structuredContent);
+  test.eq(/\/\.wh\/paddock\/preview\/wts-mcp\/\?version=draft$/, none.structuredContent?.previewURL);
 
   ////////////////////////////////////////////////////////////////
   // STORY: The URLs of the paddock pages showing the paddock, with ?version=draft
@@ -124,7 +126,7 @@ async function testPreviewURL() {
   await page.refresh();
   const pageURL = page.link ?? throwError("No URL for the paddock page");
   const urls = await asDeveloper.callTool<MCPToolOutput<typeof getPreviewURLTool>>("get_preview_url", { paddock: "wts-mcp" });
-  test.eq([pageURL + "?version=draft"], urls.structuredContent?.urls);
+  test.eq([pageURL + "?version=draft"], urls.structuredContent?.pageURLs);
 }
 
 async function testUploadURL() {
