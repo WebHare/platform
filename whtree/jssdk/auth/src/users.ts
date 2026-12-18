@@ -405,9 +405,7 @@ async function getPasswordResetTargetURL(siteURL: string, loginPage: string | nu
   if (!webRoot)
     throw new UserManagementError(`Cannot find the site containing '${siteURL}'`);
   try {
-    const loginPageURL = await resolveLoginPageURL(loginPage, webRoot);
-    //HareScript's wrdauth plugin always adds a trailing slash to a currentsite:: login page, so the page doesn't have to redirect (and drop the token)
-    return loginPage.startsWith("currentsite::") && !loginPageURL.endsWith("/") ? loginPageURL + "/" : loginPageURL;
+    return await resolveLoginPageURL(loginPage, webRoot);
   } catch (e) {
     throw new UserManagementError(`Cannot find the login page for '${siteURL}': ${(e as Error).message}`);
   }
