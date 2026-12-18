@@ -10,10 +10,16 @@ export abstract class JSFormElement<ValueType> extends HTMLElement implements Fo
   static formAssociated = true;
   static observedAttributes = ["required", "disabled"];
 
-  // #internals = this.attachInternals();
+  #internals: ElementInternals | undefined;
 
   constructor() {
     super();
+  }
+
+  /** The ElementInternals of this element, attached on first use. Subclasses should use this instead of calling
+      attachInternals() themselves: that can only be called once, so it fails once a base class used the internals */
+  protected get internals(): ElementInternals {
+    return this.#internals ??= this.attachInternals();
   }
 
   get name() {

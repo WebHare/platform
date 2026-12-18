@@ -1,7 +1,7 @@
 import * as test from '@mod-system/js/wh/testframework';
 import { loadImage } from '@webhare/dompack';
 import { prepareUpload } from '@webhare/test-frontend';
-import { getFormData, type FormFileValue } from '@webhare/forms';
+import { getFormData, type FormFileValue, type ImgEditElement } from '@webhare/forms';
 
 interface RTDForm {
   file: FormFileValue[];
@@ -34,6 +34,15 @@ test.runTests(
         test.assert(imgurl, 'no image url');
         const imginfo = await loadImage(imgurl);
         test.eq(450, Math.floor(imginfo.naturalWidth)); //should be portrait even though we uploaded landscape
+
+        //styling hooks: the filled state, parts and the (by default hidden) filename
+        test.assert(test.qR('#rtdtest-img').matches(':state(filled)'), 'should be in filled state');
+        test.eq('image filled', imgCompRoot.querySelector('.image:not(.image--placeholder)')?.getAttribute('part'));
+        test.eq('thumbnail', imgCompRoot.querySelector('img')?.getAttribute('part'));
+        const filename = test.qR(imgCompRoot, '[part=filename]');
+        test.eq('portrait_8.jpg', filename.textContent);
+        test.eq('none', getComputedStyle(filename).display, 'filename should be hidden by default');
+
         test.click('#submitbutton');
         await test.waitForUI();
       }
@@ -54,6 +63,11 @@ test.runTests(
         const imgCompRoot = test.qR('#rtdtest-img').shadowRoot;
         test.assert(imgCompRoot);
         test.assert(imgCompRoot.querySelector('img'), 'no image present #2');
+        test.assert(test.qR('#rtdtest-img').matches(':state(filled)'), 'a prefilled field should be in filled state');
+        //a prefilled value comes with the fileName stored by the server (the test page stores it as 'testrte.img')
+        const prefilledName = (test.qR('#rtdtest-img') as ImgEditElement).value[0].fileName;
+        test.assert(prefilledName, 'the server should have sent a fileName');
+        test.eq(prefilledName, test.qR(imgCompRoot, '[part=filename]').textContent);
         const imgurl = imgCompRoot.querySelector('img')?.src;
         test.assert(imgurl, 'no image url');
         const imginfo = await loadImage(imgurl);
@@ -61,6 +75,22 @@ test.runTests(
         //save loaded image again
         test.click('#submitbutton');
         await test.waitForUI();
+      }
+    },
+    {
+      name: 'Filename for a link without fileName',
+      test: function () {
+        //not submitted, the next step reloads the page
+        const imgedit = test.qR('#rtdtest-img') as ImgEditElement;
+        const imgCompRoot = imgedit.shadowRoot!;
+
+        //falls back to the decoded last segment of an http(s) link
+        imgedit.value = [{ fileName: '', file: null, link: test.getTestSiteRoot() + 'images/my%20photo.jpg' }];
+        test.eq('my photo.jpg', test.qR(imgCompRoot, '[part=filename]').textContent);
+
+        //but not for other links, the 'path' of a data: URL isn't a name
+        imgedit.value = [{ fileName: '', file: null, link: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }];
+        test.eq('', test.qR(imgCompRoot, '[part=filename]').textContent);
       }
     },
     {
@@ -92,6 +122,36 @@ test.runTests(
           run: () => test.click(test.qR(imgCompRoot, '.image__deletebutton'))
         }, 'image should have gone away after clicking delete');
         test.assert(!test.qS(imgCompRoot, '.image__deletebutton'), 'delete button still present');
+        test.assert(!test.qR('#rtdtest-img').matches(':state(filled)'), 'should no longer be in filled state');
+
+        //the placeholder has a (by default hidden) select button that isn't a separate tab stop
+        const placeholder = test.qR(imgCompRoot, '.image--placeholder');
+        test.eq('button', placeholder.role);
+        test.eq('explain', test.qR(placeholder, '.image__explain').getAttribute('part'));
+        const selectbutton = test.qR(placeholder, '[part~=selectbutton]');
+        test.eq(-1, selectbutton.tabIndex);
+        test.eq('none', getComputedStyle(selectbutton).display, 'select button should be hidden by default');
+      }
+    },
+    {
+      name: 'Upload using the keyboard',
+      test: async function () {
+        const imgCompRoot = test.qR('#rtdtest-img').shadowRoot!;
+        test.qR(imgCompRoot, '.image--placeholder').focus();
+        prepareUpload(['/tollium_todd.res/webhare_testsuite/tollium/landscape_4.jpg']);
+        await test.pressKey('Enter');
+        await test.waitForUI();
+        test.assert(imgCompRoot.querySelector('img'), 'enter on the placeholder should have uploaded an image');
+        test.assert(test.qR('#rtdtest-img').matches(':state(filled)'));
+
+        //space works too
+        test.click(test.qR(imgCompRoot, '.image__deletebutton'));
+        test.assert(!imgCompRoot.querySelector('img'), 'image should be gone after delete');
+        test.qR(imgCompRoot, '.image--placeholder').focus();
+        prepareUpload(['/tollium_todd.res/webhare_testsuite/tollium/landscape_4.jpg']);
+        await test.pressKey(' ');
+        await test.waitForUI();
+        test.assert(imgCompRoot.querySelector('img'), 'space on the placeholder should have uploaded an image');
       }
     },
     {

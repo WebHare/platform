@@ -72,6 +72,19 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
     this.maindiv.inert = this.disabled;
   }
 
+  /** Set the `filled` custom state if any file is set, so it can be styled with `wh-imgedit:state(filled)` */
+  #updateFilledState() {
+    try {
+      if (this.isSet())
+        this.internals.states.add("filled");
+      else
+        this.internals.states.delete("filled");
+    } catch {
+      /* Chrome < 125 only accepts '--' prefixed state names and Safari < 17.4 has no `states` at all. not worth a
+         fallback, these browsers simply won't match :state(filled) */
+    }
+  }
+
   get value(): FormFileValue[] {
     return this.currentFiles;
   }
@@ -100,6 +113,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
         break;
     }
     this.currentFiles = toset;
+    this.#updateFilledState();
   }
 
   _isAcceptableType(mimetype: string) {
@@ -145,6 +159,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
     }
 
     this.currentFiles.push({ fileName: file.name, file: file, link: null });
+    this.#updateFilledState();
     this.refresh();
     dompack.dispatchCustomEvent(this, 'change', { bubbles: true, cancelable: false });
   }
@@ -154,6 +169,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
       dompack.stop(evt);
 
     this.currentFiles.splice(idx, 1);
+    this.#updateFilledState();
     this.refresh();
     dompack.dispatchCustomEvent(this, 'change', { bubbles: true, cancelable: false });
   }
