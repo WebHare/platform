@@ -12,4 +12,10 @@
     </body>
   </screen>
 
+  <screen name="exclusivetab" footerbuttons="ok" title="Exclusive Tab Test">
+    <body>
+      <textarea name="messages" height="100px" title="Messages" />
+    </body>
+  </screen>
+
 </screens>
