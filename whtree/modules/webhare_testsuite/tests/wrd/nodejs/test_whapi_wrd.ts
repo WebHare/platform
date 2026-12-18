@@ -5,6 +5,7 @@ import { getDirectOpenAPIFetch } from "@webhare/openapi-service";
 import { OpenAPIApiClient } from "@mod-platform/generated/openapi/platform/api";
 import { compareProperties, omit } from "@webhare/std";
 import { beginWork, commitWork } from "@webhare/whdb";
+import { listWRDTypes } from "@mod-platform/openapi/shared/wrd";
 // import { beginWork, commitWork } from "@webhare/whdb";
 
 let apiSysopToken = '';
@@ -217,6 +218,13 @@ async function testWRDAPIPagination() {
   test.eq(52, queryResultPage3.body.results.length);
   test.assert(!queryResultPage3.body.nextToken, "Expected no nextToken for the last page");
 
+  //A nextToken only works for the schema and type it came from
+  const otherTypeQuery = await api.post("/wrd/{schema}/type/{type}/query", {
+    pageSize: 100,
+    nextToken: queryResultPage1.body.nextToken
+  }, { params: { schema: "webhare_testsuite:testschema", type: "whuserUnit" } });
+  test.eqPartial({ status: 400, body: { error: "Invalid nextToken" } }, otherTypeQuery);
+
   const allResults = [...queryResultPage1.body.results, ...queryResultPage2.body.results, ...queryResultPage3.body.results] as Array<{ wrdContactEmail: string }>;
   allResults.sort(compareProperties("wrdContactEmail"));
   test.eq(252, allResults.length);
@@ -269,9 +277,29 @@ async function testWRDAPIHistoryMode() {
   test.eq(400, invalidMode.status);
 }
 
+async function testListWRDTypesFields() {
+  await beginWork();
+  const metaSchema = wrd<"*">("webhare_testsuite:testschema", { writeMetadata: true });
+  const arrayType = await metaSchema.createType("testWhapiArrays", { metaType: "domain" });
+  await arrayType.createAttribute("myArray", { attributeType: "array" });
+  await arrayType.createAttribute("myArray.subField", { attributeType: "string" });
+  await arrayType.createAttribute("myArray.innerArray", { attributeType: "array" });
+  await arrayType.createAttribute("myArray.innerArray.inner", { attributeType: "integer" });
+  await commitWork();
+
+  const types = await listWRDTypes("webhare_testsuite:testschema", { filterType: tag => tag === "testWhapiArrays", includeFields: true });
+  test.eq(["testWhapiArrays"], Object.keys(types));
+  const myArray = types.testWhapiArrays.fields?.find(_ => _.tag === "myArray");
+  test.eq(["innerArray", "subField"], myArray?.fields?.map(_ => _.tag).sort());
+  test.eqPartial({ attributeType: "string" }, myArray?.fields?.find(_ => _.tag === "subField"));
+  //an array in an array: its fields have their own tags, not 'myArray.innerArray.inner'
+  test.eqPartial({ attributeType: "array", fields: [{ tag: "inner", attributeType: "integer" }] }, myArray?.fields?.find(_ => _.tag === "innerArray"));
+}
+
 test.runTests([
   setup,
   testWRDAPI,
   testWRDAPIPagination,
   testWRDAPIHistoryMode,
+  testListWRDTypesFields,
 ]);
