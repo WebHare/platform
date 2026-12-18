@@ -903,6 +903,7 @@ PUBLIC STATIC OBJECTTYPE ModuleDefParser EXTEND XMLValidatorBase <
                                , shortcut :=       ParseShortcut(subchild->GetAttribute("shortcut"))
                                , line :=           subchild->linenum
                                , engine :=         subchild->GetAttribute("engine")
+                               , onstart :=        subchild->HasAttribute("onstart") ? MakeAbsoluteResourcePath(this->respath, subchild->GetAttribute("onstart")) : ""
                                ];
 
                 app := MakeMergedRecord(app, this->ParseApp(subchild));

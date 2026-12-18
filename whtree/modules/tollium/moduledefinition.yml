@@ -7,3 +7,8 @@ notifications:
   notifications.testnotification:
     tid: notifications.testnotification
     descriptionTid: notifications.testnotification-desc
+
+managedServices:
+  tsapphost: # Hosts TypeScript Tollium applications (<application onstart=...>), one worker per application
+    script: js/internal/tolliumapps/apphost.ts
+    run: on-demand

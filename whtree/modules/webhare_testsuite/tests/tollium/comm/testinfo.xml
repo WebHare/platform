@@ -13,6 +13,8 @@
   <jstest name="testlinkprotocol-jsonrpc" file="testlinkprotocol.ts">
     <arg value="jsonrpc" />
   </jstest>
+  <jstest file="testtshelloworld.ts" />
+  <jstest file="testtseventloop.ts" />
   <jstest file="testupload.ts" tags="dragdrop" />
   <jstest file="testeventserver.ts" />
   <test script="testsvg.whscr" />
