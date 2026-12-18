@@ -213,13 +213,13 @@ async function testCORS() {
   { // Fake preflight requests
     const res = await authService.invoke("OPTIONS", "/dummy", null, {
       headers: {
-        "Access-Control-Request-Method": "DELETE", // invalid method
+        "Access-Control-Request-Method": "TRACE", // invalid method
         "Access-Control-Request-Headers": "Authorization",
         "Origin": "http://localhost",
       }
     });
     test.eq(HTTPErrorCode.MethodNotAllowed, res.status);
-    test.eq(/Cannot match request method 'DELETE'/, res.headers.get("X-WebHare-CORS-Error"));
+    test.eq(/Cannot match request method 'TRACE'/, res.headers.get("X-WebHare-CORS-Error"));
   }
 
   {
