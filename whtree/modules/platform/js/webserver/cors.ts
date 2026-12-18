@@ -2,7 +2,7 @@ import { isLike } from "@webhare/hscompat";
 import type { WebRequest } from "@webhare/router";
 
 // Methods which are allowed in HTTP access control requests (uppercase!)
-const ACCESSCONTROL_ALLOWEDMETHODS = ["GET", "HEAD", "POST", "OPTIONS"];
+const ACCESSCONTROL_ALLOWEDMETHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 // Custom headers which are allowed in HTTP access control requests (lowercase!)
 const ACCESSCONTROL_ALLOWEDHEADERS = [
