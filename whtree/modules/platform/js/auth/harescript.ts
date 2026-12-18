@@ -5,7 +5,7 @@ import { buildPublicAuthData, IdentityProvider, prepareLogin, verifyAllowedToLog
 import { getAuthSettings, prepAuth, type WRDAuthPluginSettings_Request } from "@webhare/auth/src/support";
 import { defaultDateTime, toCamelCase, type ToSnakeCase } from "@webhare/hscompat";
 import { importJSObject } from "@webhare/services";
-import { wrd, WRDSchema, type AnyWRDSchema, type AuthenticationSettings } from "@webhare/wrd";
+import { wrd, WRDSchema, type AnyWRDSchema, type AuthenticationSettings, type WRDSchemaLike } from "@webhare/wrd";
 import { doLoginHeaders, mapLoginError, closeAccessToken, doPublicAuthDataCookie } from "./authservice";
 import { parseUserAgent } from "@webhare/dompack/src/browser";
 import { verifyPasswordCompliance } from "@webhare/auth/src/passwords";
@@ -16,6 +16,7 @@ import { tagToJS } from "@webhare/wrd/src/wrdsupport";
 import { parseTyped, toSnakeCase } from "@webhare/std";
 import type { PublicAuthData } from "@webhare/frontend/src/auth";
 import { runInWork } from "@webhare/whdb";
+import { createPasswordResetLink, UserManagementError } from "@webhare/auth/src/users";
 
 export type HSHeaders = Array<{ field: string; value: string; always_add: boolean }>;
 
@@ -123,6 +124,19 @@ export async function createResetPasswordLink(schemaTag: string, targetUrl: stri
     authAuditContext: mapHSAuditContext(auditContext)
   });
   return result;
+}
+
+/** HareScript bridge to createPasswordResetLink in @webhare/auth/src/users.ts, for the 'Get reset link' action in the user management application */
+export async function createUserPasswordResetLink(schemaTag: string, userId: number, siteURL: string, withCode: boolean, auditContext: AuthAuditContextHS) {
+  try {
+    const result = await createPasswordResetLink(wrd<WRDSchemaLike["system:usermgmt"]>(schemaTag), userId, siteURL, { withCode, authAuditContext: mapHSAuditContext(auditContext) });
+    return { link: result.link, verifier: result.verifier ?? "", error: "" };
+  } catch (e) {
+    //Expected failures (eg. a login page that can't be resolved) are shown to the user, anything else is a bug
+    if (e instanceof UserManagementError)
+      return { link: "", verifier: "", error: e.message };
+    throw e;
+  }
 }
 
 export async function verifyCurrentPassword(schemaTag: string, userId: number, password: string) {

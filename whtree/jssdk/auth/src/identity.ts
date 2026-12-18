@@ -940,6 +940,8 @@ export class IdentityProvider<SchemaType extends SchemaTypeDefinition> {
     authAuditContext?: AuthAuditContext;
     /** If we're hosting the password page ourself */
     selfHosted?: boolean;
+    /** Language to open the link in */
+    lang?: string;
   }): Promise<{
     /** The link to reset the password (and optionally enter the code) */
     link: string;
@@ -961,7 +963,8 @@ export class IdentityProvider<SchemaType extends SchemaTypeDefinition> {
     const link = updateURL(options?.selfHosted ? new URL(targetUrl) : getAuthPageURL(targetUrl),
       {
         wrd_pwdaction: "resetpassword",
-        _ed: tok
+        _ed: tok,
+        ...(options?.lang ? { lang: options.lang } : {})
       });
 
     return {

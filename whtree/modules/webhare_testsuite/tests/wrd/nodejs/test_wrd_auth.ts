@@ -5,7 +5,8 @@ import { AuthenticationSettings, createSchema, deleteSchema, describeEntity, ext
 import { createSigningKey, createJWT, verifyJWT, IdentityProvider, compressUUID, decompressUUID, decodeJWT, createCodeVerifier, type FrontendAuthResult, type FrontendLoginRequest } from "@webhare/auth/src/identity";
 import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthorizeFlow, type CodeChallengeMethod } from "@mod-platform/js/auth/openid.ts";
 import { addDuration, convertWaitPeriodToDate, generateRandomId, isLikeRandomId, parseTyped, throwError, updateURL } from "@webhare/std";
-import { decryptForThisServer, readLogLines, toResourcePath } from "@webhare/services";
+import { decryptForThisServer, readLogLines, readRegistryKey, toResourcePath } from "@webhare/services";
+import { createPasswordResetLink as createUserPasswordResetLink } from "@webhare/auth/src/users";
 import type { NavigateInstruction } from "@webhare/env/src/navigation";
 import type { SchemaTypeDefinition } from "@webhare/wrd/src/types";
 import { rpc } from "@webhare/rpc";
@@ -477,6 +478,9 @@ async function testAuthAPI() {
   const reset3tok = new URL(reset3.link).searchParams.get("_ed")!;
   test.eq({ link: _ => _.startsWith(returnTo), verifier: null }, reset3);
 
+  //The link can be opened in a specific language
+  test.eq("nl", new URL((await provider.createPasswordResetLink(returnTo, testuser, { lang: "nl", skipAuditLog: true })).link).searchParams.get("lang"));
+
   //Verify these links
   test.eq({ result: "ok", returnTo, needsVerifier: false, isSetPassword: false, login: "jonshow@beta.webhare.net", user: testuser }, await provider.verifyPasswordReset(reset1tok, null));
   test.eq({ result: "badverifier", returnTo, isSetPassword: true }, await provider.verifyPasswordReset(reset2tok, null));
@@ -486,6 +490,16 @@ async function testAuthAPI() {
   test.eq({ result: "ok", returnTo, needsVerifier: true, isSetPassword: true, login: "jonshow@beta.webhare.net", user: testuser }, await provider.verifyPasswordReset(reset2tok, reset2.verifier!.toLowerCase()));
 
   test.eq({ result: "ok", returnTo, isSetPassword: false, needsVerifier: false, login: "jonshow@beta.webhare.net", user: testuser }, await provider.verifyPasswordReset(reset3tok, null));
+
+  //The user management application creates links to the login page of the site, in the user's language
+  const usermgmtReset = await createUserPasswordResetLink(oidcAuthSchema, testuser, url, { withCode: true });
+  const usermgmtLink = new URL(usermgmtReset.link);
+  test.eq(new URL(url).origin, usermgmtLink.origin);
+  test.eq((await readRegistryKey("system:userrights.newuserdefaults_language")) || "en", usermgmtLink.searchParams.get("lang"), "Jon has no language, so the link should use the default language for new users");
+  test.eq(/^VC[0-9A-F]+$/, usermgmtReset.verifier);
+  test.eqPartial({ result: "ok", needsVerifier: true, user: testuser }, await provider.verifyPasswordReset(usermgmtLink.searchParams.get("_ed")!, usermgmtReset.verifier));
+  test.assert(Math.abs(decryptForThisServer("platform:passwordreset", usermgmtLink.searchParams.get("_ed")!).exp - Temporal.Now.instant().add({ hours: 72 }).epochMilliseconds) < 60_000, "Without a configured lifetime, the link should expire in 3 days");
+  await test.throws(/isn't hosted by this WebHare/, createUserPasswordResetLink(oidcAuthSchema, testuser, "https://elsewhere.example.net/"));
 
   //Update the password.
   test.eqPartial({ success: false, failedChecks: ["minlength"] }, await provider.updatePassword(testuser, "a"));

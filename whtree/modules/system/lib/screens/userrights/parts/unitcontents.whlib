@@ -1,9 +1,12 @@
 <?wh
 
 LOADLIB "wh::ipc.whlib";
+LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::internet/urls.whlib";
 
 LOADLIB "mod::tollium/lib/screenbase.whlib";
+
+LOADLIB "mod::system/lib/internal/cluster/logging.whlib";
 
 LOADLIB "mod::system/lib/screens/userrights/support.whlib";
 LOADLIB "mod::system/lib/screens/userrights/commondialogs-api.whlib";
@@ -524,10 +527,27 @@ PUBLIC STATIC OBJECTTYPE PrepareResetLink EXTEND TolliumScreenBase
   BOOLEAN FUNCTION Submit()
   {
     OBJECT work := this->BeginFeedback();
+    // Don't create a token (and audit event) for a link that won't be shown because the dialog didn't validate
+    IF(work->HasFailed())
+    {
+      work->Finish();
+      RETURN FALSE;
+    }
+    // Links to the login page of the backend, in the language of the user
+    BOOLEAN withcode := ^resettype->value = "codedresetlink";
+    RECORD resetlink := CallJS("mod::platform/js/auth/harescript.ts#createUserPasswordResetLink"
+                               , this->contexts->userapi->wrdschema->tag
+                               , this->userid
+                               , this->contexts->controller->baseurl
+                               , withcode
+                               , GetEnrichedAuditContext());
+    // Expected failures, eg. a login page that can't be found
+    IF(resetlink.error != "")
+      work->AddError(resetlink.error);
     IF(NOT work->Finish())
       RETURN FALSE;
 
-    this->RunScreen("#getresetlink", [ user := this->userid, resettype := ^resettype->value ]);
+    this->RunScreen("#getresetlink", [ link := resetlink.link, verifier := resetlink.verifier ]);
     RETURN TRUE;
   }
 >;
@@ -536,19 +556,8 @@ PUBLIC STATIC OBJECTTYPE GetResetLink EXTEND TolliumScreenBase
 <
   MACRO Init(RECORD data)
   {
-    OBJECT authplugin := this->contexts->controller->wrdauthplugin;
-    OBJECT targetuser := this->contexts->userapi->GetUser(data.user);
-    STRING resetpage := authplugin->__GetLoginPageURL() ?? this->contexts->controller->baseurl;
-    RECORD resetlink := authplugin->CreatePasswordResetLink(resetpage, data.user, [ routerpage := "resetpassword"
-                                                                                  , verifierstart := data.resettype = "directresetlink" ? "" : "VC"
-                                                                                  ]);
-
-    // Bake the user language into the reset link, so it opens in the language of the user
-    STRING link := data.resettype = "directresetlink" ? resetlink.verifiedlink : resetlink.entrylink;
-    ^resetlink->value := UpdateURLVariables(link, CELL[ lang := targetuser->language ]);
-
-    ^resetcode->visible := data.resettype = "codedresetlink";
-    IF(data.resettype = "codedresetlink")
-      ^resetcode->value := resetlink.verifier;
+    ^resetlink->value := data.link;
+    ^resetcode->visible := data.verifier != "";
+    ^resetcode->value := data.verifier;
   }
 >;
