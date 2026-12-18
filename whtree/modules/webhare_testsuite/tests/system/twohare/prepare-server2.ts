@@ -22,9 +22,7 @@ runCli({
 
     const existingSysop = await usermgmtSchema.search("wrdPerson", "wrdContactEmail", "twoharetest@beta.webhare.net");
     if (!existingSysop) {
-      let usersUnit = await usermgmtSchema.search("whuserUnit", "wrdTitle", "Users", { matchCase: false });
-      if (!usersUnit)
-        usersUnit = await usermgmtSchema.insert("whuserUnit", { wrdTitle: "Users" });
+      const [usersUnit] = await usermgmtSchema.upsert("whuserUnit", { wrdTag: "WHUSER_DEFAULTUNIT" }, {}, { ifNew: { wrdTitle: "Users" } }); //the default unit of wh user add
 
       const sysopId = await usermgmtSchema.insert("wrdPerson", {
         whuserPassword: AuthenticationSettings.fromPasswordHash("PLAIN:secret"),
