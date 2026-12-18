@@ -66,6 +66,7 @@ export async function getPaddocksForHS({ userId }: { userId: number }) {
       paddockRight: right ?? "",
       draft: versions.find(_ => _.state === "draft")?.number ?? 0,
       published: versions.find(_ => _.state === "published")?.number ?? 0,
+      pageUrl: (await getPaddockPageURLs(info.name))[0] ?? ""
     });
   }
   return { isSysop: sysop, paddocks: rows };

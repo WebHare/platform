@@ -308,6 +308,7 @@
       <text tid="files">Files</text>
       <text tid="limits">Limits</text>
       <text tid="newpaddock">New paddock</text>
+      <text tid="nopage">(none yet: create a Paddock page in a site to preview)</text>
       <text tid="preview">Preview</text>
       <text tid="publishdraft">Publish</text>
       <text tid="title">Paddocks</text>
@@ -343,6 +344,7 @@
       <textgroup gid="paddockcolumns">   <!-- tolliumapps.paddocks.paddockcolumns -->
         <text tid="draft">Draft</text>
         <text tid="name">Name</text>
+        <text tid="page">Page</text>
         <text tid="published">Published</text>
         <text tid="title">Title</text>
         <text tid="userright">Your right</text>

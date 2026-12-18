@@ -64,6 +64,7 @@
         <column name="userright" type="text" width="15x" />
         <column name="published" type="text" width="12x" />
         <column name="draft" type="text" width="12x" />
+        <column name="page" type="text" width="1pr" />
       </list>
       <list name="versions"
             height="2pr"
@@ -117,7 +118,7 @@
       </action>
     </actions>
     <toolbar>
-      <button action="deletefiles" icon="tollium:actions/delete" />
+      <button name="deletefilesbutton" action="deletefiles" tid="~delete" icon="tollium:actions/delete" />
     </toolbar>
     <body height="1pr" spacers="none">
       <list name="files" height="1pr" borders="none" gid=".columns" rowkeytype="string" selectmode="multiple" sortcolumn="path">

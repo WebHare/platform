@@ -46,6 +46,7 @@ PUBLIC STATIC OBJECTTYPE Main EXTEND TolliumScreenBase <
              , userright := paddock_right = "" ? "" : this->GetTid(".rights." || paddock_right)
              , published := published = 0 ? "" : ToString(published)
              , draft := draft = 0 ? "" : ToString(draft)
+             , page := page_url != "" ? page_url : this->GetTid(".nopage")
              , hasdraft := draft != 0
           FROM info.paddocks;
     this->OnPaddockSelect();
@@ -239,7 +240,8 @@ PUBLIC STATIC OBJECTTYPE Files EXTEND TolliumScreenBase <
     this->paddockname := data.paddock.name;
     this->version := data.version.rowkey;
     this->frame->title := this->GetTid(".filesof", data.paddock.name, ToString(data.version.rowkey));
-    ^deletefiles->visible := data.version.isdraft;
+    ^deletefiles->enabled := data.version.isdraft;
+    ^deletefilesbutton->visible := data.version.isdraft;
     this->ReloadFiles();
   }
 

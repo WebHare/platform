@@ -297,6 +297,7 @@
       <text tid="files">Bestanden</text>
       <text tid="limits">Limieten</text>
       <text tid="newpaddock">Nieuwe paddock</text>
+      <text tid="nopage">(nog geen: maak een Paddock-pagina in een site aan om te bekijken)</text>
       <text tid="preview">Bekijken</text>
       <text tid="publishdraft">Publiceren</text>
       <text tid="title">Paddocks</text>
@@ -332,6 +333,7 @@
       <textgroup gid="paddockcolumns">   <!-- tolliumapps.paddocks.paddockcolumns -->
         <text tid="draft">Concept</text>
         <text tid="name">Naam</text>
+        <text tid="page">Pagina</text>
         <text tid="published">Gepubliceerd</text>
         <text tid="title">Titel</text>
         <text tid="userright">Jouw recht</text>
