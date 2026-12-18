@@ -156,6 +156,19 @@ if [[ $(node -v) =~ ^v22\.[0-7]\. ]] || [[ $(node -v) =~ ^v2[0-1]\. ]] ; then
   exit 1
 fi
 
+# Require node 26.15.1 or newer: 26.0.0 up to and including 26.15.0 are affected by a CVE
+if ! [[ "$(node -v)" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+  echo "Cannot parse node version '$(node -v)'" 1>&2
+  exit 1
+fi
+NODE_VERSION_MAJOR="${BASH_REMATCH[1]}"
+NODE_VERSION_MINOR="${BASH_REMATCH[2]}"
+NODE_VERSION_PATCH="${BASH_REMATCH[3]}"
+if (( NODE_VERSION_MAJOR < 26 || (NODE_VERSION_MAJOR == 26 && (NODE_VERSION_MINOR < 15 || (NODE_VERSION_MINOR == 15 && NODE_VERSION_PATCH < 1))) )); then
+  echo "Node $(node -v) is too old, we need at least v26.15.1 (CVE in 26.0.0 - 26.15.0)" 1>&2
+  exit 1
+fi
+
 # Remove /etc/java-8-openjdk/accessibility.properties to fix PDFBOX. see https://askubuntu.com/questions/695560/assistive-technology-not-found-error-while-building-aprof-plot
 # rm /etc/java-21-openjdk/accessibility.properties
 
