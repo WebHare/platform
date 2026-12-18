@@ -143,6 +143,12 @@ async function getModules(cloneURLs: string[], keyFile: string | undefined): Pro
       if (status !== 0)
         console.error(`Compiling the assetpacks of module '${moduleName}' failed with exit code ${status}`);
     }
+
+    //fixmodules --nocompile also skipped its final pass that recompiles failed assetpacks of other modules,
+    //which may have been waiting for a package or module we just fetched
+    const status = runWh(["assetpack", "--quiet", "compile", "--onlyfailed", "*"]);
+    if (status !== 0)
+      console.error(`Recompiling failed assetpacks failed with exit code ${status}`);
   }
 
   return failed ? 1 : 0;

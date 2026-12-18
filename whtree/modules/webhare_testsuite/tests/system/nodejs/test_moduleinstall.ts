@@ -83,7 +83,11 @@ void writeKey();
   git("add", ".");
   git("commit", "--quiet", "-m", "Initial commit");
 
-  const getResult = spawnSync(`${backendConfig.installationRoot}bin/wh`, ["module", "get", repoDir], { encoding: "utf-8" });
+  //Always clone into installedmodules (where we clean up), even if the developer has WEBHARE_GITMODULES set
+  const getResult = spawnSync(`${backendConfig.installationRoot}bin/wh`, ["module", "get", repoDir], {
+    encoding: "utf-8",
+    env: { ...process.env, WEBHARE_GITMODULES: undefined }
+  });
   test.eq(0, getResult.status, `wh module get failed: ${getResult.stdout}${getResult.stderr}`);
 
   await test.wait(() => Boolean(backendConfig.module[moduleName]));
