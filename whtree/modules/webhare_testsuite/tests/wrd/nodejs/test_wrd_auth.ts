@@ -160,6 +160,12 @@ async function testAuthSettings() {
     test.eq(hsonvalue, reimported.toHSON());
     test.eq(exported, reimported.export());
     test.eq(true, await reimported.verifyPassword("secret"));
+
+    //clearing TOTP removes the TOTP setup and its backup codes, but keeps the passwords
+    reimported.clearTOTP();
+    test.eq(false, reimported.hasTOTP());
+    test.eq({ version: 1, passwords: exported.passwords, totp: null }, reimported.export());
+    test.eq(true, await reimported.verifyPassword("secret"));
   }
 
   { //export/import of used backup codes, locks and passwords without validFrom
@@ -452,7 +458,7 @@ async function testAuthAPI() {
       clientIp: "67.43.156.0"
     }
   });
-  test.eq({ link: /^https.*.wh\/common\/authpages.*_ed=/, verifier: null }, reset0);
+  test.eq({ link: /^https.*.wh\/common\/authpages.*_ed=/, verifier: null, expires: _ => Temporal.Instant.compare(_, Temporal.Now.instant().add({ seconds: 1 })) < 0 }, reset0);
   test.eqPartial({ result: "expired", isSetPassword: true }, await provider.verifyPasswordReset(new URL(reset0.link).searchParams.get("_ed")!, null));
 
   test.eqPartial({
@@ -467,19 +473,22 @@ async function testAuthAPI() {
 
   const reset1 = await provider.createPasswordResetLink(returnTo, testuser);
   const reset1tok = new URL(reset1.link).searchParams.get("_ed")!;
-  test.eq({ link: /^https.*_ed=/, verifier: null }, reset1);
+  //Without an expiry, links expire after 3 days
+  test.eq({ link: /^https.*_ed=/, verifier: null, expires: _ => Math.abs(_.since(Temporal.Now.instant()).total("hours") - 72) < 1 }, reset1);
 
   const reset2 = await provider.createPasswordResetLink(returnTo, testuser, { separateCode: true, isSetPassword: true });
   const reset2tok = new URL(reset2.link).searchParams.get("_ed")!;
-  test.eq({ link: /^https.*_ed=/, verifier: /^.../ }, reset2);
+  test.eqPartial({ link: /^https.*_ed=/, verifier: /^.../ }, reset2);
 
   //A selfhosted (usually embeded) authpages link. This is how webdeisgnplugign passwordlinks used to work
   const reset3 = await provider.createPasswordResetLink(returnTo, testuser, { selfHosted: true });
   const reset3tok = new URL(reset3.link).searchParams.get("_ed")!;
-  test.eq({ link: _ => _.startsWith(returnTo), verifier: null }, reset3);
+  test.eqPartial({ link: _ => _.startsWith(returnTo), verifier: null }, reset3);
 
   //The link can be opened in a specific language
   test.eq("nl", new URL((await provider.createPasswordResetLink(returnTo, testuser, { lang: "nl", skipAuditLog: true })).link).searchParams.get("lang"));
+  //A link that has already expired can't be created
+  await test.throws(/must expire in the future/, provider.createPasswordResetLink(returnTo, testuser, { expires: Temporal.Now.instant().subtract({ seconds: 1 }), skipAuditLog: true }));
 
   //Verify these links
   test.eq({ result: "ok", returnTo, needsVerifier: false, isSetPassword: false, login: "jonshow@beta.webhare.net", user: testuser }, await provider.verifyPasswordReset(reset1tok, null));
