@@ -123,7 +123,7 @@ ASYNC MACRO TestWaitableAction(BOOLEAN javascript)
 
   taskinfo := DescribeManagedTask(taskid);
   TestEq(javascript ? 3 : 2, taskinfo.failures);
-  TestEq(TRUE, taskinfo.finished < GetCurrentDatetime(), "task should now be ignored for further requeueing");
+  TestEq(TRUE, taskinfo.finished != DEFAULT DATETIME AND taskinfo.finished <= GetCurrentDatetime(), "task should now be ignored for further requeueing");
 
   TestEq(0, Length(LookupManagedTasks(taskname, [ createdafter := testfw->starttime, unfinished := TRUE ])));
   TestEq(2, Length(LookupManagedTasks(taskname, [ createdafter := testfw->starttime, unfinished := FALSE ])));
