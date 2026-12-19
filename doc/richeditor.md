@@ -182,7 +182,7 @@ that can be merged.
 `EditorBase` translates key events to actions in `_handleKeyCommand`. The structured editor handles enter
 (`_executeHardEnterOnRange`), shift+enter (`executeSoftEnter`) and delete and backspace (`_executeDeleteByKey`)
 itself where the browser would break the structure, eg. at block boundaries and around embedded objects. Plain
-typing is left to the browser.
+typing is left to the browser. Ctrl+Shift+Space types a non-breaking space (`insertNonBreakingSpace`).
 
 ### Pasting and dropping
 
