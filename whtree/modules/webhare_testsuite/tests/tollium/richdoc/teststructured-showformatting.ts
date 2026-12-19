@@ -1,6 +1,7 @@
 import * as test from "@mod-tollium/js/testframework";
 import * as tt from "@mod-webhare_testsuite/js/tolliumtest-wts";
 import * as rtetest from "@mod-tollium/js/testframework-rte";
+import type StructuredEditor from "@mod-tollium/web/ui/components/richeditor/internal/structurededitor";
 
 function getFontFamily(node: HTMLElement) {
   return test.getWin().getComputedStyle(node).fontFamily;
@@ -66,4 +67,35 @@ async function testMarkerFont() {
   test.eq(paragraphFont, getFontFamily(test.qR(editor.getBody(), "p")));
 }
 
-test.runTests([testMarkerFont]);
+// Ctrl+Shift+Space types a non-breaking space
+async function testNonBreakingSpaceKey() {
+  const editor = rtetest.getRTE(test.getWin(), "structured").getEditor() as StructuredEditor;
+  editor.getBody().focus();
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The key inserts a non-breaking space at the cursor
+  rtetest.setStructuredContent(editor, '<p class="normal">"10(*0*)km"</p>');
+  await rtetest.runWithUndo(editor, async () => { await test.pressKey(" ", { ctrlKey: true, shiftKey: true }); });
+  let range = editor.getSelectionRange();
+  rtetest.testEqHTMLEx(undefined, '<p class="normal">"10\u00A0(*0*)(*1*)km"</p>', editor.getBody(), [range.start, range.end]);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The key replaces the selection
+  rtetest.setStructuredContent(editor, '<p class="normal">"10(*0*) or so (*1*)km"</p>');
+  await rtetest.runWithUndo(editor, async () => { await test.pressKey(" ", { ctrlKey: true, shiftKey: true }); });
+  range = editor.getSelectionRange();
+  rtetest.testEqHTMLEx(undefined, '<p class="normal">"10\u00A0(*0*)(*1*)km"</p>', editor.getBody(), [range.start, range.end]);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The key does nothing in a read-only editor
+  editor.setReadonly(true);
+  editor.getBody().focus();
+  await test.pressKey(" ", { ctrlKey: true, shiftKey: true });
+  test.eq("10\u00A0km", editor.getBody().textContent);
+  editor.setReadonly(false);
+}
+
+test.runTests([
+  testMarkerFont,
+  testNonBreakingSpaceKey
+]);
