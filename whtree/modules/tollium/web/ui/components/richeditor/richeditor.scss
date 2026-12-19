@@ -294,6 +294,15 @@ div.wh-rtd--margins-wide
   margin:5px 0 0 0;
   font:12px Arial, Helvetica;
 }
+/* Shows non-breaking spaces and soft hyphens. internal/markerfont.ts puts this font in front of the fonts of an editor
+   that shows its formatting. Rebuild it from its source with: ttx --flavor woff2 -o rtd-markers.woff2 rtd-markers.ttx */
+@font-face
+{
+  font-family: "wh-rtd-markers";
+  src: url("./internal/rtd-markers.woff2") format("woff2");
+  font-weight: 1 1000; /* use the same glyphs in bold text, instead of a synthesized bold */
+  unicode-range: U+00A0, U+00AD;
+}
 .wh-tableeditor-resize-holder table:focus
 {
   outline: none;
