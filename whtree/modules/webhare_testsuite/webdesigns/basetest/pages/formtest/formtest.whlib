@@ -646,6 +646,8 @@ PUBLIC STATIC OBJECTTYPE RTDForm EXTEND FormBase
   RECORD FUNCTION Submit(RECORD data)
   {
     OBJECT work := this->BeginWork();
+    IF(IsRequest() AND GetFormWebVariable("failsubmit") = "1")
+      work->AddErrorFor(^showfile2, "Submission refused by failsubmit=1");
 
     IF(this->filename != "")
     {

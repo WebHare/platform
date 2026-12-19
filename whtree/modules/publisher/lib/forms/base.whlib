@@ -392,6 +392,9 @@ PUBLIC STATIC OBJECTTYPE FormBase <
   /// Whether to do a rate limit check at first BeginWork. Enabled by external submissions
   PUBLIC BOOLEAN formcheckratelimits;
 
+  /// Ids of the upload sessions whose files this request's values refer to. Closed after a successful submission
+  PUBLIC STRING ARRAY __formuploadsessions;
+
   /// Whether this is the initial render of the form (FALSE within submit / RPC calls)
   PUBLIC PROPERTY formisinitialrender(this->__form.isinitialrender, -);
 
