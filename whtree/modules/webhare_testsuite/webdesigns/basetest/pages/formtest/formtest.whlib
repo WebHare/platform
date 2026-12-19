@@ -588,6 +588,17 @@ PUBLIC STATIC OBJECTTYPE RTDForm EXTEND FormBase
       ^file->accept := Tokenize(GetFormWebVariable("accept"),",");
       ^img->accept := Tokenize(GetFormWebVariable("accept"),",");
     }
+    IF(IsRequest() AND GetFormWebVariable("maxfilesize") != "")
+    {
+      ^file->maxfilesize := ToInteger(GetFormWebVariable("maxfilesize"), 0);
+      ^img->maxfilesize := ToInteger(GetFormWebVariable("maxfilesize"), 0);
+      ^rtd->maxfilesize := ToInteger(GetFormWebVariable("maxfilesize"), 0);
+    }
+    IF(IsRequest() AND GetFormWebVariable("extrauploads") = "1")
+    {
+      this->AppendFormField(DEFAULT OBJECT, "upload", "extra_file");
+      this->AppendFormField(DEFAULT OBJECT, "http://www.webhare.net/xmlns/webhare_testsuite/testformcomponents#composedupload", "photos");
+    }
     IF(IsRequest() AND GetFormWebVariable("accepterror") != "")
     {
       ^file->accepterror := GetFormWebVariable("accepterror");
@@ -880,6 +891,9 @@ PUBLIC STATIC OBJECTTYPE ArrayForm EXTEND FormBase
          , FCMatch(^contacts->^gender, "IN", [ 2 ])
          ]);
     }
+
+    IF (GetFormWebVariable("extrauploads") = "1")
+      ^contacts->AddSubField("http://www.webhare.net/xmlns/webhare_testsuite/testformcomponents#composedupload", "photos");
 
     IF (GetFormWebVariable("prefill") = "1")
     {

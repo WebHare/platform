@@ -917,6 +917,7 @@
     <textgroup gid="rtd">   <!-- formcomponents.rtd -->
       <text tid="description">Tekst met opmaak invoeren</text>
       <text tid="error-invalidrtdtype">'<param p="1"/>' is geen geldige RTD-type</text>
+      <text tid="maxfilesize">Maximale grootte van afbeeldingen</text>
       <text tid="name">Rich-tekst veld</text>
       <text tid="rtdtype">RTD-type</text>
     </textgroup>
@@ -1005,6 +1006,8 @@
     </textgroup>
     <textgroup gid="upload">   <!-- formcomponents.upload -->
       <text tid="description">Een bestand uploaden</text>
+      <text tid="error-maxfilesize">Deze server accepteert bestanden van maximaal <param p="1"/> MB</text>
+      <text tid="maxfilesize">Maximale bestandsgrootte</text>
       <text tid="name">Bestand</text>
     </textgroup>
   </textgroup>
@@ -1387,6 +1390,7 @@
         <text tid="email_baddomain">Vanwege problemen met het e-mailen naar <param p="1"/> e-mailadressen, willen we je vragen om een alternatief e-mailadres te gebruiken.</text>
         <text tid="email_suggestion">Bedoel je <param p="1"/>?</text>
         <text tid="equalto">De waardes moeten identiek zijn.</text>
+        <text tid="filetoolarge">Dit bestand is te groot, maximaal <param p="1"/> MB is toegestaan</text>
         <text tid="formunavailable">Dit formulier is momenteel niet beschikbaar</text>
         <text tid="integer">De waarde moet een nummer zijn.</text>
         <text tid="length">De waarde moet tussen <param p="1"/> en <param p="2"/> karakters lang zijn.</text>

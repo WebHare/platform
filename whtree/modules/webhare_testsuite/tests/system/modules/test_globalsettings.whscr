@@ -9,7 +9,9 @@ LOADLIB "mod::tollium/lib/testframework.whlib";
 CONSTANT STRING ARRAY uploadlimitkeys := [ "warnfreepercent", "warnfreegb", "reservepercent", "reservegb" ];
 
 RECORD FUNCTION ReadUploadSettings() {
-  RECORD settings;
+  RECORD settings := [ defaultmaxfilesize := ReadRegistryKey("publisher.forms.defaultmaxfilesize")
+                     , maxfilesize := ReadRegistryKey("publisher.forms.maxfilesize")
+                     ];
   FOREVERY(STRING limitkey FROM uploadlimitkeys)
     settings := CellInsert(settings, limitkey, ReadRegistryKey("platform.uploads." || limitkey));
   RETURN settings;
@@ -20,6 +22,8 @@ ASYNC MACRO TestUploadSettings() {
   testfw->BeginWork();
   FOREVERY(STRING limitkey FROM uploadlimitkeys)
     WriteRegistryKey("platform.uploads." || limitkey, -1);
+  WriteRegistryKey("publisher.forms.defaultmaxfilesize", 100);
+  WriteRegistryKey("publisher.forms.maxfilesize", 1000);
   testfw->CommitWork();
 
   AWAIT ExpectScreenChange(+1, PTR TTLaunchApp("system:dashboard"));
@@ -29,6 +33,8 @@ ASYNC MACRO TestUploadSettings() {
   TestEq("", TT("uploadwarnfreepercent")->value);
   TestEq("10", TT("uploadwarnfreepercent")->placeholder);
   TestEq("2", TT("uploadreservegb")->placeholder);
+  TestEq(100, TT("formdefaultmaxfilesize")->value);
+  TestEq(1000, TT("formmaxfilesize")->value);
 
   //Invalid values are refused
   TT("uploadwarnfreepercent")->value := "101";
@@ -44,8 +50,16 @@ ASYNC MACRO TestUploadSettings() {
   AWAIT ExpectAndAnswerMessageBox("ok", PTR TTClick(":OK"), [ messagemask := "*cannot be higher than the limit for the warning*" ]);
   TT("uploadreservegb")->value := "0";
 
+  //A form field's default limit can't be above the maximum
+  TT("formdefaultmaxfilesize")->value := 2000;
+  AWAIT ExpectAndAnswerMessageBox("ok", PTR TTClick(":OK"), [ messagemask := "*default cannot be higher than the maximum*" ]);
+  TT("formdefaultmaxfilesize")->value := 250;
+  TT("formmaxfilesize")->value := 500;
+
   AWAIT ExpectScreenChange(-1, PTR TTClick(":OK"));
-  TestEq([ warnfreepercent := 15
+  TestEq([ defaultmaxfilesize := 250
+         , maxfilesize := 500
+         , warnfreepercent := 15
          , warnfreegb := -1
          , reservepercent := -1
          , reservegb := 0
@@ -57,10 +71,14 @@ ASYNC MACRO TestUploadSettings() {
   TestEq("0", TT("uploadreservegb")->value);
   TT("uploadwarnfreepercent")->value := "";
   TT("uploadreservegb")->value := "";
+  TT("formdefaultmaxfilesize")->value := 100;
+  TT("formmaxfilesize")->value := 1000;
   //A warning level of 0 switches it off, so the reserve (here its default) can be higher
   TT("uploadwarnfreegb")->value := "0";
   AWAIT ExpectScreenChange(-1, PTR TTClick(":OK"));
-  TestEq([ warnfreepercent := -1
+  TestEq([ defaultmaxfilesize := 100
+         , maxfilesize := 1000
+         , warnfreepercent := -1
          , warnfreegb := 0
          , reservepercent := -1
          , reservegb := -1
@@ -70,7 +88,9 @@ ASYNC MACRO TestUploadSettings() {
   TestEq("0", TT("uploadwarnfreegb")->value);
   TT("uploadwarnfreegb")->value := "";
   AWAIT ExpectScreenChange(-1, PTR TTClick(":OK"));
-  TestEq([ warnfreepercent := -1
+  TestEq([ defaultmaxfilesize := 100
+         , maxfilesize := 1000
+         , warnfreepercent := -1
          , warnfreegb := -1
          , reservepercent := -1
          , reservegb := -1

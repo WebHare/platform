@@ -67,6 +67,14 @@
   <xs:attributeGroup name="UploadAttributes">
     <xs:attributeGroup ref="sc:FormBaseAttributes" />
     <xs:attribute name="maxfiles" type="xs:integer" />
+    <xs:attribute name="maxfilesize" type="xs:positiveInteger">
+      <xs:annotation>
+        <xs:documentation>
+          Maximum size of a file in MB. Defaults to the server's default (registry key publisher.forms.defaultmaxfilesize)
+          and never exceeds the server's maximum (publisher.forms.maxfilesize).
+        </xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
   </xs:attributeGroup>
 
   <xs:attributeGroup name="HandlerAttributes">
@@ -684,6 +692,14 @@
     </xs:annotation>
     <xs:attributeGroup ref="BaseAttributes" />
     <xs:attribute name="rtdtype" />
+    <xs:attribute name="maxfilesize" type="xs:positiveInteger">
+      <xs:annotation>
+        <xs:documentation>
+          Maximum size of an image added to the document in MB. Defaults to 20 MB and never exceeds the server's maximum
+          (registry key publisher.forms.maxfilesize).
+        </xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
   </xs:complexType>
 
   <xs:element name="rtdedit" type="forms:RtdEdit" />
@@ -698,6 +714,7 @@
         <xs:appinfo>
           <fai:formcomponent descriptiontid="formcomponents.imgedit.description"
                              editdefaults="name title hidetitle required groupclasses infotext"
+                             editextension="/screens/formcomponents.xml#formupload"
                              fieldobject="/lib/webtools/formcomponents/imgedit.whlib#ImgEditField"
                              icon="tollium:forms/image"
                              linecomponent="false"
@@ -809,6 +826,7 @@
         <xs:appinfo>
           <fai:formcomponent descriptiontid="formcomponents.upload.description"
                              editdefaults="name title hidetitle required groupclasses infotext"
+                             editextension="/screens/formcomponents.xml#formupload"
                              fieldobject="/lib/webtools/formcomponents/upload.whlib#UploadField"
                              icon="tollium:forms/upload"
                              linecomponent="true"

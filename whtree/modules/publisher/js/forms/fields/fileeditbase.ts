@@ -31,6 +31,8 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
   protected currentFiles = new Array<FormFileValue>;
   /** Maximum number of files */
   protected maxFiles;
+  /** Maximum size of a file in bytes, as set by the server. 0 if we don't know it */
+  protected maxFileSize;
 
   constructor() {
     super();
@@ -46,6 +48,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
     this.group = this.closest<HTMLElement>(".wh-form__fieldgroup");
     this.whFormsApiChecker = async () => { await this._check(); };
     this.maxFiles = parseInt(this.getAttribute("max-files")!) || 1;
+    this.maxFileSize = parseInt(this.getAttribute("max-file-size")!) || 0;
     if (this.getAttribute("value"))
       this.#setValue(JSON.parse(this.getAttribute("value")!));
 
@@ -141,6 +144,11 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
       //TODO tell server it can destroy the file immediately (should have told uploadsession at the start?
       const msg = this.dataset.whAccepterror || getTid("publisher:site.forms.commonerrors.badfiletype");
       setFieldError(this, msg, { reportimmediately: true });
+      return;
+    }
+
+    if (this.maxFileSize && file.size > this.maxFileSize) { //the server would refuse the upload
+      setFieldError(this, getTid("publisher:site.forms.commonerrors.filetoolarge", String(Math.floor(this.maxFileSize / 1024 / 1024))), { reportimmediately: true });
       return;
     }
 

@@ -1377,6 +1377,11 @@
         <text tid="trustxforwarded">IPs trusted to set X-Forwarded-For</text>
         <text tid="uploaddiskspace">Disk space</text>
         <text tid="uploaddiskspaceinfo">The dashboard shows a warning when the disk that holds WebHare's data is filling up. The less space is left, the smaller an upload has to be, until all uploads are refused. Leave a field empty to use its default.</text>
+        <text tid="uploadformdefaultmax">Default maximum file size</text>
+        <text tid="uploadforminvalid">Enter a whole number of at least 1. The default cannot be higher than the maximum.</text>
+        <text tid="uploadformmax">Maximum file size a field can allow</text>
+        <text tid="uploadforms">Forms</text>
+        <text tid="uploadformsinfo">File and image fields in forms accept files up to the default size, unless the field sets its own limit. No field accepts files larger than the maximum.</text>
         <text tid="uploadgbfree">GB is free</text>
         <text tid="uploadinvalidlimit">Enter a whole number from 0 to <param p="1"/>, or leave the field empty to use the default.</text>
         <text tid="uploadpercentfreeor">% or</text>

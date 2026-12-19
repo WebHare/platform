@@ -2,7 +2,8 @@ import { createClient, type GetClientInterface } from "@webhare/jsonrpc-client";
 import type { AddressValidationOptions, AddressValidationStatus } from "./address";
 import type { FormSubmitResult } from "@mod-publisher/js/forms/formbase";
 import type { EmailValidationResult, RPCFormTarget, RPCFormInvokeRPC, RPCFormSubmission, RPCFormMessage } from "./types";
-import type { FormService } from "@mod-publisher/lib/internal/forms/service";
+import type { ToSnakeCase } from "@webhare/std";
+import type { UploadInstructions, UploadManifest } from "@webhare/upload";
 import type { AddressValue } from "@webhare/address";
 import type { CaptchaProvider } from "@mod-publisher/js/captcha/api";
 
@@ -44,19 +45,20 @@ export interface PublisherFormService {
 
   requestBuiltinForm(submitinfo: RPCFormTarget, filename: string, formname: string): Promise<{ html: string }>;
 
+  /** Request permission to upload files for a field. The field decides whether it accepts them
+   * @param target - The form, and in `field` where the file is in the form's value: the names of the fields and the row numbers leading to it, separated by dots
+   * @param manifest - Manifest of the upload
+   * @returns Upload instructions, in snake case
+   */
+  requestUpload(target: RPCFormTarget & { field: string }, manifest: UploadManifest): Promise<ToSnakeCase<UploadInstructions>>;
+
   /** Get captcha configuration. This is needed when the form will preactivate captchas (if form submission requests a captcha it will transmit provider setting in the error metadata) */
   getCaptchaConfiguration(submitinfo: RPCFormTarget): Promise<CaptchaProvider | null>;
 }
 
 let hsformservice: GetClientInterface<PublisherFormService> | undefined;
-let tsformservice: GetClientInterface<FormService> | undefined;
 
 export function getFormService(): GetClientInterface<PublisherFormService> {
   hsformservice ||= createClient<PublisherFormService>("publisher:forms");
   return hsformservice;
-}
-
-export function getTSFormService(): GetClientInterface<FormService> {
-  tsformservice ||= createClient<FormService>("publisher:formsts");
-  return tsformservice;
 }

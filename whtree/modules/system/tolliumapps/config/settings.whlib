@@ -64,6 +64,7 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
     ^security->ReadFromRegistry();
     ^wrdglobalconfig->ReadFromRegistry();
     ^tasks->ReadFromRegistry();
+    ^formsettings->ReadFromRegistry();
     ^smtp->ReadFromRegistry();
     ^geonames->ReadFromRegistry();
     ^geoip2->ReadFromRegistry();
@@ -130,6 +131,10 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
   {
     OBJECT work := this->BeginWork();
     RECORD ARRAY uploadlimits := this->ParseUploadLimits(work);
+    IF(^formmaxfilesize->value < 1)
+      work->AddErrorFor(^formmaxfilesize, this->GetTid(".uploadforminvalid"));
+    IF(^formdefaultmaxfilesize->value < 1 OR ^formdefaultmaxfilesize->value > ^formmaxfilesize->value)
+      work->AddErrorFor(^formdefaultmaxfilesize, this->GetTid(".uploadforminvalid"));
 
     IF (work->HasFailed())
       RETURN work->Finish();
@@ -193,6 +198,7 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
     ^security->WriteToRegistry();
     ^wrdglobalconfig->WriteToRegistry();
     ^tasks->WriteToRegistry();
+    ^formsettings->WriteToRegistry();
     ^smtp->WriteToRegistry();
     ^geonames->WriteToRegistry();
     ^geoip2->WriteToRegistry();

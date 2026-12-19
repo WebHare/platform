@@ -1282,6 +1282,12 @@ Add the name of the type of data (for example "headerimages") or the purpose it 
                  description="Per ip: period over which we record form submissions"
                  initialval="20" />
         <datetime name="disableratelimits" description="Disable ratelimits until the specified time" />
+        <integer name="maxfilesize"
+                 description="Maximum size in MB of a file uploaded to a form. No field can accept larger files"
+                 initialval="1000" />
+        <integer name="defaultmaxfilesize"
+                 description="Maximum size in MB of a file uploaded to a form field that doesn't set its own limit"
+                 initialval="100" />
       </node>
       <node name="analytics">
         <string name="privateipcountry" description="Country code to return for private IPs" initialval="NL" />

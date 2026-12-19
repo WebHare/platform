@@ -1,0 +1,70 @@
+<?wh
+/** Limits on the size of the files that visitors may upload to a form. The server sets a default and a maximum
+    (publisher.forms.defaultmaxfilesize and publisher.forms.maxfilesize), a field can ask for another limit but never gets
+    more than the server's maximum */
+
+LOADLIB "wh::adhoccache.whlib";
+
+LOADLIB "mod::system/lib/configure.whlib";
+
+
+RECORD FUNCTION GetCacheableFileSizeLimits() {
+  STRING ARRAY registrykeys := [ "publisher.forms.maxfilesize", "publisher.forms.defaultmaxfilesize" ];
+  RETURN [ ttl := 15 * 60 * 1000
+         , value := [ maxmb := ReadRegistryKey(registrykeys[0])
+                    , defaultmb := ReadRegistryKey(registrykeys[1])
+                    ]
+         , eventmasks := GetRegistryKeyEventMasks(registrykeys)
+         ];
+}
+
+/** Get the maximum size of a file a form field accepts
+    @param fieldmaxmb Limit set on the field in MB, 0 if it has none
+    @param fallbackmb Limit in MB to use if the field has none, 0 for the server's default
+    @return The limit in MB, at most the server's maximum */
+PUBLIC INTEGER FUNCTION GetFormMaxFileSizeMB(INTEGER fieldmaxmb, INTEGER fallbackmb DEFAULTSTO 0) {
+  RECORD limits := GetAdhocCached([ type := "formfilesizelimits" ], PTR GetCacheableFileSizeLimits);
+  INTEGER wanted := fieldmaxmb > 0 ? fieldmaxmb : fallbackmb > 0 ? fallbackmb : limits.defaultmb;
+  RETURN wanted < limits.maxmb ? wanted : limits.maxmb;
+}
+
+/** Get the maximum size of a file any form field can accept on this server
+    @return The server's maximum in MB */
+PUBLIC INTEGER FUNCTION GetFormServerMaxFileSizeMB() {
+  RETURN GetAdhocCached([ type := "formfilesizelimits" ], PTR GetCacheableFileSizeLimits).maxmb;
+}
+
+/** Convert a limit in MB to bytes
+    @param megabytes Number of MBs
+    @return Number of bytes */
+PUBLIC INTEGER64 FUNCTION GetBytesForMB(INTEGER megabytes) {
+  RETURN INTEGER64(megabytes) * 1024 * 1024;
+}
+
+/** Validate the manifest of an upload a visitor requests, as sent by the \@webhare/upload uploader
+    @param manifest The manifest
+    @param maxfiles Maximum number of files
+    @param maxmb Maximum size of each file in MB
+    @return The manifest with only the members we understand */
+PUBLIC RECORD FUNCTION ValidateFormUploadManifest(RECORD manifest, INTEGER maxfiles, INTEGER maxmb) {
+  IF(NOT CellExists(manifest, "files") OR TYPEID(manifest.files) != TYPEID(RECORD ARRAY))
+    THROW NEW Exception("Invalid upload manifest");
+  IF(Length(manifest.files) < 1 OR Length(manifest.files) > maxfiles)
+    THROW NEW Exception(`Expected 1 to ${maxfiles} files to upload, got ${Length(manifest.files)}`);
+
+  RECORD ARRAY files;
+  FOREVERY(RECORD file FROM manifest.files) {
+    IF(NOT CellExists(file, "name") OR TYPEID(file.name) != TYPEID(STRING)
+       OR NOT CellExists(file, "type") OR TYPEID(file.type) != TYPEID(STRING)
+       OR NOT CellExists(file, "size") OR TYPEID(file.size) NOT IN [ TYPEID(INTEGER), TYPEID(INTEGER64), TYPEID(FLOAT) ])
+      THROW NEW Exception(`Invalid file #${#file} in upload manifest`);
+
+    //Sizes of 2 GB and more arrive as a FLOAT. Whether it's a whole number is checked when the upload session is created
+    FLOAT size := FLOAT(file.size);
+    IF(size < 0 OR size > FLOAT(GetBytesForMB(maxmb)))
+      THROW NEW Exception(`File #${#file} is too large, at most ${maxmb} MB is allowed`);
+
+    INSERT CELL[ file.name, file.size, file.type ] INTO files AT END;
+  }
+  RETURN CELL[ files ];
+}

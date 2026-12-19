@@ -332,6 +332,19 @@ PUBLIC OBJECTTYPE TwoLevelField EXTEND ComposedFormFieldBase
   }
 >;
 
+/// A field with an image field inside it
+PUBLIC STATIC OBJECTTYPE ComposedUploadField EXTEND ComposedFormFieldBase <
+  OBJECT imgedit;
+
+  PUBLIC PROPERTY value(this->imgedit->value, this->imgedit->value);
+
+  MACRO NEW(OBJECT form, OBJECT parent, RECORD field)
+  : ComposedFormFieldBase(form, parent, field) {
+    this->imgedit := this->CreateSubField("imgedit", "imgedit");
+    this->SetupComposition([ this->imgedit ]);
+  }
+>;
+
 PUBLIC STATIC OBJECTTYPE MatchAttributes_Type1 EXTEND TextEditFieldBase
 <
   MACRO NEW(OBJECT form, OBJECT parent, RECORD field)

@@ -109,6 +109,31 @@ test.runTests(
       test.eq("snap ik niet", test.qR(filegroup!, ".wh-form__error").textContent);
     },
 
+    "test maximum file size",
+    async function () {
+      await test.load(test.getTestSiteRoot() + 'testpages/formtest/?rtd=1&maxfilesize=1');
+      prepareUpload([new File([new Uint8Array(1024 * 1024 + 1)], "toolarge.bin", { type: "application/octet-stream" })]);
+      test.click(test.qR(getUploadField(), '.wh-form__uploadfieldselect'));
+      await test.waitForUI();
+
+      const filegroup = test.qR('#rtdtest-file').closest('.wh-form__fieldgroup')!;
+      test.assert(filegroup.classList.contains('wh-form__fieldgroup--error'), 'field should be in error');
+      test.eq("Dit bestand is te groot, maximaal 1 MB is toegestaan", test.qR(filegroup, ".wh-form__error").textContent);
+      test.assert(!test.qS(getUploadField(), '.file:not(.file--placeholder) .file__name'), 'the file should not have been added');
+
+      //a file of exactly the limit is fine
+      prepareUpload([new File([new Uint8Array(1024 * 1024)], "justright.bin", { type: "application/octet-stream" })]);
+      test.click(test.qR(getUploadField(), '.wh-form__uploadfieldselect'));
+      await test.waitForUI();
+
+      test.assert(!filegroup.classList.contains('wh-form__fieldgroup--error'), 'field should be ok!');
+      test.eq('justright.bin', test.qR(getUploadField(), '.file__name').value);
+
+      test.click('#submitbutton');
+      await test.waitForUI();
+      test.eq('justright.bin', JSON.parse(test.qR('#rtdformresponse').textContent!).file.filename);
+    },
+
     {
       name: 'Test validation button',
       test: async function () {

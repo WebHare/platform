@@ -917,6 +917,7 @@
     <textgroup gid="rtd">   <!-- formcomponents.rtd -->
       <text tid="description">Enter formatted text</text>
       <text tid="error-invalidrtdtype">'<param p="1"/>' is not a valid RTD type</text>
+      <text tid="maxfilesize">Maximum image size</text>
       <text tid="name">Rich text field</text>
       <text tid="rtdtype">RTD type</text>
     </textgroup>
@@ -1005,6 +1006,8 @@
     </textgroup>
     <textgroup gid="upload">   <!-- formcomponents.upload -->
       <text tid="description">Upload a file</text>
+      <text tid="error-maxfilesize">This server accepts files of at most <param p="1"/> MB</text>
+      <text tid="maxfilesize">Maximum file size</text>
       <text tid="name">File</text>
     </textgroup>
   </textgroup>
@@ -1388,6 +1391,7 @@
         <text tid="email_baddomain">Due to difficulties with mailing to <param p="1"/> email addresses we kindly request you to use an alternative email provider.</text>
         <text tid="email_suggestion">Did you mean <param p="1"/>?</text>
         <text tid="equalto">This value should be the same.</text>
+        <text tid="filetoolarge">This file is too large, at most <param p="1"/> MB is allowed</text>
         <text tid="formunavailable">This form is currently unavailable</text>
         <text tid="integer">This value should be a valid integer.</text>
         <text tid="length">This value length is invalid. It should be between <param p="1"/> and <param p="2"/> characters long.</text>

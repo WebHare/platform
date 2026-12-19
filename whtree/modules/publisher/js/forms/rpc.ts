@@ -4,14 +4,14 @@ import * as dompack from '@webhare/dompack';
 import * as focus from 'dompack/browserfix/focus';
 import * as merge from './internal/merge';
 import FormBase, { type FormResultValue, type FormSubmitEmbeddedResult, type FormSubmitMessage, type FormSubmitResult } from './formbase';
-import { getFormService, getTSFormService, type PublisherFormService } from "@webhare/forms/src/formservice";
+import { getFormService, type PublisherFormService } from "@webhare/forms/src/formservice";
 import * as emailvalidation from './internal/emailvalidation';
 import { runMessageBox } from 'dompack/api/dialog';
 import { debugFlags, isLive, navigateTo, type NavigateInstruction } from "@webhare/env";
-import { isBlob, pick } from '@webhare/std';
+import { isBlob, pick, toCamelCase } from '@webhare/std';
 import { setFieldError } from './internal/customvalidation';
 import type { RPCFormTarget, RPCFormInvokeBase, RPCFormSubmission } from '@webhare/forms/src/types';
-import { SingleFileUploader, type UploadResult } from '@webhare/upload';
+import { SingleFileUploader, type UploadInstructions, type UploadResult } from '@webhare/upload';
 import { createClient } from '@webhare/jsonrpc-client';
 import { setupCaptchaFieldGroup } from './fields/captchafield';
 import { getFormConfiguration } from '@webhare/forms/src/configuration';
@@ -47,7 +47,12 @@ class FormSubmitter {
     this.offline = offline;
   }
 
-  private async uploadFile(file: Blob) {
+  /** Upload a file from the form's value
+   * @param file - The file
+   * @param fieldPath - Where we found it in the form's value: the names of the fields and the row numbers leading to it.
+   *   The server uses it to find the field, which decides whether it accepts the file
+   */
+  private async uploadFile(file: Blob, fieldPath: string[]) {
     if (this.offline)
       throw new Error("Cannot upload files in offline mode"); //TODO convert to dataurl and test it
 
@@ -58,25 +63,25 @@ class FormSubmitter {
 
     const uploader = new SingleFileUploader(file);
     //Ask the server if it's okay to upload these files
-    const uploadinstructions = await getTSFormService().requestUpload(this.target, uploader.manifest);
+    const uploadinstructions = toCamelCase(await getFormService().requestUpload({ ...this.target, field: fieldPath.join(".") }, uploader.manifest)) as UploadInstructions;
     //Run the actual upload. Options: onProgress, signal
     const uploadedfile: UploadResult = await uploader.upload(uploadinstructions);
     this.cache.set(file, uploadedfile);
     return uploadedfile;
   }
 
-  private async convertSubmittable(formvalue: unknown): Promise<unknown> {
+  private async convertSubmittable(formvalue: unknown, fieldPath: string[]): Promise<unknown> {
     //TODO combine multiple uploads into one
     if (Array.isArray(formvalue))
-      return await Promise.all(formvalue.map(file => this.getSubmittable(file)));
+      return await Promise.all(formvalue.map((row, idx) => this.convertSubmittable(row, [...fieldPath, String(idx)])));
 
     if (formvalue && typeof formvalue === 'object') {
       if (isBlob(formvalue))
-        return await this.uploadFile(formvalue as Blob);
+        return await this.uploadFile(formvalue as Blob, fieldPath);
 
       const result: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(formvalue)) {
-        result[key] = await this.getSubmittable(value);
+        result[key] = await this.convertSubmittable(value, [...fieldPath, key]);
         //console.log(key, value, result[key]);
       }
       return result;
@@ -85,7 +90,7 @@ class FormSubmitter {
   }
 
   async getSubmittable(formvalue: object): Promise<FormResultValue> {
-    return await this.convertSubmittable(formvalue) as FormResultValue;
+    return await this.convertSubmittable(formvalue, []) as FormResultValue;
   }
 }
 

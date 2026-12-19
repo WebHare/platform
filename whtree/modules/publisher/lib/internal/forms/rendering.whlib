@@ -805,6 +805,7 @@ PUBLIC STATIC OBJECTTYPE FormRenderingBase EXTEND FormRendererRenderingTranslato
           Print(` required aria-required`); //TODO *MUST* we use aria-required when we're a custom element but still use 'required' too?
         IF(fielddescription.maxfiles > 1)
           Print(` max-files="${fielddescription.maxfiles}"`);
+        Print(` max-file-size="${fielddescription.maxfilesize}"`);
         IF(fielddescription.accept != "")
           Print(` accept="${EncodeValue(fielddescription.accept)}"`);
         IF (fielddescription.type = "imgedit")

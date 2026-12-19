@@ -5,8 +5,10 @@
 
 LOADLIB "wh::adhoccache.whlib";
 LOADLIB "wh::util/algorithms.whlib";
+LOADLIB "wh::xml/xsd.whlib";
 
 LOADLIB "mod::publisher/lib/embedvideo.whlib";
+LOADLIB "mod::publisher/lib/internal/forms/filesizelimits.whlib";
 LOADLIB "mod::publisher/lib/internal/rtd/imageupload.whlib";
 LOADLIB "mod::publisher/lib/internal/rtd/service.whlib";
 LOADLIB "mod::publisher/lib/internal/siteprofiles/cache.whlib";
@@ -72,20 +74,36 @@ PUBLIC OBJECTTYPE FormRTD EXTEND FormComponentExtensionBase
   {
     IF (this->node->HasAttribute("rtdtype"))
       this->rtdtype->value := this->node->GetAttribute("rtdtype");
+
+    this->maxfilesize->placeholder := ToString(GetFormMaxFileSizeMB(0, defaultmaximagesizemb));
+    IF(this->node->HasAttribute("maxfilesize"))
+      this->maxfilesize->value := ParseXSInt(this->node->GetAttribute("maxfilesize"));
   }
 
   UPDATE PUBLIC MACRO SubmitExtension(OBJECT work)
   {
     IF (NOT RecordExists(GetRTDType(this->rtdtype->value)))
       work->AddErrorFor(this->rtdtype, GetTid("publisher:formcomponents.rtd.error-invalidrtdtype", this->rtdtype->value));
+    //A higher setting isn't honoured, so refuse it instead of letting the editor think the field accepts such images
+    INTEGER servermax := GetFormServerMaxFileSizeMB();
+    IF(this->maxfilesize->value < 0 OR this->maxfilesize->value > servermax)
+      work->AddErrorFor(this->maxfilesize, GetTid("publisher:formcomponents.upload.error-maxfilesize", ToString(servermax)));
+
     IF (NOT work->HasFailed())
+    {
       this->node->SetAttribute("rtdtype", this->rtdtype->value);
+      IF(this->maxfilesize->value = 0)
+        this->node->RemoveAttribute("maxfilesize");
+      ELSE
+        this->node->SetAttribute("maxfilesize", ToString(this->maxfilesize->value));
+    }
   }
 >;
 
 PUBLIC RECORD FUNCTION ParseFormRTD(RECORD fielddef, OBJECT node, RECORD parsecontext)
 {
   INSERT CELL rtdtype := node->GetAttribute("rtdtype") INTO fielddef;
+  INSERT CELL maxfilesize := node->HasAttribute("maxfilesize") ? ParseXSInt(node->GetAttribute("maxfilesize")) : 0 INTO fielddef;
   RETURN fielddef;
 }
 
@@ -96,6 +114,10 @@ PUBLIC OBJECTTYPE RTDField EXTEND FormFieldBase
   //
   OBJECT rtdeditor;
 
+  /** Maximum size in MB of an image added to the document. 0 (the default) selects 20 MB. A field never accepts more
+      than the server's maximum (registry key publisher.forms.maxfilesize), see %GetMaxFileSizeMB */
+  PUBLIC INTEGER maxfilesize;
+
   PUBLIC PROPERTY value(GetValue, SetValue);
 
   MACRO NEW(OBJECT form, OBJECT parent, RECORD field)
@@ -103,6 +125,8 @@ PUBLIC OBJECTTYPE RTDField EXTEND FormFieldBase
   {
     IF(field.rtdtype="")
       THROW NEW Exception("Form <rtdedit> types currently require a rtdtype=");
+
+    this->maxfilesize := CellExists(field, "maxfilesize") ? field.maxfilesize : 0;
 
     this->rtdeditor := NEW RichDocumentEditor("");
     IF(ObjectExists(form->formcontext))
@@ -118,7 +142,9 @@ PUBLIC OBJECTTYPE RTDField EXTEND FormFieldBase
   {
     RETURN CELL[ ...this->GetBaseRenderData()
                , value := this->rtdeditor->GetHTMLForClientRTE([ innerbody := TRUE ])
-               , rtdoptions := [ structure := this->rtdeditor->GetWHRTEStructure() ]
+               , rtdoptions := [ structure := this->rtdeditor->GetWHRTEStructure()
+                               , maximagesize := GetBytesForMB(this->GetMaxFileSizeMB())
+                               ]
                , type := "rtd"
                ];
   }
@@ -201,6 +227,12 @@ PUBLIC OBJECTTYPE RTDField EXTEND FormFieldBase
     }
   }
 
+  /** Get the maximum size of an image this field accepts
+      @return The limit in MB: %maxfilesize or 20 MB, but at most the server's maximum */
+  PUBLIC INTEGER FUNCTION GetMaxFileSizeMB() {
+    RETURN GetFormMaxFileSizeMB(this->maxfilesize, defaultmaximagesizemb);
+  }
+
   MACRO VerifyAcceptsImages() {
     IF(NOT RecordExists(SELECT FROM this->rtdeditor->structuredef->structure.blockstyles WHERE "img" IN textstyles))
       THROW NEW Exception(`Field '${this->field.name}' doesn't accept images`);
@@ -212,7 +244,7 @@ PUBLIC OBJECTTYPE RTDField EXTEND FormFieldBase
       @return Upload instructions for the uploader */
   PUBLIC RECORD FUNCTION RPC_RequestImageUpload(RECORD manifest) {
     this->VerifyAcceptsImages();
-    RETURN RequestRTDImageUpload(manifest);
+    RETURN RequestRTDImageUpload(manifest, [ maxsize := GetBytesForMB(this->GetMaxFileSizeMB()) ]);
   }
 
   /** Store an uploaded image and get the URL to show it in the editor. The field takes the image from that URL when the form
@@ -222,6 +254,6 @@ PUBLIC OBJECTTYPE RTDField EXTEND FormFieldBase
       @return Image cache URL of the image */
   PUBLIC STRING FUNCTION RPC_GetUploadedImageURL(STRING token, STRING filename) {
     this->VerifyAcceptsImages();
-    RETURN GetUploadedRTDImageURL(token, filename);
+    RETURN GetUploadedRTDImageURL(token, filename, [ maxsize := GetBytesForMB(this->GetMaxFileSizeMB()) ]);
   }
 >;

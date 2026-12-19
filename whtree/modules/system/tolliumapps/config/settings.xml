@@ -21,6 +21,7 @@
       <s:registrynode name="proxy" node="system.webserver.global.proxyservers" />
       <s:registrynode name="security" node="system.webserver.security" />
       <s:registrynode name="wrdglobalconfig" node="wrd.globalconfig" />
+      <s:registrynode name="formsettings" node="publisher.forms" />
     </compositions>
 
     <body height="1pr" spacers="none">
@@ -143,6 +144,26 @@
             <text title="" valuetid=".uploadpercentfreeor" />
             <textedit name="uploadreservegb" width="6x" errorlabeltid=".uploadreserve" title="" />
             <text title="" valuetid=".uploadgbfree" />
+          </line>
+          <heading tid=".uploadforms" />
+          <text title="" valuetid=".uploadformsinfo" wordwrap="true" />
+          <line>
+            <textedit name="formdefaultmaxfilesize"
+                      composition="formsettings"
+                      cellname="defaultmaxfilesize"
+                      width="6x"
+                      tid=".uploadformdefaultmax"
+                      valuetype="integer" />
+            <text title="" value="MB" />
+          </line>
+          <line>
+            <textedit name="formmaxfilesize"
+                      composition="formsettings"
+                      cellname="maxfilesize"
+                      width="6x"
+                      tid=".uploadformmax"
+                      valuetype="integer" />
+            <text title="" value="MB" />
           </line>
         </tab>
         <tab tid=".archiving">

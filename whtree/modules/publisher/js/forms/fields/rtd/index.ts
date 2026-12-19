@@ -41,7 +41,7 @@ export class RTDEditElement extends JSFormElement<string> {
   }
 
   async connectedCallback() {
-    const specifiedopts = JSON.parse(this.node.dataset.whRtdoptions || '{}') as { structure?: ExternalStructureDef };
+    const { maximagesize, ...specifiedopts } = JSON.parse(this.node.dataset.whRtdoptions || '{}') as { structure?: ExternalStructureDef; maximagesize?: number };
     const structure = specifiedopts.structure || null;
     const hidebuttons = this.node.getAttribute("hidebuttons")?.split(" ") || [];
 
@@ -68,6 +68,7 @@ export class RTDEditElement extends JSFormElement<string> {
       onRenderEmbeddedObjects: instancerefs => this.renderEmbeddedObjects(instancerefs),
       //the server refuses the upload if the field doesn't accept images
       onUploadImage: structure?.blockstyles.some(style => "textstyles" in style && style.textstyles.includes("img")) ? (image, fileName) => this.uploadImage(image, fileName) : undefined,
+      maxImageSize: maximagesize, //the field's own limit, the server enforces it
       ...specifiedopts
     };
     //FIXME
