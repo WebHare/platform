@@ -50,6 +50,8 @@ when `options.structure` is set and a `FreeEditor` otherwise.
 | `internal/clipboard.ts` | Copies the selection to the clipboard. |
 | `internal/pastecleanup.ts` | `PasteCleanup`: first cleanup pass on pasted HTML. |
 | `internal/styleloader.ts` | Shares the stylesheets of RTD types between the editors on a page. |
+| `internal/markerfont.ts` | Puts the font that shows non-breaking spaces and soft hyphens in front of the editor's fonts. |
+| `internal/rtd-markers.ttx`, `.woff2` | That font: its source and the compiled font. |
 | `internal/snapshots.ts` | Compact snapshots of a DOM tree with a selection, used by the tests. |
 | `internal/richdebug.ts` | Debugging helpers: the debug logging of the editors, the test page and the tests. |
 | `internal/utils.ts` | Limits and helpers for pasted images, and the placeholder shown while an image is uploaded. |
@@ -209,6 +211,33 @@ the value: `getCleanValue` empties the node again.
 Each editable table gets a `TableEditor`, created and kept up to date by `updateTableEditors`. It adds the resize
 handles and a `<colgroup>`, and implements the row, column, merge and split actions. `tableeditor.tsx` also
 removes its helper nodes from the value (`cleanupTree`).
+
+## Show formatting
+
+The 'show formatting' action (`setShowFormatting`) sets the class `wh-rtd-formatting` on the body. The CSS then shows
+the class of each block in the margin, and `markerfont.ts` makes non-breaking spaces (U+00A0) and soft hyphens (U+00AD)
+visible. Nothing changes in the content: both are done with styling only. The layout can change a little: a marker
+isn't exactly as wide as the space of the text's font, and a shown soft hyphen takes up room.
+
+The markers come from the font `wh-rtd-markers`, which only has glyphs for those two characters. It has to be the
+first font in the `font-family` of every element, and CSS can't prepend a font to the fonts an element already has.
+So `markerfont.ts` reads all stylesheets of the page when the formatting is shown, and copies every rule that sets a
+`font-family` into its own stylesheet, with the marker font prepended. The selector of each copy is limited to editors
+that show their formatting with a `:where()`, which keeps its specificity the same. As that stylesheet is an adopted
+stylesheet, which comes after the other stylesheets, a copy overrules its original, and the copies overrule each other
+like their originals do.
+
+Fonts that are set in a way that can't be copied get no markers: by a stylesheet from another origin (which can't be
+read), by a `style` attribute, by a `font` shorthand that uses `var()`, or inside an anonymous `@layer`.
+
+The font is built from `rtd-markers.ttx` with [fontTools](https://github.com/fonttools/fonttools):
+`ttx --flavor woff2 -o rtd-markers.woff2 rtd-markers.ttx`. What the browsers need from it:
+
+- The glyphs get their own colour from the `COLR`/`CPAL` tables, to tell a non-breaking space from a degree sign.
+- Chromium only draws a soft hyphen if the font replaces its glyph, which the `ccmp` feature in `GSUB` does. Firefox
+  and Safari never draw a soft hyphen in the middle of a line, whatever the font has.
+- Safari uses the width of the font's space glyph for a non-breaking space, so the font has a space too. The
+  `unicode-range` of the `@font-face` rule keeps it from being used for real spaces.
 
 ## Value and dirty state
 

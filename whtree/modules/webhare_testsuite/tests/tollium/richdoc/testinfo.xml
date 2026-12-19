@@ -3,6 +3,7 @@
   <jstest file="teststructured.ts" />
   <jstest file="teststructured-tables.ts" />
   <jstest file="teststructured-scroll.ts" />
+  <jstest file="teststructured-showformatting.ts" />
   <jstest name="testobjects-block" file="testobjects.ts">
     <arg value="block" />
   </jstest>

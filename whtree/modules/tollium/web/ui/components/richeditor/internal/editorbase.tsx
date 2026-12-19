@@ -26,6 +26,7 @@ import { RTECompBase } from './rtecompbase';
 import { EditorUndoItem, UndoLock } from "./undo";
 import { TextFormattingState, type TextStyleRecord } from "./formattingstate";
 import { getOuterPlain } from "./clearformatting";
+import { setMarkerFont } from "./markerfont";
 import { copyPastedImageStyleDimensions, defaultimgplaceholder, downloadPastedImage, pastedImageMaxSize, pastedImageTypes, validatePastedImage } from "./utils";
 
 // ---------------------------------------------------------------------------
@@ -2670,6 +2671,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
   setShowFormatting(show: boolean) {
     this.getBody().classList.toggle('wh-rtd-formatting', Boolean(show));
+    setMarkerFont(this.getBody(), Boolean(show));
     this.stateHasChanged();
   }
 
