@@ -168,6 +168,63 @@ test.runTests(
           `<p class="normal">"1"</p><ul class="unordered"><li>"a"</li><li>"aaa"<br data-wh-rte="bogus"></li><li>(*0*)(*1*)<br data-wh-rte="bogus"></li><li>"bbb"</li></ul>`);
       }
     },
+    "Paste keeps the block style",
+    async function () {
+      const win = test.getWin();
+      const rte = win.rte.getEditor();
+      rte.getBody().focus();
+
+      async function testPaste(content: string, typesdata: Record<string, string>, expect: string) {
+        rtetest.setStructuredContent(win, content);
+        await rtetest.runWithUndo(rte, () => rtetest.paste(rte, { typesdata, files: [], items: [] }), { waits: 1 });
+        rtetest.testEqSelHTMLEx(win, expect);
+      }
+
+      const after = `<p class="normal">"after"</p>`;
+      //what Chrome puts on the clipboard for a part of a paragraph
+      const inlinehtml = { "text/html": `<meta charset='utf-8'><span style="color: rgb(0, 0, 0); font-size: 13px;">new</span>` };
+
+      test.subtest("content without a block of its own takes the style of the block it's pasted into");
+      // over all of a heading. heading2 allows <i> but not <b>
+      await testPaste(`<h2 class="heading2">"(*0*)abc(*1*)"</h2>${after}`, inlinehtml, `<h2 class="heading2">"new(*0*)(*1*)"</h2>${after}`);
+      await testPaste(`<h2 class="heading2">"(*0*)abc(*1*)"</h2>${after}`, { "text/html": `<b>new</b>` }, `<h2 class="heading2">"new(*0*)(*1*)"</h2>${after}`);
+      await testPaste(`<h2 class="heading2">"(*0*)abc(*1*)"</h2>${after}`, { "text/html": `<i>new</i>` }, `<h2 class="heading2"><i>"new(*0*)(*1*)"</i></h2>${after}`);
+      await testPaste(`<h2 class="heading2">"(*0*)abc(*1*)"</h2>${after}`, { "text/plain": "new" }, `<h2 class="heading2">"new(*0*)(*1*)"</h2>${after}`);
+      await testPaste(`<p class="mystyle">"(*0*)abc(*1*)"</p>${after}`, { "text/html": `<b>new</b>` }, `<p class="mystyle"><b>"new(*0*)(*1*)"</b></p>${after}`);
+      // the block's style also decides which text styles are kept when the content is wrapped in a span, as browsers do
+      const wrappedbold = { "text/html": `<meta charset='utf-8'><span style="color: rgb(0, 0, 0); font-size: 13px;"><b>new</b></span>` };
+      await testPaste(`<h2 class="heading2">"(*0*)abc(*1*)"</h2>${after}`, wrappedbold, `<h2 class="heading2">"new(*0*)(*1*)"</h2>${after}`);
+      await testPaste(`<h2 class="heading2">(*0*)(*1*)<br data-wh-rte="bogus"></h2>${after}`, wrappedbold, `<h2 class="heading2">"new(*0*)(*1*)"</h2>${after}`);
+      await testPaste(`<h2 class="heading2">"a(*0*)bc(*1*)d"</h2>${after}`, wrappedbold, `<h2 class="heading2">"anew(*0*)(*1*)d"</h2>${after}`);
+      await testPaste(`<p class="mystyle">"(*0*)abc(*1*)"</p>${after}`, wrappedbold, `<p class="mystyle"><b>"new(*0*)(*1*)"</b></p>${after}`);
+      // over the start of a heading
+      await testPaste(`<h2 class="heading2">"(*0*)ab(*1*)cd"</h2>${after}`, inlinehtml, `<h2 class="heading2">"new(*0*)(*1*)cd"</h2>${after}`);
+      // content the heading doesn't allow (an image) at its start goes into a paragraph before it, without splitting off an empty heading
+      rtetest.setStructuredContent(win, `<h2 class="heading2">"(*0*)ab(*1*)cd"</h2>${after}`);
+      await rtetest.runWithUndo(rte, () => rtetest.paste(rte, { typesdata: { "text/html": `<img src="/tollium_todd.res/webhare_testsuite/tollium/logo.png" height="10" width="10">` }, files: [], items: [] }), { waits: 1 });
+      test.eq([`<p class="normal"><img class="wh-rtd__img"></p>`, `<h2 class="heading2">cd</h2>`, `<p class="normal">after</p>`],
+        [...rte.getBody().children].map(el => el.outerHTML.replace(/ src="[^"]*"/, "")));
+      // inside a heading (this already worked)
+      await testPaste(`<h2 class="heading2">"a(*0*)bc(*1*)d"</h2>${after}`, inlinehtml, `<h2 class="heading2">"anew(*0*)(*1*)d"</h2>${after}`);
+      // at the start of a heading, without a selection
+      await testPaste(`<h2 class="heading2">"(*0*)(*1*)abc"</h2>${after}`, inlinehtml, `<h2 class="heading2">"new(*0*)(*1*)abc"</h2>${after}`);
+      // in an empty heading
+      await testPaste(`<h2 class="heading2">(*0*)(*1*)<br data-wh-rte="bogus"></h2>${after}`, inlinehtml, `<h2 class="heading2">"new(*0*)(*1*)"</h2>${after}`);
+      // in a list item (this already worked)
+      await testPaste(`<ul class="unordered"><li>"(*0*)abc(*1*)"</li></ul>${after}`, inlinehtml, `<ul class="unordered"><li>"new(*0*)(*1*)"</li></ul>${after}`);
+
+      // in a table cell
+      rtetest.setStructuredContent(win, `<table><tbody><tr><td><h2 class="heading2">"(*0*)abc(*1*)"</h2></td></tr></tbody></table>`, { verify: false });
+      await rtetest.runWithUndo(rte, () => rtetest.paste(rte, { typesdata: inlinehtml, files: [], items: [] }), { waits: 1 });
+      test.eq(`<h2 class="heading2">new</h2>`, rte.getBody().querySelector("td").innerHTML);
+
+      test.subtest("content with its own block still replaces the block it's pasted at the start of");
+      await testPaste(`<h2 class="heading2">(*0*)(*1*)<br data-wh-rte="bogus"></h2>${after}`, { "text/html": `<h1 class="heading1">new</h1>` }, `<h1 class="heading1">"new(*0*)(*1*)"</h1>${after}`);
+      await testPaste(`<h2 class="heading2">(*0*)(*1*)<br data-wh-rte="bogus"></h2>${after}`, { "text/html": `<p class="normal">new</p>` }, `<p class="normal">"new(*0*)(*1*)"</p>${after}`);
+      await testPaste(`<h2 class="heading2">(*0*)(*1*)<br data-wh-rte="bogus"></h2>${after}`, { "text/html": `<p class="normal">new1</p><p class="normal">new2</p>` }, `<p class="normal">"new1"</p><p class="normal">"new2(*0*)(*1*)"</p>${after}`);
+      // text followed by a block isn't inserted into the heading either
+      await testPaste(`<h2 class="heading2">(*0*)(*1*)<br data-wh-rte="bogus"></h2>${after}`, { "text/html": `new1<p class="normal">new2</p>` }, `<p class="normal">"new1"</p><p class="normal">"new2(*0*)(*1*)"</p>${after}`);
+    },
     "Paste lists",
     async function () {
       await test.load('/.webhare_testsuite/tests/pages/rte/?editor=structured-all-links');
