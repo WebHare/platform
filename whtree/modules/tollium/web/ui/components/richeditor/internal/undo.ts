@@ -19,7 +19,7 @@ function undoMutationEvents(ancestor: Element, records: MutationRecord[], record
       });
   }
 
-  for (const rec of records.reverse()) {
+  for (const rec of records.toReversed()) { //not reverse(): the records are replayed again when the undo or redo is repeated
     switch (rec.type) {
       case "attributes":
         {
