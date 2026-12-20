@@ -121,6 +121,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   knownimages: string[] = [];
   /** Pasted image files by the object URL we created for them, revoked once imported */
   private pastedfiles = new Map<string, File>();
+  /** Images whose upload failed. They're removed from the document, but undo/redo can put them back */
+  private failedimageuploads = new WeakSet<HTMLImageElement>();
   /** The selection when a drag started in this editor */
   private dragsource: Range | null = null;
   /** Data type set on drags that start inside this editor. Browsers lowercase data types, so the id is in hex */
@@ -1171,6 +1173,26 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     return new UndoLock(item);
   }
 
+  /** Change the upload state of an image (placeholder, final URL) without recording that in an undo item that happens to be
+      open. That state must only live on the image itself: an upload doesn't wait for undo/redo, so replaying a recorded
+      state would bring back the placeholder of an image that has been uploaded in the meantime
+  */
+  private updateImageUploadState(callback: () => void) {
+    const last = this.undostack.at(-1);
+    if (last && !last.finished)
+      last.runUnrecorded(callback);
+    else
+      callback();
+  }
+
+  /** Remove placeholders that undo/redo put back into the document after their upload had failed */
+  private removeFailedImageUploads() {
+    // Only the images we know failed: undo/redo can also put the uploading class back on an image that has been uploaded
+    for (const img of this.qSA<HTMLImageElement>("img"))
+      if (this.failedimageuploads.has(img))
+        img.remove();
+  }
+
   resetUndoStack() {
     if (!this.options.allowundo)
       return;
@@ -1202,6 +1224,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
         ++this.undopos;
       }
       this.undopos = newpos;
+      this.removeFailedImageUploads();
       nothrow = true;
     } finally {
       if (!nothrow) //also resets the undo node, so its length matches the undo position again
@@ -1723,9 +1746,11 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     for (const img of imgs) {
       const downloadsrc = img.src;
       //The placeholder keeps the pasted width/height so it takes the space the image will take (they're removed once it's uploaded)
-      copyPastedImageStyleDimensions(img);
-      img.src = this._getImageDownloadURL();
-      img.classList.add("wh-rtd__img--uploading");
+      this.updateImageUploadState(() => {
+        copyPastedImageStyleDimensions(img);
+        img.src = this._getImageDownloadURL();
+        img.classList.add("wh-rtd__img--uploading");
+      });
 
       replacementpromises.push(this._importPastedImage(downloadsrc)
         .then(result => this._handleUploadedRemoteImage(img, result))
@@ -1773,15 +1798,18 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   }
 
   _handleUploadedRemoteImage(img: HTMLImageElement, properurl: string | null) {
-    img.classList.remove("wh-rtd__img--uploading");
-    if (!properurl) {
-      img.remove();
-    } else {
-      img.src = properurl;
-      img.removeAttribute("width");
-      img.removeAttribute("height");
-      this.knownimages.push(img.src);
-    }
+    this.updateImageUploadState(() => {
+      if (!properurl) {
+        this.failedimageuploads.add(img);
+        img.remove(); //if it's not in the document now (undone), removeFailedImageUploads removes it when it's put back
+      } else {
+        img.classList.remove("wh-rtd__img--uploading");
+        img.src = properurl;
+        img.removeAttribute("width");
+        img.removeAttribute("height");
+        this.knownimages.push(img.src);
+      }
+    });
   }
   /* Surround selection directly if there is a selection, otherwise delay surrounding the selection until there was something
      typed */
@@ -2725,23 +2753,27 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     using lock = dompack.flagUIBusy();
     void (lock);
 
-    let properurl;
+    let properurl: string;
     try {
       if (!this.options.onUploadImage)
         throw new Error("This editor doesn't accept images");
       properurl = await this.options.onUploadImage(filetoupload, fileName);
     } catch (e) {
-      imgnode.remove(); //don't leave the placeholder behind
+      //don't leave the placeholder behind. if it's not in the document now (undone), removeFailedImageUploads removes it when it's put back
+      this.failedimageuploads.add(imgnode);
+      this.updateImageUploadState(() => imgnode.remove());
       throw e;
     }
-    imgnode.src = properurl;
-    this.knownimages.push(imgnode.src);
-    imgnode.classList.add("wh-rtd__img");
-    imgnode.classList.remove("wh-rtd__img--uploading");
+    this.updateImageUploadState(() => {
+      imgnode.src = properurl;
+      this.knownimages.push(imgnode.src);
+      imgnode.classList.add("wh-rtd__img");
+      imgnode.classList.remove("wh-rtd__img--uploading");
 
-    //drop width/height form external images
-    imgnode.removeAttribute("width");
-    imgnode.removeAttribute("height");
+      //drop width/height form external images
+      imgnode.removeAttribute("width");
+      imgnode.removeAttribute("height");
+    });
 
     await dompack.loadImage(imgnode.src); //don't return until the upload is done!
   }

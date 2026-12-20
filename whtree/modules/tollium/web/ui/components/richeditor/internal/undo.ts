@@ -113,6 +113,16 @@ export class EditorUndoItem {
       this.onfinish(this);
   }
 
+  /** Make changes that this (unfinished) undo item must not record, so undoing or redoing it won't touch them */
+  runUnrecorded(callback: () => void) {
+    this.undoRecords.push(...(this.undoChangeObserver?.takeRecords() ?? []));
+    try {
+      callback();
+    } finally {
+      this.undoChangeObserver?.takeRecords();
+    }
+  }
+
   undo() {
     this.redoRecords = undoMutationEvents(this.editor.getBody(), this.undoRecords, !this.redoRecords) || this.redoRecords;
     this.editor.selectRange(this.preselection);

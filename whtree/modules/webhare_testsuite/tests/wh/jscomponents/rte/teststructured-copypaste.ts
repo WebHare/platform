@@ -220,6 +220,175 @@ test.runTests(
       // text followed by a block isn't inserted into the heading either
       await testPaste(`<h2 class="heading2">(*0*)(*1*)<br data-wh-rte="bogus"></h2>${after}`, { "text/html": `new1<p class="normal">new2</p>` }, `<p class="normal">"new1"</p><p class="normal">"new2(*0*)(*1*)"</p>${after}`);
     },
+    "Undo and redo of a pasted image and its upload",
+    async function () {
+      const win = test.getWin();
+      const rte = win.rte.getEditor();
+      const body = rte.getBody();
+      body.focus();
+
+      const canvas = document.createElement("canvas");
+      canvas.width = 20;
+      canvas.height = 10;
+      canvas.getContext("2d")!.fillRect(0, 0, 10, 10);
+      const file = new File([await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"))], "image.png", { type: "image/png" });
+      const finalurl = URL.createObjectURL(file);
+
+      //We decide when the upload of the pasted image finishes
+      let upload: PromiseWithResolvers<string>;
+      const saveOnUploadImage = rte.options.onUploadImage;
+      rte.options.onUploadImage = () => upload.promise;
+
+      /// Paste an image and wait for the paste itself (but not the upload) to be done
+      async function pasteImage() {
+        rtetest.setStructuredContent(win, `<p class="normal">"Image(*0*)(*1*)here"</p>`);
+        upload = Promise.withResolvers<string>();
+        await rtetest.paste(rte, {
+          typesdata: { "text/html": `<img src="https://nonexistent.invalid/logo.png" style="width: 20px; height: 10px">` },
+          files: [file]
+        });
+        await test.wait(() => rte.undostack.at(-1)?.finished);
+        await test.sleep(1); //wait for the undo stack to update
+        test.eq(1, body.querySelectorAll("img").length);
+        test.eq(1, body.querySelectorAll("img.wh-rtd__img--uploading").length);
+      }
+
+      async function undo() {
+        test.getDoc().execCommand("undo");
+        await test.sleep(1);
+      }
+
+      async function redo() {
+        test.getDoc().execCommand("redo");
+        await test.sleep(5);
+      }
+
+      function testFinalImage() {
+        test.eq(1, body.querySelectorAll("img").length);
+        test.eq(0, body.querySelectorAll("img.wh-rtd__img--uploading").length, "The image should not be shown as uploading");
+        test.eq(finalurl, body.querySelector("img").src);
+        test.eq(false, body.querySelector("img").hasAttribute("width"));
+        test.assert(!rte.getValue().includes("data:"), "The value should not contain the upload placeholder");
+        test.assert(!rte.getValue().includes("wh-rtd__img--uploading"));
+      }
+
+      try {
+        test.subtest("undo and redo after the upload");
+        await pasteImage();
+        upload.resolve(finalurl);
+        await test.wait("ui");
+        testFinalImage();
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        testFinalImage();
+
+        test.subtest("undo during the upload, redo after it");
+        await pasteImage();
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        upload.resolve(finalurl);
+        await test.wait("ui");
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        testFinalImage();
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        testFinalImage();
+
+        test.subtest("undo and redo during the upload");
+        await pasteImage();
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        test.eq(1, body.querySelectorAll("img.wh-rtd__img--uploading").length);
+        upload.resolve(finalurl);
+        await test.wait("ui");
+        testFinalImage();
+
+        test.subtest("the upload finishes while another change is being recorded");
+        await pasteImage();
+        {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          rte.executeSoftEnter();
+          upload.resolve(finalurl);
+          await test.wait("ui");
+          testFinalImage();
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        test.eq(1, body.querySelectorAll("br:not([data-wh-rte])").length);
+        await undo();
+        test.eq(0, body.querySelectorAll("br:not([data-wh-rte])").length);
+        testFinalImage();
+        await redo();
+        test.eq(1, body.querySelectorAll("br:not([data-wh-rte])").length);
+        testFinalImage();
+
+        test.subtest("undo of a change to the image that was made during the upload");
+        await pasteImage();
+        {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          body.querySelector("img").className = "wh-rtd__img wh-rtd__img--floatleft"; //what the image properties dialog does
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        upload.resolve(finalurl);
+        await test.wait("ui");
+        await undo(); //restores the class the image had during the upload
+        test.eq(1, body.querySelectorAll("img").length, "An uploaded image should not be removed as if its upload had failed");
+        test.eq(finalurl, body.querySelector("img").src);
+
+        test.subtest("the upload fails while the paste is undone");
+        await pasteImage();
+        await undo();
+        upload.reject(new Error("Upload failed"));
+        await test.wait("ui");
+        await redo();
+        test.eq(0, body.querySelectorAll("img").length, "The placeholder of a failed upload should not come back");
+        test.eq("Imagehere", body.textContent);
+
+        test.subtest("an image inserted with the toolbar button");
+        rtetest.setStructuredContent(win, `<p class="normal">"Image(*0*)(*1*)here"</p>`);
+        upload = Promise.withResolvers<string>();
+        const placeholder = rte._createImageDownloadNode();
+        rte.replaceSelectionWithNode(placeholder, true);
+        const uploaded = rte.uploadImageToServer(file, "image.png", placeholder);
+        await test.sleep(1); //wait for the undo stack to update
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        test.eq(1, body.querySelectorAll("img.wh-rtd__img--uploading").length, "Still uploading, so the placeholder should be back");
+        {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          body.querySelector("p").lastChild.nodeValue = "there";
+          upload.resolve(finalurl);
+          await uploaded;
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        test.eq("Imagethere", body.textContent);
+        await undo();
+        test.eq("Imagehere", body.textContent);
+        testFinalImage();
+
+        rtetest.setStructuredContent(win, `<p class="normal">"Image(*0*)(*1*)here"</p>`);
+        upload = Promise.withResolvers<string>();
+        const failedplaceholder = rte._createImageDownloadNode();
+        rte.replaceSelectionWithNode(failedplaceholder, true);
+        const failed = rte.uploadImageToServer(file, "image.png", failedplaceholder);
+        await test.sleep(1); //wait for the undo stack to update
+        await undo();
+        upload.reject(new Error("Upload failed"));
+        await test.throws(/Upload failed/, failed);
+        await redo();
+        test.eq(0, body.querySelectorAll("img").length, "The placeholder of a failed upload should not come back");
+      } finally {
+        rte.options.onUploadImage = saveOnUploadImage;
+      }
+    },
+
     "Paste lists",
     async function () {
       await test.load('/.webhare_testsuite/tests/pages/rte/?editor=structured-all-links');
