@@ -188,6 +188,10 @@ MACRO RTDImageUploadTest() {
 }
 
 MACRO FileUploadTest() {
+  //We request a lot of uploads below. UploadRateLimitTest tests the limit itself
+  testfw->BeginWork();
+  WriteRegistryKey("publisher.forms.disableratelimits", AddTimeToDate(10 * 60 * 1000, GetCurrentDatetime()));
+  testfw->CommitWork();
   OBJECT formobj := OpenTestsuiteSite()->OpenByPath("testpages/formtest");
   WaitForPublishCompletion(formobj->id);
   TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1"));
@@ -279,9 +283,52 @@ MACRO FileUploadTest() {
   }
 }
 
+MACRO UploadRateLimitTest() {
+  OBJECT formobj := OpenTestsuiteSite()->OpenByPath("testpages/formtest");
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1"));
+  OBJECT tester := OpenFormsapiFormTester(testfw->browser);
+  RECORD smallfile := [ name := "small.txt", size := 1000, type := "text/plain" ];
+
+  //Allow 3 upload requests per IP per minute. Restore the snooze and the limit afterwards, other tests need them
+  DATETIME snoozeduntil := ReadRegistryKey("publisher.forms.disableratelimits");
+  INTEGER maxhits := ReadRegistryKey("publisher.forms.ipuploads_maxhits");
+  testfw->BeginWork();
+  WriteRegistryKey("publisher.forms.disableratelimits", DEFAULT DATETIME);
+  WriteRegistryKey("publisher.forms.ipuploads_maxhits", 3);
+  testfw->CommitWork();
+
+  TRY {
+    //The limit is cached and invalidated by an event, so it takes a moment to apply. Count requests until one is refused
+    INTEGER accepted;
+    WHILE(TRUE) {
+      TRY {
+        tester->RequestUpload("file.0.file", [ files := [ smallfile ] ]);
+        accepted := accepted + 1;
+      } CATCH(OBJECT e) {
+        TestEqLike("*http code: 429*", e->what);
+        BREAK;
+      }
+      TestEq(TRUE, accepted < 100, "The rate limit doesn't seem to apply");
+    }
+    TestEq(TRUE, accepted >= 3, `Only ${accepted} upload requests were accepted`);
+
+    //Images for a rich text field count too
+    TestThrowsLike("*http code: 429*", PTR tester->Invoke(DEFAULT RECORD, "rtd.requestImageUpload", VARIANT[ [ files := [[ name := "kikker.jpg", size := 1000, type := "image/jpeg" ]] ] ]));
+
+    //Form submissions have their own limit and still work
+    TestEq(TRUE, RecordExists(tester->SubmitForm(DEFAULT RECORD)));
+  } FINALLY {
+    testfw->BeginWork();
+    WriteRegistryKey("publisher.forms.disableratelimits", snoozeduntil);
+    WriteRegistryKey("publisher.forms.ipuploads_maxhits", maxhits);
+    testfw->CommitWork();
+  }
+}
+
 RunTestFramework([ PTR TestTestsuiteForms
                  , PTR ApiTest
                  , PTR RTDImageUploadTest
                  , PTR FileUploadTest
+                 , PTR UploadRateLimitTest
                  //, PTR TestUpload - upload code has changed too much, we'll rely on clientside testing
                  ]);

@@ -1282,6 +1282,10 @@ Add the name of the type of data (for example "headerimages") or the purpose it 
                  description="Per ip: period over which we record form submissions"
                  initialval="20" />
         <datetime name="disableratelimits" description="Disable ratelimits until the specified time" />
+        <integer name="ipuploads_maxhits" description="Per ip: maximum # of requests to upload files to a form" initialval="30" />
+        <integer name="ipuploads_timeperiod"
+                 description="Per ip: period in seconds over which we count requests to upload files to a form"
+                 initialval="60" />
         <integer name="maxfilesize"
                  description="Maximum size in MB of a file uploaded to a form. No field can accept larger files"
                  initialval="1000" />

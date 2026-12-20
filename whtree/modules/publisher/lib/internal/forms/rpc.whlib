@@ -7,6 +7,7 @@ LOADLIB "mod::platform/lib/captcha/captchamgmt.whlib";
 LOADLIB "mod::publisher/lib/forms/api.whlib";
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
 LOADLIB "mod::publisher/lib/internal/forms/support.whlib";
+LOADLIB "mod::publisher/lib/internal/forms/uploadratelimit.whlib";
 LOADLIB "mod::system/lib/cache.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/mailer.whlib";
@@ -93,6 +94,7 @@ OBJECT FUNCTION GetFieldForUpload(OBJECT form, STRING fieldpath) {
     @return Upload instructions for the uploader, in snake case */
 PUBLIC RECORD FUNCTION RPC_RequestUpload(RECORD submitinfo, RECORD manifest) {
   OpenPrimary();
+  CheckFormUploadRateLimit(submitinfo.url);
   IF(Length(submitinfo.field) > max_upload_fieldpath_length)
     THROW NEW Exception("The path to the field is too long");
   OBJECT form := GetFormObject(submitinfo);

@@ -26,6 +26,11 @@ any size without checking that the form existed, has been removed together with 
 the form's field for permission to upload (`requestUpload` of `/wh_services/publisher/forms`), and the field checks the
 number of files and their size.
 
+- These requests, together with those for images in rich text fields, are limited to 30 per minute per IP address (per
+  /64 for IPv6), set by the registry keys
+  `publisher:forms.ipuploads_maxhits` and `publisher:forms.ipuploads_timeperiod` (in seconds). Above the limit the
+  server answers HTTP 429. Like the limits on form submissions, they are suspended while
+  `publisher:forms.disableratelimits` is in the future.
 - Pages with a form must be loaded with the current JavaScript: a browser that still runs the previous version of a
   site's asset pack can't upload files until the page is reloaded.
 - A custom form field (a HareScript objecttype that extends `FormFieldBase`, but not `FileEditFieldBase`) that receives

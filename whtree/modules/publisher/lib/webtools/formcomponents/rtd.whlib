@@ -9,6 +9,8 @@ LOADLIB "wh::xml/xsd.whlib";
 
 LOADLIB "mod::publisher/lib/embedvideo.whlib";
 LOADLIB "mod::publisher/lib/internal/forms/filesizelimits.whlib";
+LOADLIB "mod::publisher/lib/internal/forms/support.whlib";
+LOADLIB "mod::publisher/lib/internal/forms/uploadratelimit.whlib";
 LOADLIB "mod::publisher/lib/internal/rtd/imageupload.whlib";
 LOADLIB "mod::publisher/lib/internal/rtd/service.whlib";
 LOADLIB "mod::publisher/lib/internal/siteprofiles/cache.whlib";
@@ -243,6 +245,7 @@ PUBLIC OBJECTTYPE RTDField EXTEND FormFieldBase
       @param manifest Manifest of the upload, from the \@webhare/upload uploader
       @return Upload instructions for the uploader */
   PUBLIC RECORD FUNCTION RPC_RequestImageUpload(RECORD manifest) {
+    CheckFormUploadRateLimit(GetFormRequestURL());
     this->VerifyAcceptsImages();
     RETURN RequestRTDImageUpload(manifest, [ maxsize := GetBytesForMB(this->GetMaxFileSizeMB()) ]);
   }
