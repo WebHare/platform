@@ -1222,6 +1222,7 @@ void Connection::Protocol::Reset()
         is_websocket=false;
         pending_error_message.clear();
         errorid.clear();
+        receive_deadline_set=false;
 }
 
 void Connection::ResetNewRequest()

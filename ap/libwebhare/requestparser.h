@@ -95,7 +95,13 @@ class BLEXLIB_PUBLIC RequestParser : private Blex::Mime::DecodeReceiver
                 ///Request overflow or format error
                 ErrorBadRequest,
                 ///IO error - must abort connection
-                ErrorIO
+                ErrorIO,
+                ///Request line too long
+                ErrorUriTooLong,
+                ///Request headers too large or too many
+                ErrorHeadersTooLarge,
+                ///Request body too large
+                ErrorBodyTooLarge
         };
 
         explicit RequestParser(Blex::ComplexFileSystem &tempfs);
@@ -109,6 +115,12 @@ class BLEXLIB_PUBLIC RequestParser : private Blex::Mime::DecodeReceiver
         bool IsProtocolSane() const { return state != ParsingFailed; }
         ///Has a request been started?
         bool IsRequestStarted() const { return state != ParsingHeaderMethod || !request_line.empty(); }
+        ///Are we still receiving the request line or headers?
+        bool IsParsingHeaders() const { return state == ParsingHeaderMethod || state == ParsingHeaderGotCr || state == ParsingHeaderHeaders; }
+
+        /** Set the maximum size of a request body (Content-Length or the total of all chunks). 0 for no limit (the default)
+            Larger requests fail with ErrorBodyTooLarge */
+        void SetMaxBodySize(uint64_t newmaxbodysize) { maxbodysize = newmaxbodysize; }
 
         ///Get the entire request line (usable for logging)
         const std::string& GetRequestLine() const { return request_line; }
@@ -384,6 +396,13 @@ class BLEXLIB_PUBLIC RequestParser : private Blex::Mime::DecodeReceiver
         unsigned mimelevel;
         ///Number of parts seen in a multipart/form-data body
         unsigned mimeparts;
+
+        ///Size of the request headers received so far
+        std::size_t headerbytes;
+        ///Number of header fields received so far
+        unsigned headerfields;
+        ///Maximum size of a request body, 0 for no limit
+        uint64_t maxbodysize;
 
         std::vector<uint8_t> tempstore;
 
