@@ -438,6 +438,31 @@ MACRO TestRequireExternalLoggedinUser()
   // FIXME: when the disk audit log is converted to JSON, test if the WRD schema is set in this log entry
 }
 
+MACRO TestSafeEndpointPaths() {
+  testfw->browser->DeleteCookies("*webharelogin-*");
+  STRING serverroot := thirdpartytest.webservers[0].url;
+
+  TestEq(TRUE, IsWHSafePublicEndpoint(serverroot || ".wrd/auth/logout.shtml"));
+  TestEq(TRUE, IsWHSafePublicEndpoint(serverroot || ".wh/common/oauth2/?redirect_uri=https%3A%2F%2Fapp.example%2F..%2Fcb&x=./y"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wrd/../wrd/authtest/accessruleaccounts/"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wrd/%2e%2e/wrd/authtest/accessruleaccounts/"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh/./x"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh//x"));
+
+  //A path through a public prefix that the webserver resolves to a protected path must still require a login
+  FOREVERY(STRING path FROM
+      [ ".wrd/../wrd/authtest/accessruleaccounts/"
+      , ".wh/../wrd/authtest/accessruleaccounts/"
+      , "wh_services/../wrd/authtest/accessruleaccounts/"
+      , ".wrd/%2e%2e/wrd/authtest/accessruleaccounts/"
+      , ".wrd/..%2fwrd/authtest/accessruleaccounts/"
+      ]) {
+    testfw->browser->GotoWebPage(serverroot || path);
+    TestEqLike("*wh-wrdauth-login__form*", ObjectExists(testfw->browser->document->queryselector("form")) ? testfw->browser->document->queryselector("form")->GetAttribute("class") : "", path);
+    TestEq(FALSE, BlobToString(testfw->browser->content) LIKE "*WebHare testsuite /web/tests/ root*", path);
+  }
+}
+
 MACRO TestCrossDomainLogin() {
   OBJECT auditlogtype := testfw->GetWRDSchema()->GetType("WRD_AUDITLOG");
   testfw->browser->DeleteCookies("*webharelogin-*");
@@ -696,6 +721,7 @@ Runtestframework( [ PTR PrepareServer
                   , PTR TestModuleDefIPRules
                   , PTR TestPersistentLogin
                   , PTR TestRequireExternalLoggedinUser
+                  , PTR TestSafeEndpointPaths
                   , PTR TestCrossDomainLogin
                   , PTR TestAuditDialog
                   , PTR TestLoginDenied
