@@ -163,6 +163,18 @@ int main(int argc, char **argv)
         const std::string multipart = "--native\r\nContent-Disposition: form-data; name=\"mode\"\r\n\r\nplain\r\n--native\r\nContent-Disposition: form-data; name=\"count\"\r\n\r\n1\r\n--native--\r\n";
         std::ostringstream multipartlength;
         multipartlength << std::hex << multipart.size();
+        //A form field containing multiparts nested deeper than a form needs
+        std::string nestedmultipart = "--native\r\nContent-Disposition: form-data; name=\"nested\"\r\nContent-Type: multipart/mixed; boundary=n1\r\n\r\n";
+        for (unsigned i = 1; i < 10; ++i)
+            nestedmultipart += "--n" + std::to_string(i) + "\r\nContent-Type: multipart/mixed; boundary=n" + std::to_string(i + 1) + "\r\n\r\n";
+        nestedmultipart += "--n10\r\n\r\ndeep\r\n";
+        for (unsigned i = 10; i > 0; --i)
+            nestedmultipart += "--n" + std::to_string(i) + "--\r\n";
+        nestedmultipart += "--native--\r\n";
+        std::string manyparts;
+        for (unsigned i = 0; i < 10001; ++i)
+            manyparts += "--native\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nx\r\n";
+        manyparts += "--native--\r\n";
         const std::string headerproxy = "source=native-fixture;proto=https;for=192.0.2.1";
         const std::string trailerproxy = "source=trailer-fixture;proto=http;for=192.0.2.2";
         const std::vector<Case> cases = {
@@ -170,6 +182,8 @@ int main(int argc, char **argv)
                 {"proxy-only-trailer", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\nX-WH-Proxy: " + trailerproxy + "\r\n\r\n", Expected::Complete},
                 {"proxy-trailer-preserves-header", "X-WH-Proxy: " + headerproxy + "\r\nTransfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\nX-WH-Proxy: " + trailerproxy + "\r\n\r\n", Expected::Complete, false, "native-fixture"},
                 {"multipart-length", "Content-Type: multipart/form-data; boundary=native\r\nContent-Length: " + std::to_string(multipart.size()) + "\r\n", multipart, Expected::Complete, true},
+                {"multipart-nested-too-deep", "Content-Type: multipart/form-data; boundary=native\r\nContent-Length: " + std::to_string(nestedmultipart.size()) + "\r\n", nestedmultipart, Expected::RejectBody},
+                {"multipart-too-many-parts", "Content-Type: multipart/form-data; boundary=native\r\nContent-Length: " + std::to_string(manyparts.size()) + "\r\n", manyparts, Expected::RejectBody},
                 {"multipart-chunked", "Content-Type: multipart/form-data; boundary=native\r\nTransfer-Encoding: chunked\r\n", multipartlength.str() + "\r\n" + multipart + "\r\n0\r\n\r\n", Expected::Complete, true},
                 {"empty-urlencoded-chunked", "Content-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: chunked\r\n", "0\r\n\r\n", Expected::Complete},
                 {"empty-chunked", "Transfer-Encoding: chunked\r\n", "0\r\n\r\n", Expected::Complete},

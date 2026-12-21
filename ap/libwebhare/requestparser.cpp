@@ -16,6 +16,10 @@ namespace WebServer
 
 ///maximum length for a received variable
 const unsigned MaxVarLength = 4096;
+/// Maximum nesting of a multipart/form-data body: the form, its fields and the parts of a multipart/mixed field
+const unsigned MaxFormMimeDepth = 4;
+/// Maximum number of parts in a multipart/form-data body
+const unsigned MaxFormParts = 10000;
 
 const unsigned MaxMemoryTempStore=32768; //start flushing to disk after 32K
 
@@ -819,6 +823,7 @@ void RequestParser::HTTPHeader_ContentType(const char* begin, const char* end)
                 //ADDME: Handle Charset ?!
                 body_contenttype = ContentTypes::Multipart;
                 mimelevel=0;
+                mimeparts=0;
                 mime_multipart_parser.Start(std::string(begin,end),std::string(),std::string(),std::string(),std::string(), 0, 0, 0);
         }
         else
@@ -830,7 +835,15 @@ void RequestParser::HTTPHeader_ContentType(const char* begin, const char* end)
 void RequestParser::StartPart(std::string const &/*contenttype*/, std::string const &/*encoding*/, std::string const &/*description*/, std::string const &disposition, std::string const &/*content_id*/, std::string const &/*original_charset*/, Blex::FileOffset, Blex::FileOffset body_start)
 {
         ++mimelevel;
-        if (mimelevel == 2) //This is an interesting part!
+        if (state != ParsingFailed && (mimelevel > MaxFormMimeDepth || ++mimeparts > MaxFormParts))
+        {
+                //Refuse the request and stop processing the body, the multipart decoder isn't fed anymore
+                DEBUGPRINT("Multipart body nested too deeply or has too many parts");
+                errorcode = ErrorBadRequest;
+                state = ParsingFailed;
+                body_contenttype = ContentTypes::Dropped;
+        }
+        if (mimelevel == 2 && state != ParsingFailed) //This is an interesting part!
         {
                 std::string varname;
 
@@ -869,7 +882,7 @@ void RequestParser::StartPart(std::string const &/*contenttype*/, std::string co
 }
 void RequestParser::EndPart(Blex::FileOffset body_limit, Blex::FileOffset, unsigned)
 {
-        if (mimelevel == 2)
+        if (mimelevel == 2 && current_var) //no variable if the request was refused while parsing
         {
                 current_var->bodylimit = body_limit;
                 current_var=NULL;

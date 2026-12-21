@@ -382,6 +382,8 @@ class BLEXLIB_PUBLIC RequestParser : private Blex::Mime::DecodeReceiver
         uint64_t chunksize;
 
         unsigned mimelevel;
+        ///Number of parts seen in a multipart/form-data body
+        unsigned mimeparts;
 
         std::vector<uint8_t> tempstore;
 
