@@ -379,6 +379,8 @@ class BLEXLIB_PUBLIC Connection : public Blex::Dispatcher::Connection
                 bool is_websocket;
                 ///Error ID
                 std::string errorid;
+                ///Has the deadline for receiving the request headers been set?
+                bool receive_deadline_set;
         };
 
         typedef std::function< void() > FlushCallback;
