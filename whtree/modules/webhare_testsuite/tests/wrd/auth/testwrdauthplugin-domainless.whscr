@@ -469,6 +469,23 @@ MACRO TestSafeEndpointPaths() {
   }
 }
 
+MACRO TestLogoutRedirect() {
+  //The 'b' parameter of the logout page is a path on this site. It may not send the user to another site
+  STRING origin := UnpackURL(OpenTestsuiteSite()->webroot).origin;
+  STRING logouturl := origin || "/.wrd/auth/logout.shtml";
+
+  testfw->browser->autofollow := FALSE;
+  testfw->browser->GotoWebPage(logouturl || "?b=some/page/");
+  TestEq(origin || "/some/page/", ResolveToAbsoluteURL(logouturl, testfw->browser->GetResponseHeader("Location")));
+
+  FOREVERY(STRING badpath FROM [ "/evil.example/", "\\evil.example/", "\t/evil.example/", "/\n/evil.example/", "\\/evil.example/" ]) {
+    testfw->browser->GotoWebPage(logouturl || "?b=" || EncodeURL(badpath));
+    STRING location := testfw->browser->GetResponseHeader("Location");
+    TestEq(origin || "/", ResolveToAbsoluteURL(logouturl, location), `b=${EncodeJava(badpath)}`);
+  }
+  testfw->browser->autofollow := TRUE;
+}
+
 MACRO TestCrossDomainLogin() {
   OBJECT auditlogtype := testfw->GetWRDSchema()->GetType("WRD_AUDITLOG");
   testfw->browser->DeleteCookies("*webharelogin-*");
@@ -780,6 +797,7 @@ Runtestframework( [ PTR PrepareServer
                   , PTR TestPersistentLogin
                   , PTR TestRequireExternalLoggedinUser
                   , PTR TestSafeEndpointPaths
+                  , PTR TestLogoutRedirect
                   , PTR TestCrossDomainLogin
                   , PTR TestAuditDialog
                   , PTR TestLoginDenied
