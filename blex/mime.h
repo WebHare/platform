@@ -365,6 +365,13 @@ class BLEXLIB_PUBLIC Decoder
         ///Last parsed Content ID header
         std::string last_content_id;
 
+        public:
+        /// Maximum number of nested parts. Deeper multiparts are parsed as a single part
+        static const unsigned MaxNestingDepth = 32;
+        /// Maximum length of a boundary (RFC 2046 allows 70 characters, we're a bit more lenient)
+        static const unsigned MaxBoundaryLength = 200;
+
+        private:
         /// Internal data about subparts
         struct PartStack
         {

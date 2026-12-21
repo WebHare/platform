@@ -380,8 +380,15 @@ void Decoder::OpenPart(std::string const &_contenttype, std::string const &conte
         if (contenttype.empty())
             contenttype = defaultcontenttype;
 
-        if (IsMultipartType(contenttype))
-            boundary = GetBoundaryFromMultipartType(contenttype);
+        /* Every line that looks like a boundary is compared against the boundaries of all open parts, so deeply nested
+           multiparts make parsing very slow. Beyond the maximum depth (or with an unreasonably long boundary) a
+           multipart is parsed as a single part. */
+        if (IsMultipartType(contenttype) && parts.size() < MaxNestingDepth)
+        {
+                boundary = GetBoundaryFromMultipartType(contenttype);
+                if (boundary.size() > MaxBoundaryLength + 2) //+2 for the '--' prefix
+                    boundary.clear();
+        }
 
         std::string original_charset;
         data_charset = IsTextType(contenttype) ? TryRemoveCharset(&contenttype, &original_charset) : NULL;
