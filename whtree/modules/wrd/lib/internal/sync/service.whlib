@@ -22,6 +22,16 @@ LOADLIB "mod::wrd/lib/internal/sync/support.whlib";
 */
 PUBLIC RECORD FUNCTION RPC_GetSyncInstructions(STRING schemaname, RECORD ARRAY currentcontents, RECORD options)
 {
+  OBJECT wrdschema := OpenReadableWRDSchema(schemaname);
+  RETURN GetSyncInstructions(wrdschema, currentcontents, options);
+}
+
+/** Open a WRD schema for one of the sync RPCs, checking that the calling user has wrd:read on it
+    @param schemaname WRD schema name
+    @return The opened WRD schema. Throws if the user has no access or the schema doesn't exist
+*/
+OBJECT FUNCTION OpenReadableWRDSchema(STRING schemaname) {
+  //Check for any wrd:read right before opening the schema, so callers without rights can't find out which schemas exist
   OBJECT user := GetEffectiveUser();
   IF(NOT ObjectExists(user) OR NOT user->HasRightOnAny("wrd:read"))
     THROW NEW Exception(`Access denied`);
@@ -33,7 +43,7 @@ PUBLIC RECORD FUNCTION RPC_GetSyncInstructions(STRING schemaname, RECORD ARRAY c
   IF(NOT user->HasRightOn("wrd:read", wrdschema->id))
     THROW NEW Exception(`No read access to schema '${schemaname}'`);
 
-  RETURN GetSyncInstructions(wrdschema, currentcontents, options);
+  RETURN wrdschema;
 }
 
 PUBLIC RECORD FUNCTION GetSyncInstructions(OBJECT wrdschema, RECORD ARRAY currentcontents, RECORD options)
@@ -174,6 +184,19 @@ PUBLIC RECORD FUNCTION GetSyncInstructions(OBJECT wrdschema, RECORD ARRAY curren
 */
 PUBLIC RECORD FUNCTION RPC_RunWRDQuery(STRING schemaname, STRING type, RECORD query, RECORD options DEFAULTSTO DEFAULT RECORD)
 {
+  OpenReadableWRDSchema(schemaname);
+  RETURN RunSyncWRDQuery(schemaname, type, query, options);
+}
+
+/** Run a query for a WRD sync, without checking the user's rights
+    @param schemaname WRD schema name
+    @param type Type to execute the query on
+    @param query Query, see RPC_RunWRDQuery
+    @param options Options, see RPC_RunWRDQuery
+    @return Query results, see RPC_RunWRDQuery
+*/
+PUBLIC RECORD FUNCTION RunSyncWRDQuery(STRING schemaname, STRING type, RECORD query, RECORD options DEFAULTSTO DEFAULT RECORD)
+{
   options := ValidateOptions(
       [ mapwhfslinks :=   FALSE
       , enumeratelinks := FALSE
@@ -227,6 +250,17 @@ PUBLIC RECORD FUNCTION RPC_RunWRDQuery(STRING schemaname, STRING type, RECORD qu
     @return List of entities %WRDType2017::__GetTypeEntityList.return
 */
 PUBLIC RECORD FUNCTION RPC_ListTypeEntities(STRING schemaname, STRING type)
+{
+  OpenReadableWRDSchema(schemaname);
+  RETURN ListSyncTypeEntities(schemaname, type);
+}
+
+/** List all entities of with exactly this type (and no children types), also returning temporaries, without checking the user's rights
+    @param schemaname WRD schema name
+    @param type Type to execute the query on
+    @return List of entities %WRDType2017::__GetTypeEntityList.return
+*/
+PUBLIC RECORD FUNCTION ListSyncTypeEntities(STRING schemaname, STRING type)
 {
   OBJECT wrdschema := OpenWRDSchema(schemaname);
   IF (NOT ObjectExists(wrdschema))
