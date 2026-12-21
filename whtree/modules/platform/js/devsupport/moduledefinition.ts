@@ -7,6 +7,48 @@ import { checkInputSchema } from "@mod-platform/js/mcp/inputvalidation";
 import { getMCPToolName, maxMCPToolNameLength } from "@mod-platform/js/mcp/toolnames";
 import type { TrackedYAML } from "./yaml";
 import type { ValidationState } from "./validation";
+import { toFSPath } from "@webhare/services";
+import { resolveSkillPath } from "@mod-system/js/internal/generation/gen_extract_mcp";
+import { readFile, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { listSkillFolder, maxSkillFiles, maxSkillSize, parseSkillFrontmatter } from "@mod-platform/js/mcp/skills";
+
+/** Check a skill folder offered with mcpSkills
+    @param folder - Path of the folder on disk
+    @param name - Name of the skill, the key in mcpSkills
+    @returns Problems with the skill */
+async function checkSkillFolder(folder: string, name: string): Promise<string[]> {
+  let files;
+  try {
+    files = await listSkillFolder(folder);
+  } catch {
+    return [`MCP skill '${name}': folder '${folder}' doesn't exist`];
+  }
+  if (!files.includes("SKILL.md"))
+    return [`MCP skill '${name}': folder '${folder}' has no SKILL.md`];
+
+  const problems: string[] = [];
+  const { frontmatter } = parseSkillFrontmatter(await readFile(join(folder, "SKILL.md"), "utf8"));
+  if (!frontmatter)
+    problems.push(`MCP skill '${name}': SKILL.md must start with YAML frontmatter (between '---' lines) with a name and description`);
+  else {
+    if (frontmatter.name !== name)
+      problems.push(`MCP skill '${name}': the name in the frontmatter of SKILL.md must be '${name}', not ${JSON.stringify(frontmatter.name ?? null)}`);
+    if (typeof frontmatter.description !== "string" || !frontmatter.description.trim())
+      problems.push(`MCP skill '${name}': the frontmatter of SKILL.md needs a description, saying what the skill does and when to use it`);
+    else if (frontmatter.description.length > 1024) //Agent Skills limit
+      problems.push(`MCP skill '${name}': the description in the frontmatter of SKILL.md is longer than 1024 characters`);
+  }
+
+  if (files.length > maxSkillFiles)
+    problems.push(`MCP skill '${name}' has ${files.length} files, which is more than ${maxSkillFiles}`);
+  let totalSize = 0;
+  for (const file of files)
+    totalSize += (await stat(join(folder, file))).size;
+  if (totalSize > maxSkillSize)
+    problems.push(`MCP skill '${name}' is ${totalSize} bytes, which is more than ${maxSkillSize}`);
+  return problems;
+}
 
 /** Content validator for moduledefinition.yml (see moduleFileTypes in the platform's moduledefinition.yml) */
 export async function validateModuleDefinition(resourceName: string, content: TrackedYAML<ModuleDefinition>, result: ValidationState): Promise<void> {
@@ -52,6 +94,27 @@ export async function validateModuleDefinition(resourceName: string, content: Tr
 
   for (const [name, contribution] of Object.entries(content.doc?.mcpInstructions || {}))
     checkServers(`/mcpInstructions/${name}`, contribution?.addToServers);
+
+  for (const [name, skill] of Object.entries(content.doc?.mcpSkills || {})) {
+    checkServers(`/mcpSkills/${name}`, skill?.addToServers);
+    if (typeof skill?.path !== "string" || !skill.path)
+      continue; //the JSON schema validation already reported it
+
+    const skillPath = resolveSkillPath(resourceName, skill.path);
+    const folder = skillPath && toFSPath(skillPath, { allowUnmatched: true });
+    if (skillPath && !folder)
+      continue; //the module isn't installed, so we can't find its files
+    for (const message of folder ? await checkSkillFolder(folder, name) : [`MCP skill '${name}': path '${skill.path}' is outside the module`])
+      result.messages.push({
+        type: "error",
+        resourcename: resourceName,
+        line: 0,
+        col: 0,
+        ...content.getPositionForPointer(`/mcpSkills/${name}/path`),
+        message,
+        source: "validation"
+      });
+  }
 
   for (const [name, tool] of Object.entries(content.doc?.mcpTools || {})) {
     checkServers(`/mcpTools/${name}`, tool?.addToServers);

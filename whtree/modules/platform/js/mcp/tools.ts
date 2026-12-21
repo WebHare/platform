@@ -7,6 +7,7 @@ import type { MCPInstructionsDescriptor, MCPToolDescriptor } from "@mod-system/j
 import type { MCPToolContext, MCPToolDefinition, MCPToolHandler, MCPToolResult } from "@webhare/mcp";
 import { validateToolInput } from "./inputvalidation";
 import { getMCPToolName } from "./toolnames";
+import { getSkillInstructions, getSkillToolDescriptor, getSkillToolName } from "./skills";
 
 /** JSON-RPC error codes */
 export const JSONRPCErrors = {
@@ -14,6 +15,8 @@ export const JSONRPCErrors = {
   InvalidRequest: -32600,
   MethodNotFound: -32601,
   InvalidParams: -32602,
+  /** Used by the MCP spec for resources/read of a resource that doesn't exist */
+  ResourceNotFound: -32002,
 } as const;
 
 /** A tool offered by an MCP server */
@@ -24,11 +27,26 @@ export type OfferedTool = {
 };
 
 /** Get the tools offered by an MCP server. Tools from other modules than the server's are prefixed with their module's
-    name, so names are unique */
+    name, so names are unique. A server offering skills also offers the platform's get_skill tool (see skills.ts) */
 export function getTools(server: string): OfferedTool[] {
+  const tools = getExtractedConfig("mcp").tools.filter(tool => tool.addToServers?.includes(server));
+  const skillTool = getSkillToolDescriptor(server);
+  if (skillTool)
+    tools.push(skillTool);
+  return tools.map(tool => ({ name: getMCPToolName(tool.module, tool.toolName, server), tool }));
+}
+
+/** Find a tool offered by an MCP server by the name its clients see. Only reads the server's skills if that's the get_skill
+    tool, as building its declaration reads every SKILL.md */
+function findTool(server: string, name: unknown): OfferedTool | undefined {
+  if (name === getSkillToolName(server)) {
+    const skillTool = getSkillToolDescriptor(server);
+    return skillTool ? { name, tool: skillTool } : undefined;
+  }
   return getExtractedConfig("mcp").tools
     .filter(tool => tool.addToServers?.includes(server))
-    .map(tool => ({ name: getMCPToolName(tool.module, tool.toolName, server), tool }));
+    .map(tool => ({ name: getMCPToolName(tool.module, tool.toolName, server), tool }))
+    .find(tool => tool.name === name);
 }
 
 /** Find the tool for a tools/call and check its arguments
@@ -37,7 +55,7 @@ export function getTools(server: string): OfferedTool[] {
     @param args - Arguments for the tool, as sent by the client. May be omitted, but an explicit null (or any other non-object) is invalid
     @returns The tool and its arguments, or the message for a JSONRPCErrors.InvalidParams error */
 export function prepareToolCall(server: string, name: unknown, args: unknown): { tool: OfferedTool; args: Record<string, unknown> } | { error: string } {
-  const tool = getTools(server).find(t => t.name === name);
+  const tool = findTool(server, name);
   if (!tool)
     return { error: `Unknown tool: ${String(name)}` };
   if (args !== undefined && (!args || typeof args !== "object" || Array.isArray(args)))
@@ -46,12 +64,18 @@ export function prepareToolCall(server: string, name: unknown, args: unknown): {
 }
 
 /** Build the instructions an MCP server returns on initialize: the contributions for the server, separated by a blank
-    line. Every user of the server gets every contribution
+    line. Every user of the server gets every contribution. If the server offers skills, the instructions end with a line
+    pointing to its get_skill tool. So the result doesn't only depend on the contributions passed in: it also depends on the
+    skills installed for the server (from the extracted configuration and their SKILL.md files)
     @param contributions - All contributions, in the order to return them (see collectMCPInstructions)
     @param server - Fully qualified name of the MCP server
-    @returns The instructions, undefined if no module contributed any for this server */
+    @returns The instructions, undefined if no module contributed any for this server and it offers no skills */
 export function getMCPServerInstructions(contributions: MCPInstructionsDescriptor[], server: string): string | undefined {
-  return contributions.filter(c => c.addToServers?.includes(server)).map(c => c.instructions).join("\n\n") || undefined;
+  const parts = contributions.filter(c => c.addToServers?.includes(server)).map(c => c.instructions);
+  const skillInstructions = getSkillInstructions(server);
+  if (skillInstructions)
+    parts.push(skillInstructions);
+  return parts.join("\n\n") || undefined;
 }
 
 /** Describe a tool as tools/list does */
