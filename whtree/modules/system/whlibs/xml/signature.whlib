@@ -231,7 +231,12 @@ OBJECT FUNCTION FindSigNode(OBJECT ARRAY elements, OBJECT startsearch)
 
   FOREVERY(OBJECT sig FROM signatures)
   {
-    OBJECT ARRAY references := sig->GetElementsByTagNameNS(ns_xmldsig, "Reference")->GetCurrentElements();
+    /* Only the references in the SignedInfo are covered by the signature. A <Reference> elsewhere (eg. in a
+       <ds:Object>) proves nothing, and accepting it would allow signature wrapping attacks */
+    OBJECT signinfo := sig->GetChildElementsByTagNameNS(ns_xmldsig, "SignedInfo")->Item(0);
+    IF(NOT ObjectExists(signinfo))
+      CONTINUE;
+    OBJECT ARRAY references := signinfo->GetChildElementsByTagNameNS(ns_xmldsig, "Reference")->GetCurrentElements();
     IF(LENGTH(references) = 0)
       CONTINUE;
 
@@ -353,7 +358,7 @@ STATIC OBJECTTYPE SignatureContext
     IF(NOT ObjectExists(this->signature))
       THROW NEW Exception("Could not find a <Signature> element that signs all requested nodes");
 
-    this->signinfo := this->signature->GetElementsByTagNameNS(ns_xmldsig, "SignedInfo")->Item(0);
+    this->signinfo := this->signature->GetChildElementsByTagNameNS(ns_xmldsig, "SignedInfo")->Item(0);
     IF (NOT ObjectExists(this->signinfo))
       THROW NEW Exception("Missing <SignInfo> element within the <Signature> element");
   }
@@ -422,7 +427,7 @@ STATIC OBJECTTYPE SignatureContext
   */
   MACRO CalculateReferenceDigests()
   {
-    FOREVERY (OBJECT reference FROM this->signinfo->GetElementsByTagNameNS(ns_xmldsig, "Reference")->GetCurrentElements())
+    FOREVERY (OBJECT reference FROM this->signinfo->GetChildElementsByTagNameNS(ns_xmldsig, "Reference")->GetCurrentElements())
     {
       //Apply transformations
       OBJECT ARRAY transforms := reference->GetElementsByTagNameNS(ns_xmldsig, "Transform")->GetCurrentElements();
@@ -518,7 +523,7 @@ STATIC OBJECTTYPE SignatureContext
   */
   MACRO ValidateReferencesDigestValues()
   {
-    FOREVERY (OBJECT reference FROM this->signinfo->GetElementsByTagNameNS(ns_xmldsig, "Reference")->GetCurrentElements())
+    FOREVERY (OBJECT reference FROM this->signinfo->GetChildElementsByTagNameNS(ns_xmldsig, "Reference")->GetCurrentElements())
     {
       RECORD res := this->GetReferenceDigest(reference);
 
@@ -535,7 +540,7 @@ STATIC OBJECTTYPE SignatureContext
   */
   MACRO WriteReferencesDigestValues()
   {
-    FOREVERY (OBJECT reference FROM this->signinfo->GetElementsByTagNameNS(ns_xmldsig, "Reference")->GetCurrentElements())
+    FOREVERY (OBJECT reference FROM this->signinfo->GetChildElementsByTagNameNS(ns_xmldsig, "Reference")->GetCurrentElements())
     {
       RECORD res := this->GetReferenceDigest(reference);
 
@@ -565,7 +570,7 @@ STATIC OBJECTTYPE SignatureContext
 
     //its the <SignedInfo> that is actually signed. grab a canonicalization of it
     //execute the canonicalizationmethod
-    OBJECT canonicalizationmethod := this->signinfo->GetElementsByTagNameNS(ns_xmldsig, "CanonicalizationMethod")->Item(0);
+    OBJECT canonicalizationmethod := this->signinfo->GetChildElementsByTagNameNS(ns_xmldsig, "CanonicalizationMethod")->Item(0);
     STRING signedinfotext := BlobToString(this->CanonicalizeDoc(nodelist, canonicalizationmethod->GetAttribute("Algorithm")),-1);
     IF(signedinfotext="")
       THROW NEW Exception("<SignedInfo> canonicalization failed");
@@ -600,9 +605,9 @@ STATIC OBJECTTYPE SignatureContext
     IF(NOT this->havesigninfocanonical)
       this->CreateSigninfoCanonical();
 
-    STRING signaturevalue := this->signature->GetElementsByTagNameNS(ns_xmldsig, "SignatureValue")->Item(0)->childrentext;
+    STRING signaturevalue := this->signature->GetChildElementsByTagNameNS(ns_xmldsig, "SignatureValue")->Item(0)->childrentext;
 
-    OBJECT signaturemethod := this->signinfo->GetElementsByTagNameNS(ns_xmldsig, "SignatureMethod")->Item(0);
+    OBJECT signaturemethod := this->signinfo->GetChildElementsByTagNameNS(ns_xmldsig, "SignatureMethod")->Item(0);
     STRING signaturealgorithm := signaturemethod->GetAttribute("Algorithm");
 
     IF(NOT VerifyXMLSignature(signaturealgorithm, this->signinfocanonical, signaturevalue, this->GetPublicKey()))
@@ -658,13 +663,13 @@ STATIC OBJECTTYPE SignatureContext
     // Calculate the new signinfo node, and get the signature
     this->CreateSigninfoCanonical();
 
-    OBJECT signaturemethod := this->signinfo->GetElementsByTagNameNS(ns_xmldsig, "SignatureMethod")->Item(0);
+    OBJECT signaturemethod := this->signinfo->GetChildElementsByTagNameNS(ns_xmldsig, "SignatureMethod")->Item(0);
     STRING signaturealgorithm := signaturemethod->GetAttribute("Algorithm");
 
     STRING str_signaturevalue := CreateXMLSignature(signaturealgorithm, this->signinfocanonical, privatekey, passhrase);
 
     // Get the <SignatureValue> node, or create it if it doesn't exist
-    OBJECT signaturevalue := this->signature->GetElementsByTagNameNS(ns_xmldsig, "SignatureValue")->Item(0);
+    OBJECT signaturevalue := this->signature->GetChildElementsByTagNameNS(ns_xmldsig, "SignatureValue")->Item(0);
     IF (NOT ObjectExists(signaturevalue))
     {
       signaturevalue := this->signature->ownerdocument->CreateElementNS(
@@ -691,6 +696,8 @@ STATIC OBJECTTYPE SignatureContext
   */
   PUBLIC OBJECT FUNCTION GetSignedXMLDocument()
   {
+    //The references are only known after calculating the digests. Without them, the whole document would be returned unchanged
+    this->EnsureSignedCanonical();
     RECORD ARRAY recs := this->references;
     INTEGER idctr := 1;
 
