@@ -884,6 +884,9 @@ export class WittyTemplate {
       if (name[sep - 1] === ":")
         throw new WittyErrorRec("", 0, 0, WittyErrorCode.MissingComponentName, name);
       let resource = name.substring(0, sep);
+      //Witty code may come from content (eg. a Witty block widget): don't let it read files from disk
+      if (resource.toLowerCase().startsWith("direct::"))
+        throw new WittyError(`Embedding 'direct::' resources is not allowed: '${name}'`, []);
       name = name.substring(sep + 1);
       if (resource.indexOf("::") < 0 && this.resource)
         resource = path.join(...this.resource.split("/").slice(0, -1), resource);
