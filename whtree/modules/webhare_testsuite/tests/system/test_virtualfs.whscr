@@ -509,18 +509,10 @@ MACRO TestMargeThroughWebdav()
   OBJECT webdavserver := NEW WebdavConnection(testsite->webroot);
   OBJECT marge := testfw->GetUserObject("marge");
 
-  // Test with normal password
+  // The normal account password is refused, it would bypass the second factor
   webdavserver->webbrowser->SetPassword(testsite->webroot, testfw->GetUserLogin("marge"), testfw->GetUserPassword("marge"));
 
-  IF(testfw->debug)
-    print("Root: " || testsite->webroot||'\nLogin: '|| testfw->GetUserLogin("marge")||'\nPassword: '|| testfw->GetUserPassword("marge")||'\n');
-
-//FIXME the href returned here is '/', not the full scripturl, test and fix
-  RECORD ARRAY org_passwd_dirlisting := webdavserver->ListDirectory("/");
-
-//ADDME recursive dirlist should request privs
-  TestEq(1, length(org_passwd_dirlisting));
-  TestEq("webdav", org_passwd_dirlisting[0].name);
+  TestThrowsLike("*401*", PTR webdavserver->ListDirectory("/"));
 
   // test with app password
   testfw->BeginWork();

@@ -93,7 +93,12 @@ PUBLIC MACRO TryUserLogin(STRING realm)
   AddHTTPHeader("WWW-Authenticate", 'Bearer realm="' || EncodeJava(realm) || '"', TRUE);
 }
 
-PUBLIC MACRO TryAppLogin(STRING scope, STRING realm, STRING expectuserprefix, BOOLEAN allownormalpassword)
+/** Require an access token, or Basic authentication with an app password. The normal account password isn't accepted as
+    that would bypass the second factor
+    @param scope Scope of the app password
+    @param realm Realm to report if we need to send a 401
+    @param expectuserprefix Optional prefix to strip from the username */
+PUBLIC MACRO TryAppLogin(STRING scope, STRING realm, STRING expectuserprefix)
 {
   IF(GetAuthenticatedWebhareUser() != 0 AND GetAuthenticatedWebhareUserEntityId() != 0) //already authenticated (eg access rules doing this)
     RETURN;
@@ -110,9 +115,9 @@ PUBLIC MACRO TryAppLogin(STRING scope, STRING realm, STRING expectuserprefix, BO
 
     OBJECT userapi := GetCurrentUserAPI();
     GetPrimary()->BeginWork();
-    RECORD result := userapi->TryAppPasswordLogin(scope, user, TrimWhitespace(auth_params.password), allownormalpassword);
+    RECORD result := userapi->TryAppPasswordLogin(scope, user, TrimWhitespace(auth_params.password));
     IF(NOT RecordExists(result) AND user LIKE "\\*") //Word 2016 does this, prefixing with backslsah
-      result := userapi->TryAppPasswordLogin(scope, Substring(user,1), TrimWhitespace(auth_params.password), allownormalpassword);
+      result := userapi->TryAppPasswordLogin(scope, Substring(user,1), TrimWhitespace(auth_params.password));
     GetPrimary()->CommitWork();
 
     IF(RecordExists(result))
