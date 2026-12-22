@@ -4,13 +4,11 @@ LOADLIB "wh::crypto.whlib";
 LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::files.whlib";
 LOADLIB "wh::filetypes/xml.whlib";
-LOADLIB "wh::internal/getdocmetadata.whlib";
 LOADLIB "wh::internal/filetypes.whlib";
 LOADLIB "wh::util/algorithms.whlib";
 
 LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/database.whlib";
-LOADLIB "mod::system/lib/logging.whlib";
 LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/tasks.whlib";
 LOADLIB "mod::system/lib/internal/dbschema.whlib";
@@ -254,23 +252,6 @@ RECORD FUNCTION FixupDataAndType(RECORD newmetadata, RECORD oldversion)
   //merge any new changes
   setwrapped := ValidateScannedData(CELL[...setwrapped, ...newwrapped, DELETE data]);
   INSERT CELL scandata := EncodeScanData(setwrapped, FALSE) INTO newmetadata;
-
-  IF(NOT CellExists(newmetadata,'title') AND NOT RecordExists(oldversion)) //autodetect title? (we do it here because we needed the scandata for this)
-  {
-    //PDF titles are detected after the file is created, see ScheduleFileAnalysis
-    TRY
-    {
-      RECORD meta := GetDocumentMetadata(CELL[...setwrapped, data]);
-      //Only set a title if we found one. A missing 'title' tells CreateFile no title was given
-      IF(meta.title != "" AND IsValidUTF8(meta.title))
-        INSERT CELL title := LimitUTF8Bytes(TrimWhitespace(meta.title),256) INTO newmetadata;
-    }
-    CATCH(OBJECT e)
-    {
-      LogHarescriptException(e);
-      //and ignore, we can do without the title.
-    }
-  }
 
   //figure out the type
   INTEGER settype;
