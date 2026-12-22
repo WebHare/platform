@@ -67,8 +67,16 @@ PUBLIC OBJECT FUNCTION GetWRDAuthPages(OBJECT webdesign, RECORD options DEFAULTS
   }
   IF(action = "emailchange")
   {
-    IF(NOT authplugin->IsLoggedIn())
+    IF(NOT authplugin->IsLoggedIn()) {
+      /* The mailed link may be on another hostname than the one the user is logged in on (see __GetMailableURL). Show the login page without
+         redirecting: the login returns to the current URL, which then still has the _ed and verifier needed to confirm the change.
+         Not for links that can't be used (anymore), eg. if the user logs out on the confirmation page: they would get an error after the login */
+      IF(GetWebVariable("_ed") != "" AND options.fallbacktologin AND "emailchange" IN authplugin->routerfeatures
+         AND (NOT options.isglobalpage OR "login" IN authplugin->routerfeatures)
+         AND authplugin->ProcessVerificationLink(GetWebVariable("_ed"), GetWebVariable("verifier")).success)
+        RETURN GetLoginPage(webdesign, options);
       Redirect(GetWRDPagesCleanURL());
+    }
     IF("emailchange" NOT IN authplugin->routerfeatures)
       AbortWithHTTPError(403, "emailchange not allowed by routerfeatures");
     IF(GetWebVariable("_ed") != "")

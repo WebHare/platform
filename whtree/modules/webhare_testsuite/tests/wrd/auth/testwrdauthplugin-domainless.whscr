@@ -13,6 +13,7 @@ LOADLIB "mod::publisher/lib/testframework.whlib";
 LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/internal/cluster/logging.whlib";
+LOADLIB "mod::system/lib/internal/webserver/confighelpers.whlib";
 LOADLIB "mod::system/lib/logging.whlib";
 LOADLIB "mod::system/lib/services.whlib";
 LOADLIB "mod::tollium/lib/testframework.whlib";
@@ -749,6 +750,184 @@ MACRO TestPasswordReset() {
       ]);
 }
 
+MACRO TestPasswordResetLinkHost() {
+  // A webserver with a hostname, an alias and a wildcard alias
+  RECORD resetport := testfw->CreateWebserverPort([ virtualhosts := ["pwdreset.example.net"], aliases := ["pwdreset-alias.example.net", "*.pwdreset-wildcard.example.net"] ]);
+  testfw->RefreshWebserverConfig();
+
+  STRING mainorigin := `http://pwdreset.example.net:${resetport.portnumber}`;
+  STRING aliasorigin := `http://pwdreset-alias.example.net:${resetport.portnumber}`;
+  STRING wildcardorigin := `http://site1.pwdreset-wildcard.example.net:${resetport.portnumber}`;
+  STRING unknownorigin := "https://www.example.org";
+  FOREVERY(STRING origin FROM [ mainorigin, aliasorigin, wildcardorigin ])
+    testfw->browser->SetHostnameOverride(UnpackURL(origin).host, "127.0.0.1");
+
+  STRING portalurl := OpenTestsuiteSite()->OpenByPath("portal1-domainless")->url;
+  STRING portalorigin := UnpackURL(portalurl).origin;
+  STRING portalpath := `/${UnpackURL(portalurl).urlpath}`;
+
+  testfw->browser->DeleteAllCookies(); //log out, or we're redirected away from the forgot password page
+  TestEq(TRUE, testfw->browser->GotoWebPage(UpdateURLVariables(portalurl, [ wrd_pwdaction := "forgotpassword" ])));
+  STRING formtarget := testfw->browser->QS("form[data-wh-form-target]")->GetAttribute("data-wh-form-target");
+  TestEq(TRUE, formtarget != "");
+
+  FOREVERY(RECORD test FROM
+      [ [ requestto := mainorigin,     header := "",        value := "",                              expect := mainorigin ]
+      , [ requestto := mainorigin,     header := "Origin",  value := mainorigin,                      expect := mainorigin ]
+        // STORY: another hostname of ours is respected, whether we get it from the Origin or Referer
+      , [ requestto := mainorigin,     header := "Origin",  value := aliasorigin,                     expect := aliasorigin ]
+      , [ requestto := mainorigin,     header := "Referer", value := aliasorigin || "/page/?a=b",     expect := aliasorigin ]
+      , [ requestto := mainorigin,     header := "Origin",  value := portalorigin,                    expect := portalorigin ]
+      , [ requestto := aliasorigin,    header := "",        value := "",                              expect := aliasorigin ]
+        // STORY: hostnames that aren't ours are ignored
+      , [ requestto := mainorigin,     header := "Origin",  value := unknownorigin,                   expect := mainorigin ]
+      , [ requestto := mainorigin,     header := "Referer", value := unknownorigin || "/page/?a=b",   expect := mainorigin ]
+      , [ requestto := mainorigin,     header := "Origin",  value := "null",                          expect := mainorigin ]
+      , [ requestto := mainorigin,     header := "Origin",  value := aliasorigin || "@www.example.org", expect := mainorigin ]
+      , [ requestto := mainorigin,     header := "Origin",  value := "http://pwdreset.example.net.example.org", expect := mainorigin ]
+        // STORY: a hostname that's only covered by a wildcard isn't used in the link, not even if it's the host of the request itself
+      , [ requestto := mainorigin,     header := "Origin",  value := wildcardorigin,                  expect := mainorigin ]
+      , [ requestto := wildcardorigin, header := "",        value := "",                              expect := mainorigin ]
+      , [ requestto := wildcardorigin, header := "Origin",  value := wildcardorigin,                  expect := mainorigin ]
+      ])
+  {
+    FOREVERY(STRING path FROM [ portalpath, "//www.example.org" || portalpath ]) {
+      STRING context := `Request to '${test.requestto}' for '${path}' with ${test.header} '${test.value}'`;
+      RECORD submitinfo := [ url := path, target := formtarget, vals := [[ name := "email", value := "logindenied@beta.webhare.net" ]] ];
+      RECORD ARRAY headers := [[ field := "Content-Type", value := "application/json" ]];
+      IF(test.header != "")
+        INSERT [ field := test.header, value := test.value ] INTO headers AT END;
+
+      TestEq(TRUE, testfw->browser->PostWebPageBlob(`${test.requestto}/wh_services/publisher/forms`, headers
+          , EncodeJSONBlob([ id := 1, method := "FormSubmit", params := VARIANT[ submitinfo ] ])), context);
+      TestEqMembers([ error := DEFAULT RECORD, result := [ success := TRUE ] ], DecodeJSONBlob(testfw->browser->content), "*", context);
+
+      RECORD ARRAY mails := testfw->ExtractAllMailFor("logindenied@beta.webhare.net");
+      STRING ARRAY links := SELECT AS STRING ARRAY tagname = "a" ? href : "" FROM mails[0].links WHERE href LIKE "*wrd_pwdaction=resetpassword*";
+      TestEq(1, Length(links), context);
+      TestEqLike(`${test.expect}${path}?*`, links[0], context);
+    }
+  }
+}
+
+MACRO TestMailLinkOtherSetups() {
+  RECORD ownport := testfw->CreateWebserverPort(CELL[]); //no virtual hosting, base URL is http://127.0.0.1:<port>/
+  RECORD wildcardport := testfw->CreateWebserverPort([ virtualhosts := ["*.pwdreset-wildcardbase.example.net"], aliases := ["pwdreset-explicit.example.net"] ]);
+  RECORD onlywildcardport := testfw->CreateWebserverPort([ virtualhosts := ["*.pwdreset-onlywildcard.example.net"] ]);
+  testfw->RefreshWebserverConfig();
+
+  STRING ownportorigin := `http://127.0.0.1:${ownport.portnumber}`;
+  STRING localhostorigin := `http://localhost:${ownport.portnumber}`;
+  STRING wildcardorigin := `http://site1.pwdreset-wildcardbase.example.net:${wildcardport.portnumber}`;
+  STRING explicitorigin := `http://pwdreset-explicit.example.net:${wildcardport.portnumber}`;
+  STRING onlywildcardorigin := `http://site1.pwdreset-onlywildcard.example.net:${onlywildcardport.portnumber}`;
+  STRING rescueorigin := `http://pwdreset-rescue.example.net:${GetWebHareConfiguration().baseport + whwebserverconfig_rescueportoffset}`;
+  STRING backendorigin := UnpackURL(GetPrimaryWebhareInterfaceURL()).origin;
+  FOREVERY(STRING origin FROM [ localhostorigin, wildcardorigin, explicitorigin, onlywildcardorigin, rescueorigin ])
+    testfw->browser->SetHostnameOverride(UnpackURL(origin).host, "127.0.0.1");
+
+  // STORY: on a webserver with its own port, the hostname used by the visitor is accepted even though GetRequestURL has the one from the base URL
+  FOREVERY(RECORD test FROM
+      [ [ value := localhostorigin,           expect := localhostorigin ]
+      , [ value := ownportorigin,             expect := ownportorigin ]
+      , [ value := "https://www.example.org", expect := ownportorigin ]
+      ]) {
+    TestEq(TRUE, testfw->browser->PostWebPageBlob(`${localhostorigin}/wh_services/webhare_testsuite/testnoauth`
+        , [[ field := "Content-Type", value := "application/json" ], [ field := "Origin", value := test.value ]]
+        , EncodeJSONBlob([ id := 1, method := "GetWebOriginURL", params := VARIANT[ "/page/" ] ])), test.value);
+    TestEq(`${test.expect}/page/`, DecodeJSONBlob(testfw->browser->content).result, test.value);
+  }
+
+  // Log in, and get the cookie so we can send it to the other hostnames
+  testfw->BeginWork();
+  testfw->GetWRDSchema()->^wrd_person->CreateEntity(
+      [ wrd_contact_email := "maillinks@beta.webhare.net"
+      , whuser_password := CreateAuthenticationSettingsFromPasswordHash("PLAIN:secret")
+      , whuser_unit := testfw->testunit
+      , wrdauth_account_status := [ status := "active" ]
+      ]);
+  testfw->CommitWork();
+  TestEq(TRUE, DoReq([ action := "login", username := "maillinks@beta.webhare.net", pwd := "secret", browsertriplet := "mac-chrome-01" ]).success);
+  RECORD logincookie := SELECT * FROM testfw->browser->GetAllCookies() WHERE name LIKE "*webharelogin-wrd-testschema" AND data != "";
+  TestEq(TRUE, RecordExists(logincookie));
+
+  STRING forgotpasswordurl := OpenTestsuiteSite()->OpenByPath("portal1-domainless")->url;
+  STRING emailchangeurl := OpenTestsuiteSite()->OpenByPath("testpages/wrdauthtest-domainless-router-extended")->url;
+  STRING emailchangelink; //confirmation link on another hostname than the one where the change was requested
+  FOREVERY(RECORD form FROM
+      [ [ url := forgotpasswordurl, action := "forgotpassword", email := "logindenied@beta.webhare.net",      linkmask := "*wrd_pwdaction=resetpassword*" ]
+      , [ url := emailchangeurl,    action := "emailchange",    email := "maillinks-new@beta.webhare.net",  linkmask := "*verifier=*" ]
+      ]) {
+    OBJECT formbrowser := NEW WebBrowser;
+    //The change email page needs a login, but we're redirected away from the forgot password page if we have one. The pages use another cookie name than DoReq
+    RECORD ARRAY headers := form.action = "emailchange" ? [[ field := "Cookie", value := `webharelogin-wrdauth=${logincookie.data}` ]] : RECORD[];
+    TestEq(TRUE, formbrowser->GotoWebPage(UpdateURLVariables(form.url, [ wrd_pwdaction := form.action ]), CELL[ headers ]), form.action);
+    STRING formtarget := formbrowser->QS("form[data-wh-form-target]")->GetAttribute("data-wh-form-target");
+    STRING path := `/${UnpackURL(form.url).urlpath}`;
+
+    FOREVERY(RECORD test FROM
+        [ [ requestto := localhostorigin,    expect := ownportorigin ] //the visitor's hostname isn't used in mails
+        , [ requestto := wildcardorigin,     expect := explicitorigin ] //the base URL can't be opened, use the alias
+        , [ requestto := explicitorigin,     expect := explicitorigin ]
+        , [ requestto := onlywildcardorigin, expect := "" ] //no usable hostname
+        , [ requestto := rescueorigin,       expect := backendorigin ] //the rescue port's base URL is 127.0.0.1, which only works on the server itself
+        ]) {
+      STRING context := `${form.action} on '${test.requestto}'`;
+      RECORD submitinfo := [ url := `${path}?wrd_pwdaction=${form.action}`, target := formtarget, vals := [[ name := "email", value := form.email ]] ];
+      formbrowser->SetHostnameOverride(UnpackURL(test.requestto).host, "127.0.0.1");
+      formbrowser->PostWebPageBlob(`${test.requestto}/wh_services/publisher/forms`
+          , headers CONCAT [[ field := "Content-Type", value := "application/json" ], [ field := "Origin", value := test.requestto ]]
+          , EncodeJSONBlob([ id := 1, method := "FormSubmit", params := VARIANT[ submitinfo ] ]));
+
+      RECORD response := DecodeJSONBlob(formbrowser->content);
+      IF(test.expect = "") {
+        TestEq(TRUE, RecordExists(response.error), context);
+        TestEq(RECORD[], testfw->ExtractAllMailFor(form.email, [ timeout := 250, count := 0, returnallmail := TRUE ]), context);
+        CONTINUE;
+      }
+
+      TestEqMembers([ error := DEFAULT RECORD, result := [ success := TRUE ] ], response, "*", context);
+      RECORD ARRAY mails := testfw->ExtractAllMailFor(form.email);
+      STRING ARRAY links := SELECT AS STRING ARRAY href FROM mails[0].links WHERE tagname = "a" AND href LIKE form.linkmask;
+      TestEq(1, Length(links), context);
+      TestEqLike(`${test.expect}${path}?*`, links[0], context);
+      IF(form.action = "emailchange" AND test.requestto = wildcardorigin)
+        emailchangelink := links[0];
+    }
+  }
+
+  // STORY: the confirmation link still works if the user has to log in first, as the login cookie wasn't set for its hostname
+  TestEqLike(explicitorigin || "/*", emailchangelink);
+  OBJECT linkbrowser := NEW WebBrowser;
+  linkbrowser->SetHostnameOverride(UnpackURL(explicitorigin).host, "127.0.0.1");
+  TestEq(TRUE, linkbrowser->GotoWebPage(emailchangelink));
+  TestEq(emailchangelink, linkbrowser->url, "We shouldn't be redirected, that would lose the link");
+  TestEq(FALSE, ObjectExists(linkbrowser->QS(".wh-wrdauth-emailchanged")));
+
+  RECORD loginsubmit := [ url := Substring(emailchangelink, Length(explicitorigin))
+                        , target := linkbrowser->QS(".wh-wrdauth-login form[data-wh-form-target]")->GetAttribute("data-wh-form-target")
+                        , vals := [ [ name := "login", value := "maillinks@beta.webhare.net" ], [ name := "password", value := "secret" ] ]
+                        ];
+  TestEq(TRUE, linkbrowser->PostWebPageBlob(`${explicitorigin}/wh_services/publisher/forms`
+      , [[ field := "Content-Type", value := "application/json" ], [ field := "Origin", value := explicitorigin ], [ field := "User-Agent", value := "mac-chrome-01" ]]
+      , EncodeJSONBlob([ id := 1, method := "FormSubmit", params := VARIANT[ loginsubmit ] ])));
+  RECORD loginresponse := DecodeJSONBlob(linkbrowser->content);
+  TestEq("reload", loginresponse.result.result.submitinstruction.type); //so we return to the confirmation link
+
+  TestEq(TRUE, linkbrowser->GotoWebPage(emailchangelink));
+  TestEq(TRUE, ObjectExists(linkbrowser->QS(".wh-wrdauth-emailchanged")));
+  OBJECT persontype := testfw->GetWRDSchema()->^wrd_person;
+  TestEq(0, persontype->Search("WRD_CONTACT_EMAIL", "maillinks@beta.webhare.net"));
+  TestEq(TRUE, persontype->Search("WRD_CONTACT_EMAIL", "maillinks-new@beta.webhare.net") != 0);
+
+  // Without a (still usable) link to confirm there's nothing to preserve, so just go to the login page
+  linkbrowser->DeleteAllCookies();
+  TestEq(TRUE, linkbrowser->GotoWebPage(emailchangelink));
+  TestEq("", GetVariableFromURL(linkbrowser->url, "_ed"));
+  TestEq(TRUE, linkbrowser->GotoWebPage(`${explicitorigin}/${UnpackURL(emailchangeurl).urlpath}?wrd_pwdaction=emailchange`));
+  TestEq("", GetVariableFromURL(linkbrowser->url, "wrd_pwdaction"));
+}
+
 MACRO TestVerificationLinks() {
   OBJECT schemaobj := testfw->GetWRDSchema();
   STRING portalurl := OpenTestsuiteSite()->OpenByPath("portal1-domainless")->url;
@@ -803,6 +982,8 @@ Runtestframework( [ PTR PrepareServer
                   , PTR TestAuditDialog
                   , PTR TestLoginDenied
                   , PTR TestPasswordReset
+                  , PTR TestPasswordResetLinkHost
+                  , PTR TestMailLinkOtherSetups
                   , PTR TestVerificationLinks
                   ], [ testusers := [[ login := "sysop", grantrights := ["system:sysop"] ]
                                     ]
