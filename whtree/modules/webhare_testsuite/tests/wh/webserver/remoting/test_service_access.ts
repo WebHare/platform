@@ -11,19 +11,19 @@ const testService = "webhare_testsuite/test";
 const jsService = `${tempModule}/jsauth`;
 const checkOnlyService = `${tempModule}/checkonly`;
 
-const users: Record<string, { login: string; password: string }> = {};
+const users: Record<string, { login: string; password: string; authorization: string }> = {};
 let port = 0;
 
 /** Send a request without any normalization of the path (fetch and URL would remove the '..' parts) */
 async function rawRequest(path: string, method: string, { user, headers, websocket }: { user?: string; headers?: Record<string, string>; websocket?: boolean } = {}) {
-  const auth = user ? `${users[user].login}:${users[user].password}` : undefined;
   return await new Promise<{ status: number; body: string }>((resolve, reject) => {
     const req = http.request({
-      hostname: "127.0.0.1", port, path, auth, method: websocket ? "GET" : "POST",
+      hostname: "127.0.0.1", port, path, method: websocket ? "GET" : "POST",
       headers: {
         ...websocket
           ? { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" }
           : { "Content-Type": "application/json" },
+        ...user ? { Authorization: users[user].authorization } : {},
         ...headers
       }
     }, res => {
@@ -48,8 +48,15 @@ async function setup() {
   const testfw = await loadlib("mod::system/lib/testframework.whlib").RunTestframework([], {
     testusers: [{ login: "sysop", grantrights: ["system:sysop"] }, { login: "lowpriv" }]
   }) as HSVMObject;
-  for (const name of ["sysop", "lowpriv"])
-    users[name] = { login: await testfw.GetUserLogin(name) as string, password: await testfw.GetUserPassword(name) as string };
+  //lowpriv's token also gets the system:sysop scope, so it's the missing right that should deny access and not the token
+  const webserverLib = loadlib("mod::webhare_testsuite/lib/system/webserver.whlib");
+  for (const name of ["sysop", "lowpriv"]) {
+    users[name] = {
+      login: await testfw.GetUserLogin(name) as string,
+      password: await testfw.GetUserPassword(name) as string,
+      authorization: await webserverLib.CreateTestUserAuthorization(name) as string
+    };
+  }
   port = (await testfw.GetLocalhostWebinterface() as { portnumber: number }).portnumber;
 
   await installTestModule(tempModule, {
@@ -98,6 +105,14 @@ async function testNormalAccess() {
   const jsresult = await rawRequest(`/wh_services/${jsService}`, "hello", { user: "lowpriv" });
   test.eq(200, jsresult.status);
   test.eq("hello", JSON.parse(jsresult.body).result);
+}
+
+/** An account password by itself would bypass the second factor, so Basic authentication is refused even for a sysop */
+async function testAccountPasswordRefused() {
+  const headers = { Authorization: `Basic ${Buffer.from(`${users.sysop.login}:${users.sysop.password}`).toString("base64")}` };
+  test.eq(401, (await rawRequest(`/wh_services/${testService}`, "logintest", { headers })).status);
+  test.eq(401, (await rawRequest(`/wh_services/${jsService}`, "hello", { headers })).status);
+  test.eq(401, (await rawRequest(`/wh_services.whsock/${testService}/logintest.whsock`, "", { headers, websocket: true })).status);
 }
 
 /** Paths that contain the name of a service but that the webserver matches to the rules of another service, or to no service at all */
@@ -182,6 +197,7 @@ async function testWebsockets() {
 test.runTests([
   setup,
   testNormalAccess,
+  testAccountPasswordRefused,
   testConfusingPaths,
   testHostHeader,
   testAmbiguousPaths,

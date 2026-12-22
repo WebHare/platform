@@ -60,7 +60,7 @@ MACRO VerifyServiceAccess(RECORD servicedef) {
     __SetEffectiveUser(GetCurrentUserAPI()->GetTolliumUserFromEntityId(currententityid));
 
   IF(servicedef.require_whauth AND NOT ObjectExists(GetEffectiveUser())) {
-    AddHTTPHeader("WWW-Authenticate", 'Basic realm="RPC"', FALSE);
+    AddHTTPHeader("WWW-Authenticate", 'Bearer realm="RPC"', FALSE);
     AbortWithHTTPError(401);
   }
 

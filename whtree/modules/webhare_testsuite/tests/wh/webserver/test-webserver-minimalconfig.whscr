@@ -7,6 +7,8 @@ LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::system/lib/remoting/client.whlib";
 LOADLIB "mod::system/lib/internal/webserver/config.whlib";
 
+LOADLIB "mod::webhare_testsuite/lib/system/webserver.whlib";
+
 MACRo ValidateConfig(RECORD inconfig)
 {
   RECORD whsock := SELECT * FROM inconfig.types WHERE extension = "whsock";
@@ -28,20 +30,12 @@ MACRO TestMinimalConfig_NoDatabase()
   TestEq(FALSE, HavePrimaryTransaction());
 }
 
-RECORD FUNCTION AuthHandler(STRING realm, STRING url)
-{
-  RETURN
-      [ username := testfw->GetUserLogin("sysop")
-      , password := testfw->GetUserPassword("sysop")
-      ];
-}
-
 MACRO TestMinimalConfig()
 {
-  testfw->browser->onauth := PTR AuthHandler;
   Print("\n** If your webserver becomes unreachable, `wh softreset --web` should fix it\n\n");
 
   RECORD port := testfw->GetLocalhostWebinterface();
+  testfw->browser->SetAuthorization(port.baseurl, CreateTestUserAuthorization("sysop"));
   STRING url := ResolveToAbsoluteURL(port.baseurl, "/wh_services/webhare_testsuite/test/");
   RECORD res := InvokeRemoteFunctionWithBrowser(testfw->browser, url || "testminimalconfig");
   TestEq("sysop@beta.webhare.net", res.login);

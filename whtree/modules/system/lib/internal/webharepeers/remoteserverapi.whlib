@@ -88,19 +88,18 @@ OBJECTTYPE RemoteWebHareConnection
   PUBLIC PROPERTY browser(__browser,-);
   PUBLIC PROPERTY url(__url,-);
 
-  MACRO NEW(STRING url, STRING username, STRING encpassword)
+  MACRO NEW(STRING url, STRING encpassword)
   {
-    this->__marshall := CELL[ url, username, encpassword ];
+    this->__marshall := CELL[ url, encpassword ];
     this->__browser := NEW WebBrowser;
     LogRPCForWebbrowser("system:adminclient", "", this->__browser);
 
     this->__url := ResolvetoAbsoluteURL(url,'/');
 
-    IF(encpassword LIKE "bearer:*")
-      this->__browser->SetAuthorization(this->__url, "Bearer " || Substring(encpassword,7));
-    ELSE
-      this->__browser->SetAuthorization(this->__url, "Basic " || EncodeBase64(username || ":" || DecodeBase64(encpassword)));
+    IF(encpassword NOT LIKE "bearer:*")
+      THROW NEW Exception(`Connecting to a WebHare peer requires an access token`);
 
+    this->__browser->SetAuthorization(this->__url, "Bearer " || Substring(encpassword,7));
   }
 
   PUBLIC VARIANT FUNCTION InvokeAdminService(STRING method, VARIANT ARRAY ...args)
@@ -129,7 +128,6 @@ OBJECTTYPE RemoteWebHareConnection
 PUBLIC OBJECT FUNCTION OpenMarshalledWebHarePeer(RECORD marshallinfo)
 {
   RETURN NEW RemoteWebHareConnection(marshallinfo.__marshall__remotewebhareconnection.url
-                                    ,marshallinfo.__marshall__remotewebhareconnection.username
                                     ,marshallinfo.__marshall__remotewebhareconnection.encpassword
                                     );
 }
@@ -166,7 +164,7 @@ PUBLIC OBJECT FUNCTION OpenWebHarePeer(OBJECT screen, STRING url, RECORD options
       CONTINUE; //retry peer selection
     }
     //FIXME check our scopes are in that list
-    RETURN NEW RemoteWebHareConnection(url, "", "bearer:" || peer.current_token.token);
+    RETURN NEW RemoteWebHareConnection(url, "bearer:" || peer.current_token.token);
   }
 }
 
@@ -257,6 +255,6 @@ PUBLIC RECORD FUNCTION OpenUserWebHarePeer(OBJECT user, STRING url, RECORD optio
   //FIXME check our scopes are in that list
   RETURN
       [ status :=   "ok"
-      , peer :=     NEW RemoteWebHareConnection(url, "", "bearer:" || peer.current_token.token)
+      , peer :=     NEW RemoteWebHareConnection(url, "bearer:" || peer.current_token.token)
       ];
 }

@@ -43,7 +43,10 @@ PUBLIC BOOLEAN FUNCTION TryOauthLogin()
   GetPrimary()->BeginWork();
   RECORD result := userapi->TryOAuthLogin(access_token);
   IF(NOT result.success)
+  {
+    GetPrimary()->RollbackWork();
     RETURN FALSE; //ADDME audit log
+  }
   GetPrimary()->CommitWork();
 
   IF (RecordExists(result))
@@ -78,39 +81,16 @@ PUBLIC BOOLEAN FUNCTION TryOauthLogin()
   RETURN TRUE;
 }
 
+/** Require a valid access token for a webservice with requirewhaccount="true". We don't accept Basic authentication: a
+    password by itself would bypass the second factor
+    @param realm Realm to report if we need to send a 401 */
 PUBLIC MACRO TryUserLogin(STRING realm)
 {
   IF (TryOauthLogin())
     RETURN;
 
-  RECORD auth_params := GetParsedAuthenticationHeader();
-  IF(auth_params.type = "BASIC")
-  {
-    OBJECT userapi := GetCurrentUserAPI();
-    STRING username := TrimWhitespace(auth_params.username);
-    RECORD userrec := userapi->LookupUserByLogin(username);
-
-    IF(RecordExists(userrec) AND VerifyWebharePasswordHash(TrimWhitespace(auth_params.password), userrec.password))
-    {
-      RECORD rule := GetCurrentWebhareAccessRule();
-      IF (RecordExists(rule.data.checkandvm) AND RecordExists(rule.data.checkandvm.accesscheck))
-      {
-        OBJECT user := userapi->GetUser(userrec.entityid);
-        IF (NOT DoAccessCheckFor(rule.data.checkandvm.accesscheck, user))
-        {
-          // No access with current credentials
-          AddHTTPHeader("Status", "403", TRUE);
-          RETURN;
-        }
-      }
-
-      AcceptBasicAuthCredentials(username, userrec.authobjectid, userrec.entityid);
-      RETURN;
-    }
-  }
-
   AddHTTPHeader("Status", "401", TRUE);
-  AddHTTPHeader("WWW-Authenticate", 'Basic realm="' || EncodeJava(realm) || '"', TRUE);
+  AddHTTPHeader("WWW-Authenticate", 'Bearer realm="' || EncodeJava(realm) || '"', TRUE);
 }
 
 PUBLIC MACRO TryAppLogin(STRING scope, STRING realm, STRING expectuserprefix, BOOLEAN allownormalpassword)

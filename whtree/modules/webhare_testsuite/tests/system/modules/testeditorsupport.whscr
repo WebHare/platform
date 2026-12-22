@@ -10,14 +10,7 @@ LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::system/lib/remoting/client.whlib";
 
-RECORD FUNCTION AuthHandler(STRING realm, STRING url)
-{
-  dumpvalue(cell[realm,url]);
-  RETURN
-      [ username := testfw->GetUserLogin("sysop")
-      , password := testfw->GetUserPassword("sysop")
-      ];
-}
+LOADLIB "mod::webhare_testsuite/lib/system/webserver.whlib";
 
 INTEGER FUNCTION SearchSourceElementLine(STRING resource, STRING ARRAY searchparts)
 {
@@ -38,7 +31,11 @@ MACRO TestAdminService()
   RECORD port := testfw->GetLocalhostWebinterface(); //to ensure our wrdschema applies for webhare account lookups
   STRING adminservice := ResolveToAbsoluteURL(port.baseurl, "/wh_services/system/admin");
 
-  testfw->browser->onauth := PTR AuthHandler;
+  //An account password is not enough, it would bypass the second factor
+  testfw->browser->SetPassword(port.baseurl, testfw->GetUserLogin("sysop"), testfw->GetUserPassword("sysop"));
+  TestThrowsLike("*requires authentication*", PTR InvokeRemoteFunctionWithBrowser(testfw->browser, `${adminservice}/GetWebdavOpenInfo`, 'wh::system.whlib', DEFAULT RECORD));
+
+  testfw->browser->SetAuthorization(port.baseurl, CreateTestUserAuthorization("sysop"));
 
   RECORD searchres := InvokeRemoteFunctionWithBrowser(testfw->browser, `${adminservice}/GetWebdavOpenInfo`, 'wh::system.whlib', DEFAULT RECORD);
   //FIXME should be able to get 'local' paths

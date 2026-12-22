@@ -112,7 +112,6 @@ MACRO TestSync()
   syncpeer := OpenMarshalledWebHarePeer(
       [ __marshall__remotewebhareconnection :=
             [ url :=          port.baseurl
-            , username :=     ""
             , encpassword :=  "bearer:" || token
             ]
       ]);
@@ -366,7 +365,6 @@ MACRO TestSyncServiceRights() {
   OBJECT norightspeer := OpenMarshalledWebHarePeer(
       [ __marshall__remotewebhareconnection :=
             [ url :=          port.baseurl
-            , username :=     ""
             , encpassword :=  "bearer:" || token
             ]
       ]);

@@ -9,6 +9,8 @@ LOADLIB "mod::system/lib/testframework.whlib";
 
 LOADLIB "mod::system/lib/remoting/client.whlib";
 
+LOADLIB "mod::webhare_testsuite/lib/system/webserver.whlib";
+
 STRING longblobdata;
 FOR (INTEGER i := 0; i < 1000000; i := i + 1)
   longblobdata := longblobdata || Right(" 000000000" || i, 10);
@@ -33,12 +35,10 @@ RECORD expect_complexresults :=
     , sa :=   [ "", "a", "ss" ]
     ];
 
-RECORD FUNCTION AuthHandler(STRING realm, STRING url)
-{
-  RETURN
-      [ username := testfw->GetUserLogin("sysop")
-      , password := testfw->GetUserPassword("sysop")
-      ];
+OBJECT FUNCTION CreateSysopBrowser() {
+  OBJECT browser := NEW WebBrowser;
+  browser->SetAuthorization(testfw->GetLocalhostWebinterface().baseurl, CreateTestUserAuthorization("sysop"));
+  RETURN browser;
 }
 
 MACRO TestLogin(BOOLEAN whsock)
@@ -56,17 +56,26 @@ MACRO TestLogin(BOOLEAN whsock)
 
   RECORD res;
 
-  // Use to crash with 'requires authentication'.
-  OBJECT browser := NEW WebBrowser;
-  browser->onauth := PTR AuthHandler;
+  // Having an autotransaction causes fails with update of ip/lastlogin
+  OBJECT browser := CreateSysopBrowser();
   res := InvokeRemoteFunctionWithBrowser(browser, serverurl || "logintest");
   TestEq([ user := testfw->GetUserObject("sysop")->entityid ], res);
   browser->Close();
 
-  // Having an autotransaction causes fails with update of ip/lastlogin
+  // An invalid token is refused
   browser := NEW WebBrowser;
-  res := InvokeRemoteFunctionWithBrowser(browser, serverurlwa || "logintest");
-  TestEq([ user := testfw->GetUserObject("sysop")->entityid ], res);
+  browser->SetAuthorization(port.baseurl, "Bearer nosuchtoken");
+  TestThrowsLike("*requires authentication*", PTR InvokeRemoteFunctionWithBrowser(browser, serverurl || "logintest"));
+  browser->Close();
+
+  // Basic authentication with a valid account password is refused, it would bypass the second factor
+  browser := NEW WebBrowser;
+  browser->SetPassword(port.baseurl, testfw->GetUserLogin("sysop"), testfw->GetUserPassword("sysop"));
+  TestThrowsLike("*requires authentication*", PTR InvokeRemoteFunctionWithBrowser(browser, serverurl || "logintest"));
+  browser->Close();
+
+  browser := NEW WebBrowser;
+  TestThrowsLike("*requires authentication*", PTR InvokeRemoteFunctionWithBrowser(browser, serverurlwa || "logintest"));
   browser->Close();
 }
 
@@ -80,16 +89,13 @@ MACRO TestWHRemoting(BOOLEAN whsock)
   }
 
   RECORD port := testfw->GetLocalhostWebinterface();
-  STRING baseurl := "http://" || EncodeURL(testfw->GetUserLogin("sysop"))
-                                    || ":" || EncodeURL(testfw->GetUserPassword("sysop"))
-                                    || "@127.0.0.1:" || port.portnumber
-                                    || "/wh_services" || (whsock?".whsock":"") || "/webhare_testsuite/test/";
+  STRING baseurl := port.baseurl || "wh_services" || (whsock?".whsock":"") || "/webhare_testsuite/test/";
   RECORD res;
 
-  res := InvokeRemoteFunction(baseurl || "complexresults", expect_complexresults);
+  res := InvokeRemoteFunctionWithBrowser(CreateSysopBrowser(), baseurl || "complexresults", expect_complexresults);
   TestEq(expect_complexresults, res);
 
-  OBJECT x := InvokeRemoteFunction(baseurl || "getobject");
+  OBJECT x := InvokeRemoteFunctionWithBrowser(CreateSysopBrowser(), baseurl || "getobject");
   TestEq(TRUE, ObjectExists(x));
   TestEq("str1", x->GetStr1());
 
@@ -100,7 +106,7 @@ MACRO TestWHRemoting(BOOLEAN whsock)
   TestThrowsLike("*crash requested*", PTR x->Crash);
   TestThrowsLike("*", PTR x->CallTest(1, "4"));
 
-  x := InvokeRemoteFunction(baseurl || "getobject");
+  x := InvokeRemoteFunctionWithBrowser(CreateSysopBrowser(), baseurl || "getobject");
   TestEq("str1", x->GetStr1());
   CloseRemotingSession(x);
   TestThrowsLike("Cannot call*", PTR x->CallTest(1, "4"));

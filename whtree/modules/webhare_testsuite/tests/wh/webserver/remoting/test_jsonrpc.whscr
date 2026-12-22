@@ -5,13 +5,7 @@ LOADLIB "wh::internet/webbrowser.whlib";
 
 LOADLIB "mod::system/lib/testframework.whlib";
 
-RECORD FUNCTION OnRPCAuth(STRING realm, STRING url)
-{
-  RETURN
-      [ username :=     "sysop"
-      , password :=     "secret"
-      ];
-}
+LOADLIB "mod::webhare_testsuite/lib/system/webserver.whlib";
 
 VARIANT FUNCTION DoRPCCall(STRING commurl, STRING name, VARIANT ARRAY args) __ATTRIBUTES__(VARARG)
 {
@@ -107,10 +101,9 @@ RECORD data :=
 
 MACRO TestBadrequest()
 {
-  testfw->browser->onauth := PTR OnRPCAuth;
-
   RECORD port := testfw->GetLocalhostWebinterface();
-  STRING url := "http://" || EncodeURL(testfw->GetUserLogin("sysop")) || ":" || EncodeURL(testfw->GetUserPassword("sysop")) || "@127.0.0.1:" || port.portnumber || "/wh_services/webhare_testsuite/test";
+  STRING url := port.baseurl || "wh_services/webhare_testsuite/test";
+  testfw->browser->SetAuthorization(port.baseurl, CreateTestUserAuthorization("sysop"));
 
   //Send illformatted parameters (it requires an array, we'll send an object)
   BLOB request := StringToBlob(EncodeJSON([method:="complexresults", params:=[x:=42], id:=5]));
@@ -152,22 +145,30 @@ MACRO TestInvalidArgs()
 MACRO TestJSONRPC()
 {
   RECORD port := testfw->GetLocalhostWebinterface();
-  RECORD res := DoRPCCall("http://" || EncodeURL(testfw->GetUserLogin("sysop"))
-                                    || ":" || EncodeURL(testfw->GetUserPassword("sysop"))
-                                    || "@127.0.0.1:" || port.portnumber
-                                    || "/wh_services/webhare_testsuite/test", "complexresults", data);
+  testfw->browser->SetAuthorization(port.baseurl, CreateTestUserAuthorization("sysop"));
+  RECORD res := DoRPCCall(port.baseurl || "wh_services/webhare_testsuite/test", "complexresults", data);
 
   TestEq(ConvertToVAs(data), res);
   TestEq("*", testfw->browser->GetResponseHeader("X-Test-Header"));
 }
 
+MACRO TestAccountPasswordRefused() {
+  RECORD port := testfw->GetLocalhostWebinterface();
+  OBJECT browser := NEW WebBrowser;
+  browser->SetPassword(port.baseurl, testfw->GetUserLogin("sysop"), testfw->GetUserPassword("sysop"));
+
+  RECORD ARRAY headers := [[ field := "Content-Type", value := "application/json" ]];
+  BLOB request := StringToBlob(EncodeJSON([ method := "complexresults", params := VARIANT[ data ], id := 5 ]));
+  TestEq(FALSE, browser->PostWebPageBlob(port.baseurl || "wh_services/webhare_testsuite/test", headers, request));
+  TestEq(401, browser->GetHTTPStatusCode());
+  TestEq('Bearer realm="RPC"', browser->GetResponseHeader("WWW-Authenticate"));
+  browser->Close();
+}
+
 MACRO TestJSONRPC_JS()
 {
   RECORD port := testfw->GetLocalhostWebinterface();
-  TestEq(TRUE, DoRPCCall("http://" || EncodeURL(testfw->GetUserLogin("sysop"))
-                                    || ":" || EncodeURL(testfw->GetUserPassword("sysop"))
-                                    || "@127.0.0.1:" || port.portnumber
-                                    || "/wh_services/webhare_testsuite/testnoauthjs", "validateEmail", "nl","keesje@webhare.dev"));
+  TestEq(TRUE, DoRPCCall(port.baseurl || "wh_services/webhare_testsuite/testnoauthjs", "validateEmail", "nl","keesje@webhare.dev"));
 }
 
 MACRO TestOrigin()
@@ -190,6 +191,7 @@ MACRO TestOrigin()
 RunTestFramework([ PTR TestBadRequest
                  , PTR TestInvalidArgs
                  , PTR TestJSONRPC
+                 , PTR TestAccountPasswordRefused
                  , PTR TestOrigin
                  , PTR TestJSONRPC_JS
                  ], [ testusers := [ [ login := "sysop", grantrights := ["system:sysop"] ]
