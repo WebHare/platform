@@ -34,6 +34,8 @@ FOREVERY(RECORD receiver FROM receivers) {
      , hostname := GetSystemHostName(TRUE)
        //especially the kernel version is useful for compatibility analysis. and this is like useragent, identical for lots of machines
      , osname := GetSystemOSName()
+       //tells the receiver how urgent a compatibility or security issue is, and is often already obvious from the server's name
+     , dtapstage := GetDTAPStage()
      ];
 
   IF("modules" IN receiver.reports) //'modules' would allow reporting more precise compatibility/security
