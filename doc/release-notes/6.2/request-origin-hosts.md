@@ -5,6 +5,10 @@
 request, or to a hostname that is explicitly configured for one of the webservers. Otherwise it uses the URL of the
 request itself. Forms use this to determine the URL of the page they're on.
 
+`getOriginURL()` in TypeScript (on `WebRequest` and on the `RPCContext` of RPC services) checks these headers the same way,
+but returns `null` if they refer to an unknown hostname. RPC services that are called from pages on another site, eg. a
+frontend that isn't hosted by this WebHare, can no longer use it to get the URL of that site.
+
 The mails sent by the built-in 'forgot password' and 'change email' pages link to the webserver's own base URL if the
 visitor used a hostname that only matches a wildcard (eg. `*.example.com`), a port that isn't configured in WebHare, or
 `http:` on a webserver with a `https:` base URL. If the base URL itself has a wildcard hostname, they link to an alias

@@ -1,9 +1,9 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend.ts";
 import * as services from "@webhare/services";
-import { createEphemeralEndpoint, createJSONResponse, createRedirectResponse, createWebResponse, getAssetPackIntegrationCode } from "@webhare/router";
+import { createEphemeralEndpoint, createJSONResponse, createRedirectResponse, createWebResponse, getAssetPackIntegrationCode, getOriginURL } from "@webhare/router";
 import { coreWebHareRouter } from "@webhare/router/src/corerouter";
 import { decodeHSON } from "@webhare/hscompat/src/hscompat";
-import { IncomingWebRequest, newForwardedWebRequest, newWebRequestFromInfo } from "@webhare/router/src/request";
+import { createWebRequestFromTransferData, IncomingWebRequest, newForwardedWebRequest, newWebRequestFromInfo } from "@webhare/router/src/request";
 import type { WebRequestInfo } from "@mod-system/js/internal/types";
 import { listLocks } from "@mod-platform/js/bridge/tools";
 import { generateRandomId } from "@webhare/std";
@@ -32,14 +32,39 @@ async function testRouterAPIs() {
   const baseinfo: WebRequestInfo = { sourceip: '127.0.0.1', body: services.WebHareBlob.from(''), method: "POST", url: "https://www.example.net/subpage/?page=123", headers: {}, binding: 0, webserver: 0 };
   test.eq('https://www.example.net/suburl', (await newWebRequestFromInfo({ ...baseinfo })).getOriginURL('/suburl'));
   test.eq('https://www.example.net/suburl', (await newWebRequestFromInfo({ ...baseinfo })).getOriginURL('suburl'));
-  test.eq('https://www.example.com/suburl', (await newWebRequestFromInfo({ ...baseinfo, headers: { referer: "https://www.example.com/somesite" } })).getOriginURL('suburl'));
-  test.eq('https://www.example.org/suburl', (await newWebRequestFromInfo({ ...baseinfo, headers: { referer: "https://www.example.com/somesite", origin: "https://www.example.org" } })).getOriginURL('suburl'));
-  test.eq('https://www.example.org/suburl', (await newWebRequestFromInfo({ ...baseinfo, headers: { referer: "https://www.example.com/somesite", ORIGIN: "https://www.example.org" } })).getOriginURL('/suburl'));
-  test.eq(null, (await newWebRequestFromInfo({ ...baseinfo, headers: { referer: "https://www.example.com/somesite", ORIGIN: "https://www.example.org" } })).getOriginURL('https://nu.nl'));
+  test.eq('https://www.example.net/suburl', (await newWebRequestFromInfo({ ...baseinfo, headers: { referer: "https://www.example.net/somesite" } })).getOriginURL('suburl'));
+  test.eq('https://www.example.net:8443/suburl', (await newWebRequestFromInfo({ ...baseinfo, headers: { ORIGIN: "https://www.example.net:8443" } })).getOriginURL('/suburl'));
+  test.eq(null, (await newWebRequestFromInfo({ ...baseinfo, headers: { ORIGIN: "https://www.example.net" } })).getOriginURL('https://nu.nl'));
   //Origins we can't parse or use mean we can't determine the origin (they used to throw or return 'null/...')
   test.eq(null, (await newWebRequestFromInfo({ ...baseinfo, headers: { origin: "null" } })).getOriginURL('suburl'));
   test.eq(null, (await newWebRequestFromInfo({ ...baseinfo, headers: { referer: "not a url" } })).getOriginURL('suburl'));
   test.eq(null, (await newWebRequestFromInfo({ ...baseinfo, headers: { referer: "data:text/html,hello" } })).getOriginURL('suburl'));
+
+  //Only accept the hostname of the request itself and hostnames configured for our webservers
+  const server = await test.createWebServer({ virtualHosts: ["getorigin.example.net"], aliases: ["getorigin-alias.example.net", "*.getorigin-wildcard.example.net"] });
+  const alias = `http://getorigin-alias.example.net:${server.portNumber}`;
+  const wildcard = `http://site1.getorigin-wildcard.example.net:${server.portNumber}`;
+  //the list of hosts is cached, wait until the configuration reload has reached us
+  await test.wait(async () => (await newWebRequestFromInfo({ ...baseinfo, headers: { origin: alias } })).getOriginURL("/") !== null);
+  for (const [headers, expect] of [
+    [{ origin: alias }, `${alias}/suburl`],
+    [{ referer: `${alias}/page/?a=b` }, `${alias}/suburl`],
+    [{ origin: alias, referer: "https://www.example.org/" }, `${alias}/suburl`],
+    [{ origin: "https://www.example.org" }, null],
+    [{ origin: "https://www.example.org", referer: `${alias}/` }, null],
+    [{ referer: "https://www.example.org/page/" }, null],
+    [{ origin: `${alias}@www.example.org` }, null],
+    [{ origin: "https://www.example.net.example.org" }, null],
+    [{ origin: wildcard }, null]
+  ] as Array<[Record<string, string>, string | null]>) {
+    const req = await newWebRequestFromInfo({ ...baseinfo, headers });
+    test.eq(expect, req.getOriginURL("suburl"), `Headers: ${JSON.stringify(headers)}`);
+    const forwarded = newForwardedWebRequest(req, "subpage/");
+    test.eq(expect, forwarded.getOriginURL("suburl"), `Forwarded, headers: ${JSON.stringify(headers)}`);
+    test.eq(expect, getOriginURL(forwarded, "suburl"), `Forwarded, using the function, headers: ${JSON.stringify(headers)}`);
+    test.eq(expect, createWebRequestFromTransferData(req.encodeForTransfer().value).getOriginURL("suburl"), `Transferred, headers: ${JSON.stringify(headers)}`);
+  }
+  test.eq(`${wildcard}/suburl`, (await newWebRequestFromInfo({ ...baseinfo, url: `${wildcard}/page`, headers: { origin: wildcard } })).getOriginURL("suburl"));
 
   //Test getAssetPackIntegrationCode
   test.eq(`<link rel="stylesheet" href="/.wh/ea/ap/platform.tollium/ap.css"><script src="/.wh/ea/ap/platform.tollium/ap.mjs" async type="module"></script>`,
@@ -308,6 +333,11 @@ async function testJSBackedURLs() {
   test.eq("sub url", jsonresponse.localPath);
   test.eq("42", jsonresponse.headers["x-test"]);
   test.eq("a=1&b=2", jsonresponse.text);
+
+  //The webrule allows all methods, but our router doesn't support them all. That's an error in the request, not in our code
+  fetchresult = await fetch(baseURL + "?type=debug", { method: "PROPFIND" });
+  test.eq(400, fetchresult.status);
+  test.eq("Invalid request", await fetchresult.text());
 
   fetchresult = await fetch(baseURL + "?type=redirect", { redirect: "manual" });
   test.eq(301, fetchresult.status);
