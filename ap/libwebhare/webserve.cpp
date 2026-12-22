@@ -46,8 +46,8 @@ StatusData storedstatus[]=
   StatusData( 410, "410 Gone", "The requested resource is permanently unavailable" ),
   StatusData( 411, "411 Length Required", "A content-length must be specified" ), //FIXME Use this ourselves too!
   StatusData( 412, "412 Precondition Failed", "The preconditions for executing this method were not met" ),
-  StatusData( 413, "413 Request Entity Too Large", "The request was too large to be processed" ), //FIXME Use this ourselves too!
-  StatusData( 414, "414 Request-URI Too Long", "The request URI was too large to be processed" ), //FIXME Use this ourselves too!
+  StatusData( 413, "413 Request Entity Too Large", "The request was too large to be processed" ),
+  StatusData( 414, "414 Request-URI Too Long", "The request URI was too large to be processed" ),
   StatusData( 415, "415 Unsupported Media Type", "The request entity is in a format not supported by the request resource" ),
   StatusData( 416, "416 Requested range not satisfiable", "" ),
   StatusData( 417, "417 Expectation failed", "" ),

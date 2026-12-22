@@ -110,6 +110,74 @@ void TestStorageFailures(unsigned *passed, unsigned *failed)
                 }
         }
 }
+struct LimitCase
+{
+        const char *name;
+        std::string wire;
+        RequestParser::ErrorCode expected_error;
+        uint64_t maxbodysize = 0;
+};
+
+void TestLimits(unsigned *passed, unsigned *failed)
+{
+        std::string manyheaders;
+        for (unsigned i = 0; i < 201; ++i)
+            manyheaders += "X-Header-" + std::to_string(i) + ": 1\r\n";
+
+        const std::vector<LimitCase> cases = {
+                {"request-line-too-long", "GET /" + std::string(20000, 'a') + " HTTP/1.1\r\nHost: localhost\r\n\r\n", RequestParser::ErrorUriTooLong},
+                {"too-many-headers", "GET / HTTP/1.1\r\nHost: localhost\r\n" + manyheaders + "\r\n", RequestParser::ErrorHeadersTooLarge},
+                {"header-line-too-long", "GET / HTTP/1.1\r\nHost: localhost\r\nX-Long: " + std::string(70000, 'a') + "\r\n\r\n", RequestParser::ErrorHeadersTooLarge},
+                {"unterminated-header-line", "GET / HTTP/1.1\r\nHost: localhost\r\nX-Long: " + std::string(70000, 'a'), RequestParser::ErrorHeadersTooLarge},
+                {"content-length-too-large", "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 101\r\n\r\n", RequestParser::ErrorBodyTooLarge, 100},
+                {"content-length-max64", "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 18446744073709551615\r\n\r\n", RequestParser::ErrorBodyTooLarge, 100},
+                {"chunks-too-large", "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n32\r\n" + std::string(50, 'a') + "\r\n33\r\n", RequestParser::ErrorBodyTooLarge, 100},
+                {"urlencoded-too-large", "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 16777217\r\n\r\n" + std::string(16777217, 'a'), RequestParser::ErrorBodyTooLarge},
+        };
+        Blex::ComplexFileSystem tempfs;
+        for (auto const &test : cases) for (std::size_t split : {std::size_t(7), std::size_t(4096)})
+        {
+                if (split == 7 && test.wire.size() > 1000000)
+                    continue; //too slow to feed in tiny pieces
+                try
+                {
+                        RequestParser parser(tempfs);
+                        parser.SetMaxBodySize(test.maxbodysize);
+                        Feed(parser, test.wire, split);
+                        Check(!parser.IsExpectingData() && !parser.IsProtocolSane() && parser.GetErrorCode() == test.expected_error, "limit not enforced or wrong error");
+                        ++*passed;
+                        std::cout << "PASS " << test.name << " split=" << split << '\n';
+                }
+                catch (std::exception const &e)
+                {
+                        ++*failed;
+                        std::cout << "FAIL " << test.name << " split=" << split << ' ' << e.what() << '\n';
+                }
+        }
+
+        //Variables and cookies beyond the maximum are ignored
+        try
+        {
+                std::string form;
+                for (unsigned i = 0; i < 20000; ++i)
+                    form += "v" + std::to_string(i) + "=1&";
+                std::string cookies;
+                for (unsigned i = 0; i < 1500; ++i)
+                    cookies += "c" + std::to_string(i) + "=1; ";
+                const std::string wire = "POST / HTTP/1.1\r\nHost: localhost\r\nCookie: " + cookies + "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " + std::to_string(form.size()) + "\r\n\r\n" + form;
+                RequestParser parser(tempfs);
+                Check(Feed(parser, wire, 4096) == wire.size() && !parser.IsExpectingData() && parser.IsProtocolSane(), "request with many variables not accepted");
+                Check(parser.GetVariables().size() == 10000, "variables not limited");
+                Check(parser.GetCookies().size() == 1000, "cookies not limited");
+                ++*passed;
+                std::cout << "PASS variable-and-cookie-limits\n";
+        }
+        catch (std::exception const &e)
+        {
+                ++*failed;
+                std::cout << "FAIL variable-and-cookie-limits " << e.what() << '\n';
+        }
+}
 }
 
 int main(int argc, char **argv)
@@ -163,6 +231,18 @@ int main(int argc, char **argv)
         const std::string multipart = "--native\r\nContent-Disposition: form-data; name=\"mode\"\r\n\r\nplain\r\n--native\r\nContent-Disposition: form-data; name=\"count\"\r\n\r\n1\r\n--native--\r\n";
         std::ostringstream multipartlength;
         multipartlength << std::hex << multipart.size();
+        //A form field containing multiparts nested deeper than a form needs
+        std::string nestedmultipart = "--native\r\nContent-Disposition: form-data; name=\"nested\"\r\nContent-Type: multipart/mixed; boundary=n1\r\n\r\n";
+        for (unsigned i = 1; i < 10; ++i)
+            nestedmultipart += "--n" + std::to_string(i) + "\r\nContent-Type: multipart/mixed; boundary=n" + std::to_string(i + 1) + "\r\n\r\n";
+        nestedmultipart += "--n10\r\n\r\ndeep\r\n";
+        for (unsigned i = 10; i > 0; --i)
+            nestedmultipart += "--n" + std::to_string(i) + "--\r\n";
+        nestedmultipart += "--native--\r\n";
+        std::string manyparts;
+        for (unsigned i = 0; i < 10001; ++i)
+            manyparts += "--native\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nx\r\n";
+        manyparts += "--native--\r\n";
         const std::string headerproxy = "source=native-fixture;proto=https;for=192.0.2.1";
         const std::string trailerproxy = "source=trailer-fixture;proto=http;for=192.0.2.2";
         const std::vector<Case> cases = {
@@ -170,6 +250,8 @@ int main(int argc, char **argv)
                 {"proxy-only-trailer", "Transfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\nX-WH-Proxy: " + trailerproxy + "\r\n\r\n", Expected::Complete},
                 {"proxy-trailer-preserves-header", "X-WH-Proxy: " + headerproxy + "\r\nTransfer-Encoding: chunked\r\n", "3\r\nabc\r\n0\r\nX-WH-Proxy: " + trailerproxy + "\r\n\r\n", Expected::Complete, false, "native-fixture"},
                 {"multipart-length", "Content-Type: multipart/form-data; boundary=native\r\nContent-Length: " + std::to_string(multipart.size()) + "\r\n", multipart, Expected::Complete, true},
+                {"multipart-nested-too-deep", "Content-Type: multipart/form-data; boundary=native\r\nContent-Length: " + std::to_string(nestedmultipart.size()) + "\r\n", nestedmultipart, Expected::RejectBody},
+                {"multipart-too-many-parts", "Content-Type: multipart/form-data; boundary=native\r\nContent-Length: " + std::to_string(manyparts.size()) + "\r\n", manyparts, Expected::RejectBody},
                 {"multipart-chunked", "Content-Type: multipart/form-data; boundary=native\r\nTransfer-Encoding: chunked\r\n", multipartlength.str() + "\r\n" + multipart + "\r\n0\r\n\r\n", Expected::Complete, true},
                 {"empty-urlencoded-chunked", "Content-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: chunked\r\n", "0\r\n\r\n", Expected::Complete},
                 {"empty-chunked", "Transfer-Encoding: chunked\r\n", "0\r\n\r\n", Expected::Complete},
@@ -253,6 +335,7 @@ int main(int argc, char **argv)
                 }
         }
         TestStorageFailures(&passed, &failed);
+        TestLimits(&passed, &failed);
         std::cout << "RESULT passed=" << passed << " failed=" << failed << "\n";
         return failed ? 1 : 0;
 }

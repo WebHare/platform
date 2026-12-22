@@ -16,6 +16,22 @@ namespace WebServer
 
 ///maximum length for a received variable
 const unsigned MaxVarLength = 4096;
+/// Maximum length of the request line (method, URL and protocol)
+const std::size_t MaxRequestLineLength = 16384;
+/// Maximum total size of the request headers
+const std::size_t MaxHeadersSize = 65536;
+/// Maximum number of request header fields
+const unsigned MaxHeaderFields = 200;
+/// Maximum number of variables (from the URL and a url-encoded body together). Further variables are ignored
+const std::size_t MaxVariables = 10000;
+/// Maximum number of cookies. Further cookies are ignored
+const std::size_t MaxCookies = 1000;
+/// Maximum size of a url-encoded body, which is kept in memory
+const std::size_t MaxUrlencodedBodySize = 16 * 1024 * 1024;
+/// Maximum nesting of a multipart/form-data body: the form, its fields and the parts of a multipart/mixed field
+const unsigned MaxFormMimeDepth = 4;
+/// Maximum number of parts in a multipart/form-data body
+const unsigned MaxFormParts = 10000;
 
 const unsigned MaxMemoryTempStore=32768; //start flushing to disk after 32K
 
@@ -81,6 +97,7 @@ RequestParser::RequestParser(Blex::ComplexFileSystem &tempfs)
 , mime_multipart_parser( *this,"text/plain" )
 , tempfs(tempfs)
 {
+        maxbodysize = 0;
         ClearState();
 }
 
@@ -105,6 +122,8 @@ void RequestParser::ClearState()
         accepttype = AcceptType::Unrecognized;
         content_received=0;
         content_length = 0;
+        headerbytes = 0;
+        headerfields = 0;
         received_url.clear();
         headers.clear();
         variables.clear();
@@ -165,6 +184,15 @@ char const* RequestParser::ParseHTTP(char const *start, char const *limit, Heade
                                 }
 
                                 //Append to the current request line
+                                if (request_line.size() + (first_cr - start) > MaxRequestLineLength)
+                                {
+                                        //We never parsed the protocol version. Answer as HTTP/1.0, not with a bare HTTP/0.9 response without a status
+                                        major = 1;
+                                        minor = 0;
+                                        errorcode = ErrorUriTooLong;
+                                        state = ParsingFailed;
+                                        return start;
+                                }
                                 request_line.insert(request_line.end(),start,first_cr);
                                 //Got a \r? Then up to the GotCr state!
                                 if (first_cr!=limit)
@@ -222,7 +250,14 @@ char const* RequestParser::ParseHTTP(char const *start, char const *limit, Heade
                         {
                                 //Let the header parser take as much bytes
                                 //as he can, and we'll handle the remainder
+                                char const *headerstart = start;
                                 start = static_cast<const char*>(request_headers_parser.ParseHeader(start,limit));
+                                headerbytes += start - headerstart;
+                                if (state != ParsingFailed && headerbytes > MaxHeadersSize)
+                                {
+                                        errorcode = ErrorHeadersTooLarge;
+                                        state = ParsingFailed;
+                                }
                                 // Header callbacks can fail. Never replace that terminal state
                                 // with a body state or invoke request dispatch after that failure.
                                 if (state == ParsingFailed)
@@ -283,6 +318,12 @@ char const* RequestParser::ParseHTTP(char const *start, char const *limit, Heade
                                                 {
                                                         DEBUGPRINT("Method_Parsing: Corrupt chunk header");
                                                         errorcode = ErrorBadRequest;
+                                                        state = ParsingFailed;
+                                                        break;
+                                                }
+                                                if (maxbodysize && chunksize > maxbodysize - std::min(maxbodysize, body_bytes_received))
+                                                {
+                                                        errorcode = ErrorBodyTooLarge;
                                                         state = ParsingFailed;
                                                         break;
                                                 }
@@ -510,6 +551,12 @@ void RequestParser::ParseHeaderFields(std::string const &headerline)
         // Trailers never get here: ParsingChunkTrailer skips them without parsing their fields
         if (state == ParsingFailed)
             return;
+        if (++headerfields > MaxHeaderFields)
+        {
+                errorcode = ErrorHeadersTooLarge;
+                state = ParsingFailed;
+                return;
+        }
         static const char accept[] = "Accept";
         static const char contenttype[] = "Content-Type";
         static const char contentlength[] = "Content-Length";
@@ -541,6 +588,12 @@ void RequestParser::ParseHeaderFields(std::string const &headerline)
                     || headers.find(transferencoding) != headers.end())
                 {
                         errorcode = ErrorBadRequest;
+                        state = ParsingFailed;
+                        return;
+                }
+                if (maxbodysize && length > maxbodysize)
+                {
+                        errorcode = ErrorBodyTooLarge;
                         state = ParsingFailed;
                         return;
                 }
@@ -642,7 +695,8 @@ void RequestParser::HTTPHeader_CookieParts(char const*  begin, char const*  end)
         DEBUGONLY(if (begin!=end)
             DEBUGPRINT("Garbage after parsed cookie"));
 
-        webcookies.insert(std::make_pair(name,value));
+        if (webcookies.size() < MaxCookies)
+            webcookies.insert(std::make_pair(name,value));
 }
 void RequestParser::HTTPHeader_XForwardedFor(const char* begin, const char* end)
 {
@@ -819,6 +873,7 @@ void RequestParser::HTTPHeader_ContentType(const char* begin, const char* end)
                 //ADDME: Handle Charset ?!
                 body_contenttype = ContentTypes::Multipart;
                 mimelevel=0;
+                mimeparts=0;
                 mime_multipart_parser.Start(std::string(begin,end),std::string(),std::string(),std::string(),std::string(), 0, 0, 0);
         }
         else
@@ -830,7 +885,15 @@ void RequestParser::HTTPHeader_ContentType(const char* begin, const char* end)
 void RequestParser::StartPart(std::string const &/*contenttype*/, std::string const &/*encoding*/, std::string const &/*description*/, std::string const &disposition, std::string const &/*content_id*/, std::string const &/*original_charset*/, Blex::FileOffset, Blex::FileOffset body_start)
 {
         ++mimelevel;
-        if (mimelevel == 2) //This is an interesting part!
+        if (state != ParsingFailed && (mimelevel > MaxFormMimeDepth || ++mimeparts > MaxFormParts))
+        {
+                //Refuse the request and stop processing the body, the multipart decoder isn't fed anymore
+                DEBUGPRINT("Multipart body nested too deeply or has too many parts");
+                errorcode = ErrorBadRequest;
+                state = ParsingFailed;
+                body_contenttype = ContentTypes::Dropped;
+        }
+        if (mimelevel == 2 && state != ParsingFailed) //This is an interesting part!
         {
                 std::string varname;
 
@@ -869,7 +932,7 @@ void RequestParser::StartPart(std::string const &/*contenttype*/, std::string co
 }
 void RequestParser::EndPart(Blex::FileOffset body_limit, Blex::FileOffset, unsigned)
 {
-        if (mimelevel == 2)
+        if (mimelevel == 2 && current_var) //no variable if the request was refused while parsing
         {
                 current_var->bodylimit = body_limit;
                 current_var=NULL;
@@ -921,6 +984,8 @@ void RequestParser::BodyReceive(char const *start, char const *limit)
         {
         case ContentTypes::Urlencoded:
                 BodyReceiveUrlencoded(start,limit);
+                if (state == ParsingFailed)
+                    return;
                 break;
         case ContentTypes::Multipart:
                 mime_multipart_parser.ProcessData(start,limit-start);
@@ -976,6 +1041,12 @@ void RequestParser::BodyReceiveUrlencoded(char const *start, char const *limit)
                   still pass on the variables that didn't overflow. That gives
                   the underlying interface page a better chance to deal with
                   the overflow (&folder= won't be cut off) */
+        if (protocol_content_data.size() + (limit - start) > MaxUrlencodedBodySize)
+        {
+                errorcode = ErrorBodyTooLarge;
+                state = ParsingFailed;
+                return;
+        }
         protocol_content_data.insert(protocol_content_data.end(), start, limit);
 }
 
@@ -1013,7 +1084,7 @@ void RequestParser::ParseEncodedVars(const char* variable_start, const char* var
 
         //The parsing of webvariables can be found in RFC1738
         //An encoded variable will look like:   var=data&var=data ....
-        while (variable_start != variables_end)
+        while (variable_start != variables_end && variables.size() < MaxVariables)
         {
                 //Find the end of the current variable (end of URL, or a '&')
                 const char* this_variable_end = std::find(variable_start,variables_end,'&');
