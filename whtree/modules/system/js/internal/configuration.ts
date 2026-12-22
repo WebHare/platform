@@ -140,7 +140,7 @@ export function isInvalidWebHareUpgrade(from: string, to: string): string | null
   // if (semver.satisfies(from, "< 4.35.0") && !semver.satisfies(to, ">= 4.35.0 , < 4.35.99"))
   // return `Previous WebHare version '${from}' is older than 5.0.0 - you cannot skip 4.35.xx between 4.34 and 5.0!`;
   if (semver.gt(from, to))
-    return `You shouldn't downgrade WebHare (previous versions: ${from}, installed version: ${to}`;
+    return `You shouldn't downgrade WebHare (previous versions: ${from}, installed version: ${to})`;
 
   return null;
 }
