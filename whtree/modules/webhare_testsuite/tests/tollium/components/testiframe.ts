@@ -298,7 +298,8 @@ test.runTests(
         async function expectFocusRestored() {
           await test.wait(() => !test.getOpenMenu(), "context menu should close");
           await test.wait(() => test.getDoc().activeElement === iframe, "the iframe should have focus again after the menu closed");
-          test.eq(focusNode, iframe.contentDocument!.activeElement, "the iframe's focused element should have focus again after the menu closed");
+          //The guest restores its own focus asynchronously: the host asks it to (through postMessage) when the iframe gets the focus
+          await test.wait(() => iframe.contentDocument!.activeElement === focusNode, "the iframe's focused element should have focus again after the menu closed");
           /* Running an action from the menu locks (and inerts) the screen, so the iframe loses the focus until the server
              responds and its focusNode reports an empty selection. It reports the selection again when it gets the focus
              back, but asynchronously (through postMessage), so wait for the action to be enabled */
