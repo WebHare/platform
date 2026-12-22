@@ -460,6 +460,9 @@ MACRO TestValidateWitty()
 [embed nosuch.witty:nosuchcomponent]
 [embed ../whlibs/tests/testsuite.witty:] [! referring to the root component is fine !]
 [embed ../whlibs/tests/testsuite.witty#]
+[embed module::system/x.witty:comp]
+[embed site::mysite/x.witty#comp]
+[embed wh::../x.witty:comp]
 `);
 
   RECORD res := ValidateSingleFile("mod::system/lib/dummy.witty", [ overridedata := witty_nosuchcomponent ]);
@@ -468,6 +471,9 @@ MACRO TestValidateWitty()
          , [ line := 6, col := 2, message := "No such component 'nosuchcomponent' in 'wh::tests/testsuite.witty'" ]
          , [ line := 8, col := 2, message := "No such component 'nosuchcomponent' in 'wh::tests/testsuite.witty'" ]
          , [ line := 9, col := 2, message := "Witty parse error on library mod::system/lib/nosuch.witty: Cannot load library mod::system/lib/nosuch.witty" ]
+         , [ line := 12, col := 2, message := "Cannot embed 'module::system/x.witty:comp': only mod::, wh:: and relative paths can be embedded" ]
+         , [ line := 13, col := 2, message := "Cannot embed 'site::mysite/x.witty#comp': only mod::, wh:: and relative paths can be embedded" ]
+         , [ line := 14, col := 2, message := "Cannot embed 'wh::../x.witty:comp': '.' and '..' path segments are not allowed in absolute paths" ]
          ], SELECT col, line, message FROM res.messages ORDER BY line,col,message)  ;
 
   res := ValidateSingleFile("mod::system/data/x.siteprl.xml", [ overridedata := StringToBlob(`<?xml version="1.0" encoding="UTF-8"?>
@@ -480,6 +486,7 @@ MACRO TestValidateWitty()
       <widgettype namespace="urn::testwidget6" wittycomponent="../whlibs/tests/testsuite.witty:nosuchcomponent" />
       <widgettype namespace="urn::testwidget7" wittycomponent="../whlibs/tests/testsuite.witty#simpleembed" />
       <widgettype namespace="urn::testwidget8" wittycomponent="../whlibs/tests/testsuite.witty#nosuchcomponent" />
+      <widgettype namespace="urn::testwidget9" wittycomponent="site::mysite/x.witty:comp" />
     </siteprofile>`)]);
 
   TestEq([ [ line := 3, col := 0, message := "Witty parse error on library mod::system/data/nosuch.witty: Cannot load library mod::system/data/nosuch.witty" ]
@@ -487,6 +494,7 @@ MACRO TestValidateWitty()
          , [ line := 6, col := 0, message := "No such component 'nosuchcomponent' in 'wh::tests/testsuite.witty'" ]
          , [ line := 8, col := 0, message := "No such component 'nosuchcomponent' in 'wh::tests/testsuite.witty'" ]
          , [ line := 10, col := 0, message := "No such component 'nosuchcomponent' in 'wh::tests/testsuite.witty'" ]
+         , [ line := 11, col := 0, message := "Cannot embed 'site::mysite/x.witty:comp': only mod::, wh:: and relative paths can be embedded" ]
          ], SELECT col, line, message FROM res.messages ORDER BY line,col,message)  ;
 }
 
