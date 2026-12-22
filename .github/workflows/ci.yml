@@ -103,7 +103,8 @@ jobs:
           WHBUILD_RUNNER: "${{ runner.name }}"
         run: whtree/bin/wh buildcontainer --podman
       - name: Upload artifacts
-        if: always()
+        # Private repositories (eg. platform-security) only store artifacts when something failed
+        if: failure() || !github.event.repository.private
         uses: actions/upload-artifact@v4
         with:
           name: buildcontainer-artifacts
@@ -119,7 +120,8 @@ jobs:
           submodules: recursive
       - run: addons/vscode-extension/scripts/run-extension-tests.sh
       - uses: actions/upload-artifact@v4
-        if: always()
+        # Private repositories (eg. platform-security) only store artifacts when something failed
+        if: failure() || !github.event.repository.private
         with:
           name: vscode-extension-artifacts
           path: artifacts/
@@ -176,7 +178,8 @@ jobs:
       - name: Run test container
         run: BUILD_IMAGE="$CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG-$CI_COMMIT_SHA" ${{ matrix.command }}
       - uses: actions/upload-artifact@v4
-        if: always()
+        # Private repositories (eg. platform-security) only store artifacts when something failed
+        if: failure() || !github.event.repository.private
         with:
           name: test-${{ matrix.name }}-artifacts
           path: artifacts/
@@ -224,7 +227,8 @@ jobs:
           PUSH_BUILD_IMAGES: "1"
           USEPODMAN: "1"
       - uses: actions/upload-artifact@v4
-        if: always()
+        # Private repositories (eg. platform-security) only store artifacts when something failed
+        if: failure() || !github.event.repository.private
         with:
           name: deploy-artifacts
           path: artifacts/
