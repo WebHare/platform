@@ -102,6 +102,14 @@ RECORD imageonlyrtd := [ htmltext := StringToBlob('<html><body><p class="normal"
                                    ]
                        ];
 
+MACRO TestEditSourceRequiresSysop()
+{
+  //The source editor bypasses the editor's restrictions (eg. allowed widget types), so only sysops may open it
+  testfw->SetTestUser("lisa");
+  OBJECT scr := GetTestController()->LoadScreen("webhare_testsuite:tests/richdoc.autotest1");
+  TestThrowsLike("*requires sysop rights*", PTR scr->testrte->ProcessInboundMessage("magicEditValue", DEFAULT RECORD));
+}
+
 MACRO RTEDocumentTypes()
 {
   OBJECT scr := GetTestController()->LoadScreen("webhare_testsuite:tests/richdoc.autotest1");
@@ -426,6 +434,8 @@ RunTestFramework( [ PTR TestRequired
                   , PTR TagFilterKeepNewLines
                   , PTR TestRichDocument
                   , PTR TestWritableWidgets
+                  , PTR TestEditSourceRequiresSysop
                   ], [ testusers := [[ login := "mysysop", grantrights := ["system:sysop"] ]
+                                    , [ login := "lisa" ]
                                     ]
                      ]);

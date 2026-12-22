@@ -426,6 +426,10 @@ PUBLIC STATIC OBJECTTYPE WittyTemplate
       STRING requestedpath := Left(component, lastcolon);
       STRING requestedcomponent := Substring(component, lastcolon+1);
 
+      //Witty code may come from content (eg. a Witty block widget): don't let it read files from disk
+      IF(ToLowercase(requestedpath) LIKE "direct::*")
+        THROW NEW WittyRuntimeException(this, curscriptname, [ line := 0, col := 0, code := 0/*FIXME*/, text := `Embedding 'direct::' resources is not allowed: '${component}'`]);
+
       STRING newlibname := this->ResolveLibPath(curscriptname, requestedpath, component);
       RECORD newscript := SELECT * FROM this->scriptinfo WHERE name = newlibname;
 

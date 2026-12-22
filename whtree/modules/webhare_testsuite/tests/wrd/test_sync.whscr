@@ -357,10 +357,34 @@ MACRO TestLocalBlobUsage()
   TestEQ(DEFAULT RECORD, entity->FilterFieldUpdates(syncedfields));
 }
 
+MACRO TestSyncServiceRights() {
+  STRING schematag := testfw->GetWRDSchema()->tag;
+  OBJECT userapi := GetWRDAuthUserAPI(testfw->wrdschema);
+  STRING token := userapi->GenerateOAuthAccessToken(testfw->GetUserObject("lisa")->entityid, STRING["platform:wrd.export"], "CI test_sync").token;
+  RECORD port := testfw->GetLocalhostWebinterface();
+  OBJECT norightspeer := OpenMarshalledWebHarePeer(
+      [ __marshall__remotewebhareconnection :=
+            [ url :=          port.baseurl
+            , username :=     ""
+            , encpassword :=  "bearer:" || token
+            ]
+      ]);
+
+  //A user without wrd:read may not use any of the sync calls
+  TestThrowsLike("*Access denied*", PTR CallAnyPtrVA(PTR norightspeer->InvokeWRDSyncService, VARIANT[ "GetSyncInstructions", schematag, RECORD[], DEFAULT RECORD ]));
+  TestThrowsLike("*Access denied*", PTR CallAnyPtrVA(PTR norightspeer->InvokeWRDSyncService, VARIANT[ "RunWRDQuery", schematag, "WRD_PERSON", [ outputcolumns := [ "WRD_ID", "WRD_CONTACT_EMAIL" ] ] ]));
+  TestThrowsLike("*Access denied*", PTR CallAnyPtrVA(PTR norightspeer->InvokeWRDSyncService, VARIANT[ "ListTypeEntities", schematag, "WRD_PERSON" ]));
+
+  //With wrd:read, the calls work
+  TestEq(TRUE, LENGTH(syncpeer->InvokeWRDSyncService("RunWRDQuery", schematag, "WRD_PERSON", [ outputcolumns := [ "WRD_ID", "WRD_CONTACT_EMAIL" ] ]).data) > 0);
+  TestEq(TRUE, LENGTH(syncpeer->InvokeWRDSyncService("ListTypeEntities", schematag, "WRD_PERSON").entities) > 0);
+}
+
 RunTestframework(
     [ PTR CreateWRDTestSchema
     , PTR PrepareSchemaContent
     , PTR TestSync
+    , PTR TestSyncServiceRights
     , PTR TestRenamedTypeBreaks
     , PTR TestCopyTo
     , PTR TestLocalBlobUsage
@@ -368,5 +392,6 @@ RunTestframework(
     ],
     [ testusers :=
           [ [ login := "sysop", grantrights := ["system:sysop"] ]
+          , [ login := "lisa" ]
           ]
     ]);

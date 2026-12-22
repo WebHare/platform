@@ -287,6 +287,51 @@ BLEX_TEST_FUNCTION(TestCRRegression)
         BLEX_TEST_CHECKEQUAL(4, receiver.toppart->data.size());
 }
 
+unsigned GetMimeTreeDepth(MimePartPtr const &part)
+{
+        unsigned maxchilddepth = 0;
+        for (auto const &child: part->parts)
+            maxchilddepth = std::max(maxchilddepth, GetMimeTreeDepth(child));
+        return maxchilddepth + 1;
+}
+
+BLEX_TEST_FUNCTION(DeepNestingMimeTest)
+{
+        /* Deeply nested multiparts with lines that look like boundaries used to take time proportional to depth x lines,
+           a cheap way to keep a server busy. Nesting is now limited, deeper multiparts are parsed as a single part. */
+        const unsigned depth = 5000;
+        std::string body;
+        for (unsigned i = 1; i < depth; ++i)
+        {
+                body += "--b" + std::to_string(i) + "\r\nContent-Type: multipart/mixed; boundary=b" + std::to_string(i + 1) + "\r\n\r\n";
+                body += "--x\r\n--y\r\n";
+        }
+        body += "--b" + std::to_string(depth) + "\r\nContent-Type: text/plain\r\n\r\ndeepest\r\n";
+        for (unsigned i = depth; i > 0; --i)
+            body += "--b" + std::to_string(i) + "--\r\n";
+
+        SimpleMimeReceiver receiver;
+        Blex::Mime::Decoder decoder(receiver, "text/plain");
+        decoder.Start("multipart/mixed; boundary=b1","","","","", 0, 0, 0);
+        decoder.ProcessData(body.data(), body.size());
+        decoder.Finish();
+        receiver.CheckFinished();
+
+        BLEX_TEST_CHECK(receiver.toppart.get());
+        BLEX_TEST_CHECK(GetMimeTreeDepth(receiver.toppart) <= Blex::Mime::Decoder::MaxNestingDepth + 1);
+
+        //A multipart with a boundary that's too long is parsed as a single part
+        SimpleMimeReceiver receiver2;
+        Blex::Mime::Decoder decoder2(receiver2, "text/plain");
+        std::string longboundary(Blex::Mime::Decoder::MaxBoundaryLength + 1, 'a');
+        std::string body2 = "--" + longboundary + "\r\nContent-Type: text/plain\r\n\r\ndata\r\n--" + longboundary + "--\r\n";
+        decoder2.Start("multipart/mixed; boundary=" + longboundary,"","","","", 0, 0, 0);
+        decoder2.ProcessData(body2.data(), body2.size());
+        decoder2.Finish();
+        receiver2.CheckFinished();
+        BLEX_TEST_CHECKEQUAL(0, receiver2.toppart->parts.size());
+}
+
 BLEX_TEST_FUNCTION(CharsetMimeTest)
 {
         std::unique_ptr<Blex::RandomStream> srcfile(Blex::Test::OpenTestFile("mime-simple8bit.txt"));

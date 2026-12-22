@@ -754,6 +754,10 @@ PUBLIC OBJECTTYPE RTEBase EXTEND TolliumComponentBase <
       RETURN;
     }
     IF(type = "magicEditValue") {
+      /* The source editor (opened from the devkit's magic menu) bypasses the restrictions of the editor, eg. the allowed
+         widget types, so only sysops may use it. Any client can send this message, so check it here */
+      IF(NOT ObjectExists(this->contexts->user) OR NOT this->contexts->user->HasRight("system:sysop"))
+        THROW NEW Exception("Editing the source of a rich text document requires sysop rights");
       this->RunEditSource();
       RETURN;
     }

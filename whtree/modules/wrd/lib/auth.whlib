@@ -113,6 +113,20 @@ PUBLIC BOOLEAN FUNCTION IsWHSafePublicEndpoint(STRING url)
 
   // Safe URLs. Too many, so we will slowly transition to moving all behind /.wh/
   STRING relpath := UnpackURL(url).urlpath;
+
+  /* The webserver matches access rules against the decoded path with '.' and '..' segments and double slashes removed,
+     but we get the URL as received. Only accept canonical paths, otherwise '.wrd/../protected/' would skip the login
+     required for 'protected/'. A path that isn't canonical simply goes through the normal checks. */
+  STRING pathonly := relpath; //only check the path, the variables may contain URLs
+  IF(SearchSubstring(pathonly, "?") >= 0)
+    pathonly := Left(pathonly, SearchSubstring(pathonly, "?"));
+  IF(SearchSubstring(pathonly, "#") >= 0)
+    pathonly := Left(pathonly, SearchSubstring(pathonly, "#"));
+  STRING decodedpath := DecodeURL(pathonly);
+  STRING ARRAY segments := Tokenize(decodedpath, "/");
+  IF(SearchSubstring(decodedpath, "\\") >= 0 OR SearchSubstring(decodedpath, "//") >= 0 OR "." IN segments OR ".." IN segments)
+    RETURN FALSE;
+
   RETURN relpath LIKE ".wh/*" //this should be the ONLY url in the future except for those we can't control (like .well-known)
           OR relpath LIKE "wh_services/*"
           OR relpath LIKE ".ap/*"

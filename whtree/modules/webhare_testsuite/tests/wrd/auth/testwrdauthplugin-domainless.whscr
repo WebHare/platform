@@ -438,6 +438,48 @@ MACRO TestRequireExternalLoggedinUser()
   // FIXME: when the disk audit log is converted to JSON, test if the WRD schema is set in this log entry
 }
 
+MACRO TestSafeEndpointPaths() {
+  testfw->browser->DeleteCookies("*webharelogin-*");
+  STRING serverroot := thirdpartytest.webservers[0].url;
+
+  TestEq(TRUE, IsWHSafePublicEndpoint(serverroot || ".wrd/auth/logout.shtml"));
+  TestEq(TRUE, IsWHSafePublicEndpoint(serverroot || ".wh/common/oauth2/?redirect_uri=https%3A%2F%2Fapp.example%2F..%2Fcb&x=./y"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wrd/../wrd/authtest/accessruleaccounts/"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wrd/%2e%2e/wrd/authtest/accessruleaccounts/"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh/./x"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh//x"));
+
+  //A path through a public prefix that the webserver resolves to a protected path must still require a login
+  FOREVERY(STRING path FROM
+      [ ".wrd/../wrd/authtest/accessruleaccounts/"
+      , ".wh/../wrd/authtest/accessruleaccounts/"
+      , "wh_services/../wrd/authtest/accessruleaccounts/"
+      , ".wrd/%2e%2e/wrd/authtest/accessruleaccounts/"
+      , ".wrd/..%2fwrd/authtest/accessruleaccounts/"
+      ]) {
+    testfw->browser->GotoWebPage(serverroot || path);
+    TestEqLike("*wh-wrdauth-login__form*", ObjectExists(testfw->browser->document->queryselector("form")) ? testfw->browser->document->queryselector("form")->GetAttribute("class") : "", path);
+    TestEq(FALSE, BlobToString(testfw->browser->content) LIKE "*WebHare testsuite /web/tests/ root*", path);
+  }
+}
+
+MACRO TestLogoutRedirect() {
+  //The 'b' parameter of the logout page is a path on this site. It may not send the user to another site
+  STRING origin := UnpackURL(OpenTestsuiteSite()->webroot).origin;
+  STRING logouturl := origin || "/.wrd/auth/logout.shtml";
+
+  testfw->browser->autofollow := FALSE;
+  testfw->browser->GotoWebPage(logouturl || "?b=some/page/");
+  TestEq(origin || "/some/page/", ResolveToAbsoluteURL(logouturl, testfw->browser->GetResponseHeader("Location")));
+
+  FOREVERY(STRING badpath FROM [ "/evil.example/", "\\evil.example/", "\t/evil.example/", "/\n/evil.example/", "\\/evil.example/" ]) {
+    testfw->browser->GotoWebPage(logouturl || "?b=" || EncodeURL(badpath));
+    STRING location := testfw->browser->GetResponseHeader("Location");
+    TestEq(origin || "/", ResolveToAbsoluteURL(logouturl, location), `b=${EncodeJava(badpath)}`);
+  }
+  testfw->browser->autofollow := TRUE;
+}
+
 MACRO TestCrossDomainLogin() {
   OBJECT auditlogtype := testfw->GetWRDSchema()->GetType("WRD_AUDITLOG");
   testfw->browser->DeleteCookies("*webharelogin-*");
@@ -696,6 +738,8 @@ Runtestframework( [ PTR PrepareServer
                   , PTR TestModuleDefIPRules
                   , PTR TestPersistentLogin
                   , PTR TestRequireExternalLoggedinUser
+                  , PTR TestSafeEndpointPaths
+                  , PTR TestLogoutRedirect
                   , PTR TestCrossDomainLogin
                   , PTR TestAuditDialog
                   , PTR TestLoginDenied
