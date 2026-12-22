@@ -7,4 +7,4 @@ IF(GetRequestMethod()="OPTIONS")
   RETURN;
 
 OpenPrimary();
-TryAppLogin("system:webdav", "Log in using your WebDav application account", "webdav-", TRUE);
+TryAppLogin("system:webdav", "Log in using your WebDav application account", "webdav-");

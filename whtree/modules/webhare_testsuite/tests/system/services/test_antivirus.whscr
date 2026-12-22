@@ -127,7 +127,11 @@ ASYNC MACRO TestWebdavVirus()
   testfw->SetTestUser("lisa");
   STRING webdavroot := testfw->GetTestSite()->webroot || "webdav/";
   OBJECT webdavserver := NEW WebdavConnection(webdavroot);
-  webdavserver->webbrowser->SetPassword(webdavroot, testfw->GetUserLogin("lisa"), testfw->GetUserPassword("lisa"));
+
+  testfw->BeginWork();
+  STRING apppassword := testfw->GetUserObject("lisa")->CreateAppPassword("system:webdav", "CI test_antivirus").password;
+  testfw->CommitWork();
+  webdavserver->webbrowser->SetPassword(webdavroot, testfw->GetUserLogin("lisa"), apppassword);
 
   webdavserver->Put("/publisher/tmp/test-webdav1.txt", StringToBlob("Not a virus, honest!"), FALSE);
   TestThrowsLike('Failed*',PTR webdavserver->Put("/publisher/tmp/test-webdav2.txt", StringToBlob(todaysvirus), FALSE));

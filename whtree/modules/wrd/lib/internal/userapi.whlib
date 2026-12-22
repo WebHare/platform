@@ -928,7 +928,7 @@ STATIC OBJECTTYPE WHUserApi <
     RETURN CallJS("mod::platform/js/auth/harescript.ts#createAPIToken", this->wrdschema->tag, userid, title, scopes, whconstant_oauthoken_days);
   }
 
-  PUBLIC RECORD FUNCTION TryAppPasswordLogin(STRING scope, STRING username, STRING password, BOOLEAN allownormalpassword)
+  PUBLIC RECORD FUNCTION TryAppPasswordLogin(STRING scope, STRING username, STRING password)
   {
     RECORD user := this->LookupUserByLogin(username);
     IF(NOT RecordExists(user))
@@ -944,20 +944,7 @@ STATIC OBJECTTYPE WHUserApi <
                    ]
       ]);
 
-    IF (NOT RecordExists(passwordmatch))
-    {
-      IF (allownormalpassword AND user.password != "" AND VerifyWebharePasswordHash(password, user.password))
-      {
-        RETURN
-            [ entityid := user.entityid
-            , authobjectid := user.authobjectid
-            , previoususe := GetCurrentDatetime()
-            ];
-      }
-      RETURN DEFAULT RECORD;
-    }
-
-    IF (NOT VerifyWebharePasswordHash(password, passwordmatch.password))
+    IF (NOT RecordExists(passwordmatch) OR NOT VerifyWebharePasswordHash(password, passwordmatch.password))
       RETURN DEFAULT RECORD;
 
     apppasswordtype->UpdateEntity(passwordmatch.wrd_id, [ lastuse := GetCurrentDateTime() ]);
