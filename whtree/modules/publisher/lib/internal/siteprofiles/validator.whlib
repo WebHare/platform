@@ -65,6 +65,12 @@ STATIC OBJECTTYPE Validating
       RETURN;
     }
 
+    STRING patherror := __GetWittyEmbedPathError(wittycomp);
+    IF(patherror != "") {
+      this->AddError(context, patherror);
+      RETURN;
+    }
+
     RECORD wittyinfo := SELECT * FROM this->loadedwitties WHERE wittyfile = VAR filepath;
     IF(NOT RecordExists(wittyinfo))
     {

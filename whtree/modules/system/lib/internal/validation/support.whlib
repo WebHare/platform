@@ -295,14 +295,14 @@ PUBLIC STATIC OBJECTTYPE XMLValidatorBase
     RETURN this->lastlibdescr;
   }
 
-  /** Verifies the existence of a reference to a witty component
+  /** Verifies that a referenced witty component exists and can be embedded
       @param linenum Line number of the reference
       @param wittyref Reference to the witty component
-      @return TRUE if the witty component exists
+      @return TRUE if the witty component exists and can be embedded
   */
   BOOLEAN FUNCTION VerifyWittyComponentExistence(INTEGER linenum, STRING wittyref)
   {
-    STRING message := VerifyWittyComponentExistence(this->respath, wittyref);
+    STRING message := VerifyExpandedWittyComponent(this->respath, wittyref);
     IF(message != "")
     {
       this->AddErrorForLine(linenum, message);

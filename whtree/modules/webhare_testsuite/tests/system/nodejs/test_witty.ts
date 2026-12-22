@@ -1,7 +1,7 @@
 import * as test from "@webhare/test";
 import * as services from "@webhare/services";
 import { encodeString } from "@webhare/std";
-import { WittyTemplate, WittyEncodingStyle, WittyError, WittyErrorCode, type WittyCallContext } from "@webhare/witty";
+import { WittyTemplate, loadWittyTemplate, WittyEncodingStyle, WittyError, WittyErrorCode, type WittyCallContext } from "@webhare/witty";
 import { setTidLanguage } from "@webhare/gettid";
 import { registerTexts } from "@webhare/gettid/src/internal";
 import { debugFlags } from "@webhare/env";
@@ -268,9 +268,30 @@ async function libraries() {
   await test.throws(/Missing component name/, () => script.run({ bla: (ctx: WittyCallContext) => ctx.embed("mod::system/whlibs/tests/test2.witty") }));
 
   //Witty code may come from content (eg. a Witty block widget), so it may not embed files from disk
-  await test.throws(/'direct::' resources is not allowed/, () => new WittyTemplate("[embed direct::/etc/passwd:]").run());
-  await test.throws(/'direct::' resources is not allowed/, () => new WittyTemplate("[embed DIRECT::/etc/passwd:]").run());
-  await test.throws(/'direct::' resources is not allowed/, () => script.run({ bla: (ctx: WittyCallContext) => ctx.embed("direct::/etc/passwd:") }));
+  await test.throws(/Cannot embed .*only mod::, wh:: and relative paths/, () => new WittyTemplate("[embed direct::/etc/passwd:]").run());
+  await test.throws(/Cannot embed .*only mod::, wh:: and relative paths/, () => new WittyTemplate("[embed DIRECT::/etc/passwd:]").run());
+  await test.throws(/Cannot embed .*only mod::, wh:: and relative paths/, () => script.run({ bla: (ctx: WittyCallContext) => ctx.embed("direct::/etc/passwd:") }));
+
+  //Only mod::, wh:: and relative paths can be embedded
+  const loader = async (resource: string) => `[component comp]${resource}[/component]`;
+  for (const path of ["site::mysite/test2.witty", "whfs::/test2.witty", "storage::system/test2.witty", "direct::/tmp/test2.witty", "DIRECT::/tmp/test2.witty", "inline::test"]) {
+    await test.throws(/Cannot embed .*only mod::, wh:: and relative paths/, () => script.run({ bla: (ctx: WittyCallContext) => ctx.embed(`${path}:comp`) }));
+    await test.throws(/Cannot embed .*only mod::, wh:: and relative paths/, () => new WittyTemplate(`[embed ${path}:comp]`, { loader }).run());
+  }
+  for (const path of ["mod::system/test2.witty", "wh::tests/test2.witty"])
+    test.eq(path, await new WittyTemplate(`[embed ${path}:comp]`, { loader }).run());
+
+  //Absolute paths can't contain '.' or '..' segments, these could refer to files outside the module
+  for (const path of ["wh::../../test2.witty", "mod::system/../../test2.witty", "MOD::system/../../test2.witty", "mod::system/./test2.witty"]) {
+    await test.throws(/Cannot embed .*path segments are not allowed/, () => script.run({ bla: (ctx: WittyCallContext) => ctx.embed(`${path}:comp`) }));
+    await test.throws(/Cannot embed .*path segments are not allowed/, () => new WittyTemplate(`[embed ${path}:comp]`, { loader }).run());
+  }
+
+  //A template loaded from another namespace can still embed relative paths
+  const othernamespace = await loadWittyTemplate("site::mysite/design/base.witty", {
+    loader: async resource => resource.endsWith("/base.witty") ? "[embed ../test2.witty:comp]" : await loader(resource)
+  });
+  test.eq("site::mysite/test2.witty", await othernamespace.run());
 }
 
 async function funcPtrsComponents() {

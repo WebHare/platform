@@ -118,6 +118,23 @@ PUBLIC OBJECTTYPE WittyParseException EXTEND WittyException
   }
 >;
 
+/* Get the reason why a component reference can't be embedded because of its path, or an empty string if the path is allowed.
+   Also used by the validators. Keep in sync with callWittyComponent in @webhare/witty */
+PUBLIC STRING FUNCTION __GetWittyEmbedPathError(STRING component) {
+  INTEGER namespacelen := SearchSubstring(component, "::");
+  IF(namespacelen = -1)
+    RETURN ""; //a relative path, or only a component name
+
+  IF(ToLowercase(Left(component, namespacelen)) NOT IN [ "mod", "wh" ])
+    RETURN `Cannot embed '${component}': only mod::, wh:: and relative paths can be embedded`;
+
+  FOREVERY(STRING segment FROM Tokenize(Substring(component, namespacelen + 2), "/"))
+    IF(segment IN [ ".", ".." ]) //could refer to files outside the module
+      RETURN `Cannot embed '${component}': '.' and '..' path segments are not allowed in absolute paths`;
+
+  RETURN "";
+}
+
 /// Contains a Witty template
 PUBLIC STATIC OBJECTTYPE WittyTemplate
 <
@@ -426,9 +443,10 @@ PUBLIC STATIC OBJECTTYPE WittyTemplate
       STRING requestedpath := Left(component, lastcolon);
       STRING requestedcomponent := Substring(component, lastcolon+1);
 
-      //Witty code may come from content (eg. a Witty block widget): don't let it read files from disk
-      IF(ToLowercase(requestedpath) LIKE "direct::*")
-        THROW NEW WittyRuntimeException(this, curscriptname, [ line := 0, col := 0, code := 0/*FIXME*/, text := `Embedding 'direct::' resources is not allowed: '${component}'`]);
+      //Check the path as requested: a template that was itself loaded from eg. site:: may still embed relative paths
+      STRING patherror := __GetWittyEmbedPathError(component);
+      IF(patherror != "")
+        THROW NEW WittyRuntimeException(this, curscriptname, [ line := 0, col := 0, code := 0/*FIXME*/, text := patherror ]);
 
       STRING newlibname := this->ResolveLibPath(curscriptname, requestedpath, component);
       RECORD newscript := SELECT * FROM this->scriptinfo WHERE name = newlibname;
