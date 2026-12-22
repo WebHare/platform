@@ -6,14 +6,16 @@ LOADLIB "wh::internet/webbrowser.whlib";
 LOADLIB "mod::system/lib/remoting/client.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 
+LOADLIB "mod::wrd/lib/auth.whlib";
+
 OBJECT browser;
 
-RECORD FUNCTION AuthHandler(STRING realm, STRING url)
-{
-  RETURN
-      [ username := testfw->GetUserLogin("sysop")
-      , password := testfw->GetUserPassword("sysop")
-      ];
+/** Get an Authorization header with a sysop access token for a test user
+    @param login Test user to create the token for
+    @return Header value to pass to a browser's SetAuthorization */
+PUBLIC STRING FUNCTION CreateTestUserAuthorization(STRING login) {
+  OBJECT userapi := GetWRDAuthUserAPI(testfw->wrdschema);
+  RETURN "Bearer " || userapi->GenerateOAuthAccessToken(testfw->GetUserObject(login)->entityid, STRING["system:sysop"], "CI webservice test").token;
 }
 
 MACRO InitBrowser()
@@ -21,7 +23,7 @@ MACRO InitBrowser()
   IF (NOT ObjectExists(browser))
   {
     browser := NEW WebBrowser;
-    browser->onauth := PTR AuthHandler;
+    browser->SetAuthorization(testfw->GetLocalhostWebinterface().baseurl, CreateTestUserAuthorization("sysop"));
   }
 }
 
@@ -32,6 +34,5 @@ PUBLIC RECORD FUNCTION ManipWebserverSession(STRING action, STRING sessionid, ST
   RECORD port := testfw->GetLocalhostWebinterface();
   STRING url := ResolveToAbsoluteURL(port.baseurl, "/wh_services/webhare_testsuite/test/");
 
-  // Use to crash with 'requires authentication'.
   RETURN InvokeRemoteFunctionWithBrowser(browser, url|| "ManipWebserverSession", action, sessionid, passwd, data);
 }
