@@ -706,8 +706,10 @@
     <textgroup gid="upload">   <!-- shell.upload -->
       <textgroup gid="messages">   <!-- shell.upload.messages -->
         <text tid="connectionfailed">The upload failed because the connection to the server was lost. Check your internet connection and click Retry to continue the upload.</text>
+        <text tid="diskfull">The server is low on disk space and can't accept this upload right now. Please try again later, or contact the system administrator.</text>
         <text tid="errortitle">An error occurred</text>
         <text tid="retry">Retry</text>
+        <text tid="toolarge">This upload is too large for the disk space that is left on the server. Try uploading fewer or smaller files, or contact the system administrator.</text>
         <text tid="unknownerror">Something went wrong during uploading. Please try again.</text>
       </textgroup>
       <textgroup gid="progress">   <!-- shell.upload.progress -->

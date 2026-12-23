@@ -1,17 +1,26 @@
 import { toSnakeCase, type ToSnakeCase } from "@webhare/hscompat";
-import { beginWork, commitWork } from "@webhare/whdb";
+import { runInWork } from "@webhare/whdb";
 import * as services from "@webhare/services";
 import { MultiFileUploader, type UploadManifest } from "@webhare/upload";
 import { pick } from "@webhare/std";
 
-export async function createUploadSession(manifest: ToSnakeCase<UploadManifest>) {
+/** Create an upload session for files a user uploads to a Tollium component
+ * @param manifest - The files to upload
+ * @param options - Options
+ * @param options.ignoreDiskLimits - Accept the upload even if the server is low on disk space
+ * @returns Upload instructions in snake case, or the code of the refusal (in `refused`) if the server is too low on disk space
+ */
+export async function createUploadSession(manifest: ToSnakeCase<UploadManifest>, options?: { ignoreDiskLimits?: boolean }) {
   //verify its safe to transfer through HS without extra escaping:
   manifest satisfies ToSnakeCase<UploadManifest>;
 
-  await beginWork();
-  const uploadinfo = await services.createUploadSession(manifest);
-  await commitWork();
-  return toSnakeCase(uploadinfo);
+  try {
+    return toSnakeCase(await runInWork(() => services.createUploadSession(manifest, { ignoreDiskLimits: options?.ignoreDiskLimits })));
+  } catch (e) {
+    if (e instanceof services.UploadRefusedError)
+      return { refused: e.code }; //the browser explains this to the user
+    throw e;
+  }
 }
 
 export async function mockUpload(files: Array<{
@@ -31,9 +40,8 @@ export async function mockUpload(files: Array<{
 
   const uploader = new MultiFileUploader(filelist);
 
-  await beginWork();
-  const howToUpload = await services.createUploadSession(uploader.manifest);
-  await commitWork();
+  //Test uploads shouldn't fail because the machine running the tests is low on disk space
+  const howToUpload = await runInWork(() => services.createUploadSession(uploader.manifest, { ignoreDiskLimits: true }));
 
   //We get a relative URL that will work in browsers but not in the backend. Resolve relative to our WebHare install
   howToUpload.baseURL = new URL(howToUpload.baseURL, services.backendConfig.backendURL).href;
