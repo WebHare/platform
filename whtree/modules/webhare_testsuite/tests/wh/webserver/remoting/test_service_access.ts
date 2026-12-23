@@ -68,8 +68,14 @@ async function setup() {
       </accesscheck>
     </webservice>
   </services>
+  <backend>
+    <webrule path="root:/.${tempModule}/" match="initial" router="/js/router.ts#echoRouter" />
+    <webrule path="root:/.${tempModule}/secret/" match="initial" requirewhaccount="true" />
+  </backend>
 </module>`,
-    "js/service.ts": `export class Service { hello() { return "hello"; } }`
+    "js/service.ts": `export class Service { hello() { return "hello"; } }`,
+    "js/router.ts": `import { createWebResponse, type WebRequest } from "@webhare/router";
+export async function echoRouter(req: WebRequest) { return createWebResponse("path: " + new URL(req.url).pathname); }`
   });
 
   //Wait for the webserver to apply the access rules of the new module
@@ -132,6 +138,28 @@ async function testHostHeader() {
     test.eq(400, (await rawRequest("/wh_services/wrd/sync", "logintest", { user: "lowpriv", headers: { Host: `localhost:${port}${suffix}` } })).status, suffix);
 }
 
+/** The webserver should refuse paths that a handler can read as another path than the one that access was checked for */
+async function testAmbiguousPaths() {
+  const base = `/.${tempModule}`;
+  const publicResult = await rawRequest(`${base}/public/a%23b%5Cc//x`, "");
+  test.eq({ status: 200, body: `path: ${base}/public/a%23b%5Cc//x` }, publicResult);
+  test.eq(303, (await rawRequest(`${base}/secret/x`, "")).status, "Should redirect to the login page");
+
+  for (const path of [
+    "/secret/x#/../../public",
+    "/public%2/../secret/x",
+    "/secret%",
+    "/secret/../public",
+    "/secret/..%2fpublic",
+    "/secret/%2e%2e/public",
+    "/./public",
+    "/public\\..\\secret/x",
+  ])
+    test.eq(400, (await rawRequest(base + path, "")).status, path);
+
+  test.eq(400, (await rawRequest("/.webhare_testsuite/restapi/%3Fx", "")).status, "The REST API can't tell an escaped '?' from the start of the query");
+}
+
 async function testCheckWithoutAccount() {
   //No access rule logs in the user for this service, so they can't pass the check. This used to be ignored
   test.eq(403, (await rawRequest(`/wh_services/${checkOnlyService}`, "logintest")).status);
@@ -156,6 +184,7 @@ test.runTests([
   testNormalAccess,
   testConfusingPaths,
   testHostHeader,
+  testAmbiguousPaths,
   testCheckWithoutAccount,
   testWebsockets,
 ]);

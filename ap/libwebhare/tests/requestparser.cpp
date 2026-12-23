@@ -174,6 +174,53 @@ void TestValidHosts(unsigned *passed, unsigned *failed)
         }
 }
 
+void TestPaths(unsigned *passed, unsigned *failed)
+{
+        const std::vector<std::pair<std::string, bool>> cases = {
+                {"/", true},
+                {"*", true},
+                {"/dir/file.html", true},
+                {"/dir//file", true},
+                {"/.wh/ea/...", true},
+                {"/..x/x../.x/x.", true},
+                {"/a%23b/c%5Cd", true},
+                {"/a?b=/../c#\\%", true},
+                {"/a%3Fb%3f", true},
+                {"..", false},
+                {"/..", false},
+                {"/dir/../file", false},
+                {"/dir/./file", false},
+                {"/dir/.", false},
+                {"/dir/%2e%2E/file", false},
+                {"/dir/.%2e?x", false},
+                {"/dir/..%2ffile", false},
+                {"/dir%2F..", false},
+                {"/dir/#/../../file", false},
+                {"/dir#", false},
+                {"/dir\\..\\file", false},
+                {"/di\tr/file", false},
+                {"/dir%2/../file", false},
+                {"/100%", false},
+                {"/100%2", false},
+                {"/100%zz", false},
+        };
+        Blex::ComplexFileSystem tempfs;
+        for (auto const &test : cases) for (std::size_t split : {std::size_t(1), std::size_t(4096)})
+        {
+                try {
+                        RequestParser parser(tempfs);
+                        Feed(parser, "GET " + test.first + " HTTP/1.1\r\nHost: localhost\r\n\r\n", split);
+                        Check(parser.IsProtocolSane() && parser.GetErrorCode() == RequestParser::ErrorNone, "request not parsed");
+                        Check(parser.HasAmbiguousPath() == !test.second, test.second ? "valid path is ambiguous" : "ambiguous path not recognized");
+                        ++*passed;
+                        std::cout << "PASS path '" << test.first << "' split=" << split << "\n";
+                } catch (std::exception const &e) {
+                        ++*failed;
+                        std::cout << "FAIL path '" << test.first << "' split=" << split << " " << e.what() << "\n";
+                }
+        }
+}
+
 struct LimitCase
 {
         const char *name;
@@ -409,6 +456,7 @@ int main(int argc, char **argv)
         TestCookies(&passed, &failed);
         TestLimits(&passed, &failed);
         TestValidHosts(&passed, &failed);
+        TestPaths(&passed, &failed);
         std::cout << "RESULT passed=" << passed << " failed=" << failed << "\n";
         return failed ? 1 : 0;
 }

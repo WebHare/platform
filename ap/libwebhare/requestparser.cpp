@@ -4,6 +4,7 @@
 #include <blex/path.h>
 #include <blex/utils.h>
 #include <algorithm>
+#include <cctype>
 #include <limits>
 #include "requestparser.h"
 
@@ -1239,6 +1240,32 @@ std::string RequestParser::GetRequestedPath() const
             requested_path.insert(requested_path.begin(),'/');
 
         return requested_path;
+}
+
+bool RequestParser::HasAmbiguousPath() const
+{
+        std::string::const_iterator begin = GetReceivedUrl().begin(), end = GetReceivedUrlVarSeparator();
+        for (std::string::const_iterator itr = begin; itr != end; ++itr)
+        {
+                if (static_cast<unsigned char>(*itr) < ' ' || *itr == 0x7f || *itr == '#' || *itr == '\\')
+                    return true;
+                //URL decoders don't agree on what to do with an incomplete escape: ours would eg. skip the '/' in '%2/'
+                if (*itr == '%' && (end - itr < 3 || !std::all_of(itr + 1, itr + 3, [](unsigned char ch) { return std::isxdigit(ch); })))
+                    return true;
+        }
+
+        std::string path;
+        Blex::DecodeUrl(begin, end, std::back_inserter(path));
+        for (std::string::const_iterator segment = path.cbegin(); ; ++segment)
+        {
+                std::string::const_iterator segment_end = std::find(segment, path.cend(), '/');
+                std::size_t length = segment_end - segment;
+                if ((length == 1 || length == 2) && std::all_of(segment, segment_end, [](char ch) { return ch == '.'; }))
+                    return true;
+                if (segment_end == path.cend())
+                    return false;
+                segment = segment_end;
+        }
 }
 
 } //end namespace webserver

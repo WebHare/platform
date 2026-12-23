@@ -453,6 +453,13 @@ void Connection::ProcessRequestHeader()
 
         request->website = connection.config->FindWebSite(request->binding, request->hostname);
 
+        //Must be done before matching any access rules. The client's address and website are known now, so the request is logged properly
+        if (reqparser.HasAmbiguousPath())
+        {
+                FailRequest(StatusBadRequest,"Attempt to request a path containing '.' or '..' segments, or unescaped or invalid characters");
+                return;
+        }
+
         // Check if header debugging is enabled for this url
         CheckHeaderDebugging();
 
