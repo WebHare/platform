@@ -207,6 +207,14 @@ class BLEXLIB_PUBLIC RequestParser : private Blex::Mime::DecodeReceiver
 
         std::string GetRequestedPath() const;
 
+        /** Can a request handler read the path in the received url as another path than the one GetRequestedPath returns?
+            Access rules are matched on the decoded path without '.' and '..' segments, but request handlers get the url as we
+            received it and may parse it differently: a URL parser cuts off the path at a '#', treats '\' as '/' and ignores tabs.
+            They could then handle another path than the one we checked access for. Clients should never send such paths: they
+            resolve dot segments and escape or drop the other characters.
+            Double slashes are accepted, as they're common in links. Handlers still see those, and the '/!xxx/' parts that we ignore */
+        bool HasAmbiguousPath() const;
+
         private:
         /** A transferred file */
         struct TransferredFile
