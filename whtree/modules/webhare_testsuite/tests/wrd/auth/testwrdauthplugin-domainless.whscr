@@ -448,8 +448,9 @@ MACRO TestSafeEndpointPaths() {
   TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wrd/%2e%2e/wrd/authtest/accessruleaccounts/"));
   TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh/./x"));
   TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh//x"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh/#/../../wrd/authtest/accessruleaccounts/"));
 
-  //A path through a public prefix that the webserver resolves to a protected path must still require a login
+  //A path through a public prefix that leads to a protected path must not skip its login: the webserver refuses it
   FOREVERY(STRING path FROM
       [ ".wrd/../wrd/authtest/accessruleaccounts/"
       , ".wh/../wrd/authtest/accessruleaccounts/"
@@ -458,7 +459,7 @@ MACRO TestSafeEndpointPaths() {
       , ".wrd/..%2fwrd/authtest/accessruleaccounts/"
       ]) {
     testfw->browser->GotoWebPage(serverroot || path);
-    TestEqLike("*wh-wrdauth-login__form*", ObjectExists(testfw->browser->document->queryselector("form")) ? testfw->browser->document->queryselector("form")->GetAttribute("class") : "", path);
+    TestEq(400, testfw->browser->GetHTTPStatusCode(), path);
     TestEq(FALSE, BlobToString(testfw->browser->content) LIKE "*WebHare testsuite /web/tests/ root*", path);
   }
 }

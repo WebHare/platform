@@ -45,7 +45,7 @@ MACRO RunQueries()
   DATETIME teststart := GetCurrentDateTime();
   testfw->browser->GotoWebPage(testport.baseurl || SubString(longurlpath, 1));
   testfw->browser->GotoWebPage(testvport.baseurl || ".__test/legalhost", [ headers := [ [ field := "Host", value := "example.com" ] ] ]);
-  testfw->browser->GotoWebPage(testvport.baseurl || ".__test/illegalhost", [ headers := [ [ field := "Host", value := "example \" .com " ] ] ]);
+  testfw->browser->GotoWebPage(testvport.baseurl || ".__test/illegalhost", [ headers := [ [ field := "Host", value := "example\".com" ] ] ]);
   testfw->browser->GotoWebPage(testvport.baseurl || ".__test/illegalhost2", [ headers := [ [ field := "Host", value := "example\r.com" ] ] ]);
   testfw->browser->GotoWebPage(testvport.baseurl || ".__test/illegalhost3", [ headers := [ [ field := "Host", value := "example\n.com" ] ] ]);
   testfw->browser->GotoWebPage(testvport.baseurl || ".px/pixelhit?__test", [ headers := [ [ field := "Host", value := "example\n.com" ] ] ]);
@@ -63,7 +63,7 @@ MACRO RunQueries()
         , url :=        "/.__test/legalhost"
         , useragent :=  'HareScript/2 (HareScript HTTP library)'
         ]
-      , [ host :=       "example \" .com "
+      , [ host :=       "example\".com"
         , url :=        "/.__test/illegalhost"
         ]
       , [ host :=       "example"

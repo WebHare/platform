@@ -254,7 +254,7 @@ class ForwardedWebRequest implements WebRequest {
 
   constructor(original: WebRequest, newbaseurl: string) {
     this.baseURL = newbaseurl;
-    this.localPath = decodeURIComponent(original.url.toString().substring(newbaseurl.length)).toLowerCase().replace(/\?.*$/, "");
+    this.localPath = decodeURIComponent(original.url.toString().substring(newbaseurl.length).replace(/\?.*$/, "")).toLowerCase(); //remove the query before decoding, as the path may contain an escaped '?'
     this.original = original;
   }
 

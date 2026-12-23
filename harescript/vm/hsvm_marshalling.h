@@ -116,9 +116,13 @@ class BLEXLIB_PUBLIC MarshalPacket
         std::pair<uint8_t*, uint64_t> WriteToNewBuffer(GlobalBlobManager *blobmgr, bool allow_diskpaths, PacketSizeData *stats) const;
 
         /** Reads raw data
-            @param target
+            @param start Start of the data
+            @param end End of the data
+            @param blobmgr Global blob manager, needed when the data contains blobs
+            @param allow_diskpaths Whether blobs may refer to files on disk. The packet can then refer to any file we can
+                read, so only allow this for packets created by WebHare itself, never for data received from a client.
         */
-        void Read(uint8_t const *start, uint8_t const *end, GlobalBlobManager *blobmgr);
+        void Read(uint8_t const *start, uint8_t const *end, GlobalBlobManager *blobmgr, bool allow_diskpaths);
 
         struct SizeData
         {
@@ -220,6 +224,12 @@ class BLEXLIB_PUBLIC Marshaller
 
         std::map<VarId, VarId> objectmarshaldata;
 
+        /// Current nesting depth of MarshalReadInternal or CalculateVarLength
+        unsigned depth;
+
+        /// Number of array elements without any data read by the current ReadInternal
+        uint64_t read_empty_elements;
+
     public:
         Marshaller(VirtualMachine *vm, MarshalMode::Type mode);
         Marshaller(StackMachine &stackm, MarshalMode::Type mode);
@@ -285,7 +295,12 @@ class BLEXLIB_PUBLIC Marshaller
 
         VariableTypes::Type DetermineType(VarId var);
         uint8_t* MarshalWriteInternal(VarId var, uint8_t *ptr, MarshalPacket *packet, VariableTypes::Type type);
-        uint8_t const * MarshalReadInternal(VarId var, VariableTypes::Type type, uint8_t const *ptr, size_t remainingsize, Blex::PodVector< ColumnNameId > const &nameids, MarshalPacket *packet);
+        void CheckArrayLength(VariableTypes::Type elttype, uint32_t eltcount, size_t remainingsize, MarshalPacket *packet);
+        /** Read a variable
+            @param remainingsize Number of bytes available at ptr, updated with the number of bytes read
+            @return Position after the data that was read
+        */
+        uint8_t const * MarshalReadInternal(VarId var, VariableTypes::Type type, uint8_t const *ptr, size_t *remainingsize, Blex::PodVector< ColumnNameId > const &nameids, MarshalPacket *packet);
         void ReadInternal(VarId var, uint8_t const *begin, uint8_t const *limit, MarshalPacket *packet);
         void ReadColumnData(uint8_t const **ptr, size_t *size, Blex::PodVector< ColumnNameId > *nameids);
         void WritePacketColumns(MarshalPacket *packet);
