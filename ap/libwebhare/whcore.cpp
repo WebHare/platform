@@ -1111,10 +1111,10 @@ void ManagerConnection::HandleInput(Blex::PipeWaiter *waiter, IOBufferPtr *iobuf
                             std::unique_ptr< HareScript::MarshalPacket > packet;
                             msg->data.reset(new HareScript::MarshalPacket);
                             if (single_part)
-                                msg->data->Read(marshaldata.first, marshaldata.second, blobmgr);
+                                msg->data->Read(marshaldata.first, marshaldata.second, blobmgr, true);
                             else
                             {
-                                    msg->data->Read(it->second.part_data.begin(), it->second.part_data.end(), blobmgr);
+                                    msg->data->Read(it->second.part_data.begin(), it->second.part_data.end(), blobmgr, true);
                                     it->second.part_data.clear();
                             }
 

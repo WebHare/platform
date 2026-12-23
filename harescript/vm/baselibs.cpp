@@ -2193,7 +2193,8 @@ void MarshalPacketReadFromBlob(VarId id_set, VirtualMachine *vm)
         HSVM_BlobClose (*vm, blobhandle);
 
         std::unique_ptr< MarshalPacket >packet(new MarshalPacket);
-        packet->Read(&data[0], &data[0] + orgsize, &vm->blobmanager);
+        // The data may come from a client, so don't let it refer to files on our disk
+        packet->Read(data.data(), data.data() + orgsize, &vm->blobmanager, false);
 
         Marshaller marshaller(vm, MarshalMode::All);
         marshaller.ReadMarshalPacket(id_set, &packet);

@@ -19,6 +19,12 @@ static uint32_t const MarshalLibraryFormatType = 4;
 static uint32_t const MarshalFormatType_largeblobs = 5;
 static uint32_t const MarshalFormatType_diskpaths = 6;
 
+/// Maximum nesting depth when reading. Reading is recursive, and VMs run on threads with a small stack
+static unsigned const MaxReadDepth = 1024;
+
+/// Maximum number of array elements that don't take any space in the data (eg. default objects), per read
+static unsigned const MaxReadEmptyElements = 1024 * 1024;
+
 // --------------------------------------------------------------------------
 //
 // Marshaldata
@@ -251,7 +257,7 @@ std::pair<uint8_t*, uint64_t> MarshalPacket::Write(GlobalBlobManager *blobmgr, b
         return std::make_pair(target, size_data.totalsize);
 }
 
-void MarshalPacket::Read(uint8_t const *start, uint8_t const *end, GlobalBlobManager *blobmgr)
+void MarshalPacket::Read(uint8_t const *start, uint8_t const *end, GlobalBlobManager *blobmgr, bool allow_diskpaths)
 {
         if (end - start < 20)
             ThrowInternalError("Illegal packet format, must be at lease 20 bytes long");
@@ -261,12 +267,17 @@ void MarshalPacket::Read(uint8_t const *start, uint8_t const *end, GlobalBlobMan
             ThrowInternalError("Unsupported marshal format type: connect with the same Webhare version");
 
         bool with_diskpaths = format_type == MarshalFormatType_diskpaths;
+        if (with_diskpaths && !allow_diskpaths)
+            ThrowInternalError("Marshal packet may not refer to files on disk");
 
         uint32_t columnsize = Blex::getu32lsb(start + 4);
         uint32_t datasize = Blex::getu32lsb(start + 8);
         uint64_t blobsectionsize = Blex::getu64lsb(start + 12);
 
-        if (static_cast< size_t >(end - start) != 20 + columnsize + datasize + blobsectionsize)
+        // Calculate in 64 bits. columnsize and datasize can't overflow that, but blobsectionsize can
+        uint64_t packetsize = end - start;
+        uint64_t blobsectionstart = uint64_t(20) + columnsize + datasize;
+        if (packetsize < blobsectionstart || packetsize - blobsectionstart != blobsectionsize)
             ThrowInternalError("Marshal packet misformed: size does not match");
 
         objects.clear();
@@ -283,17 +294,23 @@ void MarshalPacket::Read(uint8_t const *start, uint8_t const *end, GlobalBlobMan
                 if (!blobmgr)
                     ThrowInternalError("Require blobmanager to decode blobs");
 
-                std::size_t blobpos = 20 + columnsize + datasize;
+                if (blobsectionsize < 4)
+                    ThrowInternalError("Marshal packet misformed: blob section too small");
+
+                std::size_t blobpos = blobsectionstart;
                 uint32_t blobcount = Blex::getu32lsb(start + blobpos);
                 blobpos += 4;
 
-                std::size_t blobdatapos = blobpos + (with_diskpaths ? 12 : 8) * blobcount;
+                uint64_t blobtablesize = uint64_t(with_diskpaths ? 12 : 8) * blobcount;
+                if (blobsectionsize - 4 < blobtablesize)
+                    ThrowInternalError("Marshal packet misformed: blob section too small for the number of blobs");
 
-                Blex::FileOffset blobdataremainlen = (end - start) - blobdatapos;
+                std::size_t blobdatapos = blobpos + blobtablesize;
+                uint64_t blobdataremainlen = blobsectionsize - 4 - blobtablesize;
 
                 for (uint32_t i = 0; i < blobcount; ++i)
                 {
-                        std::size_t length = Blex::getu64lsb(start + blobpos);
+                        uint64_t length = Blex::getu64lsb(start + blobpos);
                         blobpos += 8;
 
                         unsigned pathlen = 0;
@@ -377,6 +394,8 @@ Marshaller::Marshaller(VirtualMachine *_vm, MarshalMode::Type _mode)
 , marshaldecoder_fptr(0)
 , library_column_list(0)
 , library_column_encoder(0)
+, read_depth(0)
+, read_empty_elements(0)
 {
 }
 
@@ -393,6 +412,8 @@ Marshaller::Marshaller(StackMachine &_stackm, MarshalMode::Type _mode)
 , marshaldecoder_fptr(0)
 , library_column_list(0)
 , library_column_encoder(0)
+, read_depth(0)
+, read_empty_elements(0)
 {
         assert(_mode != MarshalMode::All && _mode != MarshalMode::AllClonable);
 }
@@ -1101,27 +1122,72 @@ void Marshaller::WriteToPodVector(VarId var, Blex::PodVector< uint8_t > *data)
 namespace
 {
 
-void EatBytesError(size_t &remainingsize, size_t bytes)
+void EatBytesError(size_t remainingsize, uint64_t bytes)
 {
         ThrowInternalError("Encountered truncated marshal-packet, need at least " + Blex::AnyToString(bytes - remainingsize) + " bytes");
 }
 
-inline void EatBytes(size_t &remainingsize, size_t bytes)
+inline void EatBytes(size_t *remainingsize, uint64_t bytes)
 {
-        if (remainingsize < bytes)
-            EatBytesError(remainingsize, bytes);
-        remainingsize -= bytes;
+        if (*remainingsize < bytes)
+            EatBytesError(*remainingsize, bytes);
+        *remainingsize -= bytes;
 }
+
+/// Keeps track of the nesting depth, also when an exception is thrown
+class DepthGuard
+{
+    private:
+        unsigned &depth;
+
+        DepthGuard(DepthGuard const &) = delete;
+        DepthGuard& operator=(DepthGuard const &) = delete;
+
+    public:
+        explicit DepthGuard(unsigned &_depth)
+        : depth(_depth)
+        {
+                if (depth >= MaxReadDepth)
+                    ThrowInternalError("Marshal data is nested too deeply, at most " + Blex::AnyToString(MaxReadDepth) + " levels are supported");
+                ++depth;
+        }
+
+        ~DepthGuard()
+        {
+                --depth;
+        }
+};
 
 }
 
-uint8_t const * Marshaller::MarshalReadInternal(VarId var, VariableTypes::Type type, uint8_t const *ptr, size_t remainingsize, Blex::PodVector< ColumnNameId > const &nameids, MarshalPacket *packet)
+void Marshaller::CheckArrayLength(VariableTypes::Type elttype, uint32_t eltcount, size_t remainingsize, MarshalPacket *packet)
 {
+        // Elements of these types are stored without any data, so the remaining size doesn't limit their number
+        bool is_empty_type = elttype == VariableTypes::WeakObject
+            || (elttype == VariableTypes::Object && !(packet && (vm || mode != MarshalMode::SimpleOnly)));
+
+        if (is_empty_type)
+        {
+                read_empty_elements += eltcount;
+                if (read_empty_elements > MaxReadEmptyElements)
+                    ThrowInternalError("Corrupt marshal packet: too many array elements");
+        }
+        else if (eltcount > remainingsize || eltcount > 0x7FFFFFFF) // All other types need at least one byte per element
+            ThrowInternalError("Corrupt marshal packet: array length " + Blex::AnyToString(eltcount) + " is larger than the available data");
+}
+
+uint8_t const * Marshaller::MarshalReadInternal(VarId var, VariableTypes::Type type, uint8_t const *ptr, size_t *remainingsize, Blex::PodVector< ColumnNameId > const &nameids, MarshalPacket *packet)
+{
+        DepthGuard depthguard(read_depth);
+
         if (type & VariableTypes::Array)
         {
                 EatBytes(remainingsize, 4);
-                unsigned eltcount = Blex::GetLsb<int32_t>(ptr);
+                uint32_t eltcount = Blex::GetLsb<uint32_t>(ptr);
                 ptr += 4;
+
+                // Check this before we allocate anything for the elements. Variant elements have a type byte
+                CheckArrayLength(ToNonArray(type), eltcount, *remainingsize, packet);
 
                 stackm.InitVariable(var, type == VariableTypes::SerializedObjectArray ? VariableTypes::ObjectArray : type);
                 if (type == VariableTypes::VariantArray)
@@ -1232,15 +1298,13 @@ uint8_t const * Marshaller::MarshalReadInternal(VarId var, VariableTypes::Type t
                                         ptr += 4;
                                 }
 
+                                EatBytes(remainingsize, size);
                                 if (size==0 || (!vm && mode == MarshalMode::SimpleOnly)) //empty blob
                                     stackm.InitVariable(var, VariableTypes::Blob);
                                 else if (!vm)
                                     ThrowInternalError("Cannot marshall non-empty blobs without a running virtual machine");
                                 else
-                                {
-                                        EatBytes(remainingsize, size);
-                                        HSVM_MakeBlobFromMemory(*vm, var, size, ptr);
-                                }
+                                    HSVM_MakeBlobFromMemory(*vm, var, size, ptr);
 
                                 ptr += size;
                                 return ptr;
@@ -1348,8 +1412,10 @@ uint8_t const * Marshaller::MarshalReadInternal(VarId var, VariableTypes::Type t
                                         stackm.ObjectInitializeDefault(var);
                                         else
                                         {
+                                                if (objectnr > packet->objects.size())
+                                                    ThrowInternalError("Corrupt marshal packet: object nr out of range");
                                                 if (!vm)
-                                                ThrowInternalError("Can only unmarshal objects when a VM is present");
+                                                    ThrowInternalError("Can only unmarshal objects when a VM is present");
 
                                                 ObjectMarshalData &data = *packet->objects[objectnr - 1];
                                                 if (!data.data)
@@ -1411,19 +1477,22 @@ void Marshaller::ReadColumnData(uint8_t const **ptr, size_t *size, Blex::PodVect
 {
         nameids->clear();
 
-        EatBytes(*size, 4);
+        EatBytes(size, 4);
         uint32_t eltcount = Blex::GetLsb<uint32_t>(*ptr);
         *ptr += 4;
 
         if (eltcount != 0)
         {
+                // Every name takes at least 1 byte, every library column id 4 bytes
+                if (eltcount > *size / (use_library_column_list ? 4 : 1))
+                    ThrowInternalError("Corrupt marshal packet: number of columns is larger than the available data");
+
                 nameids->resize(eltcount);
                 if (use_library_column_list)
                 {
                         for (Blex::PodVector< ColumnNameId >::iterator it = nameids->begin(), end = nameids->end(); it != end; ++it)
                         {
-                                EatBytes(*size, 4);
-                                // FIXME bounds check!
+                                EatBytes(size, 4);
                                 uint32_t id = Blex::GetLsb<uint32_t>(*ptr);
                                 if (id >= library_column_list->size())
                                     ThrowInternalError("Illegal column id detected!");
@@ -1435,10 +1504,10 @@ void Marshaller::ReadColumnData(uint8_t const **ptr, size_t *size, Blex::PodVect
                 {
                         for (Blex::PodVector< ColumnNameId >::iterator it = nameids->begin(), end = nameids->end(); it != end; ++it)
                         {
-                                EatBytes(*size, 1);
+                                EatBytes(size, 1);
                                 uint8_t colnamelen = Blex::GetLsb<uint8_t>((*ptr)++);
 
-                                EatBytes(*size, colnamelen);
+                                EatBytes(size, colnamelen);
                                 *it = stackm.columnnamemapper.GetMapping(colnamelen, (char const *)(*ptr));
                                 *ptr += colnamelen;
                         }
@@ -1457,6 +1526,7 @@ void Marshaller::ReadInternal(VarId var, uint8_t const *begin, uint8_t const *li
             ThrowInternalError("Malformed marshalling packet!");
 
         largeblobs = false;
+        read_empty_elements = 0;
 
         uint8_t const *ptr = begin;
         uint8_t version = Blex::GetLsb<uint8_t>(ptr++);
@@ -1482,7 +1552,7 @@ void Marshaller::ReadInternal(VarId var, uint8_t const *begin, uint8_t const *li
                 else
                     ThrowInternalError("Unsupported marshalling protocol version " + Blex::AnyToString(version) + ", please upgrade");
         }
-        EatBytes(size, 1);
+        EatBytes(&size, 1);
 
 //        Blex::PodVector< ColumnNameId > nameids;
         columns.clear();
@@ -1501,7 +1571,7 @@ void Marshaller::ReadInternal(VarId var, uint8_t const *begin, uint8_t const *li
                 }
         }
 
-        EatBytes(size, 1);
+        EatBytes(&size, 1);
         VariableTypes::Type type = static_cast<VariableTypes::Type>(Blex::GetLsb<uint8_t>(ptr++));
         assert(ptr + size == limit);
 
@@ -1512,7 +1582,7 @@ void Marshaller::ReadInternal(VarId var, uint8_t const *begin, uint8_t const *li
                     itr->varid = 0;
         }
 
-        ptr = MarshalReadInternal(var, type, ptr, size, columns, packet);
+        ptr = MarshalReadInternal(var, type, ptr, &size, columns, packet);
         if (ptr != limit)
             ThrowInternalError("Garbage at end of marshalling packet, got " + Blex::AnyToString(std::distance(ptr, limit)) + " bytes left");
 }
