@@ -1,0 +1,67 @@
+<?wh
+LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
+LOADLIB "wh::internal/filetypes.whlib";
+LOADLIB "mod::system/lib/resources.whlib";
+LOADLIB "mod::system/lib/testframework.whlib";
+
+BLOB FUNCTION ConvertImage(BLOB image, STRING format, RECORD options) {
+  RETURN CallJS("mod::webhare_testsuite/tests/jssdk/services/data/convert-image.ts#convertImage", image, format, options);
+}
+
+/// Lossy formats and resampling can give slightly different colors
+MACRO TestColorNear(STRING expected, STRING actual, STRING annotation) {
+  TestEqLike("#??????", actual, annotation);
+  FOR(INTEGER pos := 1; pos < 7; pos := pos + 2) {
+    INTEGER difference := ToInteger(Substring(expected, pos, 2), 0, 16) - ToInteger(Substring(actual, pos, 2), 0, 16);
+    TestEq(TRUE, difference >= -4 AND difference <= 4, `${annotation}: expected a color near ${expected}, got ${actual}`);
+  }
+}
+
+MACRO ScanBlobImagesTest() {
+  BLOB jpeg := GetWebhareResource("mod::system/web/tests/snowbeagle.jpg");
+
+  //All formats get their type, dimensions and dominant color
+  FOREVERY(RECORD testcase FROM [
+    [ data := jpeg, mimetype := "image/jpeg", extension := ".jpg" ],
+    [ data := ConvertImage(jpeg, "jpeg", [ progressive := TRUE ]), mimetype := "image/jpeg", extension := ".jpg" ],
+    [ data := ConvertImage(jpeg, "png", CELL[]), mimetype := "image/png", extension := ".png" ],
+    [ data := ConvertImage(jpeg, "tiff", CELL[]), mimetype := "image/tiff", extension := ".tif" ],
+    [ data := GetWebhareResource("mod::system/web/tests/snowbeagle.webp"), mimetype := "image/webp", extension := ".webp" ],
+    [ data := GetWebhareResource("mod::system/web/tests/snowbeagle.avif"), mimetype := "image/avif", extension := ".avif" ]
+  ]) {
+    RECORD expected := [ mimetype := testcase.mimetype, extension := testcase.extension, width := 428, height := 284 ];
+
+    RECORD scanned := ScanBlob(testcase.data, "", [ extractdominantcolor := TRUE ]);
+    ValidateScannedData(scanned);
+    TestEqMembers(expected, scanned, "*");
+    TestColorNear("#EAECEF", scanned.dominantcolor, testcase.mimetype);
+
+    //Data in memory is sent to JavaScript, data on disk only by its path. The result should be the same
+    TestEq(scanned, ScanBlob(StringToBlob(BlobToString(testcase.data)), "", [ extractdominantcolor := TRUE ]));
+
+    //No color unless requested
+    TestEq(CELL[ ...scanned, dominantcolor := "" ], ScanBlob(testcase.data));
+  }
+
+  //Images we can't or won't decode keep the type and dimensions in their header
+  RECORD truncated := ScanBlob(MakeSlicedBlob(jpeg, 0, Length64(jpeg) / 2), "", [ extractdominantcolor := TRUE ]);
+  TestEqMembers([ mimetype := "image/jpeg", width := 428, height := 284, dominantcolor := "" ], truncated, "*");
+
+  //WEBP and AVIF get their type from the same analysis as their color, but a damaged image shouldn't lose its type
+  BLOB avif := GetWebhareResource("mod::system/web/tests/snowbeagle.avif");
+  INTEGER keep := Length(avif) / 3;
+  BLOB damaged := MakeComposedBlob([ [ data := avif, length := keep ], [ data := StringToBlob(RepeatText("\0", Length(avif) - keep)) ] ]);
+  TestEqMembers([ mimetype := "image/avif", width := 428, height := 284, dominantcolor := "" ], ScanBlob(damaged, "", [ extractdominantcolor := TRUE ]), "*");
+
+  BLOB large := ConvertImage(jpeg, "jpeg", [ progressive := TRUE, resizewidth := 8000, resizeheight := 7000 ]);
+  TestEqMembers([ mimetype := "image/jpeg", width := 8000, height := 7000, dominantcolor := "" ], ScanBlob(large, "", [ extractdominantcolor := TRUE ]), "*");
+
+  //Too many bytes to analyze
+  BLOB padded := MakeComposedBlob([ [ data := jpeg ], [ data := StringToBlob(RepeatText("\0", 50 * 1024 * 1024)) ] ]);
+  TestEqMembers([ mimetype := "image/jpeg", width := 428, height := 284, dominantcolor := "" ], ScanBlob(padded, "", [ extractdominantcolor := TRUE ]), "*");
+}
+
+RunTestFramework([
+  PTR ScanBlobImagesTest
+], [ usedatabase := FALSE ]);

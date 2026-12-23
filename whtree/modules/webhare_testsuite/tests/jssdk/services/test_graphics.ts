@@ -236,6 +236,11 @@ test.runTests([
     await test.throws(/BMP image of 60000x60000 pixels exceeds the maximum/, () => createSharpImageFromBlob(new Blob([makeBMPHeader(60000, 60000)])));
     await test.throws(/Invalid BMP dimensions 0x10/, () => createSharpImageFromBlob(new Blob([makeBMPHeader(0, 10)])));
 
+    //The palette and pixels of a BMP follow its header, which can have several sizes
+    for (const headerSize of [40, 108, 124])
+      for (const format of ["8bit", "rgb565", "bgra32", "rgba32"] as const)
+        test.eqPartial({ width: 64, height: 64, mediaType: "image/x-bmp", dominantColor: format === "rgb565" ? "#F80000" : "#FF0000" }, await analyzeImage(WebHareBlob.from(makeRedBMP(headerSize, format)), true), `${format} with a ${headerSize} byte header`);
+
     //Large images get a dominant color too, as they are shrunk to 100x100 pixels first
     const sixMegapixels = await (await createSharpImage({ create: { width: 3000, height: 2000, channels: 3, background: "#00ff00" } })).jpeg().toBuffer();
     test.eqPartial({ width: 3000, height: 2000, mediaType: "image/jpeg", dominantColor: /^#[0-9A-F]{2}F[0-9A-F]/ }, (await ResourceDescriptor.from(sixMegapixels, { getDominantColor: true })).getMetadata());
@@ -298,6 +303,27 @@ function makeBMPHeader(width: number, height: number): Buffer<ArrayBuffer> {
   header.writeUInt16LE(1, 26); //planes
   header.writeUInt16LE(24, 28); //bits per pixel
   return header;
+}
+
+/** Create a 64x64 BMP image in which every pixel is red */
+function makeRedBMP(headerSize: number, format: "8bit" | "rgb565" | "bgra32" | "rgba32"): Buffer<ArrayBuffer> {
+  const { bits, masks, pixel } = {
+    "8bit": { bits: 8, masks: [], pixel: [1] },
+    "rgb565": { bits: 16, masks: [0xF800, 0x7E0, 0x1F], pixel: [0x00, 0xF8] },
+    "bgra32": { bits: 32, masks: [0xFF0000, 0xFF00, 0xFF], pixel: [0, 0, 255, 255] },
+    "rgba32": { bits: 32, masks: [0xFF, 0xFF00, 0xFF0000], pixel: [255, 0, 0, 255] }
+  }[format];
+
+  const header = Buffer.alloc(14 + Math.max(headerSize, masks.length ? 52 : 40));
+  makeBMPHeader(64, 64).copy(header);
+  const palette = Buffer.from(bits === 8 ? [0, 0, 0, 0, 0, 0, 255, 0] : []); //black and red, as BGR0
+  header.writeUInt32LE(header.length + palette.length, 10);
+  header.writeUInt32LE(headerSize, 14);
+  header.writeUInt16LE(bits, 28);
+  header.writeUInt32LE(masks.length ? 3 : 0, 30); //BI_BITFIELDS or BI_RGB
+  header.writeUInt32LE(palette.length / 4, 46);
+  masks.forEach((mask, i) => header.writeUInt32LE(mask, 54 + i * 4));
+  return Buffer.concat([header, palette, Buffer.alloc(64 * 64 * bits / 8, Buffer.from(pixel))]);
 }
 
 /** Set the dimensions in a JPEG SOFn segment */

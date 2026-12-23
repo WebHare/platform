@@ -49,6 +49,27 @@ MACRO TestUploadWithoutDominantColor() {
   testfw->CommitWork();
 }
 
+/// An AVIF image with another major brand is only recognized by its extension, but should still get its color when it's stored
+MACRO TestStoreAVIFWithOtherBrand() {
+  BLOB avif := GetWebhareResource("mod::system/web/tests/snowbeagle.avif");
+  BLOB otherbrand := MakeComposedBlob([ [ data := StringToBlob("\0\0\0\x1Cftypmif1") ], [ data := avif, start := 12 ] ]);
+  TestEq("video/mp4", ScanBlob(otherbrand).mimetype);
+
+  RECORD wrapped := WrapBlob(otherbrand, "photo.avif", [ generatehash := TRUE ]);
+  RECORD expected := [ mimetype := "image/avif", width := 428, height := 284 ];
+  TestEqMembers(CELL[ ...expected, dominantcolor := "" ], wrapped, "*");
+
+  RECORD joined := DecodeScanData(JoinBlobSetting(wrapped).rawdata);
+  TestEqMembers(expected, joined, "*");
+  TestEqLike("#??????", joined.dominantcolor);
+
+  testfw->BeginWork();
+  OBJECT storedfile := testfw->GetWHFSTestRoot()->CreateFile([ name := "photo.avif", wrapped := wrapped ]);
+  TestEqMembers(CELL[ ...expected, joined.dominantcolor ], storedfile->GetWrapped(), "*");
+  storedfile->DeleteSelf();
+  testfw->CommitWork();
+}
+
 OBJECT FUNCTION Rte()
 {
   RETURN TT("doceditor")->contents->rte;
@@ -313,6 +334,7 @@ OBJECT ASYNC FUNCTION TestDoc()
 RunTestframework([ PTR PrepareTestModuleWebDesignWebsite("webhare_testsuite:basetest", [istemplate := FALSE, withcontent := FALSE, waitpublish := FALSE])
                  , PTR PrepIt
                  , PTR TestUploadWithoutDominantColor
+                 , PTR TestStoreAVIFWithOtherBrand
                  , PTR CreateDoc
                  , PTR TestDoc
                  ], [ testusers := [[ login := "sysop", grantrights := ["system:sysop"] ]

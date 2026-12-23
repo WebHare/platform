@@ -177,9 +177,9 @@ PUBLIC RECORD FUNCTION AnyTypeToBlobString(VARIANT data)
 PUBLIC RECORD FUNCTION JoinBlobSetting(RECORD fileinfo)
 {
   IF(IsCompleteScanData(fileinfo, [ requiredominantcolor := FALSE ])) {
-    //Keep the known type and dimensions if only the color is missing: scanning again with the file name could change them
+    //Keep the known type and dimensions if only the color is missing: scanning again could change them
     IF(NOT IsCompleteScanData(fileinfo))
-      fileinfo := CELL[ ...basestoredfile, ...fileinfo, dominantcolor := ScanBlob(fileinfo.data, "", [ extractdominantcolor := TRUE ]).dominantcolor ];
+      fileinfo := CELL[ ...basestoredfile, ...fileinfo, dominantcolor := __GetDominantColor(fileinfo.data) ];
   }
   ELSE
   {

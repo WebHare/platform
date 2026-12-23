@@ -2,7 +2,9 @@
   <test script="test_localcache.ts" />
   <test script="test_graphics.ts" />
   <test script="test_graphics_hs.whscr" />
+  <test script="test_scanblob_images.whscr" />
   <group name="wasm" engine="wasm">
     <test script="test_graphics_hs.whscr" />
+    <test script="test_scanblob_images.whscr" />
   </group>
 </group>

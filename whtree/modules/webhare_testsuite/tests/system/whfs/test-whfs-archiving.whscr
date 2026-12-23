@@ -14,7 +14,6 @@ LOADLIB "mod::system/lib/whfs.whlib";
 
 LOADLIB "wh::filetypes/archiving.whlib";
 LOADLIB "wh::files.whlib";
-LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::xml/dom.whlib";
 
@@ -712,10 +711,7 @@ MACRO VerifyTheCopy(OBJECT destfolder, BOOLEAN skip_root, STRING timematchmode, 
   }
   DateTimesMatch(imgfile_org->modificationdate, imgfile->modificationdate, timematchmode, mintime);
 
-  IF (IsWasm())
-    TestEq(expectmeta ? "#0000EE" : "#F0F1EB", imgfile->GetWrapped().dominantcolor);
-  ELSE //native HareScript uses the same algorithm, but shrinks images a bit differently
-    TestEq(expectmeta ? "#0000EE" : "#EFF0EB", imgfile->GetWrapped().dominantcolor);
+  TestEq(expectmeta ? "#0000EE" : "#F0F1EB", imgfile->GetWrapped().dominantcolor);
   TestEq(expectmeta ? 12 : 0, subfolder->ordering);
   TestEq(expectmeta ? foldermeta.ispinned : FALSE, subfolder->ispinned);
 }

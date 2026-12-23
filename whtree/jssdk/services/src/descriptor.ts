@@ -35,7 +35,7 @@ declare module "@webhare/services" {
 }
 
 
-const MaxImageScanSize = 50 * 1024 * 1024; //Size above which we don't trust images. Now 50MB starting with WH5.9.2/WH6.0
+const MaxImageScanSize = 50 * 1024 * 1024; //Size above which we don't trust images. Now 50MB starting with WH5.9.2/WH6.0. Keep in sync with filetypes.whlib
 /* Progressive JPEGs, interlaced PNGs and WebP, GIF and HEIF/AVIF images can't be decoded sequentially, so libvips keeps the whole
    image in memory while decoding it (a 3 KB AVIF file of 16000x16000 pixels takes 3.5 GB). So does our own BMP decoder. Limit these to 50 megapixels (eg. 8660x5773)
    so a small file can't make us allocate gigabytes. Other images are limited by sharp's limitInputPixels (default 0x3FFF * 0x3FFF pixels),
@@ -551,7 +551,7 @@ async function getWholeFilePath(image: WebHareBlob): Promise<string | null> {
   return !offset && !path.endsWith("]") && (await stat(path)).size === size ? path : null;
 }
 
-/** Get the dimensions, media type and optionally the dominant color of an image.
+/** Get the dimensions, media type and optionally the dominant color of an image. HareScript's ScanBlob uses this too
     @returns The metadata, or an empty object if the image can't be read (eg. corrupt or too large to scan)
 */
 export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean): Promise<Partial<ResourceMetadata>> {
