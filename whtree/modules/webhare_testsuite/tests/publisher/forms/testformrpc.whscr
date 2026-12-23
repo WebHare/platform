@@ -229,8 +229,8 @@ MACRO FileUploadTest() {
 
   //The size of a file is limited by the server's default: 100 MB
   TestEq(TRUE, tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 100 * 1024 * 1024 ]] ]).session_id != "");
-  TestThrowsLike("*too large, at most 100 MB*", PTR tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 100 * 1024 * 1024 + 1 ]] ]));
-  TestThrowsLike("*too large*", PTR tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 3000000000i64 ]] ]));
+  TestEq([ refused := "file-too-large", maxfilesize := 100 ], tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 100 * 1024 * 1024 + 1 ]] ]));
+  TestEq("file-too-large", tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 3000000000i64 ]] ]).refused);
   TestThrowsLike("*Invalid file #0*", PTR tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := "1000" ]] ]));
   TestThrowsLike("*", PTR tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := -1 ]] ]));
 
@@ -238,14 +238,14 @@ MACRO FileUploadTest() {
   TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1&maxfilesize=1"));
   tester := OpenFormsapiFormTester(testfw->browser);
   TestEq(TRUE, tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1024 * 1024 ]] ]).session_id != "");
-  TestThrowsLike("*too large, at most 1 MB*", PTR tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1024 * 1024 + 1 ]] ]));
+  TestEq([ refused := "file-too-large", maxfilesize := 1 ], tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1024 * 1024 + 1 ]] ]));
   TestThrowsLike("*Invalid image size*", PTR tester->Invoke(DEFAULT RECORD, "rtd.requestImageUpload", VARIANT[ [ files := [[ name := "kikker.jpg", size := 1024 * 1024 + 1, type := "image/jpeg" ]] ] ]));
 
   //Or raise it, but never above the server's maximum: 1000 MB
   TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1&maxfilesize=5000"));
   tester := OpenFormsapiFormTester(testfw->browser);
   TestEq(TRUE, tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1000 * 1024 * 1024 ]] ]).session_id != "");
-  TestThrowsLike("*too large, at most 1000 MB*", PTR tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1000 * 1024 * 1024 + 1 ]] ]));
+  TestEq([ refused := "file-too-large", maxfilesize := 1000 ], tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1000 * 1024 * 1024 + 1 ]] ]));
 
   //A file that was uploaded elsewhere and is too large for the field is refused when the form is submitted
   TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1&maxfilesize=1"));
@@ -265,10 +265,9 @@ MACRO FileUploadTest() {
     //The webserver caches the limit, so it takes a moment to apply
     DATETIME deadline := AddTimeToDate(30 * 1000, GetCurrentDatetime());
     WHILE(TRUE) {
-      TRY {
-        tester->RequestUpload("contacts.0.upload.0.file", [ files := [[ ...smallfile, size := 1024 * 1024 + 1 ]] ]);
-      } CATCH(OBJECT e) {
-        TestEqLike("*too large, at most 1 MB*", e->what);
+      RECORD response := tester->RequestUpload("contacts.0.upload.0.file", [ files := [[ ...smallfile, size := 1024 * 1024 + 1 ]] ]);
+      IF(CellExists(response, "refused")) {
+        TestEq([ refused := "file-too-large", maxfilesize := 1 ], response);
         BREAK;
       }
       TestEq(TRUE, GetCurrentDatetime() < deadline, "The lower limit doesn't seem to apply");

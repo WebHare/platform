@@ -123,7 +123,11 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
 
   UPDATE PUBLIC RECORD FUNCTION RequestFileUpload(RECORD manifest) {
     //One session for all files the field can still hold is the most a visitor needs
-    manifest := ValidateFormUploadManifest(manifest, this->maxfiles > 1 ? this->maxfiles : 1, this->GetMaxFileSizeMB());
+    manifest := ValidateFormUploadManifest(manifest, this->maxfiles > 1 ? this->maxfiles : 1);
+    //The browser checks this too, but with the limit that applied when the page was generated
+    INTEGER maxfilesize := this->GetMaxFileSizeMB();
+    IF(IsFormUploadTooLarge(manifest, maxfilesize))
+      RETURN CELL[ refused := "file-too-large", maxfilesize ];
     RETURN CallJS("mod::publisher/lib/internal/forms/uploads.ts#createFormUploadSession", manifest);
   }
 

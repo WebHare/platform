@@ -60,16 +60,16 @@ OBJECT FUNCTION FindSubfield(OBJECT parent, STRING fullname) {
 
 /** Find the field that a file in the submitted values belongs to
     @param form The form
-    @param fieldpath Where the browser found the file in the form's value: the names of the fields and the row numbers of
-        array fields leading to it, separated by dots. Eg. 'photo.0.file' or 'contacts.2.passport.0.file'
+    @param fieldpath Where the browser found the file in the form's value: the names of the fields and the ids or
+        positions of the rows leading to it, separated by dots. Eg. 'photo.0.file' or 'contacts.2.passport.0.file'
     @return The deepest field on that path, a default object if the path doesn't start with a field */
 OBJECT FUNCTION GetFieldForUpload(OBJECT form, STRING fieldpath) {
   STRING ARRAY toks := Tokenize(fieldpath, ".");
   OBJECT field;
   WHILE(Length(toks) > 0) {
     /* Field names can contain dots themselves (eg. the subfields of a composed field), so try the longest name first.
-       What follows a field is a row number, and only then the name of the next field. The full name of a field in a row
-       starts with the name of the array, but doesn't contain the row number */
+       What follows a field is a row, and only then the name of the next field. The full name of a field in a row starts
+       with the name of the array, but doesn't contain the row */
     OBJECT found;
     FOR(INTEGER namelength := Length(toks); namelength > 0; namelength := namelength - 1) {
       STRING name := Detokenize(ArraySlice(toks, 0, namelength), ".");
@@ -91,7 +91,8 @@ OBJECT FUNCTION GetFieldForUpload(OBJECT form, STRING fieldpath) {
     @param submitinfo Form target
     @cell(string) submitinfo.field Where the file is in the form's value, see #GetFieldForUpload
     @param manifest Manifest of the upload, from the \@webhare/upload uploader
-    @return Upload instructions for the uploader, in snake case */
+    @return Upload instructions for the uploader, in snake case, or a record with the reason in `refused` if the field refuses the
+      upload, see FormFieldBase::RequestFileUpload */
 PUBLIC RECORD FUNCTION RPC_RequestUpload(RECORD submitinfo, RECORD manifest) {
   OpenPrimary();
   CheckFormUploadRateLimit(submitinfo.url);

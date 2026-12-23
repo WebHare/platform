@@ -41,12 +41,12 @@ PUBLIC INTEGER64 FUNCTION GetBytesForMB(INTEGER megabytes) {
   RETURN INTEGER64(megabytes) * 1024 * 1024;
 }
 
-/** Validate the manifest of an upload a visitor requests, as sent by the \@webhare/upload uploader
+/** Validate the manifest of an upload a visitor requests, as sent by the \@webhare/upload uploader. This doesn't check whether
+    the files are too large, see %IsFormUploadTooLarge
     @param manifest The manifest
     @param maxfiles Maximum number of files
-    @param maxmb Maximum size of each file in MB
     @return The manifest with only the members we understand */
-PUBLIC RECORD FUNCTION ValidateFormUploadManifest(RECORD manifest, INTEGER maxfiles, INTEGER maxmb) {
+PUBLIC RECORD FUNCTION ValidateFormUploadManifest(RECORD manifest, INTEGER maxfiles) {
   IF(NOT CellExists(manifest, "files") OR TYPEID(manifest.files) != TYPEID(RECORD ARRAY))
     THROW NEW Exception("Invalid upload manifest");
   IF(Length(manifest.files) < 1 OR Length(manifest.files) > maxfiles)
@@ -60,11 +60,21 @@ PUBLIC RECORD FUNCTION ValidateFormUploadManifest(RECORD manifest, INTEGER maxfi
       THROW NEW Exception(`Invalid file #${#file} in upload manifest`);
 
     //Sizes of 2 GB and more arrive as a FLOAT. Whether it's a whole number is checked when the upload session is created
-    FLOAT size := FLOAT(file.size);
-    IF(size < 0 OR size > FLOAT(GetBytesForMB(maxmb)))
-      THROW NEW Exception(`File #${#file} is too large, at most ${maxmb} MB is allowed`);
+    IF(FLOAT(file.size) < 0)
+      THROW NEW Exception(`Invalid file #${#file} in upload manifest`);
 
     INSERT CELL[ file.name, file.size, file.type ] INTO files AT END;
   }
   RETURN CELL[ files ];
+}
+
+/** Check whether an upload has a file that is too large
+    @param manifest The manifest, as returned by %ValidateFormUploadManifest
+    @param maxmb Maximum size of each file in MB
+    @return TRUE if a file is larger than that */
+PUBLIC BOOLEAN FUNCTION IsFormUploadTooLarge(RECORD manifest, INTEGER maxmb) {
+  FOREVERY(RECORD file FROM manifest.files)
+    IF(FLOAT(file.size) > FLOAT(GetBytesForMB(maxmb)))
+      RETURN TRUE;
+  RETURN FALSE;
 }

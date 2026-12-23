@@ -1418,7 +1418,10 @@
         <text tid="time">This is not a valid time</text>
         <text tid="unacceptableemail">This email address is not acceptable here</text>
         <text tid="upload_cannotcheck">This file cannot be uploaded as we are currently unable to verify it</text>
+        <text tid="upload_failed">The file could not be uploaded. Please try again.</text>
         <text tid="upload_suspicious">This file looks suspicious and can unfortunately not be uploaded</text>
+        <text tid="upload_toolargefornow">This upload is too large for us to accept at the moment. Try a smaller file.</text>
+        <text tid="upload_unavailable">We can't accept files at the moment. Please try again later.</text>
         <text tid="url">This value should be a valid url.</text>
       </textgroup>
     </textgroup>

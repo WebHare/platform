@@ -39,7 +39,8 @@ STATIC OBJECTTYPE FormsapiFormTester
   /** Request permission to upload files for a field, like the browser does before it uploads a file in the form's value
       @param fieldpath Where the file is in the form's value, eg. 'photo.0.file'
       @param manifest Manifest of the upload
-      @return Upload instructions in snake case. Throws if the field refuses the upload */
+      @return Upload instructions in snake case, or a record with the reason in `refused` if the files are too large or the
+        server is low on disk space. Throws if the request is invalid or the field doesn't accept uploads */
   PUBLIC RECORD FUNCTION RequestUpload(STRING fieldpath, RECORD manifest) {
     STRING formservice := ResolveToAbsoluteURL(this->baseurl, "/wh_services/publisher/forms");
     RETURN this->browser->CallJSONRPC(formservice, "RequestUpload", CELL[ this->target, url := UnpackURL(this->baseurl).urlpath, field := fieldpath ], manifest);

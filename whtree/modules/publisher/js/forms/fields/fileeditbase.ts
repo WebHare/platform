@@ -4,7 +4,7 @@ import * as dompack from 'dompack';
 import { requestFile } from "@webhare/upload";
 
 import { getTid } from "@webhare/gettid";
-import { setFieldError } from '@mod-publisher/js/forms/internal/customvalidation';
+import { getValidationState, setFieldError } from '@mod-publisher/js/forms/internal/customvalidation';
 import { getFieldDisplayName } from '@webhare/forms/src/domsupport';
 import { JSFormElement } from '@webhare/forms/src/jsformelement';
 import type { FormFileValue } from '@webhare/forms/src/types';
@@ -66,7 +66,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
     const error = this.required && !this.isSet();
     if (error)
       setFieldError(this, getTid("publisher:site.forms.commonerrors.required"), { reportimmediately: false });
-    else
+    else if (!getValidationState(this).explicit?.serverside) //we're also invoked when we lose focus. a serverside error remains until the field changes or the form is submitted again
       setFieldError(this, "", { reportimmediately: false });
     return error;
   }

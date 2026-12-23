@@ -11,7 +11,8 @@ import { debugFlags, isLive, navigateTo, type NavigateInstruction } from "@webha
 import { isBlob, pick, toCamelCase } from '@webhare/std';
 import { setFieldError } from './internal/customvalidation';
 import type { RPCFormTarget, RPCFormInvokeBase, RPCFormSubmission } from '@webhare/forms/src/types';
-import { SingleFileUploader, type UploadInstructions, type UploadResult } from '@webhare/upload';
+import { SingleFileUploader, UploadError, type UploadInstructions, type UploadResult } from '@webhare/upload';
+import { getTid } from '@webhare/gettid';
 import { createClient } from '@webhare/jsonrpc-client';
 import { setupCaptchaFieldGroup } from './fields/captchafield';
 import { getFormConfiguration } from '@webhare/forms/src/configuration';
@@ -36,6 +37,51 @@ function buildTarget(target: string): RPCFormTarget {
   return { target, url: location.href.split('/').slice(3).join('/') };
 }
 
+/** Thrown when a file in the form's value could not be uploaded */
+export class FormUploadError extends Error {
+  /** Why the upload failed
+   * - `disk-space`: the server is (nearly) out of disk space and doesn't accept any files
+   * - `upload-too-large`: the upload is too large for the disk space the server has left. A smaller file may be accepted
+   * - `file-too-large`: the file is larger than the field accepts, see `maxFileSize`
+   * - `failed`: any other reason, eg. the connection was lost. See `cause`
+   */
+  readonly code: "disk-space" | "upload-too-large" | "file-too-large" | "failed";
+  /** Where the file is in the form's value: the names of the fields and the ids (`formrowid`) or else the positions of the rows
+      leading to it */
+  readonly fieldPath: string[];
+  /** Maximum size of a file in MB, if the file is larger than that */
+  readonly maxFileSize: number | null;
+
+  constructor(code: FormUploadError["code"], fieldPath: string[], options?: { maxFileSize?: number; cause?: unknown }) {
+    super(`Could not upload the file in '${fieldPath.join(".")}': ${options?.cause instanceof Error ? options.cause.message : code}`, { cause: options?.cause });
+    this.name = "FormUploadError";
+    this.code = code;
+    this.fieldPath = fieldPath;
+    this.maxFileSize = options?.maxFileSize ?? null;
+  }
+}
+
+/** Get the text that explains a failed upload to the visitor */
+function getUploadErrorText(error: FormUploadError) {
+  switch (error.code) {
+    case "disk-space":
+      return getTid("publisher:site.forms.commonerrors.upload_unavailable");
+    case "upload-too-large":
+      return getTid("publisher:site.forms.commonerrors.upload_toolargefornow");
+    case "file-too-large":
+      if (error.maxFileSize !== null)
+        return getTid("publisher:site.forms.commonerrors.filetoolarge", error.maxFileSize);
+  }
+  return getTid("publisher:site.forms.commonerrors.upload_failed");
+}
+
+/** Get the id of a row in an array field's value. The names of the fields in the row contain this id. It differs from the row's
+    position once a row before it has been removed */
+function getRowId(row: unknown, position: number): string {
+  const rowId = (row as { formrowid?: unknown } | null)?.formrowid;
+  return typeof rowId === "string" && rowId && !rowId.includes(".") ? rowId : String(position);
+}
+
 class FormSubmitter {
   private readonly target;
   private readonly cache: UploadCache;
@@ -49,8 +95,9 @@ class FormSubmitter {
 
   /** Upload a file from the form's value
    * @param file - The file
-   * @param fieldPath - Where we found it in the form's value: the names of the fields and the row numbers leading to it.
+   * @param fieldPath - Where we found it in the form's value: the names of the fields and the ids of the rows leading to it.
    *   The server uses it to find the field, which decides whether it accepts the file
+   * @throws FormUploadError if the file could not be uploaded
    */
   private async uploadFile(file: Blob, fieldPath: string[]) {
     if (this.offline)
@@ -62,18 +109,32 @@ class FormSubmitter {
       return completed;
 
     const uploader = new SingleFileUploader(file);
-    //Ask the server if it's okay to upload these files
-    const uploadinstructions = toCamelCase(await getFormService().requestUpload({ ...this.target, field: fieldPath.join(".") }, uploader.manifest)) as UploadInstructions;
-    //Run the actual upload. Options: onProgress, signal
-    const uploadedfile: UploadResult = await uploader.upload(uploadinstructions);
-    this.cache.set(file, uploadedfile);
-    return uploadedfile;
+    try {
+      //Ask the server if it's okay to upload these files
+      const response = await getFormService().requestUpload({ ...this.target, field: fieldPath.join(".") }, uploader.manifest);
+      if ("refused" in response) {
+        const code = response.refused;
+        if (code === "disk-space" || code === "upload-too-large" || code === "file-too-large")
+          throw new FormUploadError(code, fieldPath, { maxFileSize: response.maxfilesize });
+        throw new Error(`The upload was refused with code '${code}'`);
+      }
+
+      //Run the actual upload. Options: onProgress, signal
+      const uploadedfile: UploadResult = await uploader.upload(toCamelCase(response) as UploadInstructions);
+      this.cache.set(file, uploadedfile);
+      return uploadedfile;
+    } catch (e) {
+      if (e instanceof FormUploadError)
+        throw e;
+      //HTTP 507: the server ran low on disk space after it accepted the upload
+      throw new FormUploadError(e instanceof UploadError && e.status === 507 ? "disk-space" : "failed", fieldPath, { cause: e });
+    }
   }
 
   private async convertSubmittable(formvalue: unknown, fieldPath: string[]): Promise<unknown> {
     //TODO combine multiple uploads into one
     if (Array.isArray(formvalue))
-      return await Promise.all(formvalue.map((row, idx) => this.convertSubmittable(row, [...fieldPath, String(idx)])));
+      return await Promise.all(formvalue.map((row, idx) => this.convertSubmittable(row, [...fieldPath, getRowId(row, idx)])));
 
     if (formvalue && typeof formvalue === 'object') {
       if (isBlob(formvalue))
@@ -103,7 +164,9 @@ export async function submitForm(target: string, formvalue: FormResultValue, opt
   return await submitRPCForm(submitparameters);
 }
 
-/** Return a value safe for RPC submission or typed serialization */
+/** Return a value safe for RPC submission or typed serialization. Uploads the files in the value
+ * @throws FormUploadError if a file could not be uploaded
+ */
 export async function buildRPCFormSubmission<DataShape extends object = Record<string, unknown>>(target: string, formValue: DataShape, options?:
   {
     extraSubmit?: unknown;
@@ -342,6 +405,61 @@ export default class RPCFormBase<DataShape extends object = Record<string, unkno
     }
   }
 
+  /** Show the errors of a failed submission at their fields
+   * @returns The errors that don't belong to a field */
+  #showSubmitErrors(errors: FormSubmitMessage[]): FormSubmitMessage[] {
+    let didfirstfocus = false;
+    const globalerrors = [];
+    for (const error of errors) {
+      if (!error.name) {
+        globalerrors.push(error);
+        continue;
+      }
+
+      let failednode = this.node.querySelector('[name="' + error.name + '"], [data-wh-form-name="' + error.name + '"]');
+      if (!failednode) {
+        if (error.name === "__form_captcha") { //created on demand
+          const serverMetadata = error.metadata as { provider: CaptchaProvider };
+          failednode = setupCaptchaFieldGroup(this, serverMetadata.provider);
+        } else {
+          console.error("[fhv] Unable to find node '" + error.name + "' which caused error:" + error.message);
+          continue;
+        }
+      }
+      if (!didfirstfocus) {
+        dompack.focus(failednode);
+        didfirstfocus = true;
+      }
+      setFieldError(failednode, error.message, { reportimmediately: true, serverside: true, metadata: error.metadata });
+    }
+    return globalerrors;
+  }
+
+  /** Report a failed submission, after its errors were shown at their fields */
+  #reportSubmitFailure(eventdetail: FormSubmitDetails<DataShape>, globalerrors: FormSubmitMessage[], errorsource: "server" | "client") {
+    const failedfields = eventdetail.errors.map(error => error.name || "*").sort().join(" ");
+    this.sendFormEvent({ event: 'failed', errorfields: failedfields, errorsource });
+
+    if (globalerrors.length) {
+      if (dompack.dispatchCustomEvent(this.node, "wh:form-globalerrors", { bubbles: true, cancelable: true, detail: { globalerrors } }))
+        this.displayGlobalErrors(globalerrors);
+    }
+
+    if (dompack.dispatchCustomEvent(this.node, "wh:form-failed", { bubbles: true, cancelable: true, detail: eventdetail }))
+      this.onSubmitFailed(eventdetail.errors, eventdetail.result);
+  }
+
+  /** Get the name of the field that holds an uploaded file
+   * @returns Name of the deepest field on the path, or an empty string if we can't find any */
+  #getUploadFieldName(fieldPath: string[]): string {
+    for (let length = fieldPath.length; length > 0; --length) { //the name of a field can contain dots
+      const name = fieldPath.slice(0, length).join(".");
+      if (this.node.querySelector(`[name="${CSS.escape(name)}"], [data-wh-form-name="${CSS.escape(name)}"]`))
+        return name;
+    }
+    return "";
+  }
+
   async submitForm(parameters: RPCFormSubmission): Promise<FormSubmitResult> {
     return await submitRPCForm(parameters);
   }
@@ -366,7 +484,19 @@ export default class RPCFormBase<DataShape extends object = Record<string, unkno
     try {
       this.__formhandler.submitting = true;
 
-      const submitparameters = await this.buildFormSubmission(extradata, { __setupEvent: eventdetail });
+      let submitparameters: RPCFormSubmission;
+      try {
+        submitparameters = await this.buildFormSubmission(extradata, { __setupEvent: eventdetail });
+      } catch (e) {
+        if (!(e instanceof FormUploadError))
+          throw e;
+
+        //Not an exception for the visitor: explain it at the field, just like the errors we receive from the server
+        console.error("[fhv] Upload failed", e);
+        eventdetail.errors = [{ name: this.#getUploadFieldName(e.fieldPath), message: getUploadErrorText(e), metadata: { code: e.code } }];
+        this.#reportSubmitFailure(eventdetail, this.#showSubmitErrors(eventdetail.errors), e.code === "failed" ? 'client' : 'server');
+        return {};
+      }
 
       if (debugFlags.fhv)
         console.log('[fhv] start submission', submitparameters);
@@ -386,30 +516,7 @@ export default class RPCFormBase<DataShape extends object = Record<string, unkno
       eventdetail.result = result.result;
       eventdetail.errors = result.errors;
 
-      let didfirstfocus = false;
-      const globalerrors = [];
-      for (const error of result.errors) {
-        if (!error.name) {
-          globalerrors.push(error);
-          continue;
-        }
-
-        let failednode = this.node.querySelector('[name="' + error.name + '"], [data-wh-form-name="' + error.name + '"]');
-        if (!failednode) {
-          if (error.name === "__form_captcha") { //created on demand
-            const serverMetadata = error.metadata as { provider: CaptchaProvider };
-            failednode = setupCaptchaFieldGroup(this, serverMetadata.provider);
-          } else {
-            console.error("[fhv] Unable to find node '" + error.name + "' which caused error:" + error.message);
-            continue;
-          }
-        }
-        if (!didfirstfocus) {
-          dompack.focus(failednode);
-          didfirstfocus = true;
-        }
-        setFieldError(failednode, error.message, { reportimmediately: true, serverside: true, metadata: error.metadata });
-      }
+      const globalerrors = this.#showSubmitErrors(result.errors);
 
       if (result.success) {
         this.sendFormEvent({ event: 'submitted' });
@@ -421,16 +528,7 @@ export default class RPCFormBase<DataShape extends object = Record<string, unkno
           this.onSubmitSuccess(result.result);
         }
       } else {
-        const failedfields = result.errors.map(error => error.name || "*").sort().join(" ");
-        this.sendFormEvent({ event: 'failed', errorfields: failedfields, errorsource: 'server' });
-
-        if (globalerrors.length) {
-          if (dompack.dispatchCustomEvent(this.node, "wh:form-globalerrors", { bubbles: true, cancelable: true, detail: { globalerrors } }))
-            this.displayGlobalErrors(globalerrors);
-        }
-
-        if (dompack.dispatchCustomEvent(this.node, "wh:form-failed", { bubbles: true, cancelable: true, detail: eventdetail }))
-          this.onSubmitFailed(result.errors, result.result);
+        this.#reportSubmitFailure(eventdetail, globalerrors, 'server');
       }
       return pick(result, ["result"]);
     } catch (e) {

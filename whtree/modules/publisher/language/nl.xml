@@ -1416,7 +1416,10 @@
         <text tid="time">Dit is geen geldige tijd.</text>
         <text tid="unacceptableemail">Dit e-mailadres is hier niet toegestaan</text>
         <text tid="upload_cannotcheck">Dit bestand kan niet geüpload worden omdat we het momenteel niet kunnen verifiëren</text>
+        <text tid="upload_failed">Het bestand kon niet geüpload worden. Probeer het opnieuw.</text>
         <text tid="upload_suspicious">Dit bestand ziet er verdacht uit en kan helaas niet geüpload worden</text>
+        <text tid="upload_toolargefornow">Deze upload is te groot om op dit moment te ontvangen. Probeer een kleiner bestand.</text>
+        <text tid="upload_unavailable">We kunnen op dit moment geen bestanden ontvangen. Probeer het later opnieuw.</text>
         <text tid="url">Dit is geen geldige URL.</text>
       </textgroup>
     </textgroup>

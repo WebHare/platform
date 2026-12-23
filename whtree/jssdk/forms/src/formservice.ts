@@ -46,14 +46,22 @@ export interface PublisherFormService {
   requestBuiltinForm(submitinfo: RPCFormTarget, filename: string, formname: string): Promise<{ html: string }>;
 
   /** Request permission to upload files for a field. The field decides whether it accepts them
-   * @param target - The form, and in `field` where the file is in the form's value: the names of the fields and the row numbers leading to it, separated by dots
+   * @param target - The form, and in `field` where the file is in the form's value: the names of the fields and the ids or positions of the rows leading to it, separated by dots
    * @param manifest - Manifest of the upload
-   * @returns Upload instructions, in snake case
+   * @returns Upload instructions, in snake case, or why the upload is refused
    */
-  requestUpload(target: RPCFormTarget & { field: string }, manifest: UploadManifest): Promise<ToSnakeCase<UploadInstructions>>;
+  requestUpload(target: RPCFormTarget & { field: string }, manifest: UploadManifest): Promise<ToSnakeCase<UploadInstructions> | FormUploadRefusal>;
 
   /** Get captcha configuration. This is needed when the form will preactivate captchas (if form submission requests a captcha it will transmit provider setting in the error metadata) */
   getCaptchaConfiguration(submitinfo: RPCFormTarget): Promise<CaptchaProvider | null>;
+}
+
+/** The answer to an upload request that is refused */
+export interface FormUploadRefusal {
+  /** Why it is refused: 'disk-space', 'upload-too-large' or 'file-too-large'. Custom fields may return other codes */
+  refused: string;
+  /** Maximum size of a file in MB, if a file is larger than that */
+  maxfilesize?: number;
 }
 
 let hsformservice: GetClientInterface<PublisherFormService> | undefined;

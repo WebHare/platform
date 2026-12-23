@@ -36,6 +36,17 @@ number of files and their size.
 - A custom form field (a HareScript objecttype that extends `FormFieldBase`, but not `FileEditFieldBase`) that receives
   files uploaded with the form's value must override `RequestFileUpload` to check and accept the manifest. Without it
   the upload is refused with `Field '...' doesn't accept uploaded files`. Return the instructions of
-  `createUploadSession` (from `@webhare/services`, called with `CallJS`) in snake case.
+  `createUploadSession` (from `@webhare/services`, called with `CallJS`) in snake case, or a record with a `refused` code
+  to refuse the upload and tell the visitor why (see the documentation of `RequestFileUpload`).
 - `RequestRTDImageUpload` and `GetUploadedRTDImageURL` take a `maxsize` option, and the rich text editor (`createRTE`) a
   `maxImageSize` option.
+
+### Forms explain why an upload failed
+If a file can't be uploaded when a form is submitted, the form now shows the reason at the field, eg. that the server
+doesn't accept files at the moment. Until now the visitor saw nothing.
+
+- Such a submission now counts as a failed one: the form fires `wh:form-failed` (with the error in `errors`) and calls
+  `onSubmitFailed`, instead of firing `wh:form-exception`, calling `onSubmitException` and rejecting the promise returned
+  by `submit()`. Form analytics receive a `failed` event instead of an `exception` event.
+- `buildFormSubmission` from `@webhare/forms` throws a `FormUploadError` if a file can't be uploaded. Its `code` tells
+  why: `disk-space`, `upload-too-large`, `file-too-large` or `failed`.
