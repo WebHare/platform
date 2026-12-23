@@ -3,6 +3,7 @@
 
 #include <blex/path.h>
 #include <blex/utils.h>
+#include <algorithm>
 #include "requestparser.h"
 
 //ADDME: DO we need character set tranformations on post multipart and/or urlencoded data?
@@ -33,6 +34,15 @@ const unsigned MaxFormMimeDepth = 4;
 const unsigned MaxFormParts = 10000;
 
 const unsigned MaxMemoryTempStore=32768; //start flushing to disk after 32K
+
+namespace
+{
+// Refuse characters that end the host (or start a path, query or fragment) in a URL, and whitespace and control characters
+bool IsValidHostCharacter(char ch)
+{
+        return static_cast<unsigned char>(ch) > ' ' && ch != 0x7f && ch != '/' && ch != '\\' && ch != '?' && ch != '#' && ch != '@';
+}
+}
 
 /** Parse a HTTP token, returning the end of the parse */
 char const*  ParseToken(char const*  begin, char const*  end, std::string *output)
@@ -517,6 +527,7 @@ void RequestParser::ParseHeaderFields(std::string const &headerline)
         static const char xforwardedproto[] = "X-Forwarded-Proto";
         static const char cookie[] = "Cookie";
         static const char xwhproxy[] = "X-WH-Proxy";
+        static const char host[] = "Host";
 
         std::string::const_iterator colon = std::find(headerline.begin(),headerline.end(),':');
         if (colon==headerline.end())
@@ -544,6 +555,20 @@ void RequestParser::ParseHeaderFields(std::string const &headerline)
         else if (Blex::StrCaseCompare(&*headerline.begin(),&*colon, transferencoding, transferencoding + sizeof transferencoding-1)==0)
         {
                 HTTPHeader_TransferEncoding(&*remaining_data,&*headerline.end());
+        }
+
+        //The host is used to build the request URL, so it must not be able to change where the path in that URL starts or ends
+        else if (Blex::StrCaseCompare(&*headerline.begin(),&*colon, host, host + sizeof host - 1)==0)
+        {
+                auto value_end = headerline.end();
+                while (value_end != remaining_data && (value_end[-1] == ' ' || value_end[-1] == '\t'))
+                    --value_end;
+                if (!std::all_of(remaining_data, value_end, IsValidHostCharacter))
+                {
+                        errorcode = ErrorBadRequest;
+                        state = ParsingFailed;
+                        return;
+                }
         }
 
         //X-Forwarded-For may need handling too
