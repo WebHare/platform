@@ -26,6 +26,7 @@ import { RTECompBase } from './rtecompbase';
 import { EditorUndoItem, UndoLock } from "./undo";
 import { TextFormattingState, type TextStyleRecord } from "./formattingstate";
 import { getOuterPlain } from "./clearformatting";
+import { setMarkerFont } from "./markerfont";
 import { copyPastedImageStyleDimensions, defaultimgplaceholder, downloadPastedImage, pastedImageMaxSize, pastedImageTypes, validatePastedImage } from "./utils";
 
 // ---------------------------------------------------------------------------
@@ -2437,6 +2438,11 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
           event.stopPropagation();
           this.executeSoftEnter();
         } return;
+        case "Control+Shift+ ": { // The usual key for a non-breaking space on Windows and Linux. macOS has Option+Space
+          event.preventDefault();
+          event.stopPropagation();
+          this.insertNonBreakingSpace();
+        } return;
         case "Enter": {
           if (!this.executeHardEnter()) {
             event.preventDefault();
@@ -2508,6 +2514,26 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     }, 1);
 
     return true;
+  }
+
+  /** Insert a non-breaking space at the cursor, replacing the selection if there is one */
+  insertNonBreakingSpace() {
+    if (!this.isEditable())
+      return;
+
+    using undolock = this.getUndoLock();
+    void undolock;
+
+    // Check the dom structure before applying the change. The cursor might be in an illegal place.
+    this.checkDomStructure();
+
+    const range = this.getSelectionRange();
+    if (!range.isCollapsed())
+      this.setCursorAtLocator(this._removeRangeAndStitch(range, null));
+
+    this.insertTextAtCursor("\u00A0");
+    this.collapseSelection(); //put the cursor after the inserted space
+    this.stateHasChanged();
   }
 
   _gotKeyPress(event: KeyboardEvent) { //ADDME generalize/configurable key mappings. should this really be part of the whrte core anyway?
@@ -2670,6 +2696,7 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
 
   setShowFormatting(show: boolean) {
     this.getBody().classList.toggle('wh-rtd-formatting', Boolean(show));
+    setMarkerFont(this.getBody(), Boolean(show));
     this.stateHasChanged();
   }
 
