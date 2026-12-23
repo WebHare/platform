@@ -34,6 +34,7 @@ test.runTests(
         const filenameinput = test.qR(getUploadField(), '.file__name');
         test.eq('mytestfile.txt', filenameinput.value, 'should be a file present');
         test.assert(test.canClick(test.qR(getUploadField(), '.file__deletebutton')), 'no delete button');
+        test.assert(test.qR('#rtdtest-file').matches(':state(filled)'), 'should be in filled state');
 
         //form field API
         const formdata = getFormData<RTDForm>(test.qR('#rtdform'));
@@ -57,6 +58,7 @@ test.runTests(
         await test.load(test.getTestSiteRoot() + 'testpages/formtest/?rtd=1&store=testrte');
         const filenameinput = test.qR(getUploadField(), '.file__name');
         test.eq('mytestfile.txt', filenameinput.value, 'should be a file present');
+        test.assert(test.qR('#rtdtest-file').matches(':state(filled)'), 'a prefilled field should be in filled state');
         //save loaded image again
         test.click('#submitbutton');
         await test.waitForUI();
@@ -74,6 +76,7 @@ test.runTests(
           run: () => test.click(test.qR(getUploadField(), '.file__deletebutton'))
         }, 'should be no more file present after delete');
         test.assert(!test.qS(getUploadField(), '.file__deletebutton'), 'delete button still present');
+        test.assert(!test.qR('#rtdtest-file').matches(':state(filled)'), 'should no longer be in filled state');
       }
     },
 
