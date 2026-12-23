@@ -299,7 +299,7 @@ PUBLIC RECORD FUNCTION RPC_GetWebdavOpenInfo(STRING item, RECORD data)
     GetPrimary()->BeginWork();
     IF(apppassword != "")
     {
-      RECORD status := GetPrimaryWebhareUserApi()->TryAppPasswordLogin("system:webdav", user->login, apppassword, TRUE);
+      RECORD status := GetPrimaryWebhareUserApi()->TryAppPasswordLogin("system:webdav", user->login, apppassword);
       IF(NOT RecordExists(status))
         apppassword := "";
     }

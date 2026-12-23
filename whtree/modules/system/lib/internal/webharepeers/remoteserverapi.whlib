@@ -96,11 +96,10 @@ OBJECTTYPE RemoteWebHareConnection
 
     this->__url := ResolvetoAbsoluteURL(url,'/');
 
-    IF(encpassword LIKE "bearer:*")
-      this->__browser->SetAuthorization(this->__url, "Bearer " || Substring(encpassword,7));
-    ELSE
-      this->__browser->SetAuthorization(this->__url, "Basic " || EncodeBase64(username || ":" || DecodeBase64(encpassword)));
+    IF(encpassword NOT LIKE "bearer:*")
+      THROW NEW Exception(`Connecting to a WebHare peer requires an access token`);
 
+    this->__browser->SetAuthorization(this->__url, "Bearer " || Substring(encpassword,7));
   }
 
   PUBLIC VARIANT FUNCTION InvokeAdminService(STRING method, VARIANT ARRAY ...args)
