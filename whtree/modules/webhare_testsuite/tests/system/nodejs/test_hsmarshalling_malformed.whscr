@@ -1,0 +1,143 @@
+<?wh
+// Tests whether invalid marshal data, eg. sent by a client, is refused
+
+LOADLIB "wh::files.whlib";
+LOADLIB "wh::internal/hsselftests.whlib";
+LOADLIB "wh::internal/interface.whlib";
+
+LOADLIB "mod::system/lib/testframework.whlib";
+
+STRING FUNCTION CreatePacketMarshalDataString(VARIANT data)
+{
+  INTEGER str := CreateStream();
+  __HS_MARSHALPACKETWRITETO(str, data);
+  RETURN BlobToString(MakeBlobFromStream(str));
+}
+
+STRING FUNCTION U32(INTEGER64 val)
+{
+  RETURN EncodePacket("val:L", [ val := val ]);
+}
+
+STRING FUNCTION U64(INTEGER64 val)
+{
+  RETURN EncodePacket("val:b", [ val := val ]);
+}
+
+/** Builds a marshal packet
+    @param data Type and value of the variable
+    @cell options.columns Raw column data
+    @cell options.blobsection Raw blob section
+    @cell options.format Packet format
+    @cell options.blobsectionsize Override the size of the blob section in the header
+    @cell options.columnssize Override the size of the column data in the header
+    @cell options.datasize Override the size of the data in the header */
+STRING FUNCTION BuildPacket(STRING data, RECORD options DEFAULTSTO DEFAULT RECORD)
+{
+  options := ValidateOptions(
+      [ columns := ""
+      , blobsection := ""
+      , format := 2
+      , blobsectionsize := -1i64
+      , columnssize := -1i64
+      , datasize := -1i64
+      ], options);
+
+  data := "\x03" || data;
+  RETURN U32(options.format)
+      || U32(options.columnssize = -1 ? INTEGER64(Length(options.columns)) : options.columnssize)
+      || U32(options.datasize = -1 ? INTEGER64(Length(data)) : options.datasize)
+      || U64(options.blobsectionsize = -1 ? INTEGER64(Length(options.blobsection)) : options.blobsectionsize)
+      || options.columns
+      || data
+      || options.blobsection;
+}
+
+/// Reads a packet in a separate VM, as an invalid packet aborts the VM. Returns the output, or the first error
+STRING FUNCTION ReadPacketInVM(STRING packet, STRING func DEFAULTSTO "__HS_MARSHALPACKETREADFROMBLOB")
+{
+  RECORD res := TestCompileAndRun(`<?wh
+    LOADLIB "wh::files.whlib";
+    LOADLIB "wh::internal/interface.whlib";
+    VARIANT v := ${func}(StringToBlob(DecodeBase16("${EncodeBase16(packet)}")));
+    PRINT("ok:" || TypeID(v));
+  ?>`);
+  RETURN RecordExists(res.errors) ? "error:" || res.errors[0].message : res.output;
+}
+
+MACRO TestMalformedPackets()
+{
+  STRING type_int := "\x10", type_string := "\x22", type_blob := "\x40", type_record := "\x21", type_object := "\x23", type_weakobject := "\x24", type_serializedobject := "\x2F";
+  STRING type_variantarray := "\x81", type_intarray := "\x90", type_recordarray := "\xA1", type_weakobjectarray := "\xA4", type_serializedobjectarray := "\xAF";
+
+  // First make sure BuildPacket builds what we think it does
+  TestEQ(CreatePacketMarshalDataString(42), BuildPacket(type_int || U32(42), [ columns := U32(0) ]));
+  TestEQ(CreatePacketMarshalDataString([ 1, 2 ]), BuildPacket(type_intarray || U32(2) || U32(1) || U32(2), [ columns := U32(0) ]));
+  TestEQ(CreatePacketMarshalDataString([ a := "x" ]), BuildPacket(type_record || U32(1) || U32(0) || type_string || U32(1) || "x", [ columns := U32(1) || "\x01A" ]));
+  TestEQ(CreatePacketMarshalDataString(StringToBlob("blob")), BuildPacket(type_blob || U32(1), [ columns := U32(0), blobsection := U32(1) || U64(4) || "blob" ]));
+  TestEQ("ok:" || TypeID(INTEGER), ReadPacketInVM(BuildPacket(type_int || U32(42))));
+  TestEQ("ok:" || TypeID(BLOB), ReadPacketInVM(BuildPacket(type_blob || U32(1), [ blobsection := U32(1) || U64(4) || "blob" ])));
+  TestEQ("ok:" || TypeID(VARIANT ARRAY), ReadPacketInVM(BuildPacket(type_variantarray || U32(2) || type_int || U32(1) || type_int || U32(2))));
+
+  // Array lengths which don't fit the data, or overflow when calculating the size of the array
+  FOREVERY (INTEGER64 eltcount FROM [ 3i64, 1073741823i64, 1073741824i64, 1073741825i64, 2147483647i64, 2147483648i64, 4294967295i64 ])
+    FOREVERY (STRING arraytype FROM [ type_intarray, type_recordarray, type_variantarray, type_serializedobjectarray ])
+      TestEQLike("error:*array length*larger than the available data*", ReadPacketInVM(BuildPacket(arraytype || U32(eltcount) || "\x00\x00")));
+  // Elements that don't take any space
+  TestEQ("ok:" || TypeID(WEAKOBJECT ARRAY), ReadPacketInVM(BuildPacket(type_weakobjectarray || U32(3))));
+  TestEQLike("error:*too many array elements*", ReadPacketInVM(BuildPacket(type_weakobjectarray || U32(0x7FFFFFFF))));
+  TestEQLike("error:*too many array elements*", ReadPacketInVM(BuildPacket(type_variantarray || U32(2) || type_weakobjectarray || U32(1000000) || type_weakobjectarray || U32(1000000))));
+
+  // Data consumed by a nested value must not be available anymore to the values after it
+  TestEQLike("error:*truncated*", ReadPacketInVM(BuildPacket(type_intarray || U32(2) || U32(1))));
+  TestEQLike("error:*truncated*", ReadPacketInVM(BuildPacket(type_variantarray || U32(2) || type_string || U32(20) || RepeatText("x", 20) || type_string || U32(20))));
+  TestEQLike("error:*truncated*", ReadPacketInVM(BuildPacket(
+      type_record || U32(2) || U32(0) || type_string || U32(20) || RepeatText("x", 20) || U32(1) || type_string || U32(20),
+      [ columns := U32(2) || "\x01A\x01B" ])));
+  TestEQLike("error:*Garbage at end*", ReadPacketInVM(BuildPacket(type_int || U32(1) || "x")));
+
+  // Object numbers
+  FOREVERY (INTEGER64 objectnr FROM [ 1i64, 2i64, 2147483647i64, 4294967294i64 ])
+    FOREVERY (STRING objecttypeid FROM [ type_object, type_serializedobject ])
+      TestEQLike("error:*object nr out of range*", ReadPacketInVM(BuildPacket(objecttypeid || U32(objectnr))));
+
+  // Nesting
+  TestEQ("ok:" || TypeID(VARIANT ARRAY), ReadPacketInVM(BuildPacket(RepeatText(type_variantarray || U32(1), 1023) || type_int || U32(1))));
+  TestEQLike("error:*nested too deeply*", ReadPacketInVM(BuildPacket(RepeatText(type_variantarray || U32(1), 1024) || type_int || U32(1))));
+  TestEQLike("error:*nested too deeply*", ReadPacketInVM(BuildPacket(RepeatText(type_variantarray || U32(1), 200000) || type_int || U32(1))));
+
+  // Column list
+  FOREVERY (INTEGER64 columncount FROM [ 2i64, 1073741824i64, 4294967295i64 ])
+    TestEQLike("error:*number of columns*", ReadPacketInVM(BuildPacket(type_int || U32(1), [ columns := U32(columncount) || "\x00" ])));
+  TestEQLike("error:*truncated*", ReadPacketInVM(BuildPacket(type_int || U32(1), [ columns := U32(1) || "\x05A" ])));
+
+  // Section sizes. In the first two the sum of the sizes matches when it overflows 32 resp. 64 bits
+  STRING validdata := type_int || U32(42);
+  TestEQLike("error:*size does not match*", ReadPacketInVM(BuildPacket(validdata, [ columnssize := 4294967295i64, datasize := 7i64 ])));
+  TestEQLike("error:*size does not match*", ReadPacketInVM(BuildPacket(validdata, [ datasize := 100i64, blobsectionsize := -94i64 ])));
+  TestEQLike("error:*size does not match*", ReadPacketInVM(BuildPacket(validdata, [ blobsectionsize := 1i64 ])));
+
+  // Blob section
+  TestEQLike("error:*blob section too small*", ReadPacketInVM(BuildPacket(validdata, [ blobsection := "x" ])));
+  FOREVERY (INTEGER64 blobcount FROM [ 2i64, 536870912i64, 536870913i64, 4294967295i64 ])
+    TestEQLike("error:*blob section too small for the number of blobs*", ReadPacketInVM(BuildPacket(validdata, [ blobsection := U32(blobcount) || U64(0) ])));
+  FOREVERY (INTEGER64 bloblength FROM [ 5i64, 4294967300i64, -1i64 ])
+    TestEQLike("error:*Not enough blob data*", ReadPacketInVM(BuildPacket(type_blob || U32(1), [ blobsection := U32(1) || U64(bloblength) || "blob" ])));
+  TestEQLike("error:*illegal blob id*", ReadPacketInVM(BuildPacket(type_blob || U32(2), [ blobsection := U32(1) || U64(4) || "blob" ])));
+
+  // Packets may not refer to files on disk
+  STRING path := "/etc/passwd";
+  TestEQLike("error:*may not refer to files on disk*", ReadPacketInVM(BuildPacket(type_blob || U32(1),
+      [ format := 6, blobsection := U32(1) || U64(10) || U32(Length(path)) || path ])));
+
+  // The non-packet format
+  TestEQ("ok:" || TypeID(INTEGER), ReadPacketInVM("\x02" || U32(0) || type_int || U32(1), "__HS_MARSHALREADFROMBLOB"));
+  TestEQLike("error:*array length*", ReadPacketInVM("\x02" || U32(0) || type_intarray || U32(0x7FFFFFFF), "__HS_MARSHALREADFROMBLOB"));
+  TestEQLike("error:*truncated*", ReadPacketInVM("\x02" || U32(0) || type_blob || U32(100) || "blob", "__HS_MARSHALREADFROMBLOB"));
+}
+
+RunTestFrameWork(
+    [ PTR TestMalformedPackets()
+    ],
+    [ usedatabase := FALSE
+    ]);

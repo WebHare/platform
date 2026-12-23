@@ -597,6 +597,13 @@ void VarMemory::DeleteHeapBuffer  (HeapId heap_id)
         }
 }
 
+unsigned VarMemory::GetElementsBufferSize(uint64_t count, unsigned eltsize)
+{
+        if (count > SharedPool::MaxPoolSize / eltsize)
+            ThrowInternalError("Cannot store " + Blex::AnyToString(count) + " elements in a single variable");
+        return static_cast<unsigned>(count * eltsize);
+}
+
 void*  VarMemory::WriteableBuffer(VarBackedType *var, unsigned newsize,bool preserve_contents)
 {
         if (var->bufpos!=SharedPool::AllocationUnused)
@@ -629,7 +636,7 @@ void VarMemory::Clear(VarId id)
 
 void VarMemory::InternalSetRecord (VarId id, unsigned length, VariableTypes::Type type)
 {
-        VarRecord *var = &RecycleVariable(id,type,length*sizeof(RecordColumn))->data.record;
+        VarRecord *var = &RecycleVariable(id,type,GetElementsBufferSize(length, sizeof(RecordColumn)))->data.record;
         assert(length <= VarRecord::CountMask);
         var->numcells = length;
 
@@ -870,8 +877,9 @@ void VarMemory::MakeRecordWritable(VarId record_id, signed newlength)
                 if (static_cast<int32_t>(var->numcells) == newlength)
                     return;
                 unsigned oldlen = var->numcells;
+                // Update numcells only when we have the space: if the allocation throws, the record must stay valid
+                RecordColumn *newcolumn=static_cast<RecordColumn *>(WriteableBuffer(&var->backed, GetElementsBufferSize(newlength, sizeof(RecordColumn)), true));
                 var->numcells = newlength;
-                RecordColumn *newcolumn=static_cast<RecordColumn *>(WriteableBuffer(&var->backed, newlength * sizeof(RecordColumn), true));
                 // Initialize new elements
                 for (signed idx = oldlen; idx != newlength; ++idx)
                 {
@@ -1565,8 +1573,9 @@ void VarMemory::ArrayInitialize(VarId id, int length,VariableTypes::Type arrayty
 {
         assert(arraytype&VariableTypes::Array);
 
-        VarArray *var = &RecycleVariable(id,arraytype,length*sizeof(VarId))->data.array;
-        var->numelements=std::max(0,length);
+        length = std::max(0, length);
+        VarArray *var = &RecycleVariable(id,arraytype,GetElementsBufferSize(length, sizeof(VarId)))->data.array;
+        var->numelements=length;
 
         if (length)
         {
@@ -1582,16 +1591,17 @@ VarId VarMemory::ArrayElementAppend (VarId array_id)
 
         /* ADDME: As an optimzation, MakeArrayWritable and extending array could be combined */
         MakeArrayWritable(array_id);                            //Make sure that we can write
-        VarId newid=InternalNewHeapVariable();                  //Create new variable
 
+        //Expand the array to its new size. Do this first: if it throws, the array must stay valid
         VarArray *var=&GetVarWritePtr(array_id)->data.array;    //Obtain array elements
-        ++var->numelements;                                     //Increase array in length
+        VarId *array=static_cast<VarId*>(WriteableBuffer(&var->backed,GetElementsBufferSize(uint64_t(var->numelements)+1, sizeof(VarId)),true));
 
-        //Expand the array to its new size
-        VarId *array=static_cast<VarId*>(WriteableBuffer(&var->backed,var->numelements*sizeof(VarId),true));
+        VarId newid=InternalNewHeapVariable();                  //Create new variable
+        var=&GetVarWritePtr(array_id)->data.array;              //Creating a variable may have moved the array variable
 
         //Insert the new ID into the array
-        array[var->numelements-1]=newid;
+        array[var->numelements]=newid;
+        ++var->numelements;                                     //Increase array in length
 
         return newid;
 }
@@ -1601,14 +1611,14 @@ VarId VarMemory::ArrayElementInsert (VarId array_id, int before)
 
         /* ADDME: As an optimzation, MakeArrayWritable and extending array could be combined */
         MakeArrayWritable(array_id);                            //Make sure that we can write
-        VarId newid=InternalNewHeapVariable();                  //Create new variable
 
-        //Obtain array itself
+        //Expand the array to its new size. Do this first: if it throws, the array must stay valid
         VarArray *var =&GetVarWritePtr(array_id)->data.array;
-        ++var->numelements;
+        VarId *array=static_cast<VarId*>(WriteableBuffer(&var->backed,GetElementsBufferSize(uint64_t(var->numelements)+1, sizeof(VarId)),true));
 
-        //Expand the array to its new size
-        VarId *array=static_cast<VarId*>(WriteableBuffer(&var->backed,var->numelements*sizeof(VarId),true));
+        VarId newid=InternalNewHeapVariable();                  //Create new variable
+        var=&GetVarWritePtr(array_id)->data.array;              //Creating a variable may have moved the array variable
+        ++var->numelements;
 
         //Make room for the new element
         memmove( &array[before+1], &array[before], sizeof(*array) * ((var->numelements-1)-before));
@@ -1677,22 +1687,31 @@ void VarMemory::ArrayResize(VarId array_id, int newsize)
         }
         else if (var->numelements < unsigned(newsize))
         {
-                // Get array bits, and update size
-                VarArray *var=&GetVarWritePtr(array_id)->data.array;
+                // Expand the array to its new size. Update numelements only when we have the space: if the allocation throws,
+                // the array must stay valid
                 unsigned current = var->numelements;
-                var->numelements = newsize;
-
-                //Expand the array to its new size
-                VarId *array=static_cast<VarId*>(WriteableBuffer(&var->backed,var->numelements*sizeof(VarId),true));
+                VarId *array=static_cast<VarId*>(WriteableBuffer(&var->backed,GetElementsBufferSize(newsize, sizeof(VarId)),true));
 
                 VariableTypes::Type inittype = ToNonArray(GetType(array_id));
 
                 // Set and init new variables.
-                for (; current != unsigned(newsize); ++current)
+                try
                 {
-                        array[current] = InternalNewHeapVariable();
-                        InitVariable(array[current], inittype);
+                        while (current != unsigned(newsize))
+                        {
+                                VarId newid = InternalNewHeapVariable();
+                                array[current++] = newid;
+                                InitVariable(newid, inittype);
+                        }
                 }
+                catch (...)
+                {
+                        // Only keep the elements that exist
+                        GetVarWritePtr(array_id)->data.array.numelements = current;
+                        throw;
+                }
+                // Look up the variable again, creating the elements may have moved it
+                GetVarWritePtr(array_id)->data.array.numelements = newsize;
         }
 }
 
@@ -2205,10 +2224,22 @@ VarMemory::VarStore* VarMemory::RecycleVariableInternal (VarStore *buf,VariableT
         {
                 SharedPool::Allocation newpos;
 
-                if (is_backed) //We already have a buffer, reuse it!
-                    newpos=backings.MakePrivate(buf->data.anybackedtype.bufpos, bufsize, false);
-                else //No buffer yet, so obtain a new buffer
-                    newpos=backings.Allocate(bufsize,bufsize);
+                try
+                {
+                        if (is_backed) //We already have a buffer, reuse it!
+                            newpos=backings.MakePrivate(buf->data.anybackedtype.bufpos, bufsize, false);
+                        else //No buffer yet, so obtain a new buffer
+                            newpos=backings.Allocate(bufsize,bufsize);
+                }
+                catch (...)
+                {
+                        // The old contents have already been destroyed, make sure that isn't done again
+                        if (is_backed)
+                            backings.ReleaseReference(buf->data.anybackedtype.bufpos);
+                        buf->data.anybackedtype.bufpos=SharedPool::AllocationUnused;
+                        buf->type=VariableTypes::Uninitialized;
+                        throw;
+                }
 
                 VARMEMPROF(if (backings.GetTotalLength() > prof->maxbackingsize)
                                prof->maxbackingsize=backings.GetTotalLength());

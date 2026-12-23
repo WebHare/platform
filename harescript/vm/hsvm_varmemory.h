@@ -247,6 +247,9 @@ class BLEXLIB_PUBLIC VarMemory
         /** Delete an element on the heap */
         void  DeleteHeapBuffer(HeapId heap_id);
 
+        /** Calculate the size of a buffer with a number of elements. Throws if that is too big for the backing pool */
+        static unsigned GetElementsBufferSize(uint64_t count, unsigned eltsize);
+
         void* WriteableBuffer(VarBackedType *var, unsigned newsize,bool preserve_contents);
 
         /** Check if a VarID is stored on the heap */
