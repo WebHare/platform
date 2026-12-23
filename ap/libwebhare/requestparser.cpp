@@ -55,7 +55,11 @@ char const*  ParseQuotedString(char const*  begin, char const*  end, std::string
                     return begin+1;
 
                 if (*begin=='\\' && !ignore_escaping) //escape next character
-                    ++begin;
+                {
+                        ++begin;
+                        if (begin==end) //nothing left to escape
+                            break;
+                }
 
                 output->push_back(*begin);
         }
