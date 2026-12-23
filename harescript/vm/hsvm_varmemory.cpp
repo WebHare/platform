@@ -634,22 +634,36 @@ void VarMemory::Clear(VarId id)
 //
 //---------------------------------------------------------------------------
 
+void VarMemory::AppendNewRecordCells(VarId id, RecordColumn *columns, unsigned newlength)
+{
+        unsigned current = GetVarReadPtr(id)->data.record.numcells;
+        try
+        {
+                // columns stays valid, as creating a heap variable doesn't change the backing store
+                for (; current != newlength; ++current)
+                {
+                        columns[current].nameid=0;
+                        columns[current].varid=InternalNewHeapVariable();
+                }
+        }
+        catch (...)
+        {
+                // Only keep the cells that exist
+                GetVarWritePtr(id)->data.record.numcells = current;
+                throw;
+        }
+        // Look up the variable again, creating the cells may have moved it
+        GetVarWritePtr(id)->data.record.numcells = newlength;
+}
+
 void VarMemory::InternalSetRecord (VarId id, unsigned length, VariableTypes::Type type)
 {
         VarRecord *var = &RecycleVariable(id,type,GetElementsBufferSize(length, sizeof(RecordColumn)))->data.record;
         assert(length <= VarRecord::CountMask);
-        var->numcells = length;
+        var->numcells = 0;
 
         if (length)
-        {
-                RecordColumn *columns=static_cast<RecordColumn *>(backings.GetWritePtr(var->backed.bufpos));
-                for (unsigned i=0; i<length; ++i)
-                {
-                        // Allocation-adres is safe on InternalNewHeapVariable()
-                        columns[i].nameid=0;
-                        columns[i].varid=InternalNewHeapVariable();
-                }
-        }
+            AppendNewRecordCells(id, static_cast<RecordColumn *>(backings.GetWritePtr(var->backed.bufpos)), length);
 }
 
 void VarMemory::RecordInitializeNull(VarId id)
@@ -876,16 +890,8 @@ void VarMemory::MakeRecordWritable(VarId record_id, signed newlength)
         {
                 if (static_cast<int32_t>(var->numcells) == newlength)
                     return;
-                unsigned oldlen = var->numcells;
-                // Update numcells only when we have the space: if the allocation throws, the record must stay valid
                 RecordColumn *newcolumn=static_cast<RecordColumn *>(WriteableBuffer(&var->backed, GetElementsBufferSize(newlength, sizeof(RecordColumn)), true));
-                var->numcells = newlength;
-                // Initialize new elements
-                for (signed idx = oldlen; idx != newlength; ++idx)
-                {
-                        newcolumn[idx].nameid=0;
-                        newcolumn[idx].varid=InternalNewHeapVariable();
-                }
+                AppendNewRecordCells(record_id, newcolumn, newlength);
                 return;
         }
 
@@ -1575,14 +1581,26 @@ void VarMemory::ArrayInitialize(VarId id, int length,VariableTypes::Type arrayty
 
         length = std::max(0, length);
         VarArray *var = &RecycleVariable(id,arraytype,GetElementsBufferSize(length, sizeof(VarId)))->data.array;
-        var->numelements=length;
+        var->numelements=0;
 
         if (length)
         {
                 VarId *array=static_cast<VarId*>(backings.GetWritePtr(var->backed.bufpos));
 
-                for (signed i=0; i<length; ++i)
-                    array[i]=InternalNewHeapVariable();
+                signed current = 0;
+                try
+                {
+                        for (; current != length; ++current)
+                            array[current]=InternalNewHeapVariable();
+                }
+                catch (...)
+                {
+                        // Only keep the elements that exist
+                        GetVarWritePtr(id)->data.array.numelements = current;
+                        throw;
+                }
+                // Look up the variable again, creating the elements may have moved it
+                GetVarWritePtr(id)->data.array.numelements = length;
         }
 }
 VarId VarMemory::ArrayElementAppend (VarId array_id)
