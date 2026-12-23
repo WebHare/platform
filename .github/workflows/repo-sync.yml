@@ -22,9 +22,12 @@ jobs:
     name: Sync branches to configured repositories
     steps:
       - name: Fetch repository source history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # Fetches all history and branches required for syncing
+          fetch-depth: 0
+          # Otherwise checkout stores this repository's GITHUB_TOKEN as an extra header for github.com, which overrides the
+          # tokens in the WHBUILD_SYNCTARGETS URLs and makes pushes to other (private) GitHub repositories fail
+          persist-credentials: false
 
       - name: Push specific branches to destination
         env:
