@@ -2281,8 +2281,15 @@ export class Locator {
             return false;
           }
         } break;
-      case 'br':
       case 'node':
+        { // a block the caller refuses (eg. an embedded object) can also be found directly, when the locator is next to it at block level
+          if (options.checkblock && !options.checkblock(res.data)) {
+            this.assign(original);
+            return false;
+          }
+          --this.offset;
+        } break;
+      case 'br':
         {
           --this.offset;
         } break;
@@ -2339,8 +2346,16 @@ export class Locator {
             return false;
           }
         } break;
-      case 'br':
       case 'node':
+        { // a block the caller refuses (eg. an embedded object) can also be found directly, when the locator is next to it at block level
+          if (options.checkblock && !options.checkblock(res.data)) {
+            this.assign(original);
+            return false;
+          }
+          ++this.offset;
+          break;
+        }
+      case 'br':
         {
           ++this.offset;
           break;
