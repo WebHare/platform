@@ -454,6 +454,7 @@ MACRO TestSafeEndpointPaths() {
   TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wrd/%2e%2e/wrd/authtest/accessruleaccounts/"));
   TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh/./x"));
   TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh//x"));
+  TestEq(FALSE, IsWHSafePublicEndpoint(serverroot || ".wh/#/../../wrd/authtest/accessruleaccounts/"));
 
   //A path through a public prefix that the webserver resolves to a protected path must still require a login
   FOREVERY(STRING path FROM
