@@ -468,8 +468,9 @@ PUBLIC MACRO RunRequest(RECORD ARRAY errors, STRING error_groupid, BOOLEAN isweb
     RETURN;
   }
 
-  /* The websocket transport passes binary packets to the native unmarshaller, which isn't hardened against malicious data.
-     Only offer it to services that require a WebHare account, and refuse before accepting the websocket or reading any packet */
+  /* The websocket transport passes binary packets to the native unmarshaller. That validates them, but as defense in depth
+     we don't let anonymous users reach it. Only offer it to services that require a WebHare account, and refuse before
+     accepting the websocket or reading any packet */
   IF (iswebsocket AND NOT servicedef.require_whauth) {
     AddHTTPHeader("Status", "403 Websocket transport not accepted", FALSE);
     SendWebFile(StringToBlob("Websocket connections are only accepted by services that require a WebHare account"));

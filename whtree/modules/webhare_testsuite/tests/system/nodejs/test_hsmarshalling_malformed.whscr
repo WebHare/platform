@@ -7,20 +7,17 @@ LOADLIB "wh::internal/interface.whlib";
 
 LOADLIB "mod::system/lib/testframework.whlib";
 
-STRING FUNCTION CreatePacketMarshalDataString(VARIANT data)
-{
+STRING FUNCTION CreatePacketMarshalDataString(VARIANT data) {
   INTEGER str := CreateStream();
   __HS_MARSHALPACKETWRITETO(str, data);
   RETURN BlobToString(MakeBlobFromStream(str));
 }
 
-STRING FUNCTION U32(INTEGER64 val)
-{
+STRING FUNCTION U32(INTEGER64 val) {
   RETURN EncodePacket("val:L", [ val := val ]);
 }
 
-STRING FUNCTION U64(INTEGER64 val)
-{
+STRING FUNCTION U64(INTEGER64 val) {
   RETURN EncodePacket("val:b", [ val := val ]);
 }
 
@@ -32,8 +29,7 @@ STRING FUNCTION U64(INTEGER64 val)
     @cell options.blobsectionsize Override the size of the blob section in the header
     @cell options.columnssize Override the size of the column data in the header
     @cell options.datasize Override the size of the data in the header */
-STRING FUNCTION BuildPacket(STRING data, RECORD options DEFAULTSTO DEFAULT RECORD)
-{
+STRING FUNCTION BuildPacket(STRING data, RECORD options DEFAULTSTO DEFAULT RECORD) {
   options := ValidateOptions(
       [ columns := ""
       , blobsection := ""
@@ -54,8 +50,7 @@ STRING FUNCTION BuildPacket(STRING data, RECORD options DEFAULTSTO DEFAULT RECOR
 }
 
 /// Reads a packet in a separate VM, as an invalid packet aborts the VM. Returns the output, or the first error
-STRING FUNCTION ReadPacketInVM(STRING packet, STRING func DEFAULTSTO "__HS_MARSHALPACKETREADFROMBLOB")
-{
+STRING FUNCTION ReadPacketInVM(STRING packet, STRING func DEFAULTSTO "__HS_MARSHALPACKETREADFROMBLOB") {
   RECORD res := TestCompileAndRun(`<?wh
     LOADLIB "wh::files.whlib";
     LOADLIB "wh::internal/interface.whlib";
@@ -65,9 +60,8 @@ STRING FUNCTION ReadPacketInVM(STRING packet, STRING func DEFAULTSTO "__HS_MARSH
   RETURN RecordExists(res.errors) ? "error:" || res.errors[0].message : res.output;
 }
 
-MACRO TestMalformedPackets()
-{
-  STRING type_int := "\x10", type_string := "\x22", type_blob := "\x40", type_record := "\x21", type_object := "\x23", type_weakobject := "\x24", type_serializedobject := "\x2F";
+MACRO TestMalformedPackets() {
+  STRING type_int := "\x10", type_string := "\x22", type_blob := "\x40", type_record := "\x21", type_object := "\x23", type_serializedobject := "\x2F";
   STRING type_variantarray := "\x81", type_intarray := "\x90", type_recordarray := "\xA1", type_weakobjectarray := "\xA4", type_serializedobjectarray := "\xAF";
 
   // First make sure BuildPacket builds what we think it does
@@ -105,6 +99,25 @@ MACRO TestMalformedPackets()
   TestEQ("ok:" || TypeID(VARIANT ARRAY), ReadPacketInVM(BuildPacket(RepeatText(type_variantarray || U32(1), 1023) || type_int || U32(1))));
   TestEQLike("error:*nested too deeply*", ReadPacketInVM(BuildPacket(RepeatText(type_variantarray || U32(1), 1024) || type_int || U32(1))));
   TestEQLike("error:*nested too deeply*", ReadPacketInVM(BuildPacket(RepeatText(type_variantarray || U32(1), 200000) || type_int || U32(1))));
+
+  // The writer has the same limit, so the sender gets the error
+  FOREVERY (RECORD test FROM [ [ depth := 1023, expect := "ok" ], [ depth := 1024, expect := "error:*nested too deeply*" ] ])
+    FOREVERY (STRING innermost FROM [ "42", "INTEGER[42]" ]) {
+      // An integer array is one more level than an integer
+      INTEGER arrays := test.depth - (innermost = "42" ? 0 : 1);
+      RECORD res := TestCompileAndRun(`<?wh
+        LOADLIB "wh::files.whlib";
+        LOADLIB "wh::internal/interface.whlib";
+        VARIANT v := ${innermost};
+        FOR (INTEGER i := 0; i < ${arrays}; i := i + 1)
+          v := VARIANT[ v ];
+        INTEGER str := CreateStream();
+        __HS_MARSHALPACKETWRITETO(str, v);
+        v := __HS_MARSHALPACKETREADFROMBLOB(MakeBlobFromStream(str));
+        PRINT("ok");
+      ?>`);
+      TestEQLike(test.expect, RecordExists(res.errors) ? "error:" || res.errors[0].message : res.output, `${innermost} ${arrays}`);
+    }
 
   // Column list
   FOREVERY (INTEGER64 columncount FROM [ 2i64, 1073741824i64, 4294967295i64 ])

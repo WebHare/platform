@@ -224,8 +224,8 @@ class BLEXLIB_PUBLIC Marshaller
 
         std::map<VarId, VarId> objectmarshaldata;
 
-        /// Current nesting depth of MarshalReadInternal
-        unsigned read_depth;
+        /// Current nesting depth of MarshalReadInternal or CalculateVarLength
+        unsigned depth;
 
         /// Number of array elements without any data read by the current ReadInternal
         uint64_t read_empty_elements;

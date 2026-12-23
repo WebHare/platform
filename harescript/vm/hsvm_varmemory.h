@@ -405,6 +405,10 @@ class BLEXLIB_PUBLIC VarMemory
         VMProf *prof;
 #endif
 */
+        /** Add cells to a record, up to a new length. If that throws, the record contains the cells created so far
+            @param columns Buffer of the record, with room for newlength cells */
+        void AppendNewRecordCells(VarId id, RecordColumn *columns, unsigned newlength);
+
         void InternalSetRecord  (VarId id, unsigned length, VariableTypes::Type type);
         VarId RecordCellRefByNameCreate (VarId record_id, ColumnNameId num, bool create, bool exclusive);
 

@@ -19,11 +19,40 @@ static uint32_t const MarshalLibraryFormatType = 4;
 static uint32_t const MarshalFormatType_largeblobs = 5;
 static uint32_t const MarshalFormatType_diskpaths = 6;
 
-/// Maximum nesting depth when reading. Reading is recursive, and VMs run on threads with a small stack
-static unsigned const MaxReadDepth = 1024;
+/// Maximum nesting depth. Marshalling is recursive, and VMs run on threads with a small stack
+static unsigned const MaxDepth = 1024;
 
 /// Maximum number of array elements that don't take any space in the data (eg. default objects), per read
 static unsigned const MaxReadEmptyElements = 1024 * 1024;
+
+namespace
+{
+
+/// Keeps track of the nesting depth, also when an exception is thrown
+class DepthGuard
+{
+    private:
+        unsigned &depth;
+
+        DepthGuard(DepthGuard const &) = delete;
+        DepthGuard& operator=(DepthGuard const &) = delete;
+
+    public:
+        explicit DepthGuard(unsigned &_depth)
+        : depth(_depth)
+        {
+                if (depth >= MaxDepth)
+                    ThrowInternalError("Data to marshal or unmarshal is nested too deeply, at most " + Blex::AnyToString(MaxDepth) + " levels are supported");
+                ++depth;
+        }
+
+        ~DepthGuard()
+        {
+                --depth;
+        }
+};
+
+} // End of anonymous namespace
 
 // --------------------------------------------------------------------------
 //
@@ -394,7 +423,7 @@ Marshaller::Marshaller(VirtualMachine *_vm, MarshalMode::Type _mode)
 , marshaldecoder_fptr(0)
 , library_column_list(0)
 , library_column_encoder(0)
-, read_depth(0)
+, depth(0)
 , read_empty_elements(0)
 {
 }
@@ -412,7 +441,7 @@ Marshaller::Marshaller(StackMachine &_stackm, MarshalMode::Type _mode)
 , marshaldecoder_fptr(0)
 , library_column_list(0)
 , library_column_encoder(0)
-, read_depth(0)
+, depth(0)
 , read_empty_elements(0)
 {
         assert(_mode != MarshalMode::All && _mode != MarshalMode::AllClonable);
@@ -498,6 +527,9 @@ Blex::FileOffset Marshaller::AnalyzeInternal(VarId var, bool to_packet)
 
 Blex::FileOffset Marshaller::CalculateVarLength(VarId var, bool to_packet, VariableTypes::Type type)
 {
+        // Refuse data the reader won't accept here, so the sender gets the error
+        DepthGuard depthguard(depth);
+
         if (type & VariableTypes::Array)
         {
                 // Element count
@@ -520,7 +552,11 @@ Blex::FileOffset Marshaller::CalculateVarLength(VarId var, bool to_packet, Varia
                         // See if the variable has a fixed length. If so, we are done very quickly
                         unsigned eltlen = FixedVariableLength(ToNonArray(type));
                         if (eltlen)
-                            return size + eltcount * eltlen;
+                        {
+                                if (eltcount)
+                                    DepthGuard eltguard(depth); // The elements are a level too
+                                return size + eltcount * eltlen;
+                        }
 
                         for (unsigned idx = 0; idx < eltcount; ++idx)
                             size += CalculateVarLength(stackm.ArrayElementRef(var, idx), to_packet, ToNonArray(type));
@@ -1134,30 +1170,6 @@ inline void EatBytes(size_t *remainingsize, uint64_t bytes)
         *remainingsize -= bytes;
 }
 
-/// Keeps track of the nesting depth, also when an exception is thrown
-class DepthGuard
-{
-    private:
-        unsigned &depth;
-
-        DepthGuard(DepthGuard const &) = delete;
-        DepthGuard& operator=(DepthGuard const &) = delete;
-
-    public:
-        explicit DepthGuard(unsigned &_depth)
-        : depth(_depth)
-        {
-                if (depth >= MaxReadDepth)
-                    ThrowInternalError("Marshal data is nested too deeply, at most " + Blex::AnyToString(MaxReadDepth) + " levels are supported");
-                ++depth;
-        }
-
-        ~DepthGuard()
-        {
-                --depth;
-        }
-};
-
 }
 
 void Marshaller::CheckArrayLength(VariableTypes::Type elttype, uint32_t eltcount, size_t remainingsize, MarshalPacket *packet)
@@ -1178,7 +1190,7 @@ void Marshaller::CheckArrayLength(VariableTypes::Type elttype, uint32_t eltcount
 
 uint8_t const * Marshaller::MarshalReadInternal(VarId var, VariableTypes::Type type, uint8_t const *ptr, size_t *remainingsize, Blex::PodVector< ColumnNameId > const &nameids, MarshalPacket *packet)
 {
-        DepthGuard depthguard(read_depth);
+        DepthGuard depthguard(depth);
 
         if (type & VariableTypes::Array)
         {
