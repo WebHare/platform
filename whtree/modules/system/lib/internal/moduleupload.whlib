@@ -1,0 +1,53 @@
+<?wh
+/** Installing a module from an uploaded archive (eg. through the admin service's UploadModule RPC) */
+
+LOADLIB "mod::system/lib/internal/moduleimexport.whlib";
+LOADLIB "mod::system/lib/internal/cluster/logging.whlib";
+
+
+/** Add or replace a module. The caller must have verified that whoever installs the module is allowed to (eg. is a sysop)
+    @param modulename Name of the module
+    @param moduledata Archive with the contents of the new module
+    @param auditcontext Who installs the module, for the audit log. Leave empty to log the current effective user @includecelldef %LogAuditEventBy.auditcontext
+    @return Result of the installation
+    @cell(boolean) return.success Whether the module was installed without errors
+    @cell(boolean) return.uploaded Whether we tried to install the module
+    @cell(string) return.code 'ERRORS', 'WARNINGS' or empty
+    @cell(string array) return.errors Errors
+    @cell(string array) return.warnings Warnings */
+PUBLIC RECORD FUNCTION InstallModuleArchive(STRING modulename, BLOB moduledata, RECORD auditcontext DEFAULTSTO DEFAULT RECORD) {
+  RECORD moduleinfo := SELECT * FROM GetInstalledModulesOverview(FALSE) WHERE ToUppercase(name)=ToUppercase(modulename);
+  IF(RecordExists(moduleinfo) AND NOT moduleinfo.isinstalled) {
+    RETURN
+        [ success :=  FALSE
+        , uploaded := FALSE
+        , code :=     "ERRORS"
+        , errors :=   [ "Module '" || modulename || "' is not an installed module, and cannot be replaced" ]
+        , warnings := DEFAULT STRING ARRAY
+        ];
+  }
+
+  RECORD result := ImportModule(moduledata);
+
+  LogAuditEventBy(
+      "system:modules", auditcontext, CELL
+      [ action :=       "install"
+      , module :=       result.name
+      , version :=      result.fullversion
+      , result.path
+      , result.manifestdata
+      , result.orgmanifestdata
+      ]);
+
+  RETURN
+      [ success :=      LENGTH(result.errors) = 0
+      , code :=         LENGTH(result.errors) = 0
+                            ? LENGTH(result.warnings) = 0
+                                  ? ""
+                                  : "WARNINGS"
+                            : "ERRORS"
+      , errors :=       result.errors
+      , warnings :=     result.warnings
+      , uploaded :=     TRUE
+      ];
+}
