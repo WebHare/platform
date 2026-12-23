@@ -156,6 +156,24 @@ void TestCookies(unsigned *passed, unsigned *failed)
         }
 }
 
+void TestValidHosts(unsigned *passed, unsigned *failed)
+{
+        Blex::ComplexFileSystem tempfs;
+        for (const char *host : {"localhost", "www.example.com:8080", "[::1]:443", "under_score.example.com", "xn--bcher-kva.example", "localhost \t", ""})
+        {
+                try {
+                        RequestParser parser(tempfs);
+                        Feed(parser, std::string("GET / HTTP/1.1\r\nHost: ") + host + "\r\n\r\n", 4096);
+                        Check(parser.IsProtocolSane() && parser.GetErrorCode() == RequestParser::ErrorNone, "valid host rejected");
+                        ++*passed;
+                        std::cout << "PASS host '" << host << "'\n";
+                } catch (std::exception const &e) {
+                        ++*failed;
+                        std::cout << "FAIL host '" << host << "' " << e.what() << "\n";
+                }
+        }
+}
+
 struct LimitCase
 {
         const char *name;
@@ -306,6 +324,13 @@ int main(int argc, char **argv)
                 {"chunk-leading-zeroes", "Transfer-Encoding: ChUnKeD \r\n", "0003\r\nabc\r\n00\r\n\r\n", Expected::Complete},
                 {"form-trailers", "Content-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: chunked\r\n", hexlength.str() + "\r\n" + form + "\r\n0\r\nContent-Type: text/plain\r\nHost: invalid.example\r\n\r\n", Expected::Complete, true},
                 {"length", "Content-Length: 3\r\n", "abc", Expected::Complete},
+                {"host-path", "Host: localhost/.wh/x\r\n", "", Expected::RejectHeaders},
+                {"host-port-path", "HOST: localhost:80/.wh/x?\r\n", "", Expected::RejectHeaders},
+                {"host-query", "Host: localhost?x\r\n", "", Expected::RejectHeaders},
+                {"host-fragment", "Host: localhost#x\r\n", "", Expected::RejectHeaders},
+                {"host-backslash", "Host: localhost\\x\r\n", "", Expected::RejectHeaders},
+                {"host-userinfo", "Host: user@localhost\r\n", "", Expected::RejectHeaders},
+                {"host-space", "Host: local host\r\n", "", Expected::RejectHeaders},
                 {"equal-lengths", "Content-Length: 3\r\nContent-Length: 3\r\n", "abc", Expected::Complete},
                 {"length-ows", "Content-Length:\t3 \t\r\n", "abc", Expected::Complete},
                 {"conflicting-lengths", "Content-Length: 4\r\nContent-Length: 3\r\n", "abc", Expected::RejectHeaders},
@@ -383,6 +408,7 @@ int main(int argc, char **argv)
         TestStorageFailures(&passed, &failed);
         TestCookies(&passed, &failed);
         TestLimits(&passed, &failed);
+        TestValidHosts(&passed, &failed);
         std::cout << "RESULT passed=" << passed << " failed=" << failed << "\n";
         return failed ? 1 : 0;
 }
