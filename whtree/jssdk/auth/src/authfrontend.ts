@@ -37,7 +37,11 @@ export async function getRequestUser(req: WebRequest, pathname: string, wrdSchem
     return getUserForAccessToken(accessToken, wrdSchema);
 
   // Fallback on cookies, but only if WRDAuth is configured to the correct schema
-  const info = await getApplyTesterForURL(req.getOriginURL(pathname)!);
+  const originURL = req.getOriginURL(pathname);
+  if (!originURL)
+    return null;
+
+  const info = await getApplyTesterForURL(originURL);
   const wrdauth = await info?.getWRDAuth();
 
   if (wrdauth?.wrdSchema === wrdSchema.tag)

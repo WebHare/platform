@@ -23,7 +23,9 @@ LOADLIB "mod::system/lib/webserver.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
 LOADLIB "mod::system/lib/internal/cluster/logging.whlib";
 LOADLIB "mod::system/lib/internal/dbschema.whlib";
+LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
 LOADLIB "mod::system/lib/internal/webserver/auth.whlib";
+LOADLIB "mod::system/lib/internal/webserver/confighelpers.whlib";
 LOADLIB "mod::system/lib/internal/whcore_interface.whlib";
 LOADLIB "mod::system/lib/services.whlib";
 
@@ -346,6 +348,40 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
     RETURN mail;
   }
 
+  /** Get a version of a URL that is safe to mail to someone other than the current visitor. The visitor picks the hostname of the current request, and
+      with a wildcard alias that can be any hostname matching it. If that hostname isn't explicitly configured, or the URL uses http: where
+      the webserver has a https: base URL, switch to the webserver's own base URL (or an alias, if the base URL has a wildcard hostname).
+      The base URL of the rescue webserver is always 127.0.0.1, so there we switch to the webserver that hosts the WebHare backend
+      @param url URL based on the current request, or explicitly set by our caller
+      @return URL to use in the mail */
+  PUBLIC STRING FUNCTION __GetMailableURL(STRING url) {
+    IF(NOT IsRequest())
+      RETURN url;
+
+    url := ResolveToAbsoluteURL(GetRequestURL(), url);
+    IF(NOT __IsHostOfCurrentRequest(url))
+      RETURN url; //not taken from the current request
+
+    RECORD hostinginfo := GetHostedSites();
+    IF(IsExplicitlyHostedURL(hostinginfo, url))
+      RETURN url;
+
+    INTEGER webserver := GetClientWebserver();
+    IF(webserver = whwebserverconfig_rescuewebserverid) {
+      webserver := SELECT AS INTEGER outputweb FROM system.sites WHERE id = whconstant_whfsid_webharebackend;
+      IF(webserver = 0)
+        THROW NEW Exception(`Cannot mail a link to the rescue webserver: the WebHare backend isn't hosted on another webserver`);
+    }
+
+    RECORD host := SELECT * FROM hostinginfo.hosts WHERE hosts.id = webserver;
+    IF(NOT RecordExists(host))
+      THROW NEW Exception(`Cannot find the base URL of webserver #${webserver}`);
+    STRING origin := GetExplicitWebserverOrigin(host);
+    IF(origin = "")
+      THROW NEW Exception(`Cannot mail a link to webserver '${host.baseurl}': it needs a base URL or alias without wildcards`);
+    RETURN `${origin}/${UnpackURL(url).urlpath}`; //not ResolveToAbsoluteURL: it takes a path starting with '//' as a hostname
+  }
+
   /** Handles requesting a password reset link for a forgotten password. Sends an e-mail if a user with his email address is known.
       @param email E-mail address of the user
       @cell options.currenturl URL of the login page
@@ -357,6 +393,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
                                ], options);
     IF(options.currenturl = "")
       options.currenturl := GetFormRequestURL();
+    options.currenturl := this->__GetMailableURL(options.currenturl);
 
     //ADDME queue the password reset through a managed task, so it always takes the same amount of time (at least the processing part) and we can dedupe/rate limit easier
     INTEGER match := this->accounttype->Search(this->wrdschema->accountemailtag, email, [matchcase := FALSE]);

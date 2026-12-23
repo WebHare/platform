@@ -48,6 +48,11 @@ PUBLIC RECORD FUNCTION RPC_TestRateLimit(RECORD options)
   RETURN [accepted := TRUE];
 }
 
+/** @short Get the result of GetWebOriginURL for the current request */
+PUBLIC STRING FUNCTION RPC_GetWebOriginURL(STRING path) {
+  RETURN GetWebOriginURL(path);
+}
+
 /** @short Answer difficult questions by reflecting them to the questioneer */
 PUBLIC STRING FUNCTION RPC_Echo(STRING indata)
 {

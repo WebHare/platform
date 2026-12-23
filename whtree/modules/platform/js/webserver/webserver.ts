@@ -1,11 +1,11 @@
 import { coreWebHareRouter, getHSWebserverTarget } from '@webhare/router/src/corerouter';
-import type { HTTPMethod, WebRequest } from '@webhare/router';
+import type { HTTPMethod } from '@webhare/router';
 import * as env from "@webhare/env";
 import type * as net from 'node:net';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import { type Configuration, type Port, type Host, initialconfig } from "./webconfig";
-import { IncomingWebRequest } from "@webhare/router/src/request";
+import { checkHostedOrigin, IncomingWebRequest } from "@webhare/router/src/request";
 import { BackendServiceConnection, runBackendService } from '@webhare/services';
 import type { WebHareService } from '@webhare/services';
 import { loadlib } from '@webhare/harescript';
@@ -56,7 +56,7 @@ export class WebServerPort {
     this.server.close();
   }
 
-  buildWebRequest(req: http.IncomingMessage, body?: ArrayBuffer | null): { port: WebServerPort; localAddress: string; webreq: WebRequest } {
+  buildWebRequest(req: http.IncomingMessage, body?: ArrayBuffer | null): { port: WebServerPort; localAddress: string; webreq: IncomingWebRequest } {
     let remoteIp = req.socket.remoteAddress || '';
     let proto = this.port.privatekey ? "https" : "http";
     // eslint-disable-next-line @typescript-eslint/no-this-alias
@@ -141,6 +141,8 @@ export class WebServerPort {
 
       //TODO timeouts, separate VMs, whatever a Robust webserver Truly Requires
       const { port, webreq, localAddress } = this.buildWebRequest(req, body.buffer);
+      //With an overrideHost, webreq.url doesn't have the host the visitor used
+      webreq.hasHostedOrigin = await checkHostedOrigin(webreq.headers, webreq.url, this.overrideHost ? req.headers.host : undefined);
       const response = await coreWebHareRouter(port, webreq, localAddress || getLocalAddress(req));
       res.statusCode = response.status;
 
