@@ -3,10 +3,13 @@ import { compareSharpImages } from "@mod-webhare_testsuite/tests/system/nodejs/d
 import { createSharpImage } from "@webhare/deps";
 import { getSharpResizeOptions } from "@mod-platform/js/cache/imgcache";
 import { createQRCode, createdResizedSharpImage, resizeImage } from "@webhare/graphics";
-import { ResourceDescriptor } from "@webhare/services";
-import { createSharpImageFromBlob } from "@webhare/services/src/descriptor";
+import { ResourceDescriptor, WebHareBlob } from "@webhare/services";
+import { analyzeImage, createSharpImageFromBlob } from "@webhare/services/src/descriptor";
 import { getKMeansPalette } from "@webhare/services/src/kmeans-palette";
 import * as test from "@webhare/test-backend";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 
 test.runTests([
   "Resize images",
@@ -210,6 +213,23 @@ test.runTests([
     //TIFFs keep their media type
     const tiff = await source.clone().tiff().toBuffer();
     test.eqPartial({ width: 64, height: 32, mediaType: "image/tiff", extension: ".tif", dominantColor: /^#/ }, (await ResourceDescriptor.from(tiff, { getDominantColor: true })).getMetadata());
+
+    //A disk blob can be a part of a file. Don't analyze the whole file then
+    const partialPath = `${await fs.mkdtemp(path.join(os.tmpdir(), "test-graphics-"))}/partial`;
+    try {
+      const red = await (await createSharpImage({ create: { width: 10, height: 10, channels: 3, background: "#ff0000" } })).png().toBuffer();
+      await fs.writeFile(partialPath, Buffer.concat([red, tiff]));
+      const both = await WebHareBlob.fromDisk(partialPath);
+      test.eqPartial({ width: 10, mediaType: "image/png", dominantColor: "#FF0000" }, await analyzeImage(both.slice(0, red.length) as WebHareBlob, true));
+      test.eqPartial({ width: 64, mediaType: "image/tiff" }, await analyzeImage(both.slice(red.length) as WebHareBlob, true));
+
+      //libvips interprets a [...] at the end of a path as options
+      const bracketPath = path.join(path.dirname(partialPath), "photo [1]");
+      await fs.writeFile(bracketPath, red);
+      test.eqPartial({ width: 10, mediaType: "image/png", dominantColor: "#FF0000" }, await analyzeImage(await WebHareBlob.fromDisk(bracketPath), true));
+    } finally {
+      await fs.rm(path.dirname(partialPath), { recursive: true });
+    }
 
     //We decode BMPs ourselves, and check their dimensions before allocating memory for them
     test.eqPartial({ width: 2, height: 2, format: "raw" }, await (await createSharpImageFromBlob(new Blob([makeBMPHeader(2, 2), Buffer.alloc(16)]))).metadata());

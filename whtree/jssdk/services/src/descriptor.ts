@@ -2,7 +2,7 @@ import { encodeHSON, decodeHSON, Marshaller, HareScriptType, getHareScriptResour
 import { dateToParts, type ValidDateTimeSources } from "@webhare/hscompat/src/datetime.ts";
 import { pick, slugify, throwError, typedEntries, typedFromEntries, type MaybePromise } from "@webhare/std";
 import * as crypto from "node:crypto";
-import { WebHareBlob } from "./webhareblob";
+import { WebHareBlob, type WebHareDiskBlob } from "./webhareblob";
 import { basename, extname } from "node:path";
 import { isAbsoluteResource, toFSPath } from "./resources";
 import { createSharpImage, type Sharp, type SharpMetadata } from "@webhare/deps";
@@ -468,10 +468,9 @@ export async function createRawBufferFromBMP(image: Blob | string, options?: { m
     if (header[0] === 0x42 && header[1] === 0x4D) //'B' 'M' - Bitmap
       return decodeBMP(await readFile(image), options);
   } else {
-    const data = await image.arrayBuffer();
-    const header = new Uint8Array(data.slice(0, 2));
+    const header = new Uint8Array(await image.slice(0, 2).arrayBuffer()); //don't read the whole image if it isn't a bitmap
     if (header[0] === 0x42 && header[1] === 0x4D) //'B' 'M' - Bitmap
-      return decodeBMP(Buffer.from(data), options); //TODO avoid copy?
+      return decodeBMP(Buffer.from(await image.arrayBuffer()), options); //TODO avoid copy?
   }
   return null;
 }
@@ -541,13 +540,27 @@ async function findDominantColor(img: Sharp): Promise<string> {
   return palette.length ? colorToHex(palette[0]) : "transparent";
 }
 
+/** Get the path of a blob that is exactly one file on disk, so sharp can read that file without us loading it into memory
+    @returns The path, or null if the blob isn't on disk or is only a part of the file
+*/
+async function getWholeFilePath(image: WebHareBlob): Promise<string | null> {
+  if (getWHType(image) !== "WebHareDiskBlob")
+    return null;
+  const { path, offset, size } = image as WebHareDiskBlob;
+  //libvips would interpret a [...] at the end of a path as loader options
+  return !offset && !path.endsWith("]") && (await stat(path)).size === size ? path : null;
+}
+
+/** Get the dimensions, media type and optionally the dominant color of an image.
+    @returns The metadata, or an empty object if the image can't be read (eg. corrupt or too large to scan)
+*/
 export async function analyzeImage(image: WebHareBlob, getDominantColor: boolean): Promise<Partial<ResourceMetadata>> {
   if (image.size >= MaxImageScanSize)
     return {}; //too large to scan
 
   let metadata, dominantColor;
   try {
-    const img = await openSharpImageFromBlob(image);
+    const img = await openSharpImageFromBlob(await getWholeFilePath(image) ?? image);
     metadata = await img.metadata();
     //Still report the dimensions of an image that's too expensive to decode, but don't decode it to find its dominant color
     if (getDominantColor && !getImageDimensionsError(metadata))
