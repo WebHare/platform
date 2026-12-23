@@ -6,6 +6,7 @@
 LOADLIB "wh::internal/graphics.whlib";
 LOADLIB "wh::graphics/core.whlib";
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::internal/filetypes.whlib";
 LOADLIB "wh::internal/graphics-tags.whlib";
 
 /** @short Blur canvas.
@@ -211,6 +212,25 @@ PUBLIC RECORD FUNCTION GfxResizeWrappedImageWithMethod(RECORD infile, RECORD res
   RETURN retval;
 }
 
+/// How to turn an image with a specific EXIF orientation upright: first rotate 360-rotation, then unmirror
+RECORD FUNCTION GetOrientationTransform(INTEGER orientation) {
+  RETURN [ mirrored := [FALSE,TRUE,FALSE,TRUE,TRUE,FALSE,TRUE,FALSE][orientation - 1]
+         , rotation := [0,0,180,180,270,270,90,90][orientation - 1]
+         ];
+}
+
+/// Get the rotation and mirroring to undo after DrawLib opened a PNG or TIFF image
+RECORD FUNCTION GetPNGOrTIFFRotationInformation(RECORD fileinfo) {
+  INTEGER orientation := __GetPNGOrTIFFOrientation(fileinfo.data, fileinfo.mimetype);
+  IF(orientation >= 5 AND fileinfo.width != ScanBlob(fileinfo.data).width)
+    RETURN DEFAULT RECORD; //Scanned before ScanBlob applied the orientation: these are the dimensions of the unrotated image
+
+  //libtiff already applies the mirroring part of the orientation, but never swaps rows and columns
+  IF(fileinfo.mimetype = "image/tiff")
+    orientation := [1,1,1,1,5,7,5,7][orientation - 1];
+  RETURN GetOrientationTransform(orientation);
+}
+
 //Based on MakeJPEGFile
 RECORD FUNCTION GetJPEGRotationInformation(BLOB jpeg) {
   INTEGER filehandle := OpenBlobAsFile(jpeg);
@@ -245,14 +265,12 @@ RECORD FUNCTION GetJPEGRotationInformation(BLOB jpeg) {
     IF (segmentinfo.start = 255 AND segmentinfo.type = 225 AND Substring(segmentdata,4,6) = "Exif\0\0") { //An APP1 EXIF data block
       SetFilePointer(filehandle, filepos+10);
       STRING exifdata := ReadFrom(filehandle, segmentinfo.len-8);
-      RECORD ARRAY tags := __ParseTIFFTags(PTR ReadEXIFData(exifdata, #1, #2));
-      RECORD orientation := SELECT * FROM tags WHERE tag=274 AND type=3;
+      RECORD ARRAY tags := __ReadFirstImageTags(PTR ReadEXIFData(exifdata, #1, #2));
+      RECORD orientation := SELECT * FROM tags WHERE tag=274;
 
       IF(RecordExists(orientation) AND orientation.singlevalue >= 1 AND orientation.singlevalue <= 8) {
-        //the mirror is understood to be applied before rotation. so to reverse the properties below: first rotate 360-rotation, then unmirror
         have_orientation := TRUE;
-        imginfo.mirrored := [FALSE,TRUE,FALSE,TRUE,TRUE,FALSE,TRUE,FALSE][orientation.singlevalue - 1];
-        imginfo.rotation := [0,0,180,180,270,270,90,90][orientation.singlevalue - 1];
+        imginfo := CELL[ ...imginfo, ...GetOrientationTransform(orientation.singlevalue) ];
       }
     }
 
@@ -283,6 +301,8 @@ PUBLIC RECORD FUNCTION __MyGfxResizeImageBlobWithMethod(RECORD fileinfo, RECORD 
   RECORD imginfo;
   IF(fileinfo.mimetype = "image/jpeg")
     imginfo := GetJPEGRotationInformation(fileinfo.data);
+  ELSE IF(fileinfo.mimetype IN ["image/png", "image/tiff"])
+    imginfo := GetPNGOrTIFFRotationInformation(fileinfo);
 
   //We won't be getting these from scanneddata anymore in WH6.0+
   INTEGER rotation := RecordExists(imginfo) ? imginfo.rotation : 0;
@@ -314,7 +334,7 @@ PUBLIC RECORD FUNCTION __MyGfxResizeImageBlobWithMethod(RECORD fileinfo, RECORD 
     RETURN DEFAULT RECORD;
 
   INTEGER outputcanvas;
-  IF(exactcover AND (instructions.bgcolor = 0x00FFFFFF OR NOT input_maybe_transparent) AND rotation = 0)
+  IF(exactcover AND (instructions.bgcolor = 0x00FFFFFF OR NOT input_maybe_transparent) AND rotation = 0 AND NOT mirrored)
   {
     outputcanvas := inputcanvas;
   }

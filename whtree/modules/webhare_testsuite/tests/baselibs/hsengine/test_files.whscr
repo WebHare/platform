@@ -780,6 +780,83 @@ MACRO ScanBlobTest()
       "*");
 }
 
+MACRO ScanBlobOrientationTest()
+{
+  //Width and height are those of the image as it should be shown
+  BLOB jpeg := GetHarescriptResource("mod::system/web/tests/snowbeagle.jpg"); //428x284
+  FOREVERY(STRING format FROM [ "jpeg", "png", "tiff" ])
+    FOREVERY(INTEGER orientation FROM [ 1, 3, 6, 8 ])
+    {
+      BLOB image := CallJS("mod::webhare_testsuite/tests/jssdk/services/data/convert-image.ts#convertImage", jpeg, format, CELL[ orientation ]);
+      TestEqMembers([ mimetype := "image/" || format
+                    , width := orientation >= 5 ? 284 : 428
+                    , height := orientation >= 5 ? 428 : 284
+                    , rotation := 0
+                    ], ScanBlob(image), "*", `${format} with orientation ${orientation}`);
+    }
+}
+
+/// Create TIFF data without any pixels, only the tags of one or more images
+STRING FUNCTION MakeTIFFTags(RECORD ARRAY images) {
+  STRING data := "II*\0" || EncodePacket("start:L", [ start := 8 ]);
+  FOREVERY(RECORD image FROM images) {
+    data := data || EncodePacket("num:S", [ num := Length(image.tags) ]);
+    FOREVERY(RECORD tag FROM image.tags)
+      data := data || EncodePacket("tag:S,type:S,count:L,value:L", tag);
+    data := data || EncodePacket("next:L", [ next := #image < Length(images) - 1 ? Length(data) + 4 : 0 ]);
+  }
+  RETURN data;
+}
+
+STRING FUNCTION MakePNGChunk(STRING type, STRING data) {
+  RETURN EncodePacket("len:P", [ len := Length(data) ]) || type || data || "CRC?";
+}
+
+/// Create a 2000x1000 PNG without any pixels
+BLOB FUNCTION MakePNGWithEXIF(STRING exifdata) {
+  RETURN StringToBlob("\x89PNG\r\n\x1a\n" || MakePNGChunk("IHDR", EncodePacket("width:P,height:P,bitdepth:C,color:C", [ width := 2000, height := 1000, bitdepth := 8, color := 2 ]) || "\0\0\0") || MakePNGChunk("eXIf", exifdata) || MakePNGChunk("IDAT", ""));
+}
+
+/// Create a 2000x1000 JPEG without any pixels
+BLOB FUNCTION MakeJPEGWithEXIF(STRING exifdata) {
+  RETURN StringToBlob("\xFF\xD8\xFF\xE1" || EncodePacket("len:N", [ len := Length(exifdata) + 8 ]) || "Exif\0\0" || exifdata
+                      || "\xFF\xC0" || EncodePacket("len:N,bits:C,height:N,width:N,components:C", [ len := 17, bits := 8, height := 1000, width := 2000, components := 3 ]) || RepeatText("\0", 9));
+}
+
+MACRO ScanBlobDamagedOrientationTest() {
+  RECORD ARRAY dimensions := [ [ tag := 256, type := 3, count := 1, value := 2000 ], [ tag := 257, type := 3, count := 1, value := 1000 ] ];
+  RECORD sideways := [ tag := 274, type := 3, count := 1, value := 6 ];
+  INTEGER minint := -2147483647 - 1; //0x80000000
+
+  FOREVERY(RECORD testcase FROM [
+    [ title := "sideways", images := [ [ tags := dimensions CONCAT [ sideways ] ] ], width := 1000 ],
+    [ title := "sideways, as a 32-bit value", images := [ [ tags := dimensions CONCAT [ CELL[ ...sideways, type := 4 ] ] ] ], width := 1000 ],
+    [ title := "only the second image is sideways", images := [ [ tags := dimensions ], [ tags := dimensions CONCAT [ sideways ] ] ], width := 2000 ],
+    [ title := "corrupt offset", images := [ [ tags := [ [ tag := 270, type := 2, count := 100, value := minint ] ] CONCAT dimensions CONCAT [ sideways ] ] ], width := 1000 ],
+    [ title := "corrupt length", images := [ [ tags := [ [ tag := 270, type := 2, count := 2147483647, value := 8 ] ] CONCAT dimensions CONCAT [ sideways ] ] ], width := 1000 ],
+    [ title := "corrupt orientation", images := [ [ tags := dimensions CONCAT [ CELL[ ...sideways, value := 9 ] ] ] ], width := 2000 ]
+  ]) {
+    STRING tags := MakeTIFFTags(testcase.images);
+    TestEqMembers([ mimetype := "image/tiff", width := testcase.width, height := 3000 - testcase.width ], ScanBlob(StringToBlob(tags)), "*", `TIFF: ${testcase.title}`);
+    TestEqMembers([ mimetype := "image/png", width := testcase.width, height := 3000 - testcase.width ], ScanBlob(MakePNGWithEXIF(tags)), "*", `PNG: ${testcase.title}`);
+    TestEqMembers([ mimetype := "image/jpeg", width := testcase.width, height := 3000 - testcase.width ], ScanBlob(MakeJPEGWithEXIF(tags)), "*", `JPEG: ${testcase.title}`);
+  }
+
+  //Corrupt offsets of the tags themselves
+  FOREVERY(INTEGER start FROM [ minint, -1, 0, 100000, 2147483647 ]) {
+    STRING tags := "II*\0" || EncodePacket("start:L", CELL[ start ]) || Substring(MakeTIFFTags([ [ tags := dimensions CONCAT [ sideways ] ] ]), 8);
+    TestEqMembers([ mimetype := "image/tiff", width := 0, height := 0 ], ScanBlob(StringToBlob(tags)), "*", `TIFF: tags at ${start}`);
+    TestEqMembers([ mimetype := "image/png", width := 2000, height := 1000 ], ScanBlob(MakePNGWithEXIF(tags)), "*", `PNG: tags at ${start}`);
+    TestEqMembers([ mimetype := "image/jpeg", width := 2000, height := 1000 ], ScanBlob(MakeJPEGWithEXIF(tags)), "*", `JPEG: tags at ${start}`);
+  }
+
+  //We stop looking for EXIF data after 1000 chunks
+  STRING exifchunk := MakePNGChunk("eXIf", MakeTIFFTags([ [ tags := [ sideways ] ] ]));
+  STRING pngheader := "\x89PNG\r\n\x1a\n" || MakePNGChunk("IHDR", EncodePacket("width:P,height:P,bitdepth:C,color:C", [ width := 2000, height := 1000, bitdepth := 8, color := 2 ]) || "\0\0\0");
+  TestEqMembers([ width := 1000, height := 2000 ], ScanBlob(StringToBlob(pngheader || RepeatText(MakePNGChunk("tEXt", ""), 900) || exifchunk)), "*");
+  TestEqMembers([ width := 2000, height := 1000 ], ScanBlob(StringToBlob(pngheader || RepeatText(MakePNGChunk("tEXt", ""), 1100) || exifchunk)), "*");
+}
+
 MACRO TestRelativePath()
 {
   TestEq("c", ResolveToRelativePath("/a/b/", "/a/b/c"));
@@ -894,6 +971,8 @@ BufferFilepointertest();
 ZlibTest();
 ArchiveEncodingTest();
 ScanBlobTest();
+ScanBlobOrientationTest();
+ScanBlobDamagedOrientationTest();
 TestRelativePath();
 TestModTimes();
 TestNulInPaths();

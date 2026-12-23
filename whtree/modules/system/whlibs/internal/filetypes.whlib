@@ -72,11 +72,61 @@ RECORD FUNCTION MakeAnalyzedImage(BLOB imgdata)
               ];
 }
 
+/// Get the EXIF orientation (1-8) from the tags of an image, 1 (upright) if not set or invalid
+INTEGER FUNCTION GetOrientationFromTags(RECORD ARRAY tags) {
+  INTEGER orientation := SELECT AS INTEGER singlevalue FROM tags WHERE tag = 274;
+  RETURN orientation >= 1 AND orientation <= 8 ? orientation : 1;
+}
+
+INTEGER FUNCTION GetPNGOrientation(INTEGER filehandle, INTEGER filelen) {
+  //Look for EXIF data in the chunks before the image data. A chunk is a length, type, data and a 4 byte CRC
+  INTEGER filepos := 8;
+  FOR(INTEGER numchunks := 0; numchunks < 1000 AND filepos < filelen; numchunks := numchunks + 1) { //real images only have a few, don't spend time on crafted ones
+    SetFilePointer(filehandle, filepos);
+    RECORD chunk := DecodePacket("len:P,type:a4", ReadFrom(filehandle, 8));
+    IF(NOT RecordExists(chunk) OR chunk.type = "IDAT" OR chunk.len < 0 OR chunk.len > filelen - filepos)
+      BREAK;
+    IF(chunk.type = "eXIf") {
+      //The orientation is near the start of the data. Limit what we read, as a chunk can be as large as the file
+      STRING exifdata := ReadFrom(filehandle, chunk.len > 65536 ? 65536 : chunk.len);
+      RETURN GetOrientationFromTags(__ReadFirstImageTags(PTR ReadEXIFData(exifdata, #1, #2)));
+    }
+    filepos := filepos + 12 + chunk.len;
+  }
+  RETURN 1;
+}
+
+/** Get the EXIF orientation of a PNG or TIFF image
+    @param image Image data
+    @param mimetype Type of the image
+    @return Orientation (1-8), 1 (upright) if not set or if the image has another type */
+PUBLIC INTEGER FUNCTION __GetPNGOrTIFFOrientation(BLOB image, STRING mimetype) {
+  IF(mimetype NOT IN ["image/png", "image/tiff"])
+    RETURN 1;
+
+  INTEGER filehandle := OpenBlobAsFile(image);
+  TRY {
+    IF(mimetype = "image/png")
+      RETURN GetPNGOrientation(filehandle, Length(image));
+    RETURN GetOrientationFromTags(__ReadFirstImageTags(PTR ReadFromTIFF(filehandle, #1, #2)));
+  } FINALLY {
+    __HS_CloseFile(filehandle);
+  }
+}
+
+/// Swap width and height if the orientation tells to rotate the image by 90 or 270 degrees
+RECORD FUNCTION ApplyOrientation(RECORD imginfo, INTEGER orientation)
+{
+  IF(orientation >= 5)
+    RETURN CELL[ ...imginfo, width := imginfo.height, height := imginfo.width ];
+  RETURN imginfo;
+}
+
 RECORD FUNCTION MakeTIFFFile(STRING header, INTEGER filehandle)
 {
   RECORD filedata := MakeFile("image/tiff");
 
-  RECORD ARRAY tiff_fields := __ParseTIFFTags(PTR ReadFromTIFF(filehandle, #1, #2));
+  RECORD ARRAY tiff_fields := __ReadFirstImageTags(PTR ReadFromTIFF(filehandle, #1, #2));
   filedata.imginfo := [ height := SELECT AS INTEGER singlevalue FROM tiff_fields WHERE tag = 257 AND TypeId(singlevalue)=TypeId(INTEGER)
                       , width := SELECT AS INTEGER singlevalue FROM tiff_fields WHERE tag = 256 AND TypeId(singlevalue)=TypeId(INTEGER)
                       , bpp := SELECT AS INTEGER singlevalue FROM tiff_fields WHERE tag = 258 AND TypeId(singlevalue)=TypeId(INTEGER)
@@ -84,6 +134,7 @@ RECORD FUNCTION MakeTIFFFile(STRING header, INTEGER filehandle)
                       , mirrored := FALSE
                       , refpoint := DEFAULT RECORD
                       ];
+  filedata.imginfo := ApplyOrientation(filedata.imginfo, GetOrientationFromTags(tiff_fields));
 
   RETURN filedata;
 }
@@ -110,7 +161,7 @@ RECORD FUNCTION MakeGIFFile(STRING header)
   INSERT CELL rotation := 0, mirrored := FALSE, refpoint := DEFAULT RECORD INTO filedata.imginfo;
   RETURN filedata;
 }
-RECORD FUNCTION MakePNGFile(STRING header)
+RECORD FUNCTION MakePNGFile(STRING header, INTEGER filehandle, INTEGER filelen)
 {
   RECORD filedata := MakeFile("image/png");
   RECORD pngheader := DecodePacket(":@16,width:P,height:P,bitdepth:C,color:C", header);
@@ -124,6 +175,8 @@ RECORD FUNCTION MakePNGFile(STRING header)
                       , mirrored := FALSE
                       , refpoint := DEFAULT RECORD
                       ];
+
+  filedata.imginfo := ApplyOrientation(filedata.imginfo, GetPNGOrientation(filehandle, filelen));
 
   RETURN filedata;
 }
@@ -169,8 +222,8 @@ RECORD FUNCTION MakeJPEGFile(STRING header, INTEGER filehandle, INTEGER filelen)
     {
       SetFilePointer(filehandle, filepos+10);
       STRING exifdata := ReadFrom(filehandle, segmentinfo.len-8);
-      RECORD ARRAY tags := __ParseTIFFTags(PTR ReadEXIFData(exifdata, #1, #2));
-      RECORD orientation := SELECT * FROM tags WHERE tag=274 AND type=3;
+      RECORD ARRAY tags := __ReadFirstImageTags(PTR ReadEXIFData(exifdata, #1, #2));
+      RECORD orientation := SELECT * FROM tags WHERE tag=274;
 
       IF(RecordExists(orientation) AND orientation.singlevalue >= 1 AND orientation.singlevalue <= 8)
       {
@@ -413,7 +466,7 @@ PUBLIC RECORD FUNCTION __DetectFileType(BLOB filedata, STRING filename)
     ELSE IF(Left(fileheader,3) = "\xFF\xD8\xFF")
       filetype := MakeJPEGFile(fileheader, filehandle, Length(filedata));
     ELSE IF(fileheader LIKE "\x89PNG\r\n\x1a\n*")
-      filetype := MakePNGFile(fileheader);
+      filetype := MakePNGFile(fileheader, filehandle, Length(filedata));
     ELSE IF(fileheader LIKE "BM????\0\0\0\0*")
       filetype := MakeBitmapFile(fileheader);
     ELSE IF(Left(fileheader,4)="II*\0" OR Left(fileheader,4)="MM\0*")
