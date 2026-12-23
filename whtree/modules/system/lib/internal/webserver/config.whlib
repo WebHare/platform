@@ -484,12 +484,9 @@ STATIC OBJECTTYPE WebConfigBuilder <
 
           INSERT webservicerule INTO rules AT END;
 
-          rule := this->GetBaseRule("/wh_services.whsock/" || mod.name || "/" || def.name, webservice_priority, filename || ":" || node->linenum);
+          // The same rules for websockets
+          webservicerule.path := "/wh_services.whsock/" || mod.name || "/" || def.name;
           webservicerule.matchtype := 0; //exact
-
-          IF (def.require_whauth)
-            webservicerule.extauthscript := "mod::system/scripts/internal/auth/rpc.whscr";
-          webservicerule.limitservers := allhosts;
 
           INSERT webservicerule INTO rules AT END;
 

@@ -515,6 +515,20 @@ MACRO TestValidateModuleDef()
   res := ValidateSingleFile("mod::webhare_testsuite/moduledefinition.xml", [ overridedata := moduledef_wrdschemainvalid ]);
   TestEq([[ line := 5, message := `Cannot find \'mod::webhare_testsuite/nosuchwrdschema.xml\'` ]
          ], SELECT line, message FROM res.messages WHERE type="error" ORDER BY line,message)  ;
+
+  BLOB moduledef_accesscheckonly := StringToBlob(`<?xml version="1.0" encoding="UTF-8"?>
+  <module xmlns="http://www.webhare.net/xmlns/system/moduledefinition">
+    <meta><version>1.0.0</version></meta>
+    <services>
+      <webservice name="nocheck" library="lib/webservicetest.whlib" transports="jsonrpc"><accesscheck /></webservice>
+      <webservice name="checkonly" library="lib/webservicetest.whlib" transports="jsonrpc"><accesscheck><requireright right="system:sysop" /></accesscheck></webservice>
+      <webservice name="both" library="lib/webservicetest.whlib" transports="jsonrpc" requirewhaccount="true"><accesscheck><requireright right="system:sysop" /></accesscheck></webservice>
+    </services>
+  </module>`);
+
+  res := ValidateSingleFile("mod::webhare_testsuite/moduledefinition.xml", [ overridedata := moduledef_accesscheckonly ]);
+  TestEq([[ line := 6, message := `Webservice 'checkonly' has an <accesscheck> but no requirewhaccount="true", so it refuses everyone who isn't already logged in by another access rule` ]
+         ], SELECT line, message FROM res.messages WHERE type="warning" ORDER BY line,message);
 }
 
 MACRO TestSiteProfiles()
