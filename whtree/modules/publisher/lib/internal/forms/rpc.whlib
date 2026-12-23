@@ -7,6 +7,7 @@ LOADLIB "mod::platform/lib/captcha/captchamgmt.whlib";
 LOADLIB "mod::publisher/lib/forms/api.whlib";
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
 LOADLIB "mod::publisher/lib/internal/forms/support.whlib";
+LOADLIB "mod::publisher/lib/internal/forms/uploadratelimit.whlib";
 LOADLIB "mod::system/lib/cache.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/mailer.whlib";
@@ -39,6 +40,69 @@ PUBLIC RECORD FUNCTION RPC_FormSubmit(RECORD submitinfo)
   submitres.errors :=  SELECT name := Objectexists(comp) ? comp->name : "", message, metadata FROM submitres.errors;
   submitres.warnings :=  SELECT name := Objectexists(comp) ? comp->name : "", message, metadata FROM submitres.warnings;
   RETURN submitres;
+}
+
+/// Maximum length of the path to an uploaded file. Visitors choose the path and looking up a long one takes a lot of time
+CONSTANT INTEGER max_upload_fieldpath_length := 500;
+
+/** Find a field by its full name in the fields below another field, at any depth
+    @param parent Field to search below
+    @param fullname Full name of the field, eg. 'contacts.passport'
+    @return The field, a default object if there is none */
+OBJECT FUNCTION FindSubfield(OBJECT parent, STRING fullname) {
+  FOREVERY(OBJECT child FROM parent->GetChildComponents()) {
+    OBJECT found := ToUppercase(child->name) = ToUppercase(fullname) ? child : FindSubfield(child, fullname);
+    IF(ObjectExists(found))
+      RETURN found;
+  }
+  RETURN DEFAULT OBJECT;
+}
+
+/** Find the field that a file in the submitted values belongs to
+    @param form The form
+    @param fieldpath Where the browser found the file in the form's value: the names of the fields and the ids or
+        positions of the rows leading to it, separated by dots. Eg. 'photo.0.file' or 'contacts.2.passport.0.file'
+    @return The deepest field on that path, a default object if the path doesn't start with a field */
+OBJECT FUNCTION GetFieldForUpload(OBJECT form, STRING fieldpath) {
+  STRING ARRAY toks := Tokenize(fieldpath, ".");
+  OBJECT field;
+  WHILE(Length(toks) > 0) {
+    /* Field names can contain dots themselves (eg. the subfields of a composed field), so try the longest name first.
+       What follows a field is a row, and only then the name of the next field. The full name of a field in a row starts
+       with the name of the array, but doesn't contain the row */
+    OBJECT found;
+    FOR(INTEGER namelength := Length(toks); namelength > 0; namelength := namelength - 1) {
+      STRING name := Detokenize(ArraySlice(toks, 0, namelength), ".");
+      found := ObjectExists(field) ? FindSubfield(field, `${field->name}.${name}`) : form->GetFormField(name);
+      IF(ObjectExists(found)) {
+        toks := ArraySlice(toks, namelength + 1);
+        BREAK;
+      }
+    }
+    IF(NOT ObjectExists(found))
+      BREAK;
+
+    field := found;
+  }
+  RETURN field;
+}
+
+/** Request permission to upload files that a visitor added to a field. The field decides whether it accepts them
+    @param submitinfo Form target
+    @cell(string) submitinfo.field Where the file is in the form's value, see #GetFieldForUpload
+    @param manifest Manifest of the upload, from the \@webhare/upload uploader
+    @return Upload instructions for the uploader, in snake case, or a record with the reason in `refused` if the field refuses the
+      upload, see FormFieldBase::RequestFileUpload */
+PUBLIC RECORD FUNCTION RPC_RequestUpload(RECORD submitinfo, RECORD manifest) {
+  OpenPrimary();
+  CheckFormUploadRateLimit(submitinfo.url);
+  IF(Length(submitinfo.field) > max_upload_fieldpath_length)
+    THROW NEW Exception("The path to the field is too long");
+  OBJECT form := GetFormObject(submitinfo);
+  OBJECT field := GetFieldForUpload(form, submitinfo.field);
+  IF(NOT ObjectExists(field))
+    THROW NEW Exception(`No such field '${submitinfo.field}'`);
+  RETURN field->RequestFileUpload(manifest);
 }
 
 PUBLIC RECORD FUNCTION RPC_FormInvoke(RECORD submitinfo)

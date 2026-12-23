@@ -4,7 +4,7 @@ import * as dompack from 'dompack';
 import { requestFile } from "@webhare/upload";
 
 import { getTid } from "@webhare/gettid";
-import { setFieldError } from '@mod-publisher/js/forms/internal/customvalidation';
+import { getValidationState, setFieldError } from '@mod-publisher/js/forms/internal/customvalidation';
 import { getFieldDisplayName } from '@webhare/forms/src/domsupport';
 import { JSFormElement } from '@webhare/forms/src/jsformelement';
 import type { FormFileValue } from '@webhare/forms/src/types';
@@ -31,6 +31,8 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
   protected currentFiles = new Array<FormFileValue>;
   /** Maximum number of files */
   protected maxFiles;
+  /** Maximum size of a file in bytes, as set by the server. 0 if we don't know it */
+  protected maxFileSize;
 
   constructor() {
     super();
@@ -46,6 +48,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
     this.group = this.closest<HTMLElement>(".wh-form__fieldgroup");
     this.whFormsApiChecker = async () => { await this._check(); };
     this.maxFiles = parseInt(this.getAttribute("max-files")!) || 1;
+    this.maxFileSize = parseInt(this.getAttribute("max-file-size")!) || 0;
     if (this.getAttribute("value"))
       this.#setValue(JSON.parse(this.getAttribute("value")!));
 
@@ -63,7 +66,7 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
     const error = this.required && !this.isSet();
     if (error)
       setFieldError(this, getTid("publisher:site.forms.commonerrors.required"), { reportimmediately: false });
-    else
+    else if (!getValidationState(this).explicit?.serverside) //we're also invoked when we lose focus. a serverside error remains until the field changes or the form is submitted again
       setFieldError(this, "", { reportimmediately: false });
     return error;
   }
@@ -141,6 +144,11 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
       //TODO tell server it can destroy the file immediately (should have told uploadsession at the start?
       const msg = this.dataset.whAccepterror || getTid("publisher:site.forms.commonerrors.badfiletype");
       setFieldError(this, msg, { reportimmediately: true });
+      return;
+    }
+
+    if (this.maxFileSize && file.size > this.maxFileSize) { //the server would refuse the upload
+      setFieldError(this, getTid("publisher:site.forms.commonerrors.filetoolarge", String(Math.floor(this.maxFileSize / 1024 / 1024))), { reportimmediately: true });
       return;
     }
 

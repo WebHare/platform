@@ -153,7 +153,37 @@ PUBLIC ASYNC MACRO TestBuildCustomForm()
   TestEq("email", TT("autocomplete")->value);
   AWAIT ExpectScreenChange(-1, PTR TTClick(":OK"));
 
+  //Add a file field. It can set its own maximum file size, but not above the server's maximum
+  TT("doceditor->questions")->selection := RECORD[TT("doceditor->questions")->rows[0]]; //select first page
+  AWAIT ExpectScreenChange(+1, PTR TTClick(":Question", [menuitem := TRUE]));
+  TT("builtincomponents")->selection := RECORD(SELECT * FROM TT("builtincomponents")->rows WHERE name = "File");
+  AWAIT ExpectScreenChange(0, PTR TTClick(":OK"));
+  TT("title")->value := "Your file";
+  TT("name")->value := "yourfile";
+  TestEq(0, TT("tabs")->ListExtensions()[0].extension->^maxfilesize->value);
+  TestEq("100", TT("tabs")->ListExtensions()[0].extension->^maxfilesize->placeholder, "The server's default should be shown");
+  TT("tabs")->ListExtensions()[0].extension->^maxfilesize->value := 1001;
+  AWAIT ExpectAndAnswerMessageBox("OK", PTR TTClick(":OK"), [ awaitcall := TRUE, messagemask := "*at most 1000 MB*" ]);
+  TT("tabs")->ListExtensions()[0].extension->^maxfilesize->value := 25;
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":OK"));
+  TestEq("Your file", TT("doceditor->questions")->selection.title);
+
+  AWAIT ExpectScreenChange(+1, PTR TTClick("{item}:Edit"));
+  TestEq(25, TT("tabs")->ListExtensions()[0].extension->^maxfilesize->value);
+
+  //Cancelling after another setting was refused shouldn't change the limit
+  TT("tabs")->ListExtensions()[0].extension->^maxfilesize->value := 500;
+  TT("name")->value := "email";
+  AWAIT ExpectAndAnswerMessageBox("OK", PTR TTClick(":OK"), [ awaitcall := TRUE ]); //'tag already in use' message box
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":Cancel"));
+  AWAIT ExpectScreenChange(+1, PTR TTClick("{item}:Edit"));
+  TestEq("yourfile", TT("name")->value);
+  TestEq(25, TT("tabs")->ListExtensions()[0].extension->^maxfilesize->value);
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":OK"));
+  AWAIT ExpectAndAnswerMessageBox("YES", PTR TTClick(":Delete"), [ awaitcall := TRUE ]); //confirm deletion
+
   //Add another field with the same name (tag)
+  TT("doceditor->questions")->selection := RECORD(SELECT * FROM TT("doceditor->questions")->rows WHERE title = "Ëmail plz");
   AWAIT ExpectScreenChange(+1, PTR TTClick(":Question", [menuitem := TRUE]));
   TT("builtincomponents")->selection := RECORD(SELECT * FROM TT("builtincomponents")->rows WHERE name = "Email");
   AWAIT ExpectScreenChange(0, PTR TTClick(":OK"));

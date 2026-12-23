@@ -5,6 +5,7 @@
 
 LOADLIB "wh::crypto.whlib";
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::internet/urls.whlib";
 LOADLIB "wh::xml/xsd.whlib";
 
@@ -13,6 +14,8 @@ LOADLIB "mod::tollium/lib/gettid.whlib";
 LOADLIB "mod::publisher/lib/database.whlib";
 LOADLIB "mod::publisher/lib/forms/base.whlib";
 LOADLIB "mod::publisher/lib/forms/components.whlib";
+LOADLIB "mod::publisher/lib/forms/editor.whlib";
+LOADLIB "mod::publisher/lib/internal/forms/filesizelimits.whlib";
 LOADLIB "mod::system/lib/cache.whlib";
 LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/logging.whlib";
@@ -56,10 +59,37 @@ PUBLIC STRING FUNCTION __GetLinkToAttachment(STRING hash, INTEGER id) //seen som
   RETURN ResolveToAbsoluteURL(GetPrimaryWebhareInterfaceURL(),"/.wh/common/download/?type=formattachment&attachment=" || EncryptForThisServer("platform:formattachment", CELL[ hash, id ]));
 }
 
+/// Settings of file and image fields in the form editor
+PUBLIC OBJECTTYPE FormUpload EXTEND FormComponentExtensionBase
+<
+  UPDATE PUBLIC MACRO PostInitExtension() {
+    this->maxfilesize->placeholder := ToString(GetFormMaxFileSizeMB(0));
+    IF(this->node->HasAttribute("maxfilesize"))
+      this->maxfilesize->value := ParseXSInt(this->node->GetAttribute("maxfilesize"));
+  }
+
+  UPDATE PUBLIC MACRO SubmitExtension(OBJECT work) {
+    //A higher setting isn't honoured, so refuse it instead of letting the editor think the field accepts such files
+    INTEGER servermax := GetFormServerMaxFileSizeMB();
+    IF(this->maxfilesize->value < 0 OR this->maxfilesize->value > servermax)
+      work->AddErrorFor(this->maxfilesize, GetTid("publisher:formcomponents.upload.error-maxfilesize", ToString(servermax)));
+
+    IF(work->HasFailed())
+      RETURN;
+
+    IF(this->maxfilesize->value = 0)
+      this->node->RemoveAttribute("maxfilesize");
+    ELSE
+      this->node->SetAttribute("maxfilesize", ToString(this->maxfilesize->value));
+  }
+>;
+
 ///@private
 PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
 <
   RECORD ARRAY pvt_files;
+  /// Whether the browser sent us a new file that is larger than we accept. Files we already had are never refused
+  BOOLEAN pvt_gotoversizedfile;
 
   ///Acceptable mimetype masks
   PUBLIC STRING ARRAY accept; //TODO: suport extensions too?
@@ -67,6 +97,9 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
   PUBLIC STRING accepterror;
   ///Maximum # of files. Defaults to 1. Setting it to above 1 changes the value to an array (the 'files' property will always be an array)
   PUBLIC INTEGER maxfiles;
+  /** Maximum size of a file in MB. 0 (the default) selects the server's default (registry key publisher.forms.defaultmaxfilesize).
+      A field never accepts more than the server's maximum (publisher.forms.maxfilesize), see %GetMaxFileSizeMB */
+  PUBLIC INTEGER maxfilesize;
 
   PUBLIC PROPERTY value(GetValue, SetValue);
   PUBLIC PROPERTY files(GetFiles, SetFiles);
@@ -75,6 +108,27 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
   : FormFieldBase(form, parent, field)
   {
     this->maxfiles := CellExists(field,'maxfiles') ? field.maxfiles : 1;
+    this->maxfilesize := CellExists(field,'maxfilesize') ? field.maxfilesize : 0;
+  }
+
+  /** Get the maximum size of a file this field accepts
+      @return The limit in MB: %maxfilesize or the server's default, but at most the server's maximum */
+  PUBLIC INTEGER FUNCTION GetMaxFileSizeMB() {
+    RETURN GetFormMaxFileSizeMB(this->maxfilesize);
+  }
+
+  UPDATE PUBLIC STRING FUNCTION __GetUpdateError() {
+    RETURN this->pvt_gotoversizedfile ? GetTid("publisher:site.forms.commonerrors.filetoolarge", ToString(this->GetMaxFileSizeMB())) : "";
+  }
+
+  UPDATE PUBLIC RECORD FUNCTION RequestFileUpload(RECORD manifest) {
+    //One session for all files the field can still hold is the most a visitor needs
+    manifest := ValidateFormUploadManifest(manifest, this->maxfiles > 1 ? this->maxfiles : 1);
+    //The browser checks this too, but with the limit that applied when the page was generated
+    INTEGER maxfilesize := this->GetMaxFileSizeMB();
+    IF(IsFormUploadTooLarge(manifest, maxfilesize))
+      RETURN CELL[ refused := "file-too-large", maxfilesize ];
+    RETURN CallJS("mod::publisher/lib/internal/forms/uploads.ts#createFormUploadSession", manifest);
   }
 
   RECORD ARRAY FUNCTION GetFiles()
@@ -174,6 +228,7 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
                , type := "upload"
                , dataset
                , this->maxfiles
+               , maxfilesize := GetBytesForMB(this->GetMaxFileSizeMB())
                , accept := Length(this->accept) > 0 ? Detokenize(this->accept, ', ') : ""
                ];
   }
@@ -185,6 +240,9 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
         //TODO Specialize error if all masks are of type image/* and what you uploaded is not an image at all!
         IF(NOT IsAcceptableType(file.mimetype, this->accept)) //TODO explain which file, number or filename?
           work->AddErrorFor(this, GetTid("publisher:site.forms.commonerrors.badfiletype"));
+
+    IF(this->__GetUpdateError() != "") //the browser checks this too, so we only get here if someone bypasses it
+      work->AddErrorFor(this, this->__GetUpdateError());
 
     IF(Length(this->pvt_files) > this->maxfiles) //the error is not fully applicable, but how did you avoid the client side validation anyway.. this just protects our virusscan loop
       work->AddErrorFor(this, GetTid("publisher:site.forms.commonerrors.maxarray", ToString(this->maxfiles)));
@@ -217,6 +275,8 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
   {
     RECORD ARRAY setfiles;
     RECORD ARRAY infiles;
+    INTEGER64 maxbytes := GetBytesForMB(this->GetMaxFileSizeMB());
+    this->pvt_gotoversizedfile := FALSE;
     IF(TYPEID(jsdata) = TYPEID(RECORD))
       infiles := RECORD[ jsdata ]; //legacy direct submitters
     ELSE IF(TYPEID(jsdata) = TYPEID(RECORD ARRAY))
@@ -230,6 +290,12 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
       {
         IF(file.link LIKE "data:*") //Old format uploads. Race during upgrade to 5.6? or someone trying to use the file edit backend code with data: urks
         {
+          //Base64 needs 4 characters for 3 bytes. Don't even decode data that must be too large
+          IF(Length(file.link) > maxbytes * 4 / 3 + 1024)
+          {
+            this->pvt_gotoversizedfile := TRUE;
+            CONTINUE;
+          }
           INSERT CELL[ ...WrapBlob(ParseDataURL(file.link).data, file.filename)
                      , file.link
                      ] INTO setfiles AT END;
@@ -247,6 +313,11 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
       {
         //refers to an uploaded file
        RECORD upload := GetUploadedFile(file.file.token);
+       IF(Length64(upload.data) > maxbytes) //the token may come from an upload session that wasn't opened for this field
+       {
+         this->pvt_gotoversizedfile := TRUE;
+         CONTINUE;
+       }
        INSERT CELL[...WrapBlob(upload.data, file.file.name),link := ""] INTO setfiles AT END;
       }
     }
@@ -380,5 +451,6 @@ PUBLIC STATIC OBJECTTYPE UploadField EXTEND FileEditFieldBase
 PUBLIC RECORD FUNCTION ParseFormUpload(RECORD fielddef, OBJECT node, RECORD parsecontext)
 {
   INSERT CELL maxfiles := node->HasAttribute("maxfiles") ? ParseXSInt(node->GetAttribute("maxfiles")) : 1 INTO fielddef;
+  INSERT CELL maxfilesize := node->HasAttribute("maxfilesize") ? ParseXSInt(node->GetAttribute("maxfilesize")) : 0 INTO fielddef;
   RETURN fielddef;
 }

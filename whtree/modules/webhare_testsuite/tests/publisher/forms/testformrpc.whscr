@@ -1,6 +1,7 @@
 <?wh
 
 LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::files.whlib";
 LOADLIB "wh::internet/urls.whlib";
 LOADLIB "wh::javascript.whlib";
 
@@ -8,6 +9,7 @@ LOADLIB "mod::publisher/lib/control.whlib";
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
 LOADLIB "mod::publisher/lib/testframework.whlib";
 
+LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::system/lib/webserver/whdebug.whlib";
@@ -185,8 +187,147 @@ MACRO RTDImageUploadTest() {
   TestThrowsLike("*http code: 403*", PTR testfw->browser->CallJSONRPC(ResolveToAbsoluteURL(formobj->url, "/wh_services/publisher/forms"), "GetUploadedFileFinalURL", "data:image/jpeg;base64,AAAA"));
 }
 
+MACRO FileUploadTest() {
+  //We request a lot of uploads below. UploadRateLimitTest tests the limit itself
+  testfw->BeginWork();
+  WriteRegistryKey("publisher.forms.disableratelimits", AddTimeToDate(10 * 60 * 1000, GetCurrentDatetime()));
+  testfw->CommitWork();
+  OBJECT formobj := OpenTestsuiteSite()->OpenByPath("testpages/formtest");
+  WaitForPublishCompletion(formobj->id);
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1"));
+  OBJECT tester := OpenFormsapiFormTester(testfw->browser);
+
+  //Only fields that take files accept an upload, and the form must exist
+  RECORD smallfile := [ name := "small.txt", size := 1000, type := "text/plain" ];
+  TestEq(TRUE, tester->RequestUpload("file.0.file", [ files := [ smallfile ] ]).session_id != "");
+  TestEq(TRUE, tester->RequestUpload("img.0.file", [ files := [ smallfile ] ]).session_id != "");
+  TestThrowsLike("*doesn't accept uploaded files*", PTR tester->RequestUpload("rtd", [ files := [ smallfile ] ]));
+  TestThrowsLike("*No such field*", PTR tester->RequestUpload("nosuchfield.0.file", [ files := [ smallfile ] ]));
+  TestThrowsLike("*No such field*", PTR tester->RequestUpload("", [ files := [ smallfile ] ]));
+  TestThrowsLike("*", PTR testfw->browser->CallJSONRPC(ResolveToAbsoluteURL(formobj->url, "/wh_services/publisher/forms"), "RequestUpload", [ target := "this-is-not-a-form", url := "", field := "file.0.file" ], [ files := [ smallfile ] ]));
+
+  //The path to the field comes from the visitor, so its length is limited
+  TestThrowsLike("*path to the field is too long*", PTR tester->RequestUpload(RepeatText("a.", 16000), [ files := [ smallfile ] ]));
+
+  //Fields that are added at runtime or are part of a composed field accept uploads too, also in the rows of an array
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1&extrauploads=1"));
+  OBJECT extratester := OpenFormsapiFormTester(testfw->browser);
+  TestEq(TRUE, extratester->RequestUpload("extra_file.0.file", [ files := [ smallfile ] ]).session_id != "");
+  TestEq(TRUE, extratester->RequestUpload("photos.imgedit.0.file", [ files := [ smallfile ] ]).session_id != "");
+  TestThrowsLike("*Field 'photos' doesn't accept uploaded files*", PTR extratester->RequestUpload("photos.0.file", [ files := [ smallfile ] ]));
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?array=1&extrauploads=1"));
+  extratester := OpenFormsapiFormTester(testfw->browser);
+  TestEq(TRUE, extratester->RequestUpload("contacts.0.upload.0.file", [ files := [ smallfile ] ]).session_id != "");
+  TestEq(TRUE, extratester->RequestUpload("contacts.new1.photos.imgedit.0.file", [ files := [ smallfile ] ]).session_id != "");
+  TestThrowsLike("*Field 'contacts.name' doesn't accept uploaded files*", PTR extratester->RequestUpload("contacts.0.name.0.file", [ files := [ smallfile ] ]));
+
+  //A field takes as many files as it can hold
+  TestThrowsLike("*Expected 1 to 1 files*", PTR tester->RequestUpload("file.0.file", [ files := [ smallfile, smallfile ] ]));
+  TestThrowsLike("*Invalid upload manifest*", PTR tester->RequestUpload("file.0.file", [ files := RECORD[] ])); //an empty array has no type
+  TestEq(TRUE, tester->RequestUpload("files.0.file", [ files := [ smallfile, smallfile, smallfile, smallfile ] ]).session_id != "");
+  TestThrowsLike("*Expected 1 to 4 files*", PTR tester->RequestUpload("files.0.file", [ files := [ smallfile, smallfile, smallfile, smallfile, smallfile ] ]));
+
+  //The size of a file is limited by the server's default: 100 MB
+  TestEq(TRUE, tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 100 * 1024 * 1024 ]] ]).session_id != "");
+  TestEq([ refused := "file-too-large", maxfilesize := 100 ], tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 100 * 1024 * 1024 + 1 ]] ]));
+  TestEq("file-too-large", tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 3000000000i64 ]] ]).refused);
+  TestThrowsLike("*Invalid file #0*", PTR tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := "1000" ]] ]));
+  TestThrowsLike("*", PTR tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := -1 ]] ]));
+
+  //A field can lower that limit
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1&maxfilesize=1"));
+  tester := OpenFormsapiFormTester(testfw->browser);
+  TestEq(TRUE, tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1024 * 1024 ]] ]).session_id != "");
+  TestEq([ refused := "file-too-large", maxfilesize := 1 ], tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1024 * 1024 + 1 ]] ]));
+  TestThrowsLike("*Invalid image size*", PTR tester->Invoke(DEFAULT RECORD, "rtd.requestImageUpload", VARIANT[ [ files := [[ name := "kikker.jpg", size := 1024 * 1024 + 1, type := "image/jpeg" ]] ] ]));
+
+  //Or raise it, but never above the server's maximum: 1000 MB
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1&maxfilesize=5000"));
+  tester := OpenFormsapiFormTester(testfw->browser);
+  TestEq(TRUE, tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1000 * 1024 * 1024 ]] ]).session_id != "");
+  TestEq([ refused := "file-too-large", maxfilesize := 1000 ], tester->RequestUpload("file.0.file", [ files := [[ ...smallfile, size := 1000 * 1024 * 1024 + 1 ]] ]));
+
+  //A file that was uploaded elsewhere and is too large for the field is refused when the form is submitted
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1&maxfilesize=1"));
+  tester := OpenFormsapiFormTester(testfw->browser);
+  RECORD toolarge := CallJS("@mod-tollium/js/internal/tolliumcalls.ts#mockUpload", [[ filename := "toolarge.txt", data := StringToBlob(RepeatText("x", 1024 * 1024 + 1)), mimetype := "text/plain" ]])[0];
+  RECORD submitted := tester->SubmitForm([ file := [[ file := toolarge ]] ]);
+  TestEq(TRUE, RecordExists(SELECT FROM submitted.errors WHERE name = "file" AND message LIKE "*1 MB*"), EncodeHSON(submitted.errors));
+
+  //Also in a row of an array, whose fields aren't validated themselves. Lower the server's maximum, as these have no limit of their own
+  INTEGER servermaximum := ReadRegistryKey("publisher.forms.maxfilesize");
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?array=1"));
+  tester := OpenFormsapiFormTester(testfw->browser);
+  testfw->BeginWork();
+  WriteRegistryKey("publisher.forms.maxfilesize", 1);
+  testfw->CommitWork();
+  TRY {
+    //The webserver caches the limit, so it takes a moment to apply
+    DATETIME deadline := AddTimeToDate(30 * 1000, GetCurrentDatetime());
+    WHILE(TRUE) {
+      RECORD response := tester->RequestUpload("contacts.0.upload.0.file", [ files := [[ ...smallfile, size := 1024 * 1024 + 1 ]] ]);
+      IF(CellExists(response, "refused")) {
+        TestEq([ refused := "file-too-large", maxfilesize := 1 ], response);
+        BREAK;
+      }
+      TestEq(TRUE, GetCurrentDatetime() < deadline, "The lower limit doesn't seem to apply");
+      Sleep(100);
+    }
+    submitted := tester->SubmitForm([ contacts := [[ formrowid := "new0", name := "Pietje", upload := [[ file := toolarge ]] ]] ]);
+    TestEq(TRUE, RecordExists(SELECT FROM submitted.errors WHERE name = "contacts" AND message LIKE "*1 MB*"), EncodeHSON(submitted.errors));
+  } FINALLY {
+    testfw->BeginWork();
+    WriteRegistryKey("publisher.forms.maxfilesize", servermaximum);
+    testfw->CommitWork();
+  }
+}
+
+MACRO UploadRateLimitTest() {
+  OBJECT formobj := OpenTestsuiteSite()->OpenByPath("testpages/formtest");
+  TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1"));
+  OBJECT tester := OpenFormsapiFormTester(testfw->browser);
+  RECORD smallfile := [ name := "small.txt", size := 1000, type := "text/plain" ];
+
+  //Allow 3 upload requests per IP per minute. Restore the snooze and the limit afterwards, other tests need them
+  DATETIME snoozeduntil := ReadRegistryKey("publisher.forms.disableratelimits");
+  INTEGER maxhits := ReadRegistryKey("publisher.forms.ipuploads_maxhits");
+  testfw->BeginWork();
+  WriteRegistryKey("publisher.forms.disableratelimits", DEFAULT DATETIME);
+  WriteRegistryKey("publisher.forms.ipuploads_maxhits", 3);
+  testfw->CommitWork();
+
+  TRY {
+    //The limit is cached and invalidated by an event, so it takes a moment to apply. Count requests until one is refused
+    INTEGER accepted;
+    WHILE(TRUE) {
+      TRY {
+        tester->RequestUpload("file.0.file", [ files := [ smallfile ] ]);
+        accepted := accepted + 1;
+      } CATCH(OBJECT e) {
+        TestEqLike("*http code: 429*", e->what);
+        BREAK;
+      }
+      TestEq(TRUE, accepted < 100, "The rate limit doesn't seem to apply");
+    }
+    TestEq(TRUE, accepted >= 3, `Only ${accepted} upload requests were accepted`);
+
+    //Images for a rich text field count too
+    TestThrowsLike("*http code: 429*", PTR tester->Invoke(DEFAULT RECORD, "rtd.requestImageUpload", VARIANT[ [ files := [[ name := "kikker.jpg", size := 1000, type := "image/jpeg" ]] ] ]));
+
+    //Form submissions have their own limit and still work
+    TestEq(TRUE, RecordExists(tester->SubmitForm(DEFAULT RECORD)));
+  } FINALLY {
+    testfw->BeginWork();
+    WriteRegistryKey("publisher.forms.disableratelimits", snoozeduntil);
+    WriteRegistryKey("publisher.forms.ipuploads_maxhits", maxhits);
+    testfw->CommitWork();
+  }
+}
+
 RunTestFramework([ PTR TestTestsuiteForms
                  , PTR ApiTest
                  , PTR RTDImageUploadTest
+                 , PTR FileUploadTest
+                 , PTR UploadRateLimitTest
                  //, PTR TestUpload - upload code has changed too much, we'll rely on clientside testing
                  ]);
