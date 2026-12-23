@@ -1353,7 +1353,22 @@ export default class StructuredEditor extends EditorBase {
     // When pasting inside a block, overwrite the first blockstyle of the parsed contents, so the textstyle correction algorithm
     // in the parser will evict disallowed styles
     const initialblockstyle = options.inblock && block && block.blockstyle || null;
-    const parsed = this.parser.parseContainerContents(node, { ...options, initialblockstyle });
+    let parsed = this.parser.parseContainerContents(node, { ...options, initialblockstyle });
+
+    /* Content without a block of its own (plain text, inline elements) must not replace the block at whose start it's
+       inserted with a block of the default style. Parse it again with the style of that block, as the block style decides
+       which text styles are kept. An empty block is still replaced (by a block of its own style), otherwise the content
+       is inserted into the block, like we do further on in a block. The locator can also be outside the block (directly
+       before it), when the block that was there has been removed as a whole */
+    if (breakblock && !block.islist && block.blockstyle && block.contentnode.contains(locator.element) && parsed.length === 1 && parsed[0].type === "block" && parsed[0].surrogate) {
+      const upres = locator.clone().scanForward(this.getBody(), { whitespace: true });
+      const blockisempty = upres.type === "br" && upres.bogussegmentbreak;
+      if (!blockisempty) {
+        breakblock = false;
+        options.inblock = true;
+      }
+      parsed = this.parser.parseContainerContents(node, { ...options, initialblockstyle: block.blockstyle });
+    }
 
     if (debugFlags.rte)
       console.log('[rte] parsed container contents', parsed, { breakblock });
