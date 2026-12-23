@@ -350,13 +350,26 @@ class TestFramework {
       this.waitstack.splice(i, 1);
   }
 
+  /** Adds a timeout error for the deferred promise to the waitstack, without starting the timer yet
+      @returns Function that starts the timer
+  */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  prepareTimedReject(deferred: PromiseWithResolvers<any>, msg: string, timeout: number): () => void {
+    const err = this.constructErrorWithTrace(msg + ", waited for " + timeout + "ms");
+    this.waitstack.push(err);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settled = () => {
+      clearTimeout(timer);
+      this.removeFromWaitStack(err);
+    };
+    deferred.promise.then(settled, settled);
+    return () => { timer = setTimeout(() => this.throwWaitError(deferred), timeout); };
+  }
+
   /// Rejects the deferred promise with a message on a timeout
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   timedReject(deferred: PromiseWithResolvers<any>, msg: string, timeout: number) {
-    const err = this.constructErrorWithTrace(msg + ", waited for " + timeout + "ms");
-    this.waitstack.push(err);
-    setTimeout(() => this.throwWaitError(deferred), timeout);
-    deferred.promise.then(() => this.removeFromWaitStack(err), () => this.removeFromWaitStack(err));
+    this.prepareTimedReject(deferred, msg, timeout)();
   }
 
   async sendDevtoolsRequest(request: DevToolsRequest) {
@@ -930,7 +943,20 @@ class TestFramework {
     this.setCallbacks(step);
 
     const framerec = this.getFrameRecord();
-    const returnvalue = func(framerec.doc!, framerec.win!, callback!);
+
+    // Add our timeout error before invoking the test function, so waits started by that function end up above it in the waitstack
+    const startTimeout = this.prepareTimedReject(deferred, "Timeout waiting for promise returned by step.test to resolve", this.waittimeout);
+
+    let returnvalue;
+    try {
+      returnvalue = func(framerec.doc!, framerec.win!, callback!);
+    } catch (e) {
+      deferred.reject(e); //also removes our timeout from the waitstack
+      return deferred.promise;
+    }
+
+    // Start the timer after invoking the test function, so a test.wait() with the same timeout started by that function gets to report its own error first
+    startTimeout();
 
     //this.uiwasbusy = this.pageframewin && this.pageframewin.$wh && this.pageframewin.$wh.busycount > 0;
     // Resolve deferred with the returnvalue of the test function. If a promise was returned, deferred will be fulfulled
@@ -938,9 +964,6 @@ class TestFramework {
     Promise.resolve(returnvalue)
       .finally(() => this.setCallbacks(null))
       .then(() => deferred.resolve(), deferred.reject);
-
-    // Also schedule a timeout
-    this.timedReject(deferred, "Timeout waiting for promise returned by step.test to resolve", this.waittimeout);
 
     return deferred.promise;
   }
@@ -1049,6 +1072,7 @@ class TestFramework {
             this.currentwaitstack = null;
             return result;
           } finally {
+            deferred.resolve(); //settle our deferred so its timeout error is removed from the waitstack (a no-op if it already timed out)
             signals.pageload = this.waitForPageFrameLoad(framerec, { timeout: -1 }); // no timeout
             this.executeWaitFinish();
           }
