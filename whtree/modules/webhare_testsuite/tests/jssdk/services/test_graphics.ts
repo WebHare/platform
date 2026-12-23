@@ -207,6 +207,10 @@ test.runTests([
     await test.throws(/format 'webp' and 8000x7000 pixels exceeds the maximum/, () => createSharpImageFromBlob(largeWebP));
     test.eqPartial({ width: 8000, height: 7000, mediaType: "image/webp", dominantColor: null }, (await ResourceDescriptor.from(largeWebP, { getDominantColor: true })).getMetadata());
 
+    //TIFFs keep their media type
+    const tiff = await source.clone().tiff().toBuffer();
+    test.eqPartial({ width: 64, height: 32, mediaType: "image/tiff", extension: ".tif", dominantColor: /^#/ }, (await ResourceDescriptor.from(tiff, { getDominantColor: true })).getMetadata());
+
     //We decode BMPs ourselves, and check their dimensions before allocating memory for them
     test.eqPartial({ width: 2, height: 2, format: "raw" }, await (await createSharpImageFromBlob(new Blob([makeBMPHeader(2, 2), Buffer.alloc(16)]))).metadata());
     await test.throws(/BMP image of 60000x60000 pixels exceeds the maximum/, () => createSharpImageFromBlob(new Blob([makeBMPHeader(60000, 60000)])));

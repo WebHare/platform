@@ -69,7 +69,8 @@ const MapBitmapImageTypes: Record<string, string> = {
   "png": "image/png",
   "gif": "image/gif",
   "webp": "image/webp",
-  "heif": "image/avif"
+  "heif": "image/avif",
+  "tiff": "image/tiff"
 };
 
 const metadataFields = ["extension", "mediaType", "width", "height", "refPoint", "dominantColor", "hash", "fileName", "sourceFile"] as const;
