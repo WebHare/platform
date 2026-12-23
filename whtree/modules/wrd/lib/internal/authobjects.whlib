@@ -650,7 +650,8 @@ PUBLIC OBJECTTYPE WRDAuthUser EXTEND WRDAuthObject <
   }
 
   /** Returns the name of the broadcast target (for updating the frontend)
-      @long Derived from this server's secret, so only the user's own shell can listen to it
+      @long Derived from this server's secret. The tollium:apps service uses it to route 'tollium:shell.push' events
+            to the user's open shells
       @return Broadcast target identifier, or an empty string if the user has no target
   */
   PUBLIC STRING FUNCTION GetBroadcastTarget()
@@ -672,11 +673,8 @@ PUBLIC OBJECTTYPE WRDAuthUser EXTEND WRDAuthObject <
     IF (groupid = "")
       RETURN;
 
-    DATETIME now := GetCurrentDatetime();
-    BroadcastEvent("wh:eventserver", [ data := EncodeJSON( [ now := FormatISO8601Datetime(now, "day", "milliseconds"), message := message ])
-                                     , groupid := groupid
-                                     , expires := AddTimeToDate(5000, now)
-                                     ]);
+    //The tollium:apps service pushes this to the user's open shells (see mod::tollium/js/internal/tolliumapps/service.ts)
+    BroadcastEvent("tollium:shell.push", CELL[ groupid, message ]);
   }
 >;
 

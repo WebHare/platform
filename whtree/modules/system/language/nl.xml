@@ -467,7 +467,6 @@
       <text tid="timestarted">Starttijd</text>
       <text tid="title">Gebruikers</text>
       <text tid="total_appcount">Aantal applicaties</text>
-      <text tid="total_appmemory">Geheugengebruik</text>
       <text tid="total_onlineusers">Online gebruikers</text>
       <text tid="username">Gebruikernaam</text>
       <textgroup gid="menus">   <!-- monitor.users.menus -->
