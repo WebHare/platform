@@ -138,7 +138,6 @@ export abstract class FileEditElement extends JSFormElement<FormFileValue[]> {
       return; //should not even have been offered?
 
     if (!this._isAcceptableType(file.type)) {
-      //TODO tell server it can destroy the file immediately (should have told uploadsession at the start?
       const msg = this.dataset.whAccepterror || getTid("publisher:site.forms.commonerrors.badfiletype");
       setFieldError(this, msg, { reportimmediately: true });
       return;

@@ -1,6 +1,7 @@
 import type { UploadManifest, UploadInstructions } from "@webhare/upload";
-import { createUploadSession, getUploadedFile, type UploadDebugFailure, type UploadSessionOptions } from "@webhare/services";
-import { runInWork } from "@webhare/whdb";
+import { closeServerSession, createUploadSession, getUploadedFile, type UploadDebugFailure, type UploadSessionOptions } from "@webhare/services";
+import { db, runInWork } from "@webhare/whdb";
+import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import * as crypto from "node:crypto";
 import { getSignedWHDebugOptions } from "@webhare/router/src/debug";
 
@@ -19,6 +20,17 @@ export const testInvokeApi = {
     if (chunkSize)
       opts.chunkSize = chunkSize;
     return await runInWork(() => createUploadSession(manifest, opts));
+  },
+
+  /** List the ids of the upload sessions that are still open */
+  listUploadSessions: async (): Promise<string[]> => {
+    const sessions = await db<PlatformDB>().selectFrom("system.sessions").select(["sessionid"]).where("scope", "=", "platform:uploadsession").where("expires", ">", new Date).execute();
+    return sessions.map(session => session.sessionid).sort();
+  },
+
+  /** Close an upload session, as if it expired */
+  closeUploadSession: async (sessionId: string): Promise<void> => {
+    await runInWork(() => closeServerSession(sessionId));
   },
 
   getFile: async (token: string) => {

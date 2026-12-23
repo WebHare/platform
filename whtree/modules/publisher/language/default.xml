@@ -1414,6 +1414,7 @@
         <text tid="time">This is not a valid time</text>
         <text tid="unacceptableemail">This email address is not acceptable here</text>
         <text tid="upload_cannotcheck">This file cannot be uploaded as we are currently unable to verify it</text>
+        <text tid="upload_gone">This file is no longer available. Please upload it again</text>
         <text tid="upload_suspicious">This file looks suspicious and can unfortunately not be uploaded</text>
         <text tid="url">This value should be a valid url.</text>
       </textgroup>
