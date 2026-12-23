@@ -110,6 +110,52 @@ void TestStorageFailures(unsigned *passed, unsigned *failed)
                 }
         }
 }
+
+struct CookieCase
+{
+        const char *name;
+        std::string cookies;
+        std::vector<std::pair<std::string, std::string>> expected;
+};
+
+void TestCookies(unsigned *passed, unsigned *failed)
+{
+        const std::vector<CookieCase> cases = {
+                {"cookie-token", "a=b; c=d", {{"a", "b"}, {"c", "d"}}},
+                {"cookie-quoted", "a=\"b c\"; d=e", {{"a", "b c"}, {"d", "e"}}},
+                {"cookie-quoted-empty", "a=\"\"", {{"a", ""}}},
+                {"cookie-quoted-escapes", "a=\"b\\\"c\\\\\"", {{"a", "b\"c\\"}}},
+                {"cookie-quoted-unterminated", "a=\"b", {{"a", "b"}}},
+                {"cookie-quoted-only-quote", "a=\"", {{"a", ""}}},
+                {"cookie-quoted-incomplete-escape", "a=\"b\\", {{"a", "b"}}},
+                {"cookie-quoted-incomplete-escape-separator", "a=\"b\\; c=d", {{"a", "b"}, {"c", "d"}}},
+        };
+        Blex::ComplexFileSystem tempfs;
+        for (auto const &test : cases) for (std::size_t split : {std::size_t(1), std::size_t(7), std::size_t(4096)})
+        {
+                try
+                {
+                        RequestParser parser(tempfs);
+                        const std::string wire = "GET / HTTP/1.1\r\nHost: localhost\r\nCookie: " + test.cookies + "\r\n\r\n";
+                        Check(Feed(parser, wire, split) == wire.size() && !parser.IsExpectingData() && parser.IsProtocolSane(), "request with cookies not accepted");
+                        auto const &cookies = parser.GetCookies();
+                        Check(cookies.size() == test.expected.size(), "wrong number of cookies");
+                        for (auto const &expect : test.expected)
+                        {
+                                auto itr = cookies.find(expect.first);
+                                Check(itr != cookies.end() && itr->second == expect.second, "wrong cookie value");
+                        }
+                        ++*passed;
+                        std::cout << "PASS " << test.name << " split=" << split << '\n';
+                }
+                catch (std::exception const &e)
+                {
+                        ++*failed;
+                        std::cout << "FAIL " << test.name << " split=" << split << ' ' << e.what() << '\n';
+                }
+        }
+}
+
 struct LimitCase
 {
         const char *name;
@@ -335,6 +381,7 @@ int main(int argc, char **argv)
                 }
         }
         TestStorageFailures(&passed, &failed);
+        TestCookies(&passed, &failed);
         TestLimits(&passed, &failed);
         std::cout << "RESULT passed=" << passed << " failed=" << failed << "\n";
         return failed ? 1 : 0;
