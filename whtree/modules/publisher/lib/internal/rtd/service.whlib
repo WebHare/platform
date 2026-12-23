@@ -1202,7 +1202,8 @@ PUBLIC OBJECT FUNCTION CreateTempUploadedFile(RECORD wrapped)
   STRING filename := CellExists(wrapped,'filename') ? wrapped.filename : CellExists(wrapped,'name') ? wrapped.name : "";
 
   //Odd data source, eg MIME mail. backwards compatibility probably requires us to deal with this
-  IF(NOT IsCompleteScanData(wrapped))
+  //We only need the type. Don't scan an image again just because it has no dominant color: the file name could change its type
+  IF(NOT IsCompleteScanData(wrapped, [ requiredominantcolor := FALSE ]))
     wrapped := WrapBlob(wrapped.data, filename);
 
   OBJECT tempdir := GetRTETempDir();

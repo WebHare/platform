@@ -194,7 +194,7 @@ PUBLIC OBJECTTYPE FileEdit EXTEND TolliumFragmentBase <
           OR NOT CellExists(newinfo, "filename"))
         THROW NEW Exception("Not a valid file scannedblob record");
 
-      IF(NOT IsCompleteScanData(newinfo))
+      IF(NOT IsCompleteScanData(newinfo, [ requiredominantcolor := FALSE ])) //scanning again would lose eg. the refpoint
         newinfo := WrapBlob(newinfo.data, newinfo.filename);
 
       // Set fields for download.shtml
