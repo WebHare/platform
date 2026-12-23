@@ -590,11 +590,30 @@ MACRO WittyLibrarys()
   //Witty code may come from content (eg. a Witty block widget), so it may not embed files from disk
   OBJECT inlinewitty := NEW WittyTemplate("HTML");
   inlinewitty->LoadCodeDirect("[embed direct::/etc/passwd:]");
-  TestThrowsLike("*'direct::' resources is not allowed*", PTR CaptureRun(inlinewitty, DEFAULT RECORD));
+  TestThrowsLike("*Cannot embed*only mod::, wh:: and relative paths*", PTR CaptureRun(inlinewitty, DEFAULT RECORD));
   inlinewitty := NEW WittyTemplate("HTML");
   inlinewitty->LoadCodeDirect("[embed DIRECT::/etc/passwd#]");
-  TestThrowsLike("*'direct::' resources is not allowed*", PTR CaptureRun(inlinewitty, DEFAULT RECORD));
-  TestThrowsLike("*'direct::' resources is not allowed*", PTR CaptureRun(script, [ bla := PTR EmbedWittyComponent("direct::/etc/passwd:") ]));
+  TestThrowsLike("*Cannot embed*only mod::, wh:: and relative paths*", PTR CaptureRun(inlinewitty, DEFAULT RECORD));
+  TestThrowsLike("*Cannot embed*only mod::, wh:: and relative paths*", PTR CaptureRun(script, [ bla := PTR EmbedWittyComponent("direct::/etc/passwd:") ]));
+
+  //Only mod::, wh:: and relative paths can be embedded
+  TestEq("Test: compJE", TrimWhitespace(CaptureRun(script, [ bla := PTR EmbedWittyComponent("mod::system/whlibs/tests/test2.witty:comp") ])));
+  FOREVERY(STRING path FROM [ "site::mysite/test2.witty", "whfs::/test2.witty", "storage::system/test2.witty", "direct::/tmp/test2.witty", "DIRECT::/tmp/test2.witty", "inline::test" ]) {
+    TestThrowsLike("*Cannot embed*only mod::, wh:: and relative paths*", PTR CaptureRun(script, [ bla := PTR EmbedWittyComponent(path || ":comp") ]));
+    TestThrowsLike("*Cannot embed*only mod::, wh:: and relative paths*", PTR CaptureRun(script, [ bla := PTR EmbedWittyComponent(path || "#comp") ]));
+    TestThrowsLike("*Cannot embed*only mod::, wh:: and relative paths*", PTR CaptureRun(ParseWittyInline("[embed " || path || ":comp]", "HTML"), DEFAULT RECORD));
+  }
+
+  //Absolute paths can't contain '.' or '..' segments, these could refer to files outside the module
+  FOREVERY(STRING path FROM [ "wh::../../test2.witty", "wh::tests/../tests/test2.witty", "mod::system/../../test2.witty", "MOD::system/../../test2.witty", "mod::system/whlibs/./tests/test2.witty" ]) {
+    TestThrowsLike("*Cannot embed*path segments are not allowed*", PTR CaptureRun(script, [ bla := PTR EmbedWittyComponent(path || ":comp") ]));
+    TestThrowsLike("*Cannot embed*path segments are not allowed*", PTR CaptureRun(ParseWittyInline("[embed " || path || "#comp]", "HTML"), DEFAULT RECORD));
+  }
+
+  //A template loaded from another namespace can still embed relative paths. The embed fails to load here, but isn't refused
+  OBJECT othernamespace := NEW WittyTemplate("HTML");
+  othernamespace->LoadBlob(StringToBlob("[embed ../missing.witty:comp]"), "direct::/nosuchdir/design/base.witty");
+  TestThrowsLike("*Cannot load library direct::/nosuchdir/missing.witty*", PTR CaptureRun(othernamespace, DEFAULT RECORD));
 
   CloseTesT("WittyLibrary");
 }
