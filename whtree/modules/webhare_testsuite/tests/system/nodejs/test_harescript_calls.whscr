@@ -79,6 +79,8 @@ TestEq(GetWebHareResourceDiskPath("mod::system/web/tests/goudvis.png"), GetBlobD
 TestEq(StringToBlob("I am a blob"), CallJS("./data/calls.ts#getBlob","I am a blob"));
 TestEq(StringToBlob("I am a file"), CallJS("./data/calls.ts#getFile","I am a file"));
 TestEq([[ "blob" := StringToBlob("I am a blob") ]], CallJS("./data/calls.ts#getBlobDeeper","I am a blob"));
+TestEq(StringToBlob("I am a blob"), CallJS([ camelcase := TRUE ], "./data/calls.ts#getBlob","I am a blob"));
+TestEq([[ "blob" := StringToBlob("I am a blob") ]], CallJS([ camelcase := TRUE ], "./data/calls.ts#getBlobDeeper","I am a blob"));
 TestEq([[ file := StringToBlob("I am a file") ]], CallJS("./data/calls.ts#getFileDeeper","I am a file"));
 
 OBJECT promise42 := imp->testAsync42();
