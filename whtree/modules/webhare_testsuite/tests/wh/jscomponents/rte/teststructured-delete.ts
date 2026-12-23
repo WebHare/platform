@@ -136,6 +136,119 @@ test.runTests(
         test.eq("a", rte.getBody().querySelector("p").textContent);
         test.eq("b", rte.getBody().querySelector("table").textContent);
 
+        // A selection from above a table to inside one of its cells must never remove a part of the table
+        const tableHTML = (...cells: string[]) => `<table class="table wh-rtd__table" style="width: 200px;"><colgroup class="wh-tableeditor-colgroup">${cells.map(() => `<col style="width: 99px;">`).join("")}</colgroup><tbody><tr style="height: 18px;">${cells.map(cell => `<td class="wh-rtd__tablecell">${cell}</td>`).join("")}</tr></tbody></table>`;
+        /// Describes the structure of all tables in the document, in document order
+        const describeTables = (node: ParentNode = rte.getBody()) => [...node.querySelectorAll("table")].map(table =>
+          `${table.querySelectorAll(":scope > colgroup > col").length} cols, ${table.querySelectorAll(":scope > tbody > tr > td").length} cells: ${table.textContent}`);
+        const isSelectionEndInTable = () => Boolean(rte.getBody().querySelector("table").contains(rte.getSelectionRange().end.element));
+        const getSavedTables = () => describeTables(new DOMParser().parseFromString(win.rte.getValue(), "text/html").body);
+        /// Describes the (collapsed) cursor position as a path from the body, eg. 'body-0-1': offset 1 in the first child of the body
+        const describeCursorPath = () => {
+          const range = rte.getSelectionRange();
+          test.assert(range.isCollapsed());
+          const path = [range.start.offset];
+          for (let node = range.start.element; node !== rte.getBody(); node = node.parentNode)
+            path.unshift([...node.parentNode.childNodes].indexOf(node));
+          return ["body", ...path].join("-");
+        };
+
+        for (const key of ["Backspace", "Delete"]) {
+          test.subtest(`${key} with selection from empty paragraph into table`);
+          rtetest.setStructuredContent(win, `<p class="normal">(*0*)<br data-wh-rte="bogus"></p>${tableHTML(`<p class="mystyle">"b(*1*)c"</p>`, `<p class="mystyle">"d"</p>`)}`, { verify: false });
+          await rtetest.runWithUndo(rte, () => test.pressKey(key));
+          test.eq(["2 cols, 2 cells: bcd"], describeTables());
+          test.eq(["2 cols, 2 cells: bcd"], getSavedTables(), "Should still be saved as a table");
+          test.eq("body-0-0", describeCursorPath()); // nothing to delete outside the table, so the cursor stays in the empty paragraph
+          test.eq(1, rte.getBody().querySelectorAll(":scope > p").length);
+
+          test.subtest(`${key} with selection from text over empty paragraph into table`);
+          rtetest.setStructuredContent(win, `<p class="normal">"a(*0*)bc"</p><p class="normal"><br data-wh-rte="bogus"></p>${tableHTML(`<p class="mystyle">"d(*1*)e"</p>`, `<p class="mystyle">"f"</p>`)}`, { verify: false });
+          await rtetest.runWithUndo(rte, () => test.pressKey(key));
+          test.eq(["2 cols, 2 cells: def"], describeTables());
+          test.eq(["2 cols, 2 cells: def"], getSavedTables());
+          test.eq("a", rte.getBody().querySelector("p").textContent);
+          test.eq("body-0-0-1", describeCursorPath());
+
+          test.subtest(`${key} with selection from text into table`);
+          rtetest.setStructuredContent(win, `<p class="normal">"a(*0*)bc"</p>${tableHTML(`<p class="mystyle">"d(*1*)e"</p>`, `<p class="mystyle">"f"</p>`)}`, { verify: false });
+          await rtetest.runWithUndo(rte, () => test.pressKey(key));
+          test.eq(["2 cols, 2 cells: def"], describeTables());
+          test.eq("a", rte.getBody().querySelector("p").textContent);
+          test.eq("body-0-0-1", describeCursorPath());
+
+          // A table that's completely inside the selection is removed, like when the selection ends after it. The table the selection ends in is kept
+          // (not using runWithUndo here: undoing the removal of a table gives the same document, but not the same nodes)
+          test.subtest(`${key} with selection from empty paragraph into second of two adjacent tables`);
+          rtetest.setStructuredContent(win, `<p class="normal">(*0*)<br data-wh-rte="bogus"></p>${tableHTML(`<p class="mystyle">"b"</p>`, `<p class="mystyle">"c"</p>`)}${tableHTML(`<p class="mystyle">"d(*1*)e"</p>`, `<p class="mystyle">"f"</p>`)}`, { verify: false });
+          await test.pressKey(key);
+          test.eq(["2 cols, 2 cells: def"], describeTables());
+          test.eq("body-0-0", describeCursorPath());
+
+          test.subtest(`${key} with selection from text into second of two adjacent tables`);
+          rtetest.setStructuredContent(win, `<p class="normal">"a(*0*)bc"</p>${tableHTML(`<p class="mystyle">"b"</p>`, `<p class="mystyle">"c"</p>`)}${tableHTML(`<p class="mystyle">"d(*1*)e"</p>`, `<p class="mystyle">"f"</p>`)}`, { verify: false });
+          await test.pressKey(key);
+          test.eq(["2 cols, 2 cells: def"], describeTables());
+          test.eq("a", rte.getBody().querySelector("p").textContent);
+          test.eq("body-0-0-1", describeCursorPath());
+
+          test.subtest(`${key} with selection from text into second of two adjacent tables, first ending with an empty cell`);
+          rtetest.setStructuredContent(win, `<p class="normal">"a(*0*)bc"</p>${tableHTML(`<p class="mystyle">"b"</p>`, `<p class="mystyle"><br data-wh-rte="bogus"></p>`)}${tableHTML(`<p class="mystyle">"d(*1*)e"</p>`, `<p class="mystyle">"f"</p>`)}`, { verify: false });
+          await test.pressKey(key);
+          test.eq(["2 cols, 2 cells: def"], describeTables());
+          test.eq("a", rte.getBody().querySelector("p").textContent);
+          test.eq("body-0-0-1", describeCursorPath());
+
+          test.subtest(`${key} with selection from empty paragraph into table with caption`);
+          rtetest.setStructuredContent(win, `<p class="normal">(*0*)<br data-wh-rte="bogus"></p>${tableHTML(`<p class="mystyle">"b(*1*)c"</p>`, `<p class="mystyle">"d"</p>`).replace("<colgroup", "<caption>\"cap\"</caption><colgroup")}`, { verify: false });
+          await rtetest.runWithUndo(rte, () => test.pressKey(key));
+          test.eq(["2 cols, 2 cells: capbcd"], describeTables());
+          test.eq("cap", rte.getBody().querySelector("table > caption")?.textContent);
+          test.eq("body-0-0", describeCursorPath());
+        }
+
+        test.subtest("Selection from empty paragraph into table is moved out of the table");
+        rtetest.setStructuredContent(win, `<p class="normal">(*0*)<br data-wh-rte="bogus"></p>${tableHTML(`<p class="mystyle">"b(*1*)c"</p>`, `<p class="mystyle">"d"</p>`)}`, { verify: false });
+        rte._gotSelectionChange(null);
+        test.eq(false, isSelectionEndInTable());
+        test.eq("body-0-0", describeCursorPath());
+
+        test.subtest("Selection from text over empty paragraph into table is moved out of the table");
+        rtetest.setStructuredContent(win, `<p class="normal">"a(*0*)bc"</p><p class="normal"><br data-wh-rte="bogus"></p>${tableHTML(`<p class="mystyle">"d(*1*)e"</p>`, `<p class="mystyle">"f"</p>`)}`, { verify: false });
+        rte._gotSelectionChange(null);
+        test.eq(false, isSelectionEndInTable());
+        test.eq(false, rte.getSelectionRange().isCollapsed());
+
+        // Enter replaces the selection too, and may get a selection that wasn't moved out of the table yet
+        for (const key of ["Enter", "Shift+Enter"]) {
+          test.subtest(`${key} with selection from empty paragraph into table`);
+          rtetest.setStructuredContent(win, `<p class="normal">(*0*)<br data-wh-rte="bogus"></p>${tableHTML(`<p class="mystyle">"b(*1*)c"</p>`, `<p class="mystyle">"d"</p>`)}`, { verify: false });
+          await rtetest.runWithUndo(rte, () => test.pressKey("Enter", { shiftKey: key === "Shift+Enter" }));
+          test.eq(["2 cols, 2 cells: bcd"], describeTables());
+          test.eq(key === "Enter" ? 2 : 1, rte.getBody().querySelectorAll(":scope > p").length);
+
+          test.subtest(`${key} with selection from text into table`);
+          rtetest.setStructuredContent(win, `<p class="normal">"a(*0*)bc"</p>${tableHTML(`<p class="mystyle">"d(*1*)e"</p>`, `<p class="mystyle">"f"</p>`)}`, { verify: false });
+          await rtetest.runWithUndo(rte, () => test.pressKey("Enter", { shiftKey: key === "Shift+Enter" }));
+          test.eq(["2 cols, 2 cells: def"], describeTables());
+          test.eq("a", rte.getBody().querySelector("p").textContent);
+        }
+
+        // Cut and paste rely on the selection having been moved out of the table
+        test.subtest("Cut with selection from text over empty paragraph into table");
+        rtetest.setStructuredContent(win, `<p class="normal">"a(*0*)bc"</p><p class="normal"><br data-wh-rte="bogus"></p>${tableHTML(`<p class="mystyle">"d(*1*)e"</p>`, `<p class="mystyle">"f"</p>`)}`, { verify: false });
+        rte._gotSelectionChange(null);
+        rte.getBody().dispatchEvent(new win.ClipboardEvent("cut", { bubbles: true, cancelable: true, clipboardData: new win.DataTransfer() }));
+        await test.wait(() => rte.getBody().querySelector("p").textContent === "a");
+        test.eq(["2 cols, 2 cells: def"], describeTables());
+
+        test.subtest("Paste over selection from text over empty paragraph into table");
+        rtetest.setStructuredContent(win, `<p class="normal">"a(*0*)bc"</p><p class="normal"><br data-wh-rte="bogus"></p>${tableHTML(`<p class="mystyle">"d(*1*)e"</p>`, `<p class="mystyle">"f"</p>`)}`, { verify: false });
+        rte._gotSelectionChange(null);
+        await rtetest.runWithUndo(rte, () => rtetest.paste(rte, { typesdata: { "text/html": `<p class="normal">ddd</p>` }, files: [] }));
+        test.eq(["2 cols, 2 cells: def"], describeTables());
+        test.eq("addd", [...rte.getBody().querySelectorAll(":scope > p")].map(node => node.textContent).join(""));
+
         test.subtest("Delete before embedded object");
         // no verify because embedded object structure is quite complicated
         rtetest.setStructuredContent(win, `<p class="normal">"a(*0*)"<br></p><div class="wh-rtd-embeddedobject" data-instanceid="test456" data-innerhtml-contents='"Ik ben niet editbaar:test456"'></div>`, { verify: false });
