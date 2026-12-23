@@ -61,6 +61,18 @@ namespace HareScript
 {
 
 SharedPool::Allocation const SharedPool::AllocationUnused;
+unsigned const SharedPool::MaxPoolSize;
+
+namespace
+{
+
+void ThrowPoolTooBig(uint64_t size)
+{
+        ThrowInternalError("Cannot allocate " + Blex::AnyToString(size) + " bytes, variable storage is limited to 2GB");
+}
+
+} // End of anonymous namespace
+
 using Blex::putu32lsb;
 using Blex::getu32lsb;
 using Blex::puts32lsb;
@@ -94,13 +106,20 @@ unsigned SharedPool::GetBigStorageGroupId(unsigned store_size)
 
 SharedPool::Allocation SharedPool::Allocate(unsigned size, unsigned reserve)
 {
+        if (size > MaxPoolSize || reserve > MaxPoolSize)
+            ThrowPoolTooBig(std::max(size, reserve));
+
         Allocation newpos = AllocateExistingFreeBlock (reserve);
 
         if (newpos == AllocationUnused)
         {
                 //there was no free block, so append one
+                unsigned storesize = RequiredStoreSize(reserve);
+                if (storesize > MaxPoolSize - pool.size())
+                    ThrowPoolTooBig(reserve);
+
                 newpos=pool.size();
-                pool.resize(pool.size() + RequiredStoreSize(reserve));
+                pool.resize(pool.size() + storesize);
                 putu32lsb(&pool[newpos+PredOffset], lastblockpointer);
 
                 RelinkForward(newpos, pool.size());
@@ -225,6 +244,9 @@ SharedPool::Allocation SharedPool::MakePrivate(Allocation buffer_pos, unsigned n
 {
         CHECK_AP_ONLY(CheckIsValidUsedBlock(buffer_pos));
 
+        if (new_size > MaxPoolSize)
+            ThrowPoolTooBig(new_size);
+
         //Are we the only reference?
         unsigned refcount = GetRefcount(buffer_pos);
         if (refcount == 1)
@@ -249,6 +271,8 @@ SharedPool::Allocation SharedPool::MakePrivate(Allocation buffer_pos, unsigned n
             to_reserve = new_size;
         else if (to_reserve > new_size * 2)
             to_reserve = new_size * 2;
+        if (to_reserve > MaxPoolSize)
+            to_reserve = MaxPoolSize;
 
         Allocation newpos = Allocate(new_size, to_reserve);
         if (preserve_contents)

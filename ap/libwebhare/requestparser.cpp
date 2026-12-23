@@ -3,6 +3,8 @@
 
 #include <blex/path.h>
 #include <blex/utils.h>
+#include <algorithm>
+#include <cctype>
 #include <limits>
 #include "requestparser.h"
 
@@ -37,6 +39,12 @@ const unsigned MaxMemoryTempStore=32768; //start flushing to disk after 32K
 
 namespace
 {
+// Refuse characters that end the host (or start a path, query or fragment) in a URL, and whitespace and control characters
+bool IsValidHostCharacter(char ch)
+{
+        return static_cast<unsigned char>(ch) > ' ' && ch != 0x7f && ch != '/' && ch != '\\' && ch != '?' && ch != '#' && ch != '@';
+}
+
 // Framing sizes must consume every digit and must not wrap before validation.
 bool ParseFramingSize(std::string::const_iterator begin, std::string::const_iterator end, unsigned base, uint64_t *value)
 {
@@ -78,7 +86,11 @@ char const*  ParseQuotedString(char const*  begin, char const*  end, std::string
                     return begin+1;
 
                 if (*begin=='\\' && !ignore_escaping) //escape next character
-                    ++begin;
+                {
+                        ++begin;
+                        if (begin==end) //nothing left to escape
+                            break;
+                }
 
                 output->push_back(*begin);
         }
@@ -565,6 +577,7 @@ void RequestParser::ParseHeaderFields(std::string const &headerline)
         static const char xforwardedproto[] = "X-Forwarded-Proto";
         static const char cookie[] = "Cookie";
         static const char xwhproxy[] = "X-WH-Proxy";
+        static const char host[] = "Host";
 
         std::string::const_iterator colon = std::find(headerline.begin(),headerline.end(),':');
         if (colon==headerline.end())
@@ -613,6 +626,20 @@ void RequestParser::ParseHeaderFields(std::string const &headerline)
                         return;
                 }
                 HTTPHeader_TransferEncoding(&*remaining_data,&*headerline.end());
+        }
+
+        //The host is used to build the request URL, so it must not be able to change where the path in that URL starts or ends
+        else if (Blex::StrCaseCompare(&*headerline.begin(),&*colon, host, host + sizeof host - 1)==0)
+        {
+                auto value_end = headerline.end();
+                while (value_end != remaining_data && (value_end[-1] == ' ' || value_end[-1] == '\t'))
+                    --value_end;
+                if (!std::all_of(remaining_data, value_end, IsValidHostCharacter))
+                {
+                        errorcode = ErrorBadRequest;
+                        state = ParsingFailed;
+                        return;
+                }
         }
 
         //X-Forwarded-For may need handling too
@@ -1213,6 +1240,32 @@ std::string RequestParser::GetRequestedPath() const
             requested_path.insert(requested_path.begin(),'/');
 
         return requested_path;
+}
+
+bool RequestParser::HasAmbiguousPath() const
+{
+        std::string::const_iterator begin = GetReceivedUrl().begin(), end = GetReceivedUrlVarSeparator();
+        for (std::string::const_iterator itr = begin; itr != end; ++itr)
+        {
+                if (static_cast<unsigned char>(*itr) < ' ' || *itr == 0x7f || *itr == '#' || *itr == '\\')
+                    return true;
+                //URL decoders don't agree on what to do with an incomplete escape: ours would eg. skip the '/' in '%2/'
+                if (*itr == '%' && (end - itr < 3 || !std::all_of(itr + 1, itr + 3, [](unsigned char ch) { return std::isxdigit(ch); })))
+                    return true;
+        }
+
+        std::string path;
+        Blex::DecodeUrl(begin, end, std::back_inserter(path));
+        for (std::string::const_iterator segment = path.cbegin(); ; ++segment)
+        {
+                std::string::const_iterator segment_end = std::find(segment, path.cend(), '/');
+                std::size_t length = segment_end - segment;
+                if ((length == 1 || length == 2) && std::all_of(segment, segment_end, [](char ch) { return ch == '.'; }))
+                    return true;
+                if (segment_end == path.cend())
+                    return false;
+                segment = segment_end;
+        }
 }
 
 } //end namespace webserver

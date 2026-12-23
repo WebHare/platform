@@ -99,7 +99,11 @@ class BLEXLIB_PUBLIC SharedPool
         /** Destroy the shared pool*/
         ~SharedPool();
 
-        /** Allocate a new buffer
+        /** The maximum size of the pool, and so of a single allocation. All positions and (rounded up) sizes below this limit
+            fit in an unsigned, and the underlying PodVector can't grow past 2GB */
+        static unsigned const MaxPoolSize = 0x7FFFFF00;
+
+        /** Allocate a new buffer. Throws if the pool would become too big.
             @param size Requested size
             @param reserve Size to reserve
             @return Index to the newly allocated bufer */
@@ -173,7 +177,8 @@ class BLEXLIB_PUBLIC SharedPool
 
         /** Given the actual data size, calculate the number of real storage bytes
             required by rounding the total up to the next multiple of SHBUF_BLOCK_MULTIPLE,
-            considering both the space for the header, the data and the unused filler bytes
+            considering both the space for the header, the data and the unused filler bytes. The data size
+            may not exceed MaxPoolSize.
             RequiredStoreSize = k*SHBUF_BLOCK_MULTIPLE, K>=1 */
         unsigned RequiredStoreSize        (unsigned datasize) const
         {

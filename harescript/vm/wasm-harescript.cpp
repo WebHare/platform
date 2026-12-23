@@ -475,7 +475,7 @@ const void * EMSCRIPTEN_KEEPALIVE WriteMarshalPacket(HSVM *vm, HSVM_VariableId v
 void EMSCRIPTEN_KEEPALIVE ReadMarshalPacket(HSVM *vm, HSVM_VariableId var, uint8_t *start, uint8_t *end) {
         auto hsvm = HareScript::GetVirtualMachine(vm);
         std::unique_ptr<HareScript::MarshalPacket> packet(new HareScript::MarshalPacket);
-        packet->Read(start, end, &hsvm->GetBlobManager());
+        packet->Read(start, end, &hsvm->GetBlobManager(), true);
 
         hsvm->cache_marshaller.ReadMarshalPacket(var, &packet);
 }

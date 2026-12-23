@@ -1072,11 +1072,9 @@ redirect stuk
   TestEq(betabaseurl || "redirectdest/!abc/", dest);
   TestEq(TRUE, browser->GotoWebpage(dest));
 
-  TestEq(TRUE, browser->GotoWebpage(betabaseurl || "!xx/../redirectbase/!abc/"));
-  TestEq(301, browser->GetHTTPStatus().code);
-  dest := SELECT AS STRING value FROM browser->responseheaders WHERE ToUppercase(field)="LOCATION";
-  TestEq(betabaseurl || "redirectdest/!abc/", dest);
-  TestEq(TRUE, browser->GotoWebpage(dest));
+  //The browser doesn't resolve '..' in an absolute URL, and the webserver refuses it
+  TestEq(FALSE, browser->GotoWebpage(betabaseurl || "!xx/../redirectbase/!abc/"));
+  TestEq(400, browser->GetHTTPStatus().code);
 
   TestEq(TRUE, browser->GotoWebpage(betabaseurl || "!xyz/redirectbase/!abc/"));
   TestEq(301, browser->GetHTTPStatus().code, "expecting redirect on " || betabaseurl || "!xyz/redirectbase/!abc/");

@@ -110,6 +110,117 @@ void TestStorageFailures(unsigned *passed, unsigned *failed)
                 }
         }
 }
+
+struct CookieCase
+{
+        const char *name;
+        std::string cookies;
+        std::vector<std::pair<std::string, std::string>> expected;
+};
+
+void TestCookies(unsigned *passed, unsigned *failed)
+{
+        const std::vector<CookieCase> cases = {
+                {"cookie-token", "a=b; c=d", {{"a", "b"}, {"c", "d"}}},
+                {"cookie-quoted", "a=\"b c\"; d=e", {{"a", "b c"}, {"d", "e"}}},
+                {"cookie-quoted-empty", "a=\"\"", {{"a", ""}}},
+                {"cookie-quoted-escapes", "a=\"b\\\"c\\\\\"", {{"a", "b\"c\\"}}},
+                {"cookie-quoted-unterminated", "a=\"b", {{"a", "b"}}},
+                {"cookie-quoted-only-quote", "a=\"", {{"a", ""}}},
+                {"cookie-quoted-incomplete-escape", "a=\"b\\", {{"a", "b"}}},
+                {"cookie-quoted-incomplete-escape-separator", "a=\"b\\; c=d", {{"a", "b"}, {"c", "d"}}},
+        };
+        Blex::ComplexFileSystem tempfs;
+        for (auto const &test : cases) for (std::size_t split : {std::size_t(1), std::size_t(7), std::size_t(4096)})
+        {
+                try
+                {
+                        RequestParser parser(tempfs);
+                        const std::string wire = "GET / HTTP/1.1\r\nHost: localhost\r\nCookie: " + test.cookies + "\r\n\r\n";
+                        Check(Feed(parser, wire, split) == wire.size() && !parser.IsExpectingData() && parser.IsProtocolSane(), "request with cookies not accepted");
+                        auto const &cookies = parser.GetCookies();
+                        Check(cookies.size() == test.expected.size(), "wrong number of cookies");
+                        for (auto const &expect : test.expected)
+                        {
+                                auto itr = cookies.find(expect.first);
+                                Check(itr != cookies.end() && itr->second == expect.second, "wrong cookie value");
+                        }
+                        ++*passed;
+                        std::cout << "PASS " << test.name << " split=" << split << '\n';
+                }
+                catch (std::exception const &e)
+                {
+                        ++*failed;
+                        std::cout << "FAIL " << test.name << " split=" << split << ' ' << e.what() << '\n';
+                }
+        }
+}
+
+void TestValidHosts(unsigned *passed, unsigned *failed)
+{
+        Blex::ComplexFileSystem tempfs;
+        for (const char *host : {"localhost", "www.example.com:8080", "[::1]:443", "under_score.example.com", "xn--bcher-kva.example", "localhost \t", ""})
+        {
+                try {
+                        RequestParser parser(tempfs);
+                        Feed(parser, std::string("GET / HTTP/1.1\r\nHost: ") + host + "\r\n\r\n", 4096);
+                        Check(parser.IsProtocolSane() && parser.GetErrorCode() == RequestParser::ErrorNone, "valid host rejected");
+                        ++*passed;
+                        std::cout << "PASS host '" << host << "'\n";
+                } catch (std::exception const &e) {
+                        ++*failed;
+                        std::cout << "FAIL host '" << host << "' " << e.what() << "\n";
+                }
+        }
+}
+
+void TestPaths(unsigned *passed, unsigned *failed)
+{
+        const std::vector<std::pair<std::string, bool>> cases = {
+                {"/", true},
+                {"*", true},
+                {"/dir/file.html", true},
+                {"/dir//file", true},
+                {"/.wh/ea/...", true},
+                {"/..x/x../.x/x.", true},
+                {"/a%23b/c%5Cd", true},
+                {"/a?b=/../c#\\%", true},
+                {"/a%3Fb%3f", true},
+                {"..", false},
+                {"/..", false},
+                {"/dir/../file", false},
+                {"/dir/./file", false},
+                {"/dir/.", false},
+                {"/dir/%2e%2E/file", false},
+                {"/dir/.%2e?x", false},
+                {"/dir/..%2ffile", false},
+                {"/dir%2F..", false},
+                {"/dir/#/../../file", false},
+                {"/dir#", false},
+                {"/dir\\..\\file", false},
+                {"/di\tr/file", false},
+                {"/dir%2/../file", false},
+                {"/100%", false},
+                {"/100%2", false},
+                {"/100%zz", false},
+        };
+        Blex::ComplexFileSystem tempfs;
+        for (auto const &test : cases) for (std::size_t split : {std::size_t(1), std::size_t(4096)})
+        {
+                try {
+                        RequestParser parser(tempfs);
+                        Feed(parser, "GET " + test.first + " HTTP/1.1\r\nHost: localhost\r\n\r\n", split);
+                        Check(parser.IsProtocolSane() && parser.GetErrorCode() == RequestParser::ErrorNone, "request not parsed");
+                        Check(parser.HasAmbiguousPath() == !test.second, test.second ? "valid path is ambiguous" : "ambiguous path not recognized");
+                        ++*passed;
+                        std::cout << "PASS path '" << test.first << "' split=" << split << "\n";
+                } catch (std::exception const &e) {
+                        ++*failed;
+                        std::cout << "FAIL path '" << test.first << "' split=" << split << " " << e.what() << "\n";
+                }
+        }
+}
+
 struct LimitCase
 {
         const char *name;
@@ -260,6 +371,13 @@ int main(int argc, char **argv)
                 {"chunk-leading-zeroes", "Transfer-Encoding: ChUnKeD \r\n", "0003\r\nabc\r\n00\r\n\r\n", Expected::Complete},
                 {"form-trailers", "Content-Type: application/x-www-form-urlencoded\r\nTransfer-Encoding: chunked\r\n", hexlength.str() + "\r\n" + form + "\r\n0\r\nContent-Type: text/plain\r\nHost: invalid.example\r\n\r\n", Expected::Complete, true},
                 {"length", "Content-Length: 3\r\n", "abc", Expected::Complete},
+                {"host-path", "Host: localhost/.wh/x\r\n", "", Expected::RejectHeaders},
+                {"host-port-path", "HOST: localhost:80/.wh/x?\r\n", "", Expected::RejectHeaders},
+                {"host-query", "Host: localhost?x\r\n", "", Expected::RejectHeaders},
+                {"host-fragment", "Host: localhost#x\r\n", "", Expected::RejectHeaders},
+                {"host-backslash", "Host: localhost\\x\r\n", "", Expected::RejectHeaders},
+                {"host-userinfo", "Host: user@localhost\r\n", "", Expected::RejectHeaders},
+                {"host-space", "Host: local host\r\n", "", Expected::RejectHeaders},
                 {"equal-lengths", "Content-Length: 3\r\nContent-Length: 3\r\n", "abc", Expected::Complete},
                 {"length-ows", "Content-Length:\t3 \t\r\n", "abc", Expected::Complete},
                 {"conflicting-lengths", "Content-Length: 4\r\nContent-Length: 3\r\n", "abc", Expected::RejectHeaders},
@@ -335,7 +453,10 @@ int main(int argc, char **argv)
                 }
         }
         TestStorageFailures(&passed, &failed);
+        TestCookies(&passed, &failed);
         TestLimits(&passed, &failed);
+        TestValidHosts(&passed, &failed);
+        TestPaths(&passed, &failed);
         std::cout << "RESULT passed=" << passed << " failed=" << failed << "\n";
         return failed ? 1 : 0;
 }

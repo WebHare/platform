@@ -81,6 +81,9 @@ function testWebRequest() {
   test.eq("Spicy", searchParams3.get("hungry4"));
   test.eq(services.backendConfig.backendURL + "sub%20URL/dir/", req3.baseURL);
   test.eq("f", req3.localPath);
+
+  const req4 = newForwardedWebRequest(new IncomingWebRequest(services.backendConfig.backendURL + "sub/dir%3Fa/f?b=%3F?c"), "sub/");
+  test.eq("dir?a/f", req4.localPath, "An escaped '?' is part of the path");
 }
 
 async function testWebResponse() {
