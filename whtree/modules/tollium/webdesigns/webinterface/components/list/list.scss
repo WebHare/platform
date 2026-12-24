@@ -289,7 +289,7 @@ div.wh-ui-listview-multiline .listrow.even
 
 div.wh-ui-listview.treeview /* explicitly set all treeviews to a lighter background */
 {
-  background-color: #f8f8f8;
+  background-color: var(--tollium-background-shaded);
 }
 
 div.wh-ui-listview .insertpoint
