@@ -35,6 +35,11 @@ const limitKeys: Record<keyof UploadLimits, string> = {
   reserveGB: "reservegb"
 };
 
+/** Get the default limits under the names of their registry keys, for HareScript (which can't read a constant) */
+export function getDefaultUploadLimitsByKey(): Record<string, number> {
+  return Object.fromEntries(Object.entries(limitKeys).map(([limit, key]) => [key, defaultUploadLimits[limit as keyof UploadLimits]]));
+}
+
 const registryNode = "platform:uploads";
 const bytesPerMB = 1024 * 1024;
 const bytesPerGB = 1024 * bytesPerMB;

@@ -129,6 +129,22 @@
           </line>
           <textedit composition="security" cellname="ciphersuite" width="1pr" tid=".overrideopenssl" />  <!-- title="Override OpenSSL ciphersuite list for webserver listening ports" / -->
         </tab>
+        <tab tid=".uploads">
+          <heading tid=".uploaddiskspace" />
+          <text title="" valuetid=".uploaddiskspaceinfo" wordwrap="true" />
+          <line>
+            <textedit name="uploadwarnfreepercent" width="6x" tid=".uploadwarnlevel" />
+            <text title="" valuetid=".uploadpercentfreeor" />
+            <textedit name="uploadwarnfreegb" width="6x" errorlabeltid=".uploadwarnlevel" title="" />
+            <text title="" valuetid=".uploadgbfree" />
+          </line>
+          <line>
+            <textedit name="uploadreservepercent" width="6x" tid=".uploadreserve" />
+            <text title="" valuetid=".uploadpercentfreeor" />
+            <textedit name="uploadreservegb" width="6x" errorlabeltid=".uploadreserve" title="" />
+            <text title="" valuetid=".uploadgbfree" />
+          </line>
+        </tab>
         <tab tid=".archiving">
           <line>
             <textedit composition="modulemgr" cellname="archivedays" width="6x" valuetype="integer" />
