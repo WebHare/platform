@@ -1,6 +1,7 @@
 <?wh
 
 LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::files.whlib";
 LOADLIB "wh::internet/urls.whlib";
 LOADLIB "wh::javascript.whlib";
 
@@ -12,6 +13,7 @@ LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::system/lib/webserver/whdebug.whlib";
 
+LOADLIB "mod::webhare_testsuite/lib/internal/uploadlimits.whlib";
 LOADLIB "mod::webhare_testsuite/lib/system/tests.whlib";
 LOADLIB "mod::webhare_testsuite/lib/publisher/formtests.whlib";
 
@@ -185,8 +187,57 @@ MACRO RTDImageUploadTest() {
   TestThrowsLike("*http code: 403*", PTR testfw->browser->CallJSONRPC(ResolveToAbsoluteURL(formobj->url, "/wh_services/publisher/forms"), "GetUploadedFileFinalURL", "data:image/jpeg;base64,AAAA"));
 }
 
+/// Submit a form until a field has (or no longer has) the error for refused files: the webserver has its own cache of the limits
+MACRO SubmitUntilRefused(OBJECT tester, RECORD fields, STRING fieldname, BOOLEAN refused) {
+  DATETIME deadline := AddTimeToDate(30 * 1000, GetCurrentDatetime());
+  WHILE(TRUE) {
+    RECORD ARRAY errors := SELECT * FROM tester->SubmitForm(fields).errors WHERE name = fieldname;
+    IF(RecordExists(SELECT FROM errors WHERE message LIKE "*op dit moment geen bestanden*") = refused) {
+      TestEq(refused ? 1 : 0, Length(errors), "There should be no other errors for this field");
+      RETURN;
+    }
+    TestEq(TRUE, GetCurrentDatetime() < deadline, `Expected files to be ${refused ? "refused" : "accepted"}, got: ${EncodeJSON(errors)}`);
+    Sleep(100);
+  }
+}
+
+MACRO FullDiskTest() {
+  OBJECT formobj := OpenTestsuiteSite()->OpenByPath("testpages/formtest");
+  WaitForPublishCompletion(formobj->id);
+  TRY {
+    //The disk fills up after the uploads were accepted, but before the form is submitted
+    SwitchOffUploadLimits();
+    RECORD ARRAY files := [[ file := [ token := UploadWithinLimits("small.txt", StringToBlob("A small file")), name := "small.txt" ] ]];
+    SimulateFullUploadDisk();
+
+    //A required field only tells that the file is refused, not that it's empty
+    TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?rtd=1"));
+    OBJECT tester := OpenFormsapiFormTester(testfw->browser);
+    SubmitUntilRefused(tester, [ file2 := files ], "file2", TRUE);
+
+    //RPCs don't validate the fields, so they fail instead of running without the file. Without the file this RPC works
+    TestEq(VARIANT[], tester->Invoke(DEFAULT RECORD, "rtd.renderEmbeddedObjects", VARIANT[ STRING[] ]).result);
+    TestThrowsLike("*field 'file2'*", PTR tester->Invoke([ file2 := files ], "rtd.renderEmbeddedObjects", VARIANT[ STRING[] ]));
+
+    //Also in a row of an array, whose fields aren't validated themselves
+    TestEq(TRUE, testfw->browser->GotoWebPage(formobj->url || "?array=1"));
+    OBJECT arraytester := OpenFormsapiFormTester(testfw->browser);
+    RECORD arrayfields := [ contacts := [[ formrowid := "new0", name := "Pietje", upload := files ]] ];
+    SubmitUntilRefused(arraytester, arrayfields, "contacts", TRUE);
+
+    //The upload wasn't lost: submitting again works once there is space
+    SwitchOffUploadLimits();
+    SubmitUntilRefused(tester, [ file2 := files ], "file2", FALSE);
+    TestEq(VARIANT[], tester->Invoke([ file2 := files ], "rtd.renderEmbeddedObjects", VARIANT[ STRING[] ]).result);
+    SubmitUntilRefused(arraytester, arrayfields, "contacts", FALSE);
+  } FINALLY {
+    RestoreUploadLimits();
+  }
+}
+
 RunTestFramework([ PTR TestTestsuiteForms
                  , PTR ApiTest
                  , PTR RTDImageUploadTest
+                 , PTR FullDiskTest
                  //, PTR TestUpload - upload code has changed too much, we'll rely on clientside testing
                  ]);

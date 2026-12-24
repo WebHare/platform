@@ -46,6 +46,7 @@ PUBLIC RECORD FUNCTION RPC_FormInvoke(RECORD submitinfo)
   OpenPrimary();
   OBJECT form := GetFormObject(submitinfo);
   form->SetFormValues(RECORD ARRAY(submitinfo.vals), [ rpcjs := TRUE, ignorenonexisting := TRUE ]);
+  form->__ThrowOnUpdateErrors(); //RPCs don't validate the fields, so they wouldn't notice that eg. a file is missing
   RETURN form->__FormDoInvoke(submitinfo.methodname, submitinfo.args);
 }
 
