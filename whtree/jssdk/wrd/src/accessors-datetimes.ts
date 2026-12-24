@@ -56,6 +56,55 @@ function addDateRangeToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entit
   ]));
 }
 
+/** Get the bounds for looking up all date(time)s on the day of a value in the index on wrd.entity_settings.rawdata
+ * @param value - Value to look up, null for the stored values that are read as null
+ * @returns The first matching and the first non-matching value of the index expression
+ */
+export function getDateValueIndexBounds(value: DateRangeBound | null): { first: string; limit: string } {
+  /* Matches '<days>' and '<days>,<msecs>'. Dates may have been stored in both forms, so we can't look up the exact text.
+     <msecs> is at most 86399999, so it sorts before 99999999, also as text and in any collation (a limit like '<days>-'
+     would only work in the C collation, others may sort '-' before ','). A stored maxDateTime is read as null */
+  const days = value ? dateToParts(value).days.toString() : "2147483647";
+  return { first: days, limit: days + ",99999999" };
+}
+
+/** Look up at most this many different days in the index. Every day adds its own range to the query, and Kysely's recursion
+ * overflows the stack with a few thousand of them */
+const maxIndexedDays = 100;
+
+/** Limit a query to the entities whose date(time) attribute may have one of the values, using the index on the values. The
+ * match is day-granular, so the condition itself still has to be checked afterwards.
+ * @param values - Values to match. null matches the entities without a value
+ */
+function addDateValuesToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, attr: number, values: ReadonlyArray<DateRangeBound | null>): SelectQueryBuilder<PlatformDB, "wrd.entities", O> {
+  // Datetimes often share a day: look up every day just once
+  const bounds = [...new Map(values.map(value => getDateValueIndexBounds(value)).map(bound => [bound.first, bound])).values()];
+  if (bounds.length > maxIndexedDays)
+    return query;
+
+  // The expression must be exactly that of the index entity_settings_wh_attr_rawdata
+  return addQueryFilter2(query, attr, values.includes(null), b => b.or(bounds.map(({ first, limit }) => b.and([
+    b(sql<string>`upper(left("rawdata", 264))`, ">=", first),
+    b(sql<string>`upper(left("rawdata", 264))`, "<", limit)
+  ]))));
+}
+
+/** Add the conditions for a filter on a date(time) attribute that the database can (partially) check */
+function addDateFilterToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, attr: number, cv: { condition: string; value: unknown }): AddToQueryResponse<O> {
+  if (cv.condition === "in") {
+    const values = cv.value as ReadonlyArray<DateRangeBound | null>;
+    if (!values.length)
+      return null; // no results!
+    query = addDateValuesToQuery(query, attr, values);
+  } else if (cv.condition === "=") {
+    query = addDateValuesToQuery(query, attr, [cv.value as DateRangeBound | null]);
+  } else if (cv.condition === "!=" && cv.value === null) { // has any value. '!=' a value matches (nearly) everything, so there's nothing to gain there
+    query = addQueryFilter2(query, attr, false);
+  }
+  // Ranges need both bounds, see addRangeToQuery
+  return { needaftercheck: true, query };
+}
+
 /* Base for date validation.
    Note that with dates ... accepting Date (or HS DATETIME) is pretty dangerous as Date objects may also have a time and unexpected things
    may happen with non-midnight dates. So we don't accept any form of Date with 'modern' WRD integrations
@@ -107,6 +156,10 @@ abstract class WRDDBPlainDateValueBase<Required extends boolean, ModernSchema ex
 export class WRDDBDateValue<Required extends boolean, ModernSchema extends boolean> extends WRDDBPlainDateValueBase<Required, ModernSchema> {
   checkFilter({ condition, value }: WRDDBDateConditions<ModernSchema>) {
     /* always ok */
+  }
+
+  addToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, cv: WRDDBDateConditions<ModernSchema>): AddToQueryResponse<O> {
+    return addDateFilterToQuery(query, this.attr.id, cv);
   }
 
   /** Limit a query to the entities that may match both a lower bound (`>` or `>=`) and an upper bound (`<` or `<=`) on this attribute */
@@ -317,6 +370,10 @@ export class WRDDBDateTimeValue<Required extends boolean, ModernSchema extends b
   }
   matchesValue(value: Temporal.Instant | Date | null, cv: WRDDBDateTimeConditions<true>): boolean {
     return matchesValueWithCmp(value, cv);
+  }
+
+  addToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, cv: WRDDBDateTimeConditions<true>): AddToQueryResponse<O> {
+    return addDateFilterToQuery(query, this.attr.id, cv);
   }
 
   /** Limit a query to the entities that may match both a lower bound (`>` or `>=`) and an upper bound (`<` or `<=`) on this attribute */
