@@ -3,7 +3,7 @@ import * as services from "@webhare/services";
 import { loadlib } from "@webhare/harescript";
 import { beginWork, commitWork, runInWork } from "@webhare/whdb";
 import { generateRandomId, Money } from "@webhare/std";
-import { getDataURLAsFile, SingleFileUploader, type UploadInstructions } from "@webhare/upload";
+import { getDataURLAsFile, SingleFileUploader, type UploadInstructions, type UploadManifest } from "@webhare/upload";
 import { createUploadSession, getUploadedFile } from "@webhare/services";
 import { existsSync } from "fs";
 import { getStorageFolderForSession } from "@webhare/services/src/sessions";
@@ -148,6 +148,12 @@ async function testUploadHSCompat() {
   test.assert(!existsSync(getStorageFolderForSession(howToUpload.sessionId)));
 }
 
+async function testUploadManifestValidation() {
+  for (const size of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "5" as unknown as number])
+    await test.throws(/Invalid file #0 in upload manifest/, runInWork(() => createUploadSession({ files: [{ name: "x.txt", size, type: "text/plain" }] })));
+  await test.throws(/Invalid upload manifest/, runInWork(() => createUploadSession({} as UploadManifest)));
+}
+
 async function testDataURLAsFile() {
   const base64file = getDataURLAsFile("data:Text/Plain;charset=utf-8;base64,SGVsbG8gd29ybGQ=");
   test.eq("file", base64file.name);
@@ -183,5 +189,6 @@ test.runTests(
     testDataURLAsFile,
     testSessionStorage,
     testUpload,
-    testUploadHSCompat
+    testUploadHSCompat,
+    testUploadManifestValidation
   ]);
