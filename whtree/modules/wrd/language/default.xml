@@ -126,7 +126,7 @@
       <text tid="closeentities">Are you sure you want to close the selected entities?</text>
       <text tid="closeentity">Are you sure you want to close the selected entity?</text>
       <text tid="confirmextendwrdauth">Are you sure you want to add the types required for WRD authentication?</text>
-      <text tid="confirmmergeentity">Are you sure you want to merge the originally selected entity into the entity you just selected ?</text>
+      <text tid="confirmmergeentity">Are you sure you want to merge the originally selected entity into the entity you just selected?</text>
       <text tid="confirmupdatewrdauth">Are you sure you want to update the types needed for WRD authentication?</text>
       <text tid="deleteentities">Are you sure you want to delete the selected entities?</text>
       <text tid="deleteentity">Are you sure you want to delete the selected entity?</text>
@@ -468,8 +468,8 @@
   </textgroup>
   <textgroup gid="entitychanges" limitlanguages="en nl">   <!-- entitychanges -->
     <text tid="changetype">Change type</text>
-    <text tid="confirmnewrestore">Are you sure you want to set the 'new' value of this history item as the current entity value ?</text>
-    <text tid="confirmoldrestore">Are you sure you want to set the 'old' value of this history item as the current entity value ?</text>
+    <text tid="confirmnewrestore">Are you sure you want to set the 'new' value of this history item as the current entity value?</text>
+    <text tid="confirmoldrestore">Are you sure you want to set the 'old' value of this history item as the current entity value?</text>
     <text tid="creation">new value</text>
     <text tid="entitychanges">Changes</text>
     <text tid="keepinghistory">Change history is kept for <param p="1"/> day(s)</text>
@@ -1042,7 +1042,7 @@
         <text tid="addapikey">Add API key</text>
         <text tid="apikeys">API Keys</text>
         <text tid="clicknext">Click 'next' to add an API key</text>
-        <text tid="confirmdelete">Are you sure you want to delete the selected API key ?</text>
+        <text tid="confirmdelete">Are you sure you want to delete the selected API key?</text>
         <text tid="created">Created</text>
         <text tid="editapikey">Edit API key</text>
         <text tid="expires">Expires</text>
@@ -1168,7 +1168,7 @@
         <text tid="connect">Check and update connection</text>
         <text tid="connectionsucceeded">Connection succeeded</text>
         <text tid="failed">Failed</text>
-        <text tid="incorrectcredentials">Connection failed - incorrect credentials ?</text>
+        <text tid="incorrectcredentials">Connection failed - incorrect credentials?</text>
         <text tid="methods">Methods</text>
         <text tid="pending">Pending</text>
         <text tid="testmode">Test mode</text>
@@ -1178,7 +1178,7 @@
         <text tid="amountpayable">Amount payable</text>
         <text tid="cancelpayment">Cancel payment</text>
         <text tid="changetype">Change type</text>
-        <text tid="deletepaymentprovider">Are you sure you want to delete this payment provider ?</text>
+        <text tid="deletepaymentprovider">Are you sure you want to delete this payment provider?</text>
         <text tid="generic">Generic options</text>
         <text tid="methods">Payment method</text>
         <text tid="openpaymententity">Open entity</text>
@@ -1196,10 +1196,10 @@
         <text tid="recheckpayment">Recheck payment</text>
         <text tid="selectpaymentprovider">Select payment provider</text>
         <text tid="status">Status</text>
-        <text tid="surecancelpayment">Are you sure you want to cancel this payment ?</text>
+        <text tid="surecancelpayment">Are you sure you want to cancel this payment?</text>
         <text tid="tag">Tag</text>
         <text tid="type">Type</text>
-        <text tid="verifychangetype">Changing the type of an existing payment provider may break pending payments, refunds or accessing transaction information of historic payments<br/><br/>Are you sure you want tho change the PSP type ?</text>
+        <text tid="verifychangetype">Changing the type of an existing payment provider may break pending payments, refunds or accessing transaction information of historic payments<br/><br/>Are you sure you want to change the PSP type?</text>
       </textgroup>
       <textgroup gid="dashboard">   <!-- tolliumapps.payments.dashboard -->
         <text tid="error">Error message</text>

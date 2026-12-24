@@ -1387,7 +1387,7 @@
         <text tid="api_type">API type</text>
         <text tid="apikeys">API Keys</text>
         <text tid="apitab">API keys</text>
-        <text tid="confirmdeleteapikeys">Are you sure you want to delete the selected key(s) ?</text>
+        <text tid="confirmdeleteapikeys">Are you sure you want to delete the selected key(s)?</text>
         <text tid="defaultprovider">Default provider for maps in the WebHare backend</text>
         <text tid="defaultprovider-googlemap">Google Map</text>
         <text tid="defaultprovider-leaflet">Leaflet (OpenStreetMap)</text>
@@ -1400,7 +1400,7 @@
         <text tid="site_key">Site key</text>
       </textgroup>
       <textgroup gid="caches">   <!-- tolliumapps.dashboard.caches -->
-        <text tid="confirmdeleteentries">Are you sure you want to delete the selected cache entries ?</text>
+        <text tid="confirmdeleteentries">Are you sure you want to delete the selected cache entries?</text>
         <text tid="func">Function</text>
         <text tid="hash">Hash</text>
         <text tid="id">ID</text>
@@ -1461,8 +1461,8 @@
         <text tid="mailqueuepanel">Outgoing e-mail</text>
         <textgroup gid="panel">   <!-- tolliumapps.dashboard.mailqueue.panel -->
           <text tid="cannotforwardsensitivemail">Sensitive mails cannot be forwarded</text>
-          <text tid="confirmdeletemail">Are you sure you want to delete the selected mail(s) ?</text>
-          <text tid="confirmrequeuemail">Are you sure you want to resend the selected mail(s) ?</text>
+          <text tid="confirmdeletemail">Are you sure you want to delete the selected mail(s)?</text>
+          <text tid="confirmrequeuemail">Are you sure you want to resend the selected mail(s)?</text>
           <text tid="creationdate">Created at</text>
           <text tid="filter">Filter</text>
           <text tid="flush">Retry all mail</text>
@@ -1782,7 +1782,7 @@
         <text tid="withgrantoption">Grantable</text>
       </textgroup>
       <textgroup gid="messages">   <!-- tolliumapps.userrights.messages -->
-        <text tid="confirmmoveunit">Are you sure you want to move the selection to unit '<param p="1"/>' ?</text>
+        <text tid="confirmmoveunit">Are you sure you want to move the selection to unit '<param p="1"/>'?</text>
       </textgroup>
     </textgroup>
     <textgroup gid="webservers">   <!-- tolliumapps.webservers -->
@@ -2026,7 +2026,7 @@
         <text tid="checkingwebservers">A webserver check has been scheduled, the list will update when it's done</text>
         <text tid="deletealias">Are you sure you want to delete alias '<param p="1"/>'?</text>
         <text tid="deletegroup">Are you sure you want to delete this group?</text>
-        <text tid="deleteselection">Are you sure you want to delete the selection ?</text>
+        <text tid="deleteselection">Are you sure you want to delete the selection?</text>
         <text tid="deletewebserver">Are you sure you want to delete webserver '<param p="1"/>'?</text>
         <text tid="exportusagestats">Export usage stats</text>
         <text tid="filetypes">Filetypes</text>
@@ -2425,7 +2425,7 @@
       <text tid="changeownsettings">Personal settings</text>
       <text tid="colon">Colon (:)</text>
       <text tid="comma">Comma (,)</text>
-      <text tid="confirmresetsavedstates">Are you sure you want to reset all saved state, such as window sizes and last selections ?</text>
+      <text tid="confirmresetsavedstates">Are you sure you want to reset all saved state, such as window sizes and last selections?</text>
       <text tid="confirmresetwarnings">Are you sure you want to reset all warnings, including all "Don't show again" checkboxes?</text>
       <text tid="decimalsep">Decimal separator</text>
       <text tid="dot">Dot (.)</text>

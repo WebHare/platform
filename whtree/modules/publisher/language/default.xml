@@ -1962,7 +1962,7 @@
         <text tid="synctype">Synchronize type</text>
         <text tid="synctype-foldersync">Create missing folders that exist on the source</text>
         <text tid="synctype-fullsync">Replace contents with data downloaded from the source</text>
-        <text tid="verifydisconnectsyncedfolder">Are you sure you want to remove the synchronization of this folder with server '<param p="1"/>' ?</text>
+        <text tid="verifydisconnectsyncedfolder">Are you sure you want to remove the synchronization of this folder with server '<param p="1"/>'?</text>
         <textgroup gid="bgtask">   <!-- tolliumapps.filemanager.syncedfolders.bgtask -->
           <text tid="applyingmodifications">Applying modifications</text>
           <text tid="calculatingmodifications">Calculating modifications</text>
@@ -2156,8 +2156,8 @@
         <text tid="willdeleteresults"><param p="1"/> results will be deleted due do the reduction of the retention period.<br/><br/>Are you sure you want to continue?</text>
       </textgroup>
       <textgroup gid="results">   <!-- tolliumapps.formedit.results -->
-        <text tid="confirmdeleteresult">Are you sure you want to delete the selected result ?</text>
-        <text tid="confirmdeleteresults">Are you sure you want to delete <param p="1"/> selected results ?</text>
+        <text tid="confirmdeleteresult">Are you sure you want to delete the selected result?</text>
+        <text tid="confirmdeleteresults">Are you sure you want to delete <param p="1"/> selected results?</text>
         <text tid="confirmrerunhandler">Are you sure you want to rerun handler '<param p="1"/>' on <ifparam p="2" value="1">this result<else/>these <param p="2"/> results</ifparam>?</text>
         <text tid="exportresultsformigration">Export for migration</text>
         <text tid="exportresultswithattachments">Export with uploads</text>
@@ -2183,7 +2183,7 @@
         <text tid="when">When</text>
         <textgroup gid="confirmdeleteall">   <!-- tolliumapps.formedit.results.confirmdeleteall -->
           <text tid="confirmdeleteall">Delete all results</text>
-          <text tid="confirmdeleteallresults">Are you sure you want to delete ALL results ?</text>
+          <text tid="confirmdeleteallresults">Are you sure you want to delete ALL results?</text>
           <text tid="yesdeleteall">Yes, delete all results</text>
         </textgroup>
       </textgroup>
@@ -2398,7 +2398,7 @@
         <text tid="setvariables">Set URL variables</text>
         <text tid="variablename">URL variable</text>
         <text tid="variablevalue">Value</text>
-        <text tid="verifydomaindeletion">Are you sure you want to delete the short URL domain '<param p="1"/>' ?</text>
+        <text tid="verifydomaindeletion">Are you sure you want to delete the short URL domain '<param p="1"/>'?</text>
       </textgroup>
       <textgroup gid="shorturl">   <!-- tolliumapps.shorturl.shorturl -->
         <text tid="apptitle">Short url</text>
@@ -2431,7 +2431,7 @@
     </textgroup>
     <textgroup gid="tagmanager">   <!-- tolliumapps.tagmanager -->
       <text tid="alreadyexists">A tag named '<param p="1"/>' already exists</text>
-      <text tid="suredelete">Are you sure you want to delete tag '<param p="1"/>' ?</text>
+      <text tid="suredelete">Are you sure you want to delete tag '<param p="1"/>'?</text>
       <text tid="tag">Tag</text>
       <text tid="tagedit">Edit tag</text>
       <text tid="tagmanager">Tag manager</text>
