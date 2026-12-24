@@ -34,6 +34,7 @@
   <test script="testselect.whscr" />
   <jstest file="testselect.ts" />
   <jstest file="testshortcuts.ts" />
+  <jstest file="testskinvariables.ts" />
   <jstest file="testslider.ts" />
   <jstest file="testsvg.ts" />
   <jstest file="testtextarea.ts" />
