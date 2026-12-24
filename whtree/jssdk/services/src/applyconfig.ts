@@ -1,4 +1,5 @@
 import { isWorkOpen, onFinishWork, type FinishHandler } from "@webhare/whdb";
+import { fenceEvents } from "./backendevents";
 import { openBackendService } from "./ipc/backendservice";
 import type { ApplyConfigurationOptions, ConfigurableSubsystemPart } from "@mod-platform/js/configure/applyconfig";
 import "@mod-platform/js/services/platformservices"; //to ensure openBackendService can see our service
@@ -13,7 +14,9 @@ export async function applyConfiguration(toApply: RemoteApplyConfigOptions) {
     throw new Error("applyConfiguration requires a source");
 
   using service = await openBackendService("platform:configuration", [], { protocol: "unix-socket" });
-  return await service.applyConfiguration(toApply);
+  const result = await service.applyConfiguration(toApply);
+  await fenceEvents(); //the reply may overtake the events that invalidate our cached configuration
+  return result;
 }
 
 //TODO Support module targeted updates, for now we only record the subsystems

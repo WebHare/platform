@@ -235,7 +235,32 @@ PUBLIC STRING FUNCTION GetModuleResourceURL(STRING resourcename)
   RETURN "";
 }
 
+/// Extracts decoded by this VM: name and value
+RECORD ARRAY extractedconfig_cache;
+/// Collects the events for extracts that were rewritten since we last looked
+INTEGER extractedconfig_eventcollector;
+
+/** Get a configuration extract (`config/extracts/<name>.json` in the data root)
+    The decoded extract is cached for the lifetime of the VM. The config generator broadcasts `platform:config.extracts.<name>`
+    whenever it rewrites an extract, which removes it from our cache.
+    @param name Name of the extract, eg "plugins"
+    @return The decoded extract */
 PUBLIC VARIANT FUNCTION __GetExtractedConfig(STRING name) {
+  IF (extractedconfig_eventcollector = 0) { //Start listening before we read our first extract so we can't miss an update
+    extractedconfig_eventcollector := __HS_EVENT_CREATECOLLECTOR([ "platform:config.extracts.*" ]);
+  } ELSE {
+    FOREVERY (STRING event FROM __HS_EVENT_COLLECTORREAD(extractedconfig_eventcollector)) {
+      STRING changed := Substring(event, Length("platform:config.extracts."));
+      DELETE FROM extractedconfig_cache WHERE extractedconfig_cache.name = changed;
+    }
+  }
+
+  FOREVERY (RECORD entry FROM extractedconfig_cache)
+    IF (entry.name = name)
+      RETURN entry.value;
+
   BLOB source := GetDiskResource(MergePath(GetEnvironmentVariable("WEBHARE_DATAROOT"), `config/extracts/${name}.json`));
-  RETURN DecodeJSONBlob(source, DEFAULT RECORD, [ camelcase := name IN ["plugins"]]);
+  VARIANT value := DecodeJSONBlob(source, DEFAULT RECORD, [ camelcase := name IN ["plugins"]]);
+  INSERT CELL[ name, value ] INTO extractedconfig_cache AT END;
+  RETURN value;
 }

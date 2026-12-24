@@ -5,7 +5,9 @@ LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/commonxml.whlib";
 LOADLIB "mod::system/lib/internal/resources.whlib";
 
+LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::ipc.whlib";
 LOADLIB "wh::internal/interface.whlib";
 LOADLIB "mod::tollium/lib/internal/support.whlib";
 
@@ -302,6 +304,38 @@ MACRO TestInline()
   TestEq(STRING[], GetResourceEventMasks(["inline::"]));
 }
 
+MACRO TestExtractedConfigCache() {
+  //Use our own 'extract' so we don't have to touch the real ones
+  STRING extractname := "webhare_testsuite_cachetest";
+  STRING extractpath := MergePath(GetEnvironmentVariable("WEBHARE_DATAROOT"), `config/extracts/${extractname}.json`);
+  TRY {
+    StoreDiskFile(extractpath, StringToBlob(`{"version":1}`), [ overwrite := TRUE ]);
+    TestEq([ version := 1 ], __GetExtractedConfig(extractname));
+
+    //Rewriting the file without telling anyone shouldn't be noticed: the extract is cached
+    StoreDiskFile(extractpath, StringToBlob(`{"version":2}`), [ overwrite := TRUE ]);
+    TestEq([ version := 1 ], __GetExtractedConfig(extractname));
+
+    //An event for another extract shouldn't flush it either. As events are delivered in order, the second event tells us the first one has been seen
+    INTEGER collector := __HS_EVENT_CREATECOLLECTOR([ "webhare_testsuite:extractcachetest" ]);
+    BroadcastEvent("platform:config.extracts.webhare_testsuite_cachetest_other");
+    BroadcastEvent("webhare_testsuite:extractcachetest");
+    DATETIME deadline := AddTimeToDate(15000, GetCurrentDatetime());
+    WHILE (Length(__HS_EVENT_COLLECTORREAD(collector)) = 0 AND GetCurrentDatetime() < deadline)
+      Sleep(10);
+    __HS_EVENT_CLOSECOLLECTOR(collector);
+    TestEq([ version := 1 ], __GetExtractedConfig(extractname));
+
+    //The event the config generator broadcasts for our extract does
+    BroadcastEvent(`platform:config.extracts.${extractname}`);
+    WHILE (__GetExtractedConfig(extractname).version != 2 AND GetCurrentDatetime() < deadline)
+      Sleep(10);
+    TestEq([ version := 2 ], __GetExtractedConfig(extractname));
+  } FINALLY {
+    DeleteDiskFile(extractpath);
+  }
+}
+
 //We're not accessing the database anymore so we won't need RunTestFramework anymore
 TestParseAPIs();
 TestResolve();
@@ -313,3 +347,4 @@ VariousPaths();
 SupportLIbrary();
 ModuleMgr();
 TestInline();
+TestExtractedConfigCache();
