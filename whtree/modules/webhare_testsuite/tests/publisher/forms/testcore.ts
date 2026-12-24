@@ -3,6 +3,7 @@ import { getPxlLogLines } from "@webhare/test-frontend";
 import * as datetime from 'dompack/types/datetime';
 import type { AddressValue } from "@webhare/address";
 import { getFormData, getFormHandler, type FormBase } from '@webhare/forms';
+import { getFieldName, getFormElementCandidates } from '@webhare/forms/src/domsupport';
 
 const urlappend = test.getTestArgument(0) === 'replacedcomponents' ? 'dompackpulldown=1&' : '';
 
@@ -52,6 +53,10 @@ test.runTests(
 
         }, formhandler.data);
 
+
+        //Richtexts have a name attribute but aren't fields, so they shouldn't trigger 'There are fields without a name'
+        test.assert(form.querySelector("div.wh-form__richtext[name]"));
+        test.eq([], getFormElementCandidates(form, "").filter(field => !getFieldName(field)));
 
         const richtext_h2 = test.qR(".wh-form__fields .wh-form__richtext h2");
         const richtext_p = test.qR(".wh-form__fields .wh-form__richtext p");
