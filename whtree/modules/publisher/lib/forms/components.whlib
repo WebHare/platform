@@ -615,6 +615,12 @@ PUBLIC OBJECTTYPE FormFieldBase
     IF(NOT this->hidetitle)
       Print(`<div>${this->htmltitle}</div>`);
   }
+  /** Get the problem the last %UpdateFromJS found in the data it received. An array field reuses its subfields for every row
+      and doesn't validate them, so it asks for this after every update
+      @return Error message, or an empty string if there was no problem */
+  PUBLIC STRING FUNCTION __GetUpdateError() {
+    RETURN "";
+  }
   PUBLIC MACRO UpdateFromJS(VARIANT jsdata)
   {
 

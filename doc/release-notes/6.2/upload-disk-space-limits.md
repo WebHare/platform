@@ -28,9 +28,11 @@ For module developers:
   understand, instead of letting the RPC fail with a generic error.
 - `getUploadedFile` throws an `UploadRefusedError` with code `disk-space` if there isn't enough space left to store all
   files of the upload. `GetUploadedFile` in HareScript throws an `UploadRefusedException` (in
-  `mod::system/lib/webserver.whlib`) with the same `code`. Tollium's uploads handle this, but code that calls these
-  functions itself should catch it and tell its users. The upload isn't lost: the file can be retrieved again once there
-  is enough space, until the upload session expires.
+  `mod::system/lib/webserver.whlib`) with the same `code`. Tollium's uploads and the file and image fields in forms
+  handle this, but code that calls these functions itself should catch it and tell its users. The upload isn't lost: the
+  file can be retrieved again once there is enough space, until the upload session expires.
+- If a file in a form is refused, a form RPC (`invokeRPC`) fails before its handler runs. A form handler that skips the
+  validation of its fields, eg. with `BeginWork([ validate := OBJECT[] ])`, isn't told that a file is missing.
 - `createUploadSession` now rejects a manifest with file sizes that aren't non-negative integers, and drops any members
   of the manifest other than the `name`, `size` and `type` of its files.
 - Pass `ignoreDiskLimits: true` to `createUploadSession` for uploads by users who manage the server and must be able to
