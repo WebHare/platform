@@ -1,6 +1,7 @@
 <?wh
 
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
 
 LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/database.whlib";
@@ -31,6 +32,14 @@ IF(file < 0 OR file >= Length(sess.manifest.files))
 INTEGER64 expectsize := MIN[]([chunksize, INTEGER64(sess.manifest.files[file].size) - offset_]);
 IF(Length(body) > expectsize)
   AbortWithHTTPError(400, `Invalid chunk size, got ${Length(body)}, expected ${expectsize} bytes`);
+
+/* The disk may have filled up since the session was created, and a visitor can open many sessions before uploading
+   anything. 507 tells the client that retrying won't help */
+IF(NOT (CellExists(sess, "ignoredisklimits") AND sess.ignoredisklimits)) {
+  RECORD refusal := CallJS("@webhare/services/src/uploadlimits.ts#getUploadChunkRefusal");
+  IF(RecordExists(refusal))
+    AbortWithHTTPError(507, refusal.message);
+}
 
 STRING targetdir := GetModuleStorageRoot("platform") || "uploads/" || sessionid || "/";
 CreateDiskDirectoryRecursive(targetdir, FALSE);

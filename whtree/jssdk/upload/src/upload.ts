@@ -62,7 +62,7 @@ export interface UploadRetryOptions {
 export interface UploadOptions {
   onProgress?: (progress: UploadProgressStatus) => void;
   signal?: AbortSignal;
-  /** Retry settings for failed chunks. Network errors and 408, 429 and 5xx responses are retried */
+  /** Retry settings for failed chunks. Network errors and 408, 429 and 5xx (except 507) responses are retried */
   retry?: UploadRetryOptions;
   /** Invoked when a chunk failed and will be retried */
   onRetry?: (status: UploadRetryStatus) => void;
@@ -89,7 +89,8 @@ export class UploadError extends Error {
 const abortMessage = "Upload has been aborted";
 
 function isRetryableStatus(status: number) {
-  return status === 0 || status === 408 || status === 429 || status >= 500;
+  //507: the server is out of disk space for uploads. That takes someone to fix, so retrying only delays the error
+  return status === 0 || status === 408 || status === 429 || (status >= 500 && status !== 507);
 }
 
 /** Parse a Retry-After header (seconds or an HTTP date) to milliseconds */

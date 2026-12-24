@@ -187,6 +187,13 @@
       <string name="defaultimageformat" />
       <integer name="keepucdays" description="Keep unified cache items for at least this many days" initialval="7" />
     </node>
+    <node name="uploads">
+      <!-- -1 selects the default in defaultUploadLimits (@webhare/services/src/uploadlimits.ts) -->
+      <integer name="warnfreepercent" description="Show a warning on the dashboard if less than this percentage of the disk is free (-1 for the default)" initialval="-1" />
+      <integer name="warnfreegb" description="Show a warning on the dashboard if fewer than this many GBs are free (-1 for the default)" initialval="-1" />
+      <integer name="reservepercent" description="Percentage of the disk that uploads must leave free (-1 for the default)" initialval="-1" />
+      <integer name="reservegb" description="Number of GBs that uploads must leave free (-1 for the default)" initialval="-1" />
+    </node>
   </moduleregistry>
 
   <consilio>

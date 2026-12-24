@@ -18,8 +18,8 @@ await backend.processUpload("slide:42", uploadedfile);
 ```
 
 ### Failing uploads
-`upload()` retries a chunk that fails because of a network error or an HTTP 408, 429 or 5xx response, up to 5 attempts
-with an increasing delay. Set `retry: { maxAttempts, initialDelay, maxDelay }` to change this, and use `onRetry` to
+`upload()` retries a chunk that fails because of a network error or an HTTP 408, 429 or 5xx response (except 507, the
+server has no disk space for the upload), up to 5 attempts with an increasing delay. Set `retry: { maxAttempts, initialDelay, maxDelay }` to change this, and use `onRetry` to
 tell the user a retry is coming.
 
 If the upload still fails, `upload()` throws an `UploadError` with the HTTP `status` (0 if there was no response).

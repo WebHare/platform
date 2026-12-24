@@ -3,10 +3,12 @@ import * as services from "@webhare/services";
 import { loadlib } from "@webhare/harescript";
 import { beginWork, commitWork, runInWork } from "@webhare/whdb";
 import { generateRandomId, Money } from "@webhare/std";
-import { getDataURLAsFile, SingleFileUploader, type UploadInstructions, type UploadManifest } from "@webhare/upload";
-import { createUploadSession, getUploadedFile } from "@webhare/services";
+import { getDataURLAsFile, SingleFileUploader, UploadError, type UploadInstructions, type UploadManifest } from "@webhare/upload";
+import { createUploadSession, getUploadedFile, UploadRefusedError } from "@webhare/services";
 import { existsSync } from "fs";
-import { getStorageFolderForSession } from "@webhare/services/src/sessions";
+import { isDeepStrictEqual } from "node:util";
+import { getStorageFolderForSession, getUploadedFileDetails } from "@webhare/services/src/sessions";
+import { calculateUploadDiskStatus, defaultUploadLimits, getUploadDiskStatus, getUploadLimits, getUploadStoreRefusal, type UploadLimits } from "@webhare/services/src/uploadlimits";
 
 
 declare module "@webhare/services" {
@@ -148,10 +150,147 @@ async function testUploadHSCompat() {
   test.assert(!existsSync(getStorageFolderForSession(howToUpload.sessionId)));
 }
 
+const uploadLimitKeys = ["warnfreepercent", "warnfreegb", "reservepercent", "reservegb"] as const;
+
+/** Limits that never warn or refuse all uploads, however full the disk of the machine running the tests is */
+const noUploadLimits = { warnfreepercent: 0, warnfreegb: 0, reservepercent: 0, reservegb: 0 };
+
+/** Set the disk space limits for uploads. Limits that aren't mentioned get their default */
+async function setUploadLimits(limits: Partial<Record<typeof uploadLimitKeys[number], number>>) {
+  await runInWork(async () => {
+    for (const key of uploadLimitKeys)
+      await services.writeRegistryKey(`platform:uploads.${key}`, limits[key] ?? -1);
+  });
+  //The limits are cached and invalidated by an event, so it takes a moment for them to apply
+  const expect: UploadLimits = {
+    warnFreePercent: limits.warnfreepercent ?? defaultUploadLimits.warnFreePercent,
+    warnFreeGB: limits.warnfreegb ?? defaultUploadLimits.warnFreeGB,
+    reservePercent: limits.reservepercent ?? defaultUploadLimits.reservePercent,
+    reserveGB: limits.reservegb ?? defaultUploadLimits.reserveGB
+  };
+  await test.wait(async () => isDeepStrictEqual(await getUploadLimits(), expect));
+}
+
+async function createTestUploadSession(manifest: UploadManifest, options?: services.UploadSessionOptions): Promise<UploadInstructions> {
+  const instructions = await runInWork(() => createUploadSession(manifest, options));
+  instructions.baseURL = new URL(instructions.baseURL, services.backendConfig.backendURL).href;
+  return instructions;
+}
+
 async function testUploadManifestValidation() {
   for (const size of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "5" as unknown as number])
     await test.throws(/Invalid file #0 in upload manifest/, runInWork(() => createUploadSession({ files: [{ name: "x.txt", size, type: "text/plain" }] })));
   await test.throws(/Invalid upload manifest/, runInWork(() => createUploadSession({} as UploadManifest)));
+}
+
+async function testUploadDiskLimits() {
+  /* We can't fill the disk, so we require more free space than any disk has. If this test fails halfway the limits stay
+     in place and refuse the uploads of other tests, so we always restore the defaults */
+  const impossibleGB = 1_000_000;
+  const newUploader = () => new SingleFileUploader(new File(["A small file"], "small.txt", { type: "text/plain" }));
+  const getManifest = (...sizes: number[]): UploadManifest => ({ files: sizes.map((size, idx) => ({ name: `file${idx}.bin`, size, type: "application/octet-stream" })) });
+
+  await setUploadLimits(noUploadLimits);
+  try {
+    //The size of an upload is limited by the space that is left, also when there is no warning yet
+    const { freeBytes } = await getUploadDiskStatus();
+    const tooLargeError = await test.throws(/Uploads larger than .* are currently not accepted/, runInWork(() => createUploadSession(getManifest(freeBytes))));
+    test.assert(tooLargeError instanceof UploadRefusedError);
+    test.eq("upload-too-large", tooLargeError.code);
+    await runInWork(() => createUploadSession(getManifest(freeBytes), { ignoreDiskLimits: true }));
+
+    //It's the total that counts: a fifth of the maximum is fine, but not ten times. (Not the exact maximum, the free space changes during the test)
+    const { maxUploadBytes } = await getUploadDiskStatus();
+    const part = Math.floor(maxUploadBytes / 5);
+    await runInWork(() => createUploadSession(getManifest(part)));
+    await test.throws(/Uploads larger than/, runInWork(() => createUploadSession(getManifest(...Array<number>(10).fill(part)))));
+
+    //Files may be stored if they fit in the space above the reserve, even if they're too large to start uploading now
+    test.eq(null, await getUploadStoreRefusal(maxUploadBytes * 2));
+    test.eqPartial({ code: "disk-space" }, await getUploadStoreRefusal(freeBytes * 2));
+
+    /* It's the total that counts here too: two files that would each fit, but not together. createUploadSession would refuse
+       them now, so create the sessions as if they were accepted when there was more space */
+    const mostOfTheDisk = Math.floor(freeBytes * 0.6);
+    const createAcceptedSession = (...sizes: number[]) => runInWork(() => services.createServerSession("platform:uploadsession", { manifest: getManifest(...sizes), chunkSize: 1024 * 1024 }));
+    test.eqPartial({ size: mostOfTheDisk }, await getUploadedFileDetails(`${await createAcceptedSession(mostOfTheDisk)}#0`));
+    const twoFilesSession = await createAcceptedSession(mostOfTheDisk, mostOfTheDisk);
+    for (const idx of [0, 1])
+      test.eqPartial({ refused: { code: "disk-space" } }, await getUploadedFileDetails(`${twoFilesSession}#${idx}`));
+
+    //Sessions that were opened before the disk filled up. One of them is allowed to ignore that
+    const warningUploader = newUploader();
+    const sessionBeforeWarning = await createTestUploadSession(warningUploader.manifest);
+    const exemptUploader = newUploader();
+    const earlierSession = await createTestUploadSession(newUploader().manifest);
+    const exemptSession = await createTestUploadSession(exemptUploader.manifest, { ignoreDiskLimits: true });
+
+    //Below the warning level: uploads continue and new ones are accepted
+    await setUploadLimits({ ...noUploadLimits, warnfreegb: impossibleGB });
+    const continued = await warningUploader.upload(sessionBeforeWarning);
+    test.eq("A small file", await (await getUploadedFile(continued.token)).text());
+    const duringWarningUploader = newUploader();
+    const duringWarning = await duringWarningUploader.upload(await createTestUploadSession(duringWarningUploader.manifest));
+    test.eq("A small file", await (await getUploadedFile(duringWarning.token)).text());
+
+    //Only the reserve is left: nothing is accepted
+    await setUploadLimits({ reservegb: impossibleGB });
+    const blockedError = await test.throws(/Uploads are temporarily not accepted/, runInWork(() => createUploadSession(newUploader().manifest)));
+    test.assert(blockedError instanceof UploadRefusedError);
+    test.eq("disk-space", blockedError.code);
+
+    /* Neither are chunks for a session that already existed. The webserver has its own cache of the limits, so it may accept
+       a few uploads first. A new uploader every time, as an uploader doesn't send a chunk twice */
+    await test.wait(async () => {
+      try {
+        await newUploader().upload(earlierSession);
+        return false;
+      } catch (e) {
+        if (!(e instanceof UploadError))
+          throw e;
+        test.eq(507, e.status);
+        test.eq(false, e.retryable, "Retrying doesn't free up disk space");
+        return true;
+      }
+    });
+
+    //Files that were already uploaded can't be stored either, as that writes a second copy
+    const storeError = await test.throws(/Uploads are temporarily not accepted/, getUploadedFile(continued.token));
+    test.assert(storeError instanceof UploadRefusedError);
+    test.eq("disk-space", storeError.code);
+    await test.throws(/Uploads are temporarily not accepted/, loadlib("mod::system/lib/webserver.whlib").GetUploadedFile(continued.token));
+
+    //Unless the session may ignore the limits
+    const exempt = await exemptUploader.upload(exemptSession);
+    test.eq("A small file", await (await getUploadedFile(exempt.token)).text());
+
+    //The refused file wasn't lost, it can be retrieved once there is space again
+    await setUploadLimits(noUploadLimits);
+    test.eq("A small file", await (await getUploadedFile(continued.token)).text());
+  } finally {
+    await setUploadLimits({});
+  }
+}
+
+function testUploadDiskStatus() {
+  const mb = 1024 * 1024, gb = 1024 * mb;
+  const getStatus = (freeGB: number, totalGB: number, limits = {}) => calculateUploadDiskStatus(freeGB * gb, totalGB * gb, { ...defaultUploadLimits, ...limits });
+
+  //An upload may take a quarter of the space above the reserve
+  test.eqPartial({ state: "ok", availableBytes: 48 * gb, maxUploadBytes: 12 * gb }, getStatus(50, 100));
+  test.eqPartial({ state: "ok", maxUploadBytes: 2 * gb }, getStatus(10, 100));
+  test.eqPartial({ state: "warning", maxUploadBytes: 768 * mb }, getStatus(5, 100));
+  test.eqPartial({ state: "warning", maxUploadBytes: 256 * mb }, getStatus(3, 100));
+  test.eqPartial({ state: "blocked", maxUploadBytes: 0 }, getStatus(2, 100));
+  test.eqPartial({ state: "blocked", availableBytes: 0, maxUploadBytes: 0 }, getStatus(1, 100));
+
+  //The percentages take over on a large disk
+  test.eqPartial({ state: "ok", maxUploadBytes: 20 * gb }, getStatus(100, 1000));
+  test.eqPartial({ state: "warning" }, getStatus(99, 1000));
+  test.eqPartial({ state: "blocked" }, getStatus(20, 1000));
+
+  //Limits of 0 are switched off
+  test.eqPartial({ state: "ok", maxUploadBytes: 256 * mb }, getStatus(1, 100, { warnFreePercent: 0, warnFreeGB: 0, reservePercent: 0, reserveGB: 0 }));
 }
 
 async function testDataURLAsFile() {
@@ -190,5 +329,7 @@ test.runTests(
     testSessionStorage,
     testUpload,
     testUploadHSCompat,
-    testUploadManifestValidation
+    testUploadManifestValidation,
+    testUploadDiskStatus,
+    testUploadDiskLimits
   ]);
