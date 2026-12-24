@@ -11,7 +11,7 @@
 }
 .wh-radiobutton + .wh-radiobutton-label
 {
-  border: 1px solid #b3b3b3;
+  border: 1px solid var(--tollium-border-color);
   background-color: #fbfbfb;
   outline: none;
   position: relative;
