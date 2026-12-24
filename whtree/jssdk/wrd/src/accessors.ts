@@ -1,7 +1,7 @@
 import { WRDBaseAttributeTypeId, WRDAttributeTypeId, type WRDAttrBase, type WRDGender, type WRDInsertable, type GetResultType, type SimpleWRDAttributeType, getWRDAttributeTypeName } from "./types";
 import type { AttrRec, EntityPartialRec, EntitySettingsRec, EntitySettingsWHFSLinkRec, TypeRec } from "./db";
 import { getGuidForEntity } from "./db";
-import { sql, type SelectQueryBuilder, type ExpressionBuilder, type RawBuilder, type Expression, type SqlBool, type Updateable } from "kysely";
+import { sql, type SelectQueryBuilder, type RawBuilder, type Expression, type SqlBool, type Updateable } from "kysely";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { recordLowerBound, recordUpperBound } from "@webhare/hscompat/src/algorithms";
 import { isLike } from "@webhare/hscompat/src/strings";
@@ -25,7 +25,7 @@ import { getPaymentPrivateData, makePaymentProviderValueFromEntitySetting, makeP
 import { buildRTDFromCompoundDocument, exportRTDAsCompoundDocument } from "@webhare/hscompat/src/richdocument";
 import type { ExportedIntExtLink } from "@webhare/services/src/intextlink";
 import { CompoundDocument } from "@webhare/services/src/compound-document";
-import { cmp, getAttrBaseCells, isSameValue, WRDAttributeValueBase, type AddToQueryResponse } from "./accessors-support";
+import { addQueryFilter2, cmp, getAttrBaseCells, isSameValue, WRDAttributeValueBase, type AddToQueryResponse, type SettingsExpressionBuilder } from "./accessors-support";
 import { WRDDBBaseCreationLimitDateValue, WRDDBBaseDateValue, WRDDBBaseModificationDateValue, WRDDBDateTimeValue, WRDDBDateValue, WRDDBTimeValue } from "./accessors-datetimes";
 
 /// Returns `null` if Required might be false
@@ -166,52 +166,6 @@ async function lookupDomainValues(type: AnyWRDType, attr: AttrRec, vals: Array<s
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyWRDAccessor = WRDAttributeValueBase<any, any, any, any, any>;
-
-type SettingsSelectBuilder = SelectQueryBuilder<PlatformDB, "wrd.entities" | "wrd.entity_settings", { id: number }>;
-type SettingsExpressionBuilder = ExpressionBuilder<PlatformDB, "wrd.entities" | "wrd.entity_settings">;
-
-/** Returns a subquery over wrd.entity_settings on a wrd.entities where, joined on the entity id
- * @param qb - Query over wrd.entities
- * @returns Subquery over wrd.entity_settings, with the column `id` already selected.
-*/
-function getSettingsSelect(qb: ExpressionBuilder<PlatformDB, "wrd.entities">, attr: number): SettingsSelectBuilder {
-  return qb
-    .selectFrom("wrd.entity_settings")
-    .select(["wrd.entity_settings.id"])
-    .whereRef("wrd.entity_settings.entity", "=", "wrd.entities.id")
-    .where("wrd.entity_settings.attribute", "=", attr);
-}
-
-/** Adds query filters to a query for simple query matches
- * Given the query
- * ```
- * SELECT ...
- *   FROM wrd.entities
- * ```
- * this function adds the following condition
- *  WHERE (EXISTS (SELECT FROM wrd.entity_settings WHERE entity = entities.id AND (...part added by builder callback))
- *         OR NOT EXISTS (SELECT FROM entity_settings WHERE entity = entities.id) // only if defaultmatches === true
- * @param query - Query to extend
- * @param defaultmatches - If TRUE, entities that have no matching settings records (aka have a default value) should also be returned
- * @param builder - Function that add the relevant conditions on the first subquery to identify matching settings records
- * @returns Updated query
-*/
-function addQueryFilter2<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, attr: number, defaultmatches: boolean, builder?: (b: SettingsExpressionBuilder) => Expression<SqlBool>): SelectQueryBuilder<PlatformDB, "wrd.entities", O> {
-  return query.where((oqb) => {
-    let subquery = getSettingsSelect(oqb, attr);
-    if (builder)
-      subquery = subquery.where(sqb => builder(sqb));
-
-    const valueTest = oqb.exists(subquery);
-    if (defaultmatches) {
-      return oqb.or([
-        valueTest,
-        oqb.not(oqb.exists(eqb => getSettingsSelect(eqb, attr)))
-      ]);
-    }
-    return valueTest;
-  });
-}
 
 function addIndexedSelect(builder: SettingsExpressionBuilder, expr: Expression<SqlBool>, condition: string, value: string | readonly (string | null)[]): Expression<SqlBool> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any --  !Array.isArray doesn't exclude readonly arrays

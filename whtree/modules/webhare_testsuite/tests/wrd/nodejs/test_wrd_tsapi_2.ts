@@ -8,6 +8,8 @@ import bridge from "@mod-system/js/internal/whmanager/bridge";
 import { getPaymentPrivateData, makePaymentProviderValueFromEntitySetting, makePaymentValueFromEntitySetting } from "@webhare/wrd/src/paymentstore";
 import type { IsRequired, WRDAttr, WRDAttributeTypeId, WRDTypeBaseSettingsModern } from "@webhare/wrd/src/types";
 import { Money, pick, regExpFromWildcards } from "@webhare/std";
+import { getDateRangeIndexBounds } from "@webhare/wrd/src/accessors-datetimes";
+import { dateToParts } from "@webhare/hscompat/src/datetime";
 
 async function testSettingReuse() {
   function assertHasSettingIds<T extends object>(obj: T[]): asserts obj is Array<T & { [wrdSettingId]: number }> {
@@ -189,8 +191,94 @@ async function testPaymentTypes() {
 }
 
 
+async function testDateRangeFilters() {
+  /* Filters with both a lower and an upper bound on a date(time) attribute look up the range in the index on the stored
+     text '<days>[,<msecs>]', which only sorts right between day counts with the same number of digits */
+  const schema = await getExtendedWRDSchema();
+
+  // The bounds for the index: the first day and the day after the last one. 2027-01-19 is day 740000
+  test.eq(740000, dateToParts(new Date("2027-01-19T00:00:00Z")).days);
+  test.eq({ first: "739999", limit: "740001" }, getDateRangeIndexBounds(new Date("2027-01-18T23:00:00Z"), new Date("2027-01-19T23:00:00Z")));
+  test.eq({ first: "739999", limit: "740000" }, getDateRangeIndexBounds(Temporal.Instant.from("2027-01-18T00:00:00Z"), Temporal.Instant.from("2027-01-18T23:59:59.999Z")));
+  test.eq({ first: "739999", limit: "740001" }, getDateRangeIndexBounds(Temporal.PlainDate.from("2027-01-18"), Temporal.PlainDate.from("2027-01-19")));
+  test.eq(null, getDateRangeIndexBounds(new Date("2027-01-19T00:00:00Z"), new Date("2027-01-18T00:00:00Z")), "Empty range");
+  test.eq(null, getDateRangeIndexBounds(new Date("0200-01-01T00:00:00Z"), new Date("2027-01-18T00:00:00Z")), "Lower bound has 5 digits");
+  test.eq(null, getDateRangeIndexBounds(new Date("2027-01-18T00:00:00Z"), new Date("9999-12-31T00:00:00Z")), "Upper bound has 7 digits");
+
+  await whdb.beginWork();
+  const unit = await schema.insert("whuserUnit", { wrdTitle: "Date range unit", wrdTag: "" });
+  // Values around the changes of the last digits of the day count, and day counts with 5 and 7 digits. null: no value
+  const values = [null, "0200-06-01", "2026-10-09", "2026-10-10", "2026-10-11", "2027-01-17", "2027-01-18", "2027-01-19", "2027-01-20", "9999-12-31"];
+  const persons = new Map<number, { testDate: Temporal.PlainDate | null; testDatetime: Temporal.Instant | null }>;
+  for (const [idx, value] of values.entries()) {
+    const fields = {
+      testDate: value ? Temporal.PlainDate.from(value) : null,
+      testDatetime: value ? Temporal.Instant.from(`${value}T12:00:00Z`) : null
+    };
+    persons.set(await schema.insert("wrdPerson", { whuserUnit: unit, wrdauthAccountStatus: { status: "active" }, wrdContactEmail: `daterange${idx}@beta.webhare.net`, ...fields }), fields);
+  }
+
+  const ranges = [
+    ["2026-10-10", "2026-10-11"], //739899 - 739900: the last 2 digits change
+    ["2027-01-18", "2027-01-19"], //739999 - 740000: the last 4 digits change
+    ["2027-01-19", "2027-01-19"], //one day
+    ["2026-01-01", "2027-12-31"],
+    ["2027-01-20", "2027-01-17"], //empty: lower bound above the upper bound
+    ["0200-01-01", "2027-01-18"], //5 digits - 6 digits, can't use the index
+    ["2027-01-18", "9999-12-31"], //6 digits - 7 digits, can't use the index
+    ["2030-01-01", "2030-12-31"], //no matches
+  ];
+  const personIds = [...persons.keys()];
+  const sorted = (ids: number[]) => ids.toSorted((a, b) => a - b);
+
+  for (const [from, until] of ranges) {
+    // Dates
+    const fromDate = Temporal.PlainDate.from(from), untilDate = Temporal.PlainDate.from(until);
+    const inDateRange = (lower: ">=" | ">", upper: "<=" | "<") => sorted(personIds.filter(id => {
+      const value = persons.get(id)!.testDate;
+      const cmpLower = value ? Temporal.PlainDate.compare(value, fromDate) : -1, cmpUpper = value ? Temporal.PlainDate.compare(value, untilDate) : 1;
+      return value && (lower === ">=" ? cmpLower >= 0 : cmpLower > 0) && (upper === "<=" ? cmpUpper <= 0 : cmpUpper < 0);
+    }));
+    for (const lower of [">=", ">"] as const)
+      for (const upper of ["<=", "<"] as const) {
+        test.eq(inDateRange(lower, upper), sorted(await schema.query("wrdPerson").where("wrdId", "in", personIds).where("testDate", lower, fromDate).where("testDate", upper, untilDate).select("wrdId").execute()), `testDate ${lower} ${from} ${upper} ${until}`);
+        // The order of the filters doesn't matter
+        test.eq(inDateRange(lower, upper), sorted(await schema.query("wrdPerson").where("testDate", upper, untilDate).where("wrdId", "in", personIds).where("testDate", lower, fromDate).select("wrdId").execute()), `testDate ${upper} ${until} ${lower} ${from}`);
+      }
+
+    // Datetimes: all values are at 12:00, so bounds at 12:00 test the exact comparison within a day
+    for (const time of ["00:00:00Z", "12:00:00Z", "12:00:00.001Z"]) {
+      const fromInstant = Temporal.Instant.from(`${from}T${time}`), untilInstant = Temporal.Instant.from(`${until}T${time}`);
+      const inRange = (lower: ">=" | ">", upper: "<=" | "<") => sorted(personIds.filter(id => {
+        const value = persons.get(id)!.testDatetime;
+        const cmpLower = value ? Temporal.Instant.compare(value, fromInstant) : -1, cmpUpper = value ? Temporal.Instant.compare(value, untilInstant) : 1;
+        return value && (lower === ">=" ? cmpLower >= 0 : cmpLower > 0) && (upper === "<=" ? cmpUpper <= 0 : cmpUpper < 0);
+      }));
+      for (const lower of [">=", ">"] as const)
+        for (const upper of ["<=", "<"] as const) {
+          test.eq(inRange(lower, upper), sorted(await schema.query("wrdPerson").where("wrdId", "in", personIds).where("testDatetime", lower, fromInstant).where("testDatetime", upper, untilInstant).select("wrdId").execute()), `testDatetime ${lower} ${from}T${time} ${upper} ${until}T${time}`);
+          // Date objects work too
+          test.eq(inRange(lower, upper), sorted(await schema.query("wrdPerson").where("wrdId", "in", personIds).where("testDatetime", upper, new Date(untilInstant.epochMilliseconds)).where("testDatetime", lower, new Date(fromInstant.epochMilliseconds)).select("wrdId").execute()), `testDatetime with Date ${lower} ${from}T${time} ${upper} ${until}T${time}`);
+        }
+    }
+  }
+
+  // A single bound doesn't use the index, and still matches day counts with another number of digits
+  const expectFrom = sorted(personIds.filter(id => persons.get(id)!.testDate && Temporal.PlainDate.compare(persons.get(id)!.testDate!, Temporal.PlainDate.from("2027-01-19")) >= 0));
+  test.eq(3, expectFrom.length);
+  test.eq(expectFrom, sorted(await schema.query("wrdPerson").where("wrdId", "in", personIds).where("testDate", ">=", Temporal.PlainDate.from("2027-01-19")).select("wrdId").execute()));
+  test.eq(expectFrom, sorted(await schema.query("wrdPerson").where("wrdId", "in", personIds).where("testDatetime", ">=", Temporal.Instant.from("2027-01-19T00:00:00Z")).select("wrdId").execute()));
+
+  // Two lower bounds and an upper bound: any pair of them may be used for the index
+  test.eq(sorted(personIds.filter(id => ["2027-01-18", "2027-01-19"].includes(persons.get(id)!.testDate?.toString() ?? ""))),
+    sorted(await schema.query("wrdPerson").where("wrdId", "in", personIds).where("testDate", ">=", Temporal.PlainDate.from("0200-01-01")).where("testDate", ">", Temporal.PlainDate.from("2027-01-17")).where("testDate", "<=", Temporal.PlainDate.from("2027-01-19")).select("wrdId").execute()));
+
+  await whdb.rollbackWork();
+}
+
 test.runTests([
   async () => { await createWRDTestSchema(); }, //test.runTests doesn't like tests returning values
   testSettingReuse,
   testPaymentTypes,
+  testDateRangeFilters,
 ]);
