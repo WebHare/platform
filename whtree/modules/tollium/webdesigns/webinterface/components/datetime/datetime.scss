@@ -131,7 +131,7 @@ input[type="tel"].tollium__datetime__time
 {
   //FIXME make a mixin out of this, wh-spinner, wh-tagedit etc
   background: #fcfbfb;
-  border: 1px solid #b3b3b3;
+  border: 1px solid var(--tollium-border-color);
   border-radius: 2px;
   line-height: 22px;
   height:23px;

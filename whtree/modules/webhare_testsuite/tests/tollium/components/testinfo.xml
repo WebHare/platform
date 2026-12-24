@@ -8,6 +8,7 @@
   <test script="test_virtualcell.whscr" />
   <jstest file="testarrayedit.ts" />
   <jstest file="testbody.ts" />
+  <jstest file="testbordercolor.ts" />
   <jstest file="testbutton.ts" />
   <jstest file="testcheckboxradio.ts" />
   <jstest file="testchips.ts" />
