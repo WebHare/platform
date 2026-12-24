@@ -17,6 +17,9 @@ A server that already has only the reserve left will refuse uploads after upgrad
 with the registry keys `platform:uploads.reservepercent` and `reservegb`, where -1 selects the default and 0 switches that
 part of the limit off.
 
+Files that sysops upload in the backend are never refused for lack of disk space, except images they add to a rich text
+document.
+
 For module developers:
 - `createUploadSession` throws an `UploadRefusedError` (exported by `@webhare/services`) when it refuses an upload. Its
   `code` is `upload-too-large` if a smaller upload would be accepted, or `disk-space` if all uploads are refused. The
@@ -25,9 +28,9 @@ For module developers:
   understand, instead of letting the RPC fail with a generic error.
 - `getUploadedFile` throws an `UploadRefusedError` with code `disk-space` if there isn't enough space left to store all
   files of the upload. `GetUploadedFile` in HareScript throws an `UploadRefusedException` (in
-  `mod::system/lib/webserver.whlib`) with the same `code`. Code that calls these functions should catch it and tell its
-  users. The upload isn't lost: the file can be retrieved again once there is enough space, until the upload session
-  expires.
+  `mod::system/lib/webserver.whlib`) with the same `code`. Tollium's uploads handle this, but code that calls these
+  functions itself should catch it and tell its users. The upload isn't lost: the file can be retrieved again once there
+  is enough space, until the upload session expires.
 - `createUploadSession` now rejects a manifest with file sizes that aren't non-negative integers, and drops any members
   of the manifest other than the `name`, `size` and `type` of its files.
 - Pass `ignoreDiskLimits: true` to `createUploadSession` for uploads by users who manage the server and must be able to
