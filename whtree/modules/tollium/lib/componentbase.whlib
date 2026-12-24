@@ -1369,6 +1369,8 @@ PUBLIC OBJECTTYPE TolliumComponentBase EXTEND TolliumEventSource <
     {
       IF (RecordExists(SELECT FROM RECORD ARRAY(dropdata.items) WHERE type != "file"))
         THROW NEW Exception("Only files allowed in drop items when dropsource is 'files'");
+      IF (Length(dropdata.items) = 0) //ProcessUpload refused the files, and the user already knows why
+        RETURN DEFAULT RECORD;
 
       DELETE CELL sourcecomp FROM dropdata;
       INSERT CELL sourcecomp := DEFAULT OBJECT INTO dropdata;

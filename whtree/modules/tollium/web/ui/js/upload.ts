@@ -1,4 +1,4 @@
-import UploadDialogController from './dialogs/uploadcontroller';
+import UploadDialogController, { UploadNotAcceptedError } from './dialogs/uploadcontroller';
 import ImgeditDialogController, { type ImageSettings, type RefPoint } from './dialogs/imgeditcontroller';
 import type { ToddCompBase } from './componentbase';
 import { MultiFileUploader, UploadError, requestFiles, type UploadInstructions, type UploadRequestOptions } from '@webhare/upload';
@@ -47,7 +47,12 @@ async function runUpload(component: ToddCompBase, uploader: MultiFileUploader, u
   let instructions: UploadInstructions | null = null;
   for (; ;) {
     try {
-      instructions ??= await component.asyncRequest<UploadInstructions>("canUpload", uploader.manifest);
+      if (!instructions) {
+        const permission = await component.asyncRequest<UploadInstructions | { refused: string }>("canUpload", uploader.manifest);
+        if ("refused" in permission)
+          throw new UploadNotAcceptedError(permission.refused);
+        instructions = permission;
+      }
       //uploading with the same instructions again resumes the upload, skipping chunks that were already accepted
       const result = await uploader.upload(instructions, { onProgress: uploadcontroller.onProgress, onRetry: uploadcontroller.onRetry, signal: aborter.signal });
       uploadcontroller.gotEnd();

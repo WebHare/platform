@@ -685,8 +685,10 @@
     <textgroup gid="upload">   <!-- shell.upload -->
       <textgroup gid="messages">   <!-- shell.upload.messages -->
         <text tid="connectionfailed">Het uploaden is mislukt omdat de verbinding met de server verbroken is. Controleer uw internetverbinding en klik op Opnieuw proberen om verder te gaan met uploaden.</text>
+        <text tid="diskfull">De server heeft te weinig schijfruimte en kan deze upload nu niet accepteren. Probeer het later opnieuw, of neem contact op met de systeembeheerder.</text>
         <text tid="errortitle">Fout bij uploaden</text>
         <text tid="retry">Opnieuw proberen</text>
+        <text tid="toolarge">Deze upload is te groot voor de schijfruimte die de server nog heeft. Probeer minder of kleinere bestanden te uploaden, of neem contact op met de systeembeheerder.</text>
         <text tid="unknownerror">Er is een fout opgetreden tijdens het uploaden. Probeer het alstublieft opnieuw.</text>
       </textgroup>
       <textgroup gid="progress">   <!-- shell.upload.progress -->

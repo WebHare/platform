@@ -4,11 +4,23 @@ import * as services from "@webhare/services";
 import { MultiFileUploader, type UploadManifest } from "@webhare/upload";
 import { pick } from "@webhare/std";
 
-export async function createUploadSession(manifest: ToSnakeCase<UploadManifest>) {
+/** Create an upload session for files a user uploads to a Tollium component
+ * @param manifest - The files to upload
+ * @param options - Options
+ * @param options.ignoreDiskLimits - Accept the upload even if the server is low on disk space
+ * @returns Upload instructions in snake case, or the code of the refusal (in `refused`) if the server is too low on disk space
+ */
+export async function createUploadSession(manifest: ToSnakeCase<UploadManifest>, options?: { ignoreDiskLimits?: boolean }) {
   //verify its safe to transfer through HS without extra escaping:
   manifest satisfies ToSnakeCase<UploadManifest>;
 
-  return toSnakeCase(await runInWork(() => services.createUploadSession(manifest)));
+  try {
+    return toSnakeCase(await runInWork(() => services.createUploadSession(manifest, { ignoreDiskLimits: options?.ignoreDiskLimits })));
+  } catch (e) {
+    if (e instanceof services.UploadRefusedError)
+      return { refused: e.code }; //the browser explains this to the user
+    throw e;
+  }
 }
 
 /** Upload files as a browser would, for tests

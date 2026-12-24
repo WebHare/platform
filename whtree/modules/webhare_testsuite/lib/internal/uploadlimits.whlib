@@ -1,0 +1,54 @@
+<?wh
+/** Simulate a disk that fills up, to test how uploads are refused */
+
+LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::javascript.whlib";
+
+LOADLIB "mod::system/lib/configure.whlib";
+LOADLIB "mod::system/lib/testframework.whlib";
+
+
+CONSTANT STRING ARRAY uploadlimitkeys := [ "warnfreepercent", "warnfreegb", "reservepercent", "reservegb" ];
+
+/// More free space than any disk has
+CONSTANT INTEGER impossiblegb := 1000000;
+
+MACRO SetUploadLimits(INTEGER otherlimits, INTEGER reservegb) {
+  testfw->BeginWork();
+  FOREVERY(STRING limitkey FROM uploadlimitkeys)
+    WriteRegistryKey("platform.uploads." || limitkey, limitkey = "reservegb" ? reservegb : otherlimits);
+  testfw->CommitWork();
+
+  //The limits are cached and invalidated by an event, so it takes a moment for them to apply
+  DATETIME deadline := AddTimeToDate(30 * 1000, GetCurrentDatetime());
+  WHILE(RecordExists(CallJS("@webhare/services/src/uploadlimits.ts#getUploadChunkRefusal")) != (reservegb = impossiblegb)) {
+    TestEq(TRUE, GetCurrentDatetime() < deadline, "The new upload limits don't seem to apply");
+    Sleep(100);
+  }
+}
+
+/** Accept uploads, however full the disk of the machine running the tests is */
+PUBLIC MACRO SwitchOffUploadLimits() {
+  SetUploadLimits(0, 0);
+}
+
+/** Refuse uploads, as if only the reserve is left. Always restore the limits afterwards, or the uploads of other tests fail.
+    Other processes, such as the webserver, may need a moment to notice */
+PUBLIC MACRO SimulateFullUploadDisk() {
+  SetUploadLimits(0, impossiblegb);
+}
+
+/** Restore the default limits */
+PUBLIC MACRO RestoreUploadLimits() {
+  //Not SetUploadLimits: with the defaults, uploads are refused or not depending on the disk
+  testfw->BeginWork();
+  FOREVERY(STRING limitkey FROM uploadlimitkeys)
+    WriteRegistryKey("platform.uploads." || limitkey, -1);
+  testfw->CommitWork();
+}
+
+/** Upload a file through a session that must obey the disk space limits
+    @return Token of the file */
+PUBLIC STRING FUNCTION UploadWithinLimits(STRING filename, BLOB data) {
+  RETURN CallJS([ camelcase := TRUE ], "@mod-tollium/js/internal/tolliumcalls.ts#mockUpload", [[ filename := filename, data := data, mimetype := "text/plain" ]], [ ignore_disk_limits := FALSE ])[0].token;
+}
