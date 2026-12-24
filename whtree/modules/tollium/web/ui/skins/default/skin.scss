@@ -379,7 +379,7 @@ t-tabs > nav > div > div:hover t-text {
   .todd-table__rowgroup > table > tr > td.todd-table__cell--selected
 , .todd-table__rowgroup > .todd-table__overlay--selected > *:not(.todd-table__overlayresize)
 {
-  background: #e1e1e1 !important; /* Override any background colors set on table cells and overlays */
+  background: var(--tollium-background-blurred) !important; /* Override any background colors set on table cells and overlays */
 }
 
   .todd-table:focus > .todd-table__rowgroup > table > tr > td.todd-table__cell--selected
