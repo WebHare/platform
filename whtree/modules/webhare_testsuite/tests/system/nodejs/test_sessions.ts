@@ -9,6 +9,7 @@ import { existsSync } from "fs";
 import { isDeepStrictEqual } from "node:util";
 import { getStorageFolderForSession, getUploadedFileDetails } from "@webhare/services/src/sessions";
 import { calculateUploadDiskStatus, defaultUploadLimits, getUploadDiskStatus, getUploadLimits, getUploadStoreRefusal, type UploadLimits } from "@webhare/services/src/uploadlimits";
+import { checkUploadDiskSpace, getUploadDiskIssues } from "@mod-platform/js/checks/uploadchecks";
 
 
 declare module "@webhare/services" {
@@ -192,6 +193,7 @@ async function testUploadDiskLimits() {
 
   await setUploadLimits(noUploadLimits);
   try {
+    test.eq([], await checkUploadDiskSpace());
     //The size of an upload is limited by the space that is left, also when there is no warning yet
     const { freeBytes } = await getUploadDiskStatus();
     const tooLargeError = await test.throws(/Uploads larger than .* are currently not accepted/, runInWork(() => createUploadSession(getManifest(freeBytes))));
@@ -225,8 +227,9 @@ async function testUploadDiskLimits() {
     const earlierSession = await createTestUploadSession(newUploader().manifest);
     const exemptSession = await createTestUploadSession(exemptUploader.manifest, { ignoreDiskLimits: true });
 
-    //Below the warning level: uploads continue and new ones are accepted
+    //Below the warning level: the dashboard warns, but uploads continue and new ones are accepted
     await setUploadLimits({ ...noUploadLimits, warnfreegb: impossibleGB });
+    test.eqPartial([{ type: "platform:uploads.diskspace.warning", isCritical: false }], await checkUploadDiskSpace());
     const continued = await warningUploader.upload(sessionBeforeWarning);
     test.eq("A small file", await (await getUploadedFile(continued.token)).text());
     const duringWarningUploader = newUploader();
@@ -238,6 +241,7 @@ async function testUploadDiskLimits() {
     const blockedError = await test.throws(/Uploads are temporarily not accepted/, runInWork(() => createUploadSession(newUploader().manifest)));
     test.assert(blockedError instanceof UploadRefusedError);
     test.eq("disk-space", blockedError.code);
+    test.eqPartial([{ type: "platform:uploads.diskspace.blocked", isCritical: true }], await checkUploadDiskSpace());
 
     /* Neither are chunks for a session that already existed. The webserver has its own cache of the limits, so it may accept
        a few uploads first. A new uploader every time, as an uploader doesn't send a chunk twice */
@@ -293,6 +297,19 @@ function testUploadDiskStatus() {
   test.eqPartial({ state: "ok", maxUploadBytes: 256 * mb }, getStatus(1, 100, { warnFreePercent: 0, warnFreeGB: 0, reservePercent: 0, reserveGB: 0 }));
 }
 
+function testUploadDiskIssues() {
+  const gb = 1024 * 1024 * 1024;
+  const getIssues = (freeGB: number, totalGB: number, limits = {}) => getUploadDiskIssues(calculateUploadDiskStatus(freeGB * gb, totalGB * gb, { ...defaultUploadLimits, ...limits }));
+
+  test.eq([], getIssues(500, 1000));
+  test.eqPartial([{ type: "platform:uploads.diskspace.warning", isCritical: false, messageText: /^Only 5.0 GB \(5.0%\) .*larger than 768 MB are refused.*less than 2 GB or 2% is free$/ }], getIssues(5, 100));
+  test.eqPartial([{ type: "platform:uploads.diskspace.blocked", isCritical: true, messageText: /All uploads are refused.*until more than 2 GB and 2% is free$/ }], getIssues(1, 1000));
+
+  //The free space is rounded down, so it never seems to reach a limit it is below. Limits of 0 are not mentioned
+  test.eqPartial([{ messageText: /^Only 1.9 GB \(9.9%\) .*until more than 2 GB is free$/ }], getIssues(1.99, 20, { reservePercent: 0 }));
+  test.eqPartial([{ messageText: /by sysops\.$/ }], getIssues(5, 100, { reservePercent: 0, reserveGB: 0 }));
+}
+
 async function testDataURLAsFile() {
   const base64file = getDataURLAsFile("data:Text/Plain;charset=utf-8;base64,SGVsbG8gd29ybGQ=");
   test.eq("file", base64file.name);
@@ -331,5 +348,6 @@ test.runTests(
     testUploadHSCompat,
     testUploadManifestValidation,
     testUploadDiskStatus,
-    testUploadDiskLimits
+    testUploadDiskLimits,
+    testUploadDiskIssues
   ]);

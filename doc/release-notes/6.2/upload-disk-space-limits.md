@@ -12,10 +12,12 @@ space on that disk:
 - The space is checked again when an uploaded file is retrieved to store it, as that writes a second copy: all files in
   the upload together must fit in the space above the reserve. Uploads that are stored at the same moment, eg. those of
   several fields in a form, can still use some of the reserve.
+- The dashboard shows a warning (`platform:uploads.diskspace.warning`) if less than 10 GB or less than 10% is free, and a
+  critical issue (`platform:uploads.diskspace.blocked`) once all uploads are refused. `wh check` lists them too.
 
-A server that already has only the reserve left will refuse uploads after upgrading. Free up space, or change the reserve
-with the registry keys `platform:uploads.reservepercent` and `reservegb`, where -1 selects the default and 0 switches that
-part of the limit off.
+A server that already has only the reserve left will refuse uploads after upgrading. Free up space, or change the warning
+level and the reserve. They are stored in the registry keys `platform:uploads.warnfreepercent`, `warnfreegb`,
+`reservepercent` and `reservegb`, where -1 selects the default and 0 switches that part of the limit off.
 
 Files that sysops upload in the backend are never refused for lack of disk space, except images they add to a rich text
 document.
