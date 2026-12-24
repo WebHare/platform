@@ -2,8 +2,8 @@ import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import type { EncodedValue, NullIfNotRequired } from "./accessors";
 import type { EntityPartialRec, EntitySettingsRec } from "./db";
 import type { ValueQueryChecker } from "./checker";
-import type { SelectQueryBuilder } from "kysely";
-import { cmp, getAttrBaseCells, matchesValueWithCmp, WRDAttributeValueBase, type AddToQueryResponse } from "./accessors-support";
+import { sql, type SelectQueryBuilder } from "kysely";
+import { addQueryFilter2, cmp, getAttrBaseCells, matchesValueWithCmp, WRDAttributeValueBase, type AddToQueryResponse } from "./accessors-support";
 import { dateToParts, defaultDateTime, makeDateFromParts, maxDateTime, maxDateTimeTotalMsecs } from "@webhare/hscompat/src/datetime";
 import { isDate, isTemporalInstant, isTemporalPlainDate, isTemporalPlainTime } from "@webhare/std";
 
@@ -22,6 +22,62 @@ type WRDDBTimeConditions<ModernSchema extends boolean> = {
 } | {
   condition: "in"; value: ReadonlyArray<(ModernSchema extends true ? Temporal.PlainTime : number) | null>;
 };
+
+type DateRangeBound = Date | Temporal.Instant | Temporal.PlainDate;
+
+/** Get the day count of a date(time), as used in wrd.entity_settings.rawdata */
+function getDayCount(value: DateRangeBound): number {
+  /* dateToParts returns day 0 for everything before the year 1, but throws on the earliest PlainDate (-271821-04-19) as its
+     midnight in UTC is not a valid Instant */
+  if (isTemporalPlainDate(value) && Temporal.PlainDate.compare(value, "0001-01-01") < 0)
+    return 0;
+  return dateToParts(value).days;
+}
+
+/** Get the bounds for looking up a range of date(time)s in the index on wrd.entity_settings.rawdata
+ * @param lower - Lower bound of the range
+ * @param upper - Upper bound of the range
+ * @returns The first matching and the first non-matching value of the index expression, or null if the index can't be used for this range
+ */
+export function getDateRangeIndexBounds(lower: DateRangeBound, upper: DateRangeBound): { first: string; limit: string } | null {
+  /* Dates are stored as text: '<days>' for a date and '<days>,<msecs>' for a datetime. Text only sorts like the day count
+     for day counts with the same number of digits, so we need both bounds (every value between them then has that number
+     of digits too) and can't optimize a range with just one bound: a date in the year 9999 has more digits than today, and
+     sorts before it. We only support 6 digits: the years 274 - 2738 */
+  const first = getDayCount(lower), limit = getDayCount(upper) + 1;
+  if (first < 100000 || limit > 999999 || first >= limit)
+    return null;
+  return { first: first.toString(), limit: limit.toString() };
+}
+
+/** Limit a query to the entities whose date(time) attribute may be in a range, using the index on the values. The match is
+ * day-granular (and may match values outside the range), so the conditions themselves still have to be checked afterwards.
+ */
+function addDateRangeToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, attr: number, lower: DateRangeBound, upper: DateRangeBound): SelectQueryBuilder<PlatformDB, "wrd.entities", O> {
+  const bounds = getDateRangeIndexBounds(lower, upper);
+  if (!bounds)
+    return query;
+
+  // The expression must be exactly that of the index entity_settings_wh_attr_rawdata
+  return addQueryFilter2(query, attr, false, b => b.and([
+    b(sql<string>`upper(left("rawdata", 264))`, ">=", bounds.first),
+    b(sql<string>`upper(left("rawdata", 264))`, "<", bounds.limit)
+  ]));
+}
+
+function isValidDate(value: unknown): value is Date {
+  return isDate(value) && !isNaN(value.getTime());
+}
+
+/** Verify the type of the values in a filter on a date(time) attribute. The comparison itself also throws on a wrong type, but only
+ * sees the entities that the database conditions left over, so without this check a wrong type could silently match nothing.
+ * Only null means 'no value': undefined is refused too
+ */
+function checkDateFilterValues(cv: { condition: string; value: unknown }, fullTag: string, expect: string, isValid: (value: unknown) => boolean) {
+  for (const value of cv.condition === "in" ? cv.value as readonly unknown[] : [cv.value])
+    if (value !== null && !isValid(value))
+      throw new Error(`Invalid value in filter on attribute '${fullTag}', expected ${expect} or null`);
+}
 
 /* Base for date validation.
    Note that with dates ... accepting Date (or HS DATETIME) is pretty dangerous as Date objects may also have a time and unexpected things
@@ -72,9 +128,15 @@ abstract class WRDDBPlainDateValueBase<Required extends boolean, ModernSchema ex
 }
 
 export class WRDDBDateValue<Required extends boolean, ModernSchema extends boolean> extends WRDDBPlainDateValueBase<Required, ModernSchema> {
-  checkFilter({ condition, value }: WRDDBDateConditions<ModernSchema>) {
-    /* always ok */
+  checkFilter(cv: WRDDBDateConditions<ModernSchema>) {
+    checkDateFilterValues(cv, this.attr.fullTag, this.type.legacySchema ? "Date" : "Temporal.PlainDate", value => this.type.legacySchema ? isValidDate(value) : isTemporalPlainDate(value));
   }
+
+  /** Limit a query to the entities that may match both a lower bound (`>` or `>=`) and an upper bound (`<` or `<=`) on this attribute */
+  addRangeToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, lower: Temporal.PlainDate | Date, upper: Temporal.PlainDate | Date): SelectQueryBuilder<PlatformDB, "wrd.entities", O> {
+    return addDateRangeToQuery(query, this.attr.id, lower, upper);
+  }
+
   getFromRecord(entity_settings: EntitySettingsRec[], settings_start: number, settings_limit: number): (ModernSchema extends true ? Temporal.PlainDate : Date) | NullIfNotRequired<Required> {
     type RetVal = (ModernSchema extends true ? Temporal.PlainDate : Date) | NullIfNotRequired<Required>;
     const parts = entity_settings[settings_start].rawdata.split(",");
@@ -273,11 +335,16 @@ abstract class WRDDBDateTimeValueBase<Required extends boolean, ModernSchema ext
 }
 
 export class WRDDBDateTimeValue<Required extends boolean, ModernSchema extends boolean> extends WRDDBDateTimeValueBase<Required, ModernSchema> {
-  checkFilter({ condition, value }: WRDDBDateTimeConditions<true>) {
-    /* always ok */
+  checkFilter(cv: WRDDBDateTimeConditions<true>) {
+    checkDateFilterValues(cv, this.attr.fullTag, "Temporal.Instant or Date", value => isTemporalInstant(value) || isValidDate(value));
   }
   matchesValue(value: Temporal.Instant | Date | null, cv: WRDDBDateTimeConditions<true>): boolean {
     return matchesValueWithCmp(value, cv);
+  }
+
+  /** Limit a query to the entities that may match both a lower bound (`>` or `>=`) and an upper bound (`<` or `<=`) on this attribute */
+  addRangeToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, lower: Temporal.Instant | Date, upper: Temporal.Instant | Date): SelectQueryBuilder<PlatformDB, "wrd.entities", O> {
+    return addDateRangeToQuery(query, this.attr.id, lower, upper);
   }
 
   getFromRecord(entity_settings: EntitySettingsRec[], settings_start: number, settings_limit: number): (ModernSchema extends true ? Temporal.Instant : Date) | NullIfNotRequired<Required> {
