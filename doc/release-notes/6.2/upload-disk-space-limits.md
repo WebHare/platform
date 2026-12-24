@@ -16,11 +16,10 @@ space on that disk:
   critical issue (`platform:uploads.diskspace.blocked`) once all uploads are refused. `wh check` lists them too.
 
 A server that already has only the reserve left will refuse uploads after upgrading. Free up space, or change the warning
-level and the reserve. They are stored in the registry keys `platform:uploads.warnfreepercent`, `warnfreegb`,
-`reservepercent` and `reservegb`, where -1 selects the default and 0 switches that part of the limit off.
-
-Files that sysops upload in the backend are never refused for lack of disk space, except images they add to a rich text
-document.
+level and the reserve in the 'Uploads' tab of the global settings (linked from the dashboard). They are stored in the
+registry keys `platform:uploads.warnfreepercent`, `warnfreegb`, `reservepercent` and `reservegb`, where -1 selects the
+default and 0 switches that part of the limit off. Files that sysops upload in the backend are never refused for lack of
+disk space, except images they add to a rich text document.
 
 For module developers:
 - `createUploadSession` throws an `UploadRefusedError` (exported by `@webhare/services`) when it refuses an upload. Its
