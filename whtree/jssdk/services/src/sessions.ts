@@ -8,6 +8,7 @@ import type { UploadInstructions, UploadManifest } from "@webhare/upload";
 import * as fs from "node:fs/promises";
 import { openAsBlob } from "node:fs";
 import { prepareAnyForDatabase, readAnyFromDatabase } from "@webhare/whdb/src/formats";
+import { getUploadRefusal, getUploadStoreRefusal, UploadRefusedError } from "./uploadlimits.ts";
 
 const DefaultChunkSize = 5 * 1024 * 1024;
 const DefaultUploadExpiry = "P1D";
@@ -121,6 +122,14 @@ export interface UploadSessionOptions {
   baseUrl?: string;
   /** Simulate failing chunk uploads. For testing how clients deal with upload errors */
   debugFailures?: UploadDebugFailure[];
+  /** Accept the upload even if the server is low on disk space. Only for uploads by users who are trusted to manage the
+      server, eg. to install the module that fixes the disk space problem */
+  ignoreDiskLimits?: boolean;
+}
+
+/** Get the size of all files in an upload together */
+function getUploadSize(manifest: UploadManifest): number {
+  return manifest.files.reduce((total, file) => total + file.size, 0);
 }
 
 /** Create an upload session
@@ -130,8 +139,10 @@ export interface UploadSessionOptions {
  * @param options.expires - Upload session expiry
  * @param options.baseURL - Base URL for the upload URL. If not set, the upload URL will be relative
  * @param options.debugFailures - Simulate failing chunk uploads, for testing
+ * @param options.ignoreDiskLimits - Accept the upload even if the server is low on disk space
+ * @throws UploadRefusedError if the server doesn't have enough disk space left to accept these files
 */
-export async function createUploadSession(manifest: UploadManifest, { chunkSize = DefaultChunkSize, expires = DefaultUploadExpiry, baseURL, baseUrl, debugFailures }: UploadSessionOptions = {}): Promise<UploadInstructions> {
+export async function createUploadSession(manifest: UploadManifest, { chunkSize = DefaultChunkSize, expires = DefaultUploadExpiry, baseURL, baseUrl, debugFailures, ignoreDiskLimits }: UploadSessionOptions = {}): Promise<UploadInstructions> {
   baseURL ||= baseUrl;
 
   //The manifest usually comes straight from a browser. Only keep what we understand: the upload endpoint trusts the sizes
@@ -145,7 +156,15 @@ export async function createUploadSession(manifest: UploadManifest, { chunkSize 
     })
   };
 
+  if (!ignoreDiskLimits) {
+    const refusal = await getUploadRefusal(getUploadSize(manifest));
+    if (refusal)
+      throw new UploadRefusedError(refusal);
+  }
+
   const sessionData: SessionScopes["platform:uploadsession"] = { manifest, chunkSize };
+  if (ignoreDiskLimits)
+    sessionData.ignoreDiskLimits = true;
   if (debugFailures?.length)
     sessionData.debugFailures = debugFailures.map(rule => {
       const status = rule.status ?? 503;
@@ -205,7 +224,10 @@ export function getStorageFolderForSession(sessionId: string): string {
   return toFSPath(`storage::platform/uploads/${sessionId}/`);
 }
 
-// Get uploaded file disk details - shared with the HS implementation
+/** Get uploaded file disk details - shared with the HS implementation
+ * @returns The details, null if there is no such file, or only `refused` if the server doesn't have enough disk space left to
+ *   store all files of the upload. We don't throw that, as HareScript would only see the message of the error
+ */
 export async function getUploadedFileDetails(token: string) {
   const [sessionId, fileIndexStr] = token.split("#");
   const fileIndex = parseInt(fileIndexStr);
@@ -213,6 +235,13 @@ export async function getUploadedFileDetails(token: string) {
   const matchfile = matchsession?.manifest.files[fileIndex];
   if (!matchfile)
     return null;
+
+  //Callers generally store the file, which writes a second copy next to the uploaded chunks
+  if (!matchsession.ignoreDiskLimits) {
+    const refused = await getUploadStoreRefusal(getUploadSize(matchsession.manifest));
+    if (refused)
+      return { refused };
+  }
 
   return {
     fileName: matchfile.name,
@@ -223,11 +252,16 @@ export async function getUploadedFileDetails(token: string) {
   };
 }
 
-/** Retrieve an uploaded file by its token */
+/** Retrieve an uploaded file by its token
+ * @throws UploadRefusedError if the server doesn't have enough disk space left to store all files of the upload. The upload
+ *   is kept until its session expires, so the file can be retrieved once there is enough space again
+ */
 export async function getUploadedFile(token: string): Promise<File> {
   const details = await getUploadedFileDetails(token);
   if (!details)
     throw new Error("File not found: " + token);
+  if (details.refused)
+    throw new UploadRefusedError(details.refused);
 
   const parts: Blob[] = [];
   for (let pos = 0; pos < details.size; pos += details.chunkSize)
