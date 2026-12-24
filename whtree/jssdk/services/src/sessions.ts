@@ -133,6 +133,18 @@ export interface UploadSessionOptions {
 */
 export async function createUploadSession(manifest: UploadManifest, { chunkSize = DefaultChunkSize, expires = DefaultUploadExpiry, baseURL, baseUrl, debugFailures }: UploadSessionOptions = {}): Promise<UploadInstructions> {
   baseURL ||= baseUrl;
+
+  //The manifest usually comes straight from a browser. Only keep what we understand: the upload endpoint trusts the sizes
+  if (!Array.isArray(manifest?.files))
+    throw new Error(`Invalid upload manifest`);
+  manifest = {
+    files: manifest.files.map((file, idx) => {
+      if (typeof file?.name !== "string" || typeof file.type !== "string" || !Number.isSafeInteger(file.size) || file.size < 0)
+        throw new Error(`Invalid file #${idx} in upload manifest`);
+      return { name: file.name, size: file.size, type: file.type };
+    })
+  };
+
   const sessionData: SessionScopes["platform:uploadsession"] = { manifest, chunkSize };
   if (debugFailures?.length)
     sessionData.debugFailures = debugFailures.map(rule => {
