@@ -176,7 +176,12 @@ PUBLIC RECORD FUNCTION AnyTypeToBlobString(VARIANT data)
 */
 PUBLIC RECORD FUNCTION JoinBlobSetting(RECORD fileinfo)
 {
-  IF(NOT IsCompleteScanData(fileinfo))
+  IF(IsCompleteScanData(fileinfo, [ requiredominantcolor := FALSE ])) {
+    //Keep the known type and dimensions if only the color is missing: scanning again could change them
+    IF(NOT IsCompleteScanData(fileinfo))
+      fileinfo := CELL[ ...basestoredfile, ...fileinfo, dominantcolor := __GetDominantColor(fileinfo.data) ];
+  }
+  ELSE
   {
     BOOLEAN extractdomcolor := NOT CellExists(fileinfo,"dominantcolor") OR fileinfo.dominantcolor = "";
     RECORD wrapped := WrapBlob(fileinfo.data, CellExists(fileinfo,'filename') ? fileinfo.filename : ""
@@ -200,16 +205,22 @@ PUBLIC RECORD FUNCTION JoinBlobSetting(RECORD fileinfo)
       ];
 }
 
-//is the scandata sufficiently complete to not require a scanblob for rebuilding
-PUBLIC BOOLEAN FUNCTION IsCompleteScanData(RECORD scandata)
+/** Is the scandata sufficiently complete to not require a scanblob for rebuilding
+    @param scandata Scan data to check
+    @cell(boolean) options.requiredominantcolor If FALSE, accept images without a dominant color. Scanning doesn't find
+      a color for every image (eg. not for damaged or very large ones), so scanning such an image again may not help
+    @return TRUE if complete */
+PUBLIC BOOLEAN FUNCTION IsCompleteScanData(RECORD scandata, RECORD options DEFAULTSTO CELL[])
 {
+  options := ValidateOptions([ requiredominantcolor := TRUE ], options);
+
   RETURN CellExists(scandata,'hash') AND Length(scandata.hash) = 43
          AND CellExists(scandata,'width')
          AND CellExists(scandata,'height')
          AND CellExists(scandata,'mimetype') AND scandata.mimetype != ""
          AND CellExists(scandata,'rotation')
          AND CellExists(scandata,'mirrored')
-         AND (scandata.width > 0 ? CellExists(scandata,'dominantcolor') AND scandata.dominantcolor != "" : TRUE);
+         AND (scandata.width > 0 AND options.requiredominantcolor ? CellExists(scandata,'dominantcolor') AND scandata.dominantcolor != "" : TRUE);
 }
 
 //base scan data is what WHFS needs to store (filename is external there)

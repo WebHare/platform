@@ -3,10 +3,13 @@ import { compareSharpImages } from "@mod-webhare_testsuite/tests/system/nodejs/d
 import { createSharpImage } from "@webhare/deps";
 import { getSharpResizeOptions } from "@mod-platform/js/cache/imgcache";
 import { createQRCode, createdResizedSharpImage, resizeImage } from "@webhare/graphics";
-import { ResourceDescriptor } from "@webhare/services";
-import { createSharpImageFromBlob } from "@webhare/services/src/descriptor";
+import { ResourceDescriptor, WebHareBlob } from "@webhare/services";
+import { analyzeImage, createSharpImageFromBlob } from "@webhare/services/src/descriptor";
 import { getKMeansPalette } from "@webhare/services/src/kmeans-palette";
 import * as test from "@webhare/test-backend";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 
 test.runTests([
   "Resize images",
@@ -207,10 +210,36 @@ test.runTests([
     await test.throws(/format 'webp' and 8000x7000 pixels exceeds the maximum/, () => createSharpImageFromBlob(largeWebP));
     test.eqPartial({ width: 8000, height: 7000, mediaType: "image/webp", dominantColor: null }, (await ResourceDescriptor.from(largeWebP, { getDominantColor: true })).getMetadata());
 
+    //TIFFs keep their media type
+    const tiff = await source.clone().tiff().toBuffer();
+    test.eqPartial({ width: 64, height: 32, mediaType: "image/tiff", extension: ".tif", dominantColor: /^#/ }, (await ResourceDescriptor.from(tiff, { getDominantColor: true })).getMetadata());
+
+    //A disk blob can be a part of a file. Don't analyze the whole file then
+    const partialPath = `${await fs.mkdtemp(path.join(os.tmpdir(), "test-graphics-"))}/partial`;
+    try {
+      const red = await (await createSharpImage({ create: { width: 10, height: 10, channels: 3, background: "#ff0000" } })).png().toBuffer();
+      await fs.writeFile(partialPath, Buffer.concat([red, tiff]));
+      const both = await WebHareBlob.fromDisk(partialPath);
+      test.eqPartial({ width: 10, mediaType: "image/png", dominantColor: "#FF0000" }, await analyzeImage(both.slice(0, red.length) as WebHareBlob, true));
+      test.eqPartial({ width: 64, mediaType: "image/tiff" }, await analyzeImage(both.slice(red.length) as WebHareBlob, true));
+
+      //libvips interprets a [...] at the end of a path as options
+      const bracketPath = path.join(path.dirname(partialPath), "photo [1]");
+      await fs.writeFile(bracketPath, red);
+      test.eqPartial({ width: 10, mediaType: "image/png", dominantColor: "#FF0000" }, await analyzeImage(await WebHareBlob.fromDisk(bracketPath), true));
+    } finally {
+      await fs.rm(path.dirname(partialPath), { recursive: true });
+    }
+
     //We decode BMPs ourselves, and check their dimensions before allocating memory for them
     test.eqPartial({ width: 2, height: 2, format: "raw" }, await (await createSharpImageFromBlob(new Blob([makeBMPHeader(2, 2), Buffer.alloc(16)]))).metadata());
     await test.throws(/BMP image of 60000x60000 pixels exceeds the maximum/, () => createSharpImageFromBlob(new Blob([makeBMPHeader(60000, 60000)])));
     await test.throws(/Invalid BMP dimensions 0x10/, () => createSharpImageFromBlob(new Blob([makeBMPHeader(0, 10)])));
+
+    //The palette and pixels of a BMP follow its header, which can have several sizes
+    for (const headerSize of [40, 108, 124])
+      for (const format of ["8bit", "rgb565", "bgra32", "rgba32"] as const)
+        test.eqPartial({ width: 64, height: 64, mediaType: "image/x-bmp", dominantColor: format === "rgb565" ? "#F80000" : "#FF0000" }, await analyzeImage(WebHareBlob.from(makeRedBMP(headerSize, format)), true), `${format} with a ${headerSize} byte header`);
 
     //Large images get a dominant color too, as they are shrunk to 100x100 pixels first
     const sixMegapixels = await (await createSharpImage({ create: { width: 3000, height: 2000, channels: 3, background: "#00ff00" } })).jpeg().toBuffer();
@@ -274,6 +303,27 @@ function makeBMPHeader(width: number, height: number): Buffer<ArrayBuffer> {
   header.writeUInt16LE(1, 26); //planes
   header.writeUInt16LE(24, 28); //bits per pixel
   return header;
+}
+
+/** Create a 64x64 BMP image in which every pixel is red */
+function makeRedBMP(headerSize: number, format: "8bit" | "rgb565" | "bgra32" | "rgba32"): Buffer<ArrayBuffer> {
+  const { bits, masks, pixel } = {
+    "8bit": { bits: 8, masks: [], pixel: [1] },
+    "rgb565": { bits: 16, masks: [0xF800, 0x7E0, 0x1F], pixel: [0x00, 0xF8] },
+    "bgra32": { bits: 32, masks: [0xFF0000, 0xFF00, 0xFF], pixel: [0, 0, 255, 255] },
+    "rgba32": { bits: 32, masks: [0xFF, 0xFF00, 0xFF0000], pixel: [255, 0, 0, 255] }
+  }[format];
+
+  const header = Buffer.alloc(14 + Math.max(headerSize, masks.length ? 52 : 40));
+  makeBMPHeader(64, 64).copy(header);
+  const palette = Buffer.from(bits === 8 ? [0, 0, 0, 0, 0, 0, 255, 0] : []); //black and red, as BGR0
+  header.writeUInt32LE(header.length + palette.length, 10);
+  header.writeUInt32LE(headerSize, 14);
+  header.writeUInt16LE(bits, 28);
+  header.writeUInt32LE(masks.length ? 3 : 0, 30); //BI_BITFIELDS or BI_RGB
+  header.writeUInt32LE(palette.length / 4, 46);
+  masks.forEach((mask, i) => header.writeUInt32LE(mask, 54 + i * 4));
+  return Buffer.concat([header, palette, Buffer.alloc(64 * 64 * bits / 8, Buffer.from(pixel))]);
 }
 
 /** Set the dimensions in a JPEG SOFn segment */

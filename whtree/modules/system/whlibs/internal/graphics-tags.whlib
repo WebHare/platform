@@ -1264,6 +1264,41 @@ PUBLIC RECORD ARRAY FUNCTION __ParseTIFFTags(FUNCTION PTR readdata)
   RETURN alltags;
 }
 
+/** Read the numeric tags describing the first image in TIFF or EXIF data. Unlike __ParseTIFFTags this ignores the tags of
+    other images (eg. further pages or a thumbnail) and values that aren't stored in the tag itself, so corrupt offsets and
+    lengths can't make us read outside the file or read a lot of data
+    @param readdata Function to read data, receives the start offset and length
+    @return Tags
+    @cell(integer) return.tag Tag number
+    @cell(integer) return.type Value type (3 = 16bit, 4 = 32bit)
+    @cell(integer) return.singlevalue Value of the tag */
+PUBLIC RECORD ARRAY FUNCTION __ReadFirstImageTags(FUNCTION PTR readdata) {
+  STRING header := readdata(0, 8);
+  BOOLEAN little_endian := Left(header, 2) = "II";
+  IF(NOT little_endian AND Left(header, 2) != "MM")
+    RETURN RECORD[];
+
+  RECORD info := DecodePacket(little_endian ? ":@2,check:S,first_ifd:L" : ":@2,check:N,first_ifd:P", header);
+  IF(NOT RecordExists(info) OR info.check != 42 OR info.first_ifd < 8) //offsets of 2GB and up are decoded as negative numbers
+    RETURN RECORD[];
+
+  RECORD numtags := DecodePacket(little_endian ? "num:S" : "num:N", readdata(info.first_ifd, 2));
+  IF(NOT RecordExists(numtags))
+    RETURN RECORD[];
+
+  RECORD ARRAY tags;
+  STRING ifd := readdata(info.first_ifd + 2, numtags.num * 12);
+  FOR(INTEGER pos := 0; pos + 12 <= Length(ifd); pos := pos + 12) {
+    STRING tagdata := Substring(ifd, pos, 12);
+    RECORD tag := DecodePacket(little_endian ? "tag:S,type:S,count:L" : "tag:N,type:N,count:P", tagdata);
+    IF(tag.count = 1 AND tag.type IN [3, 4]) {
+      STRING format := tag.type = 3 ? little_endian ? "S" : "N" : little_endian ? "L" : "P";
+      INSERT CELL[ tag.tag, tag.type, singlevalue := DecodePacket("value:" || format, Substring(tagdata, 8, 4)).value ] INTO tags AT END;
+    }
+  }
+  RETURN tags;
+}
+
 PUBLIC STRING FUNCTION ReadEXIFData(STRING exifdata, INTEGER start, INTEGER length)
 {
   RETURN Substring(exifdata, start, length);

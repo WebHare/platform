@@ -1,7 +1,10 @@
 <?wh
 
+LOADLIB "wh::files.whlib";
+
 LOADLIB "mod::tollium/lib/testframework.whlib";
 
+LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 
 
@@ -28,6 +31,12 @@ ASYNC MACRO TestFileEdit()
   TestEq(TRUE, TT("myfileedit->replacefile")->enabled);
   TT("myfileedit")->enabled := FALSE;
   TestEq(FALSE, TT("myfileedit->replacefile")->enabled);
+
+  //An image without a dominant color (eg. because it's damaged) isn't scanned again, which would lose its reference point
+  RECORD image := WrapBlob(GetWebhareResource("mod::system/web/tests/snowbeagle.jpg"), "beagle.jpg", [ generatehash := TRUE ]);
+  image.refpoint := [ x := 10, y := 20 ];
+  TT("myfileedit")->value := image;
+  TestEqMembers(CELL[ image.refpoint, image.hash, dominantcolor := "" ], TT("myfileedit")->value, "*");
 
   AWAIT ExpectScreenChange(-1, PTR TTEscape);
 

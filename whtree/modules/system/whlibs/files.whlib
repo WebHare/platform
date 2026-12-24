@@ -6,10 +6,6 @@
 LOADLIB "wh::util/langspecific.whlib";
 LOADLIB "wh::internal/interface.whlib" EXPORT OpenBlobAsFile, SetFilePointer, MakeBlobFromStream;
 LOADLIB "wh::internal/filetypes.whlib";
-LOADLIB "wh::internal/graphics.whlib";
-LOADLIB "wh::graphics/core.whlib";
-LOADLIB "wh::internal/wasm.whlib";
-LOADLIB "wh::javascript.whlib";
 
 /** @short Obtain the directory part from a path
     @long Strips the filename and extension from a complete path, leaving only the
@@ -843,7 +839,7 @@ PUBLIC STRING FUNCTION GetExtensionForMimeType(STRING mimetype)
     @cell(record) return.refpoint Reference point if set, default record otherwise
     @cell(integer) return.refpoint.x X coordinate of reference point (in pixels)
     @cell(integer) return.refpoint.y Y coordinate of reference point (in pixels)
-    @cell(string) return.dominantcolor Image's dominant color as a `#RRGGBB` code, 'transparent' if the image is transparent. Only extracted if the extractdominantcolor option is enabled
+    @cell(string) return.dominantcolor Image's dominant color as a `#RRGGBB` code, 'transparent' if the image is transparent. Only extracted if the extractdominantcolor option is enabled, empty if the image is damaged or too large to decode
     @cell(string) return.hash UFS encoded SHA-256 hash of the file. Only calculated if the generatehash option is enabled
 */
 PUBLIC RECORD FUNCTION ScanBlob(BLOB toscan, STRING filename DEFAULTSTO "", RECORD options DEFAULTSTO CELL [])
@@ -853,7 +849,7 @@ PUBLIC RECORD FUNCTION ScanBlob(BLOB toscan, STRING filename DEFAULTSTO "", RECO
                               , mimetype := ""
                               ],options);
 
-  RECORD typeinfo := __DetectFileType(toscan, filename);
+  RECORD typeinfo := __DetectFileType(toscan, filename, options.extractdominantcolor);
   RECORD base := [ ...basescannedblob
                  , mimetype := options.mimetype ?? typeinfo.contenttype
                  ];
@@ -861,45 +857,14 @@ PUBLIC RECORD FUNCTION ScanBlob(BLOB toscan, STRING filename DEFAULTSTO "", RECO
 
   IF(RecordExists(typeinfo.imginfo) AND base.mimetype LIKE "image/*")
   {
-    IF(IsWASM())
-    { //TODO for AVIF and HEIC we're now going through analyzeImage twice ... at least its in-process
-      RECORD imginfo := CallJS("@webhare/services/src/descriptor.ts#analyzeImage", toscan, options.extractdominantcolor);
-      //deal with potential nulls
-      imginfo := EnforceStructure([ width := 0, height := 0, rotation := 0, mirrored := FALSE, dominantcolor := "", mediatype := "" ], imginfo);
-      base := CELL
-          [ ...base
-          , ...imginfo
-          , mimetype := imginfo.mediatype ?? base.mimetype
-          , DELETE mediatype
-          ];
-    }
-    ELSE
-    {
-      base := [ ...base
-              , width    := typeinfo.imginfo.width
-              , height   := typeinfo.imginfo.height
-              , rotation := typeinfo.imginfo.rotation
-              , mirrored := typeinfo.imginfo.mirrored
-              ];
-      IF(options.extractdominantcolor)
-      {
-        INTEGER canvas := GfxCreateResizedCanvasFromImageBlob(toscan, 100, 100);
-        IF(canvas > 0)
-        {
-          RECORD ARRAY colorrecs := __DRAWLIB_V2_GETKMEANSQUANTIZEDPALETTE(
-              canvas,
-              6,
-              50, //alpha < 20%, hardly visible
-              10, // 10 iterations should suffice
-              0.5);
-          IF(Length(colorrecs)>0)
-            base.dominantcolor := "#"||Right("00000"||ToString(GfxCreateColor(colorrecs[0].r,colorrecs[0].g,colorrecs[0].b),16),6);
-          ELSE
-            base.dominantcolor := "transparent";
-          GfxDestroyCanvas(canvas);
-        }
-      }
-    }
+    base := CELL[ ...base
+                , typeinfo.imginfo.width
+                , typeinfo.imginfo.height
+                , typeinfo.imginfo.rotation
+                , typeinfo.imginfo.mirrored
+                ];
+    IF(options.extractdominantcolor) //WEBP and AVIF images were already fully analyzed to detect their type
+      base.dominantcolor := CellExists(typeinfo.imginfo, "dominantcolor") ? typeinfo.imginfo.dominantcolor : __GetDominantColor(toscan);
   }
   IF(options.generatehash)
   {

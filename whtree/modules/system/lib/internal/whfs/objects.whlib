@@ -233,7 +233,10 @@ RECORD FUNCTION FixupDataAndType(RECORD newmetadata, RECORD oldversion)
 
   STRING filename := CellExists(newmetadata,'name') ? newmetadata.name : RecordExists(oldversion) ? oldversion.name : "";
   RECORD setwrapped;
-  IF(NOT IsCompleteScanData(newwrapped)) //we need to Scan
+  //If only the color is missing, just look that up: scanning again could change the known type and dimensions
+  IF(NOT keepolddata AND NOT IsCompleteScanData(newwrapped) AND IsCompleteScanData(newwrapped, [ requiredominantcolor := FALSE ]))
+    newwrapped := CELL[ ...newwrapped, dominantcolor := __GetDominantColor(data) ];
+  ELSE IF(NOT IsCompleteScanData(newwrapped)) //we need to Scan
   {
     //do not overwrite properties that are by definition sourced from 'data' (ie ScanBlob)
     newwrapped := CELL[...newwrapped, DELETE hash, DELETE width, DELETE height, DELETE rotation, DELETE mirrored ];

@@ -4,10 +4,12 @@ LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::xml/dom.whlib";
 LOADLIB "wh::internet/urls.whlib";
 LOADLIB "mod::system/lib/resources.whlib";
+LOADLIB "mod::system/lib/internal/typecoder.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
 LOADLIB "mod::tollium/lib/testframework.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::publisher/lib/testframework.whlib";
+LOADLIB "mod::publisher/lib/internal/rtd/service.whlib";
 
 INTEGER testrtdfileid;
 
@@ -18,6 +20,53 @@ MACRO PrepIt()
   OBJECT testloc := testfw->GetTestSite()->rootobject->EnsureFolder([ name := "rtdtype" ]);
   OBJECT testrtd := testloc->CreateFile( [ name := "lvl1.rtd", type := richdoctype->id, publish := TRUE ]);
   testrtdfileid := testrtd->id;
+  testfw->CommitWork();
+}
+
+/// The type of an uploaded image comes from its data. We may not find a dominant color, but its name still shouldn't matter then
+MACRO TestUploadWithoutDominantColor() {
+  RECORD wrapped := WrapBlob(GetWebhareResource("mod::webhare_testsuite/data/test/landscape_5.jpg"), "", [ generatehash := TRUE ]);
+  TestEq("", wrapped.dominantcolor);
+  wrapped.filename := "kikker.svg";
+  OBJECT tempfile := CreateTempUploadedFile(wrapped);
+  TestEqLike("*.jpg", tempfile->name);
+  TestEq("image/jpeg", tempfile->GetWrapped().mimetype);
+
+  //Storing a (damaged) image looks for its color again, but shouldn't change its type or dimensions either
+  BLOB landscape := GetWebhareResource("mod::webhare_testsuite/data/test/landscape_5.jpg");
+  RECORD damaged := WrapBlob(MakeSlicedBlob(landscape, 0, Length64(landscape) / 2), "", [ generatehash := TRUE ]);
+  damaged.filename := "kikker.svg";
+  damaged.refpoint := [ x := 10, y := 20 ];
+  RECORD expected := CELL[ mimetype := "image/jpeg", damaged.width, damaged.height, damaged.refpoint, damaged.hash ];
+  TestEq(TRUE, damaged.width > 0);
+  TestEqMembers(CELL[ ...expected, filename := "kikker.svg" ], DecodeScanData(JoinBlobSetting(damaged).rawdata), "*");
+  TestEqMembers(expected, DecodeScanData(JoinBlobSetting(CELL[ ...damaged, DELETE filename, DELETE source_fsobject, DELETE dominantcolor ]).rawdata), "*");
+
+  testfw->BeginWork();
+  OBJECT storedfile := testfw->GetWHFSTestRoot()->CreateFile([ name := "kikker.svg", wrapped := damaged ]);
+  TestEqMembers(expected, storedfile->GetWrapped(), "*");
+  storedfile->DeleteSelf();
+  testfw->CommitWork();
+}
+
+/// An AVIF image with another major brand is only recognized by its extension, but should still get its color when it's stored
+MACRO TestStoreAVIFWithOtherBrand() {
+  BLOB avif := GetWebhareResource("mod::system/web/tests/snowbeagle.avif");
+  BLOB otherbrand := MakeComposedBlob([ [ data := StringToBlob("\0\0\0\x1Cftypmif1") ], [ data := avif, start := 12 ] ]);
+  TestEq("video/mp4", ScanBlob(otherbrand).mimetype);
+
+  RECORD wrapped := WrapBlob(otherbrand, "photo.avif", [ generatehash := TRUE ]);
+  RECORD expected := [ mimetype := "image/avif", width := 428, height := 284 ];
+  TestEqMembers(CELL[ ...expected, dominantcolor := "" ], wrapped, "*");
+
+  RECORD joined := DecodeScanData(JoinBlobSetting(wrapped).rawdata);
+  TestEqMembers(expected, joined, "*");
+  TestEqLike("#??????", joined.dominantcolor);
+
+  testfw->BeginWork();
+  OBJECT storedfile := testfw->GetWHFSTestRoot()->CreateFile([ name := "photo.avif", wrapped := wrapped ]);
+  TestEqMembers(CELL[ ...expected, joined.dominantcolor ], storedfile->GetWrapped(), "*");
+  storedfile->DeleteSelf();
   testfw->CommitWork();
 }
 
@@ -284,6 +333,8 @@ OBJECT ASYNC FUNCTION TestDoc()
 
 RunTestframework([ PTR PrepareTestModuleWebDesignWebsite("webhare_testsuite:basetest", [istemplate := FALSE, withcontent := FALSE, waitpublish := FALSE])
                  , PTR PrepIt
+                 , PTR TestUploadWithoutDominantColor
+                 , PTR TestStoreAVIFWithOtherBrand
                  , PTR CreateDoc
                  , PTR TestDoc
                  ], [ testusers := [[ login := "sysop", grantrights := ["system:sysop"] ]

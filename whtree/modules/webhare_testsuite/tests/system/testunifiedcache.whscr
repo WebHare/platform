@@ -148,7 +148,7 @@ MACRO ImgCacheTest() {
   wrappedinfo := GetWrappedSourceFromURL(renamedkikkerlink); //note, we get source info, not method-changed info
   TestEq('kwaak.jpg', wrappedinfo.filename);
   TestEq(122, wrappedinfo.width);
-  TestEq("#090D09", wrappedinfo.dominantcolor);
+  TestEq("#100E08", wrappedinfo.dominantcolor);
 
   Testeq(TRUE, testfw->browser->GotoWebPage(renamedkikkerlink), testfw->browser->url);
   STRING lastmod := testfw->browser->GetResponseHeader("Last-Modified");
