@@ -2,6 +2,7 @@ import type { AllowedFilterConditions, MapRecordOutputMap, MapRecordOutputMapWit
 export { type SchemaTypeDefinition } from "./types";
 import type { HistoryModeData, WRDType } from "./schema";
 import { type AnyWRDAccessor, getAccessor } from "./accessors";
+import { WRDDBDateTimeValue, WRDDBDateValue } from "./accessors-datetimes";
 import { type AttrRec, type EntitySettingsRec, type EntitySettingsWHFSLinkRec, /*TypeRec, */selectEntitySettingColumns, selectEntitySettingWHFSLinkColumns } from "./db";
 import { db } from "@webhare/whdb";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
@@ -182,6 +183,9 @@ export async function runSimpleWRDQuery<S extends SchemaTypeDefinition, T extend
 
   // add more wheres
   const afterchecks: Array<typeof wheres[number] & { accessor: AnyWRDAccessor }> = [];
+  // The first lower and upper bound we saw on a date(time) attribute, as those can only use the index when we have both
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the accessor's importValue gave us the values, so they're of the right type
+  const dateRanges = new Map<number, { accessor: WRDDBDateTimeValue<boolean, boolean> | WRDDBDateValue<boolean, boolean>; lower?: any; upper?: any }>;
   for (let filter of wheres) {
     const parts = filter.field.split(".");
     let attr: AttrRec | undefined;
@@ -215,6 +219,15 @@ export async function runSimpleWRDQuery<S extends SchemaTypeDefinition, T extend
 
     accessor.checkFilter(filter as never);
 
+    if ((accessor instanceof WRDDBDateTimeValue || accessor instanceof WRDDBDateValue) && !attr.parent && filter.value) {
+      const bound = [">", ">="].includes(filter.condition) ? "lower" : ["<", "<="].includes(filter.condition) ? "upper" : null;
+      if (bound) {
+        const range = dateRanges.get(attr.id) ?? { accessor };
+        range[bound] ??= filter.value;
+        dateRanges.set(attr.id, range);
+      }
+    }
+
     const queryres = accessor.addToQuery(query, filter as never);
     if (!queryres) {
       return []; // no results!
@@ -224,6 +237,10 @@ export async function runSimpleWRDQuery<S extends SchemaTypeDefinition, T extend
     }
     query = queryres.query;
   }
+
+  for (const range of dateRanges.values())
+    if (range.lower && range.upper)
+      query = range.accessor.addRangeToQuery(query, range.lower, range.upper);
 
   // Make sure id and type are selected too
   let selectquery = query.select(["wrd.entities.id", "wrd.entities.type", "wrd.entities.creationdate"]);
