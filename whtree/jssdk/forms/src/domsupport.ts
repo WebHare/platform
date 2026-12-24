@@ -135,7 +135,8 @@ export function getFormElementCandidates(basenode: HTMLElement, namePrefix: stri
   if (!parentForm)
     throw new Error('No form found for element');
 
-  const candidates = qSA<HTMLElement>(basenode, queryFormFieldLike).filter(el => !("form" in el) || el.form === parentForm);
+  //Richtexts are rendered as a <div name=...> to be able to update them, but they're not fields: they have no value (and as a <div> has no name property, they would be reported as nameless)
+  const candidates = qSA<HTMLElement>(basenode, queryFormFieldLike).filter(el => (!("form" in el) || el.form === parentForm) && !el.matches(".wh-form__richtext"));
   if (namePrefix)
     return candidates.filter(el => getFieldName(el).startsWith(namePrefix + '.'));
   else
