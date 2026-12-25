@@ -252,7 +252,7 @@ div.wh-ui-listview--normal.flatview.singleline .listrow.even
 , div.wh-ui-listview--normal.flatview.singleline .wh-list__row--selected.even
 , div.wh-ui-listview--normal .wh-list__cell--selected
 {
-  background: #e1e1e1;
+  background: var(--tollium-background-blurred);
 }
   div:focus.wh-ui-listview--normal .wh-list__row--selected
 , div:focus.wh-ui-listview--normal.flatview.singleline .wh-list__row--selected.even
@@ -289,7 +289,7 @@ div.wh-ui-listview-multiline .listrow.even
 
 div.wh-ui-listview.treeview /* explicitly set all treeviews to a lighter background */
 {
-  background-color: #f8f8f8;
+  background-color: var(--tollium-background-shaded);
 }
 
 div.wh-ui-listview .insertpoint
