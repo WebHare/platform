@@ -1197,7 +1197,7 @@
         <text tid="api_type">API type</text>
         <text tid="apikeys">API Keys</text>
         <text tid="apitab">API sleutels</text>
-        <text tid="confirmdeleteapikeys">Weet u zeker dat u de geselecteede sleutel(s) wil verwijderen ?</text>
+        <text tid="confirmdeleteapikeys">Weet u zeker dat u de geselecteerde sleutel(s) wil verwijderen?</text>
         <text tid="defaultprovider">Standaardprovider voor kaarten in de WebHare backend</text>
         <text tid="defaultprovider-googlemap">Google Map</text>
         <text tid="defaultprovider-leaflet">Leaflet (OpenStreetMap)</text>
@@ -1271,8 +1271,8 @@
         <text tid="mailqueuepanel">Uitgaande e-mail</text>
         <textgroup gid="panel">   <!-- tolliumapps.dashboard.mailqueue.panel -->
           <text tid="cannotforwardsensitivemail">Gevoelige mails kunnen niet worden doorgestuurd</text>
-          <text tid="confirmdeletemail">Weet je zeker dat je de geselecteerde mail(s) wilt verwijderen ?</text>
-          <text tid="confirmrequeuemail">Weet je zeker dat je de geselecteerde mail(s) opnieuw wil verzenden ?</text>
+          <text tid="confirmdeletemail">Weet je zeker dat je de geselecteerde mail(s) wilt verwijderen?</text>
+          <text tid="confirmrequeuemail">Weet je zeker dat je de geselecteerde mail(s) opnieuw wil verzenden?</text>
           <text tid="creationdate">Aangemaakt op</text>
           <text tid="filter">Filter</text>
           <text tid="flush">Alles opnieuw proberen</text>
@@ -1591,7 +1591,7 @@
         <text tid="withgrantoption">Toekenbaar</text>
       </textgroup>
       <textgroup gid="messages">   <!-- tolliumapps.userrights.messages -->
-        <text tid="confirmmoveunit">Weet u zeker dat u de selectie wil verplaatsen naar eenheid '<param p="1"/>' ?</text>
+        <text tid="confirmmoveunit">Weet u zeker dat u de selectie wil verplaatsen naar eenheid '<param p="1"/>'?</text>
       </textgroup>
     </textgroup>
     <textgroup gid="webservers">   <!-- tolliumapps.webservers -->
@@ -1835,7 +1835,7 @@
         <text tid="checkingwebservers">Er is een webserver controle ingepland, bij voltooing wordt de lijst bijgewerkt</text>
         <text tid="deletealias">Weet je zeker dat je de alias "<param p="1"/>' wilt verwijderen?</text>
         <text tid="deletegroup">Weet je zeker dat je deze groep wil verwijderen?</text>
-        <text tid="deleteselection">Weet je zeker dat je de selectie wil verwijderen ?</text>
+        <text tid="deleteselection">Weet je zeker dat je de selectie wil verwijderen?</text>
         <text tid="deletewebserver">Weet je zeker dat je webserver '<param p="1"/>' wilt verwijderen?</text>
         <text tid="exportusagestats">Exporteer gebruiksstatistieken</text>
         <text tid="filetypes">File types</text>
@@ -2234,7 +2234,7 @@
       <text tid="changeownsettings">Persoonlijke instellingen</text>
       <text tid="colon">Dubbele punt (:)</text>
       <text tid="comma">Komma (,)</text>
-      <text tid="confirmresetsavedstates">Weet je zeker dat je alle opgeslagen instellingen wilt herstellen, zoals windowgroottes en laatste keuzes ?</text>
+      <text tid="confirmresetsavedstates">Weet je zeker dat je alle opgeslagen instellingen wilt herstellen, zoals windowgroottes en laatste keuzes?</text>
       <text tid="confirmresetwarnings">Weet je zeker dat je alle waarschuwingsdialogen wilt herstellen? Alle waarschuwingen met "Toon deze waarschuwing niet meer" optie zullen dan weer worden getoond.</text>
       <text tid="decimalsep">Decimaalteken</text>
       <text tid="dot">Punt (.)</text>
