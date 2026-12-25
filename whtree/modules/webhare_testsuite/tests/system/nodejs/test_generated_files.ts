@@ -1,6 +1,8 @@
 import * as test from "@webhare/test";
 import * as fs from "fs";
-import { applyConfiguration, backendConfig, getServerRoles, hasServerRole, signalOnEvent } from "@webhare/services";
+import { applyConfiguration, backendConfig, broadcast, getServerRoles, hasServerRole, lockMutex, signalOnEvent, subscribe } from "@webhare/services";
+import { fenceEvents } from "@webhare/services/src/backendevents";
+import { loadlib } from "@webhare/harescript";
 import { generateKyselyDefs } from "@mod-system/js/internal/generation/gen_whdb";
 import { checkModule, installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 import { buildGeneratorContext } from "@mod-system/js/internal/generation/generator";
@@ -171,6 +173,47 @@ async function testWebHareConfig() {
     title: "webhare_testsuite:module.secondaryrole",
     isBuiltin: false
   }, serverRoles.roles.find(_ => _.name === "webhare_testsuite:secondary"));
+}
+
+async function testExtractEvents() {
+  /* The generator broadcasts platform:config.extracts.<name> for every extract it rewrites. HareScript's __GetExtractedConfig
+     caches the decoded extracts and relies on these events to see updates */
+  const reportsPath = backendConfig.dataRoot + "config/extracts/reports.json";
+  const hsResources = loadlib("mod::system/lib/resources.whlib");
+  const getHSMarker = async () => Boolean((await hsResources.__GetExtractedConfig("reports")).webhare_testsuite_marker);
+
+  await applyConfiguration({ subsystems: ["config.extracts"], source: "test_generated_files" });
+
+  const seenEvents: string[] = [];
+  using subscription = await subscribe("platform:config.extracts.*", events => void seenEvents.push(...events.map(_ => _.name)));
+  void subscription;
+
+  let original;
+  { //Block other applies (eg by watchsourcefiles, reacting to the modules changed by earlier tests): they would remove our marker
+    using mutex = await lockMutex("platform:applyconfig");
+    void mutex;
+
+    original = fs.readFileSync(reportsPath, "utf8");
+    test.eq(false, await getHSMarker());
+
+    //Add a harmless marker to the extract. The HareScript VM still has the extract cached
+    fs.writeFileSync(reportsPath, JSON.stringify({ ...JSON.parse(original), webhare_testsuite_marker: true }));
+    test.eq(false, await getHSMarker());
+
+    //Once informed, it sees the marker
+    broadcast("platform:config.extracts.reports");
+    await fenceEvents();
+    test.eq(true, await getHSMarker());
+    await test.wait(() => seenEvents.length > 0);
+    seenEvents.splice(0);
+  }
+
+  //Nothing changed in the modules, so the generator will only rewrite the extract we touched - and tell us so
+  await applyConfiguration({ subsystems: ["config.extracts"], source: "test_generated_files" });
+  test.eq(false, await getHSMarker(), "The change must be visible as soon as applyConfiguration returns");
+  test.eq(original, fs.readFileSync(reportsPath, "utf8"));
+  await test.wait(() => seenEvents.length > 0);
+  test.eq(["platform:config.extracts.reports"], seenEvents);
 }
 
 async function testBasics() {
@@ -410,5 +453,6 @@ test.runTests([
   testModuleRPCDependencies,
   testBasics,
   testWebHareConfig,
+  testExtractEvents,
   testModule,
 ]);
