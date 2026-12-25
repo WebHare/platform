@@ -1185,6 +1185,15 @@
         <text tid="tasks">Taken</text>
         <text tid="tasksfinishedretention">Bewaar voltooide taken</text>
         <text tid="trustxforwarded">IPs die 'X-Forwarded-For' mogen instellen</text>
+        <text tid="uploaddiskspace">Schijfruimte</text>
+        <text tid="uploaddiskspaceinfo">Het dashboard toont een waarschuwing als de schijf met de gegevens van WebHare vol dreigt te raken. Hoe minder ruimte er over is, hoe kleiner een upload moet zijn, totdat alle uploads worden geweigerd. Laat een veld leeg om de standaardwaarde te gebruiken.</text>
+        <text tid="uploadgbfree">GB vrij is</text>
+        <text tid="uploadinvalidlimit">Vul een geheel getal van 0 tot en met <param p="1"/> in, of laat het veld leeg om de standaardwaarde te gebruiken.</text>
+        <text tid="uploadpercentfreeor">% of</text>
+        <text tid="uploadreserve">Weiger uploads bij minder dan</text>
+        <text tid="uploadreserveabovewarning">De grens voor het weigeren van uploads kan niet hoger zijn dan de grens voor de waarschuwing.</text>
+        <text tid="uploads">Uploads</text>
+        <text tid="uploadwarnlevel">Waarschuw bij minder dan</text>
         <text tid="usagelog">Bewaar gebruikslog</text>
         <text tid="webhareservices">WebHare services</text>
         <text tid="webhareurl">WebHare URL</text>

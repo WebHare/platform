@@ -912,12 +912,32 @@ PUBLIC MACRO FlushWebserverLogfiles()
   __WHS_FLUSHLOGFILES();
 }
 
-/** Retrieve an uploaded file by its token */
+/** Thrown by %GetUploadedFile when it refuses to retrieve a file. The upload is kept until its session expires, so the file can
+    be retrieved once there is enough space again */
+PUBLIC STATIC OBJECTTYPE UploadRefusedException EXTEND Exception <
+  STRING pvt_code;
+
+  /// @type(string) Why the file was refused, as the code of an UploadRefusedError in TypeScript: 'disk-space'
+  PUBLIC PROPERTY code(pvt_code, -);
+
+  /** @private Shouldn't be constructed by the user
+      @param code Refusal code
+      @param what Error message */
+  MACRO NEW(STRING code, STRING what)
+  : Exception(what) {
+    this->pvt_code := code;
+  }
+>;
+
+/** Retrieve an uploaded file by its token. Throws an %UploadRefusedException if the server doesn't have enough disk space left
+    to store all files of the upload */
 PUBLIC RECORD FUNCTION GetUploadedFile(STRING token)
 {
   RECORD details := CallJS("@webhare/services/src/sessions.ts#getUploadedFileDetails", token);
   IF(NOT RecordExists(details))
     THROW NEW Exception(`No file found for token: ${token}`);
+  IF(CellExists(details, "refused"))
+    THROW NEW UploadRefusedException(details.refused.code, details.refused.message);
 
   BLOB ARRAY parts;
   FOR(INTEGER64 off := 0; off < details.size; off := off + details.chunksize)

@@ -11,6 +11,26 @@ function isConnectionError(error: unknown): boolean {
   return error instanceof UploadError && error.retryable;
 }
 
+/** The server refused to start an upload because of the disk space it has left. `code` is that of the server's UploadRefusedError */
+export class UploadNotAcceptedError extends UploadError {
+  readonly code: string;
+
+  constructor(code: string) {
+    super(`The server refused the upload (${code})`, { status: 507, retryable: false }); //same status as a refused chunk
+    this.name = "UploadNotAcceptedError";
+    this.code = code;
+  }
+}
+
+/** Get the text that explains why an upload failed */
+function getErrorTid(error: unknown): string {
+  if (error instanceof UploadNotAcceptedError && error.code === "upload-too-large")
+    return 'tollium:shell.upload.messages.toolarge';
+  if (error instanceof UploadError && error.status === 507) //the server is low on disk space
+    return 'tollium:shell.upload.messages.diskfull';
+  return isConnectionError(error) ? 'tollium:shell.upload.messages.connectionfailed' : 'tollium:shell.upload.messages.unknownerror';
+}
+
 /** Whether retrying the upload can succeed. 410 means the upload session expired, a retry starts a new one */
 function canRetryUpload(error: unknown): boolean {
   return isConnectionError(error) || (error instanceof UploadError && error.status === 410);
@@ -185,7 +205,7 @@ export default class UploadDialogController {
           isfooter: true,
           width: '1pr'
         },
-        text: { type: 'text', value: getTid(isConnectionError(error) ? 'tollium:shell.upload.messages.connectionfailed' : 'tollium:shell.upload.messages.unknownerror'), wordwrap: true, width: '1pr' },
+        text: { type: 'text', value: getTid(getErrorTid(error)), wordwrap: true, width: '1pr' },
         retryaction: { type: 'action', hashandler: true, unmasked_events: ['execute'] }, //ADDME can we lose the hashandler requirement? perhaps even unmasked_events ?
         cancelaction: { type: 'action', hashandler: true, unmasked_events: ['execute'] },
         retrybutton: { type: 'button', title: getTid('tollium:shell.upload.messages.retry'), action: 'retryaction' },

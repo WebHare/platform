@@ -717,6 +717,16 @@ PUBLIC STATIC OBJECTTYPE FormBase <
     this->__PullFormMessages(); //flush setvalue generated messages so we don't reflect received values
   }
 
+  /** Throw if a field couldn't process the data the browser sent, eg. because an uploaded file was refused. For callers that use
+      the values without validating the fields, as those would miss that a value is incomplete */
+  PUBLIC MACRO __ThrowOnUpdateErrors() {
+    FOREVERY(RECORD field FROM this->__formfields) { //this includes the subfields of composed fields. arrays report for their rows
+      STRING updateerror := field.obj->__GetUpdateError();
+      IF(updateerror != "")
+        THROW NEW Exception(`Unable to process the value of field '${field.obj->name}': ${updateerror}`);
+    }
+  }
+
   PUBLIC STRING FUNCTION GetFormTarget() {
     STRING extformname := this->__form.name;
     IF(extformname LIKE "webtoolform") { //FIXME don't switch by name

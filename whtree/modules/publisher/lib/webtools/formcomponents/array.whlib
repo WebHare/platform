@@ -38,6 +38,9 @@ PUBLIC STATIC OBJECTTYPE ArrayField EXTEND FormFieldBase
 
   RECORD ARRAY pvt_rows;
 
+  /// First problem a subfield found in the rows the browser sent us
+  STRING pvt_updateerror;
+
   OBJECT ARRAY subfields;
 
 
@@ -125,6 +128,7 @@ PUBLIC STATIC OBJECTTYPE ArrayField EXTEND FormFieldBase
        after use
        */
 
+    this->pvt_updateerror := "";
     RECORD ARRAY outrows;
     FOREVERY (RECORD inputrow FROM RECORD ARRAY(jsdata))
     {
@@ -147,13 +151,18 @@ PUBLIC STATIC OBJECTTYPE ArrayField EXTEND FormFieldBase
         {
           INSERT CELL[ field := child, child->value ] INTO originalvalues AT END;
           STRING childcellname := Substring(child->name, Length(this->name) + 1);
-          IF(CellExists(inputrow, childcellname))
+          IF(CellExists(inputrow, childcellname)) {
             child->UpdateFromJS(GetCell(inputrow, childcellname));
+            this->pvt_updateerror := this->pvt_updateerror ?? child->__GetUpdateError();
+          }
         }
 
         STRING cellname := Substring(field->name, Length(this->name) + 1);
         IF(CellExists(inputrow, cellname)) //we're not transparent (ie there's an actual field for us on the client, and we're receiving data for that)
+        {
           field->UpdateFromJS(GetCell(inputrow, cellname));
+          this->pvt_updateerror := this->pvt_updateerror ?? field->__GetUpdateError();
+        }
 
         outrow := CellDelete(outrow, cellname);
         outrow := CellInsert(outrow, cellname, field->value);
@@ -172,8 +181,14 @@ PUBLIC STATIC OBJECTTYPE ArrayField EXTEND FormFieldBase
     RETURN Length(this->pvt_rows) > 0;
   }
 
+  UPDATE PUBLIC STRING FUNCTION __GetUpdateError() {
+    RETURN this->pvt_updateerror;
+  }
+
   UPDATE PUBLIC MACRO ValidateValue(OBJECT work)
   {
+    IF (this->pvt_updateerror != "")
+      work->AddErrorFor(this, this->pvt_updateerror);
     IF (Length(this->pvt_rows) < this->min)
       work->AddErrorFor(this, GetTid("publisher:site.forms.commonerrors.minarray", ToString(this->min)));
     IF (this->max > 0 AND Length(this->pvt_rows) > this->max)

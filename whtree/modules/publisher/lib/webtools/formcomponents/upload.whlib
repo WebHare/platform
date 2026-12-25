@@ -60,6 +60,8 @@ PUBLIC STRING FUNCTION __GetLinkToAttachment(STRING hash, INTEGER id) //seen som
 PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
 <
   RECORD ARRAY pvt_files;
+  /// Whether the server didn't have enough disk space left to store a file the browser sent us
+  BOOLEAN pvt_gotrefusedfile;
 
   ///Acceptable mimetype masks
   PUBLIC STRING ARRAY accept; //TODO: suport extensions too?
@@ -75,6 +77,10 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
   : FormFieldBase(form, parent, field)
   {
     this->maxfiles := CellExists(field,'maxfiles') ? field.maxfiles : 1;
+  }
+
+  UPDATE PUBLIC STRING FUNCTION __GetUpdateError() {
+    RETURN this->pvt_gotrefusedfile ? GetTid("publisher:site.forms.commonerrors.upload_unavailable") : "";
   }
 
   RECORD ARRAY FUNCTION GetFiles()
@@ -179,6 +185,11 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
   }
   UPDATE PUBLIC MACRO ValidateValue(OBJECT work)
   {
+    IF(this->__GetUpdateError() != "") {
+      work->AddErrorFor(this, this->__GetUpdateError());
+      RETURN; //we don't have all files, so other errors (eg. that the field is required) would be misleading
+    }
+
     FormFieldBase::ValidateValue(work);
     IF(Length(this->accept) > 0) //mimetype filter is active
       FOREVERY(RECORD file FROM this->pvt_files)
@@ -217,6 +228,7 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
   {
     RECORD ARRAY setfiles;
     RECORD ARRAY infiles;
+    this->pvt_gotrefusedfile := FALSE;
     IF(TYPEID(jsdata) = TYPEID(RECORD))
       infiles := RECORD[ jsdata ]; //legacy direct submitters
     ELSE IF(TYPEID(jsdata) = TYPEID(RECORD ARRAY))
@@ -246,7 +258,13 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
       ELSE IF(CellExists(file,'file') AND CellExists(file.file,'token'))
       {
         //refers to an uploaded file
-       RECORD upload := GetUploadedFile(file.file.token);
+       RECORD upload;
+       TRY {
+         upload := GetUploadedFile(file.file.token);
+       } CATCH(OBJECT< UploadRefusedException > e) { //the disk filled up after the upload was accepted
+         this->pvt_gotrefusedfile := TRUE;
+         CONTINUE;
+       }
        INSERT CELL[...WrapBlob(upload.data, file.file.name),link := ""] INTO setfiles AT END;
       }
     }
