@@ -144,6 +144,91 @@ PUBLIC INTEGER FUNCTION GfxHSV2RGB(FLOAT h, FLOAT s, FLOAT v)
   RETURN (0xFF000000 BITOR (r BITLSHIFT 16) BITOR (g BITLSHIFT 8) BITOR b);
 }
 
+FLOAT FUNCTION LinearizeSRGBChannel(INTEGER channel) {
+  FLOAT c := channel / 255.0;
+  RETURN c <= 0.04045 ? c / 12.92 : Pow((c + 0.055) / 1.055, 2.4);
+}
+
+/**
+@short          Get the WCAG 2 relative luminance of a colour
+@long           Calculates the relative luminance of an sRGB colour as defined by WCAG 2
+                (https://www.w3.org/TR/WCAG22/#dfn-relative-luminance). The alpha channel is ignored.
+@param rgb      HareScript colour
+@return         The relative luminance, from 0.0 (black) to 1.0 (white)
+@public
+@loadlib mod::platform/lib/graphics.whlib
+*/
+PUBLIC FLOAT FUNCTION GfxGetRelativeLuminance(INTEGER rgb) {
+  RETURN 0.2126 * LinearizeSRGBChannel((rgb BITRSHIFT 16) BITAND 0xFF)
+       + 0.7152 * LinearizeSRGBChannel((rgb BITRSHIFT 8) BITAND 0xFF)
+       + 0.0722 * LinearizeSRGBChannel(rgb BITAND 0xFF);
+}
+
+/**
+@short          Get the WCAG 2 contrast ratio between two colours
+@long           Calculates the contrast ratio between two colours as defined by WCAG 2
+                (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio). The order of the colours doesn't matter.
+                The alpha channels are ignored.
+@param colora   First HareScript colour
+@param colorb   Second HareScript colour
+@return         The contrast ratio, from 1.0 (no contrast) to 21.0 (black and white)
+@public
+@loadlib mod::platform/lib/graphics.whlib
+*/
+PUBLIC FLOAT FUNCTION GfxGetWCAGContrastRatio(INTEGER colora, INTEGER colorb) {
+  FLOAT la := GfxGetRelativeLuminance(colora);
+  FLOAT lb := GfxGetRelativeLuminance(colorb);
+  RETURN (MAX[]([la, lb]) + 0.05) / (MIN[]([la, lb]) + 0.05);
+}
+
+FLOAT FUNCTION GetAPCALuminance(INTEGER rgb) {
+  FLOAT y := 0.2126729 * Pow(((rgb BITRSHIFT 16) BITAND 0xFF) / 255.0, 2.4)
+           + 0.7151522 * Pow(((rgb BITRSHIFT 8) BITAND 0xFF) / 255.0, 2.4)
+           + 0.0721750 * Pow((rgb BITAND 0xFF) / 255.0, 2.4);
+  //Soft clamp near black
+  RETURN y > 0.022 ? y : y + Pow(0.022 - y, 1.414);
+}
+
+/**
+@short          Get the APCA lightness contrast of text on a background
+@long           Calculates the lightness contrast (Lc) of text on a background using APCA, the contrast algorithm
+                proposed for WCAG 3 (https://github.com/Myndex/apca-w3, version 0.0.98G-4g). Unlike the WCAG 2
+                contrast ratio, APCA takes the polarity of text and background into account and rates light text on
+                saturated (eg. red or blue) backgrounds more accurately. The alpha channels are ignored.
+@param textcolor  HareScript colour of the text
+@param bgcolor    HareScript colour of the background
+@return         The lightness contrast, roughly from -108 to 106. Positive for dark text on a light background,
+                negative for light text on a dark background. Compare absolute values to compare contrasts.
+@public
+@loadlib mod::platform/lib/graphics.whlib
+*/
+PUBLIC FLOAT FUNCTION GfxGetAPCAContrast(INTEGER textcolor, INTEGER bgcolor) {
+  FLOAT ytext := GetAPCALuminance(textcolor);
+  FLOAT ybg := GetAPCALuminance(bgcolor);
+  IF(ABS(ybg - ytext) < 0.0005)
+    RETURN 0f;
+
+  IF(ybg > ytext) { //dark text on a light background
+    FLOAT sapc := (Pow(ybg, 0.56) - Pow(ytext, 0.57)) * 1.14;
+    RETURN sapc < 0.1 ? 0f : (sapc - 0.027) * 100;
+  } ELSE { //light text on a dark background
+    FLOAT sapc := (Pow(ybg, 0.65) - Pow(ytext, 0.62)) * 1.14;
+    RETURN sapc > -0.1 ? 0f : (sapc + 0.027) * 100;
+  }
+}
+
+/**
+@short          Check whether light text is more readable than dark text on a background
+@long           Compares the APCA contrast (see GfxGetAPCAContrast) of white and of black text on the background.
+@param bgcolor  HareScript colour of the background
+@return         TRUE if white text has more contrast on this background than black text
+@public
+@loadlib mod::platform/lib/graphics.whlib
+*/
+PUBLIC BOOLEAN FUNCTION GfxPreferLightText(INTEGER bgcolor) {
+  RETURN ABS(GfxGetAPCAContrast(0xFFFFFFFF, bgcolor)) > ABS(GfxGetAPCAContrast(0xFF000000, bgcolor));
+}
+
 /**
 @short          Convert a colour in HSL coulor space to a HareScript color
 @long           Converts the three FLOATs:

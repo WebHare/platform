@@ -924,6 +924,28 @@ MACRO DraftRTDTypeTest() {
   TestEq(TRUE, testfw->browser->GotoWebPage(GetPreviewLink(contentlink->id)));
   TestEq(FALSE, ObjectExists(testfw->browser->QS("div.mycustomstyle")), "The content link's RTD type has no MYCUSTOMSTYLE");
   TestEq(TRUE, testfw->browser->QS("body")->textcontent LIKE "*Live custom style*");
+
+  //Publish the draft as version 2.0, then publish version 3.0 on top of it
+  testfw->BeginWork();
+  workflowmgr := NEW WorkflowManager(rtdfile->id, [ user := GetEffectiveUser(), workflowtypes := ["http://www.webhare.net/xmlns/publisher/richdocumentfile"] ]);
+  workflowmgr->Save([ finalize := TRUE ]);
+  workflowmgr := NEW WorkflowManager(rtdfile->id, [ user := GetEffectiveUser(), workflowtypes := ["http://www.webhare.net/xmlns/publisher/richdocumentfile"] ]);
+  workflowmgr->SetInstanceData("http://www.webhare.net/xmlns/publisher/richdocumentfile", [ data := [ htmltext := StringToBlob(`<html><body><div class="mycustomstyle">Newer custom style</div></body></html>`) ] ]);
+  workflowmgr->Save([ finalize := TRUE ]);
+  testfw->CommitWork();
+
+  //Previewing the older version (which also lives in /webhare-private/) should use the RTD type of the original file too
+  RECORD ARRAY history := ListObjectHistory(rtdfile->id);
+  TestEqMembers([ [ type := "import", version := "1.0" ]
+                , [ type := "saved",  version := "1.1" ]
+                , [ type := "final",  version := "2.0" ]
+                , [ type := "final",  version := "3.0" ]
+                ], history, "*");
+  TestEq(TRUE, IsReadonlyWHFSSpace(OpenWHFSObject(history[2].snapshot)->whfspath));
+  TestEq(TRUE, testfw->browser->GotoWebPage(GetPreviewLink(history[2].snapshot)));
+  customstyle := testfw->browser->QS("div.mycustomstyle");
+  TestEq(TRUE, ObjectExists(customstyle), "Older version should render MYCUSTOMSTYLE, not fall back to a normal paragraph");
+  TestEq("Draft custom style", customstyle->textcontent);
 }
 
 //Test whether files that receive updates but had no history at all, properly get an import entry

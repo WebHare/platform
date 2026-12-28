@@ -306,6 +306,8 @@ function describeFileTypeSettings(type: CSPContentType, metaType: SiteProfileMet
       result.extensions = ft.extensions;
     if (ft.browserpreview)
       result.browserPreview = ft.browserpreview;
+    if (ft.onrenderpreview)
+      result.onRenderPreview = ft.onrenderpreview;
     if (ft.pagelistprovider)
       result.pageListProvider = ft.pagelistprovider;
   }

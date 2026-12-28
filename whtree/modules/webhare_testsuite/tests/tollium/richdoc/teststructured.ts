@@ -188,8 +188,7 @@ test.runTests(
         await test.waitForUI();
 
         //Now try a doubleclick to open the dialog
-        test.click(rte.qSA('img')[0]);
-        test.click(rte.qSA('img')[0]);
+        test.doubleClick(rte.qSA('img')[0]);
         await test.waitForUI();
 
         test.setTodd('overridedimensions!cbox', true);

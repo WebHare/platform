@@ -193,23 +193,11 @@ struct SubQuery
         /** Returns the current block position for a record array */
         unsigned GetRecordArrayPosition();
 
-        /** Locks a row for deletion or update. Only one row may be locked at a time! Is only called when
-            trans->description.needs_locking_and_recheck is true.
-            @param row Row to lock
-            @return Lock result (see DatabaseTransactionDriverInterface::LockResult for meaning) */
-        LockResult LockRow();
-
-        /** Unlocks a previously locked row (used when the locked row didn't match fase1)
-            @param row Row to unlock */
-        void UnlockRow();
-
-        /** Deletes a specified row. If trans->description.needs_locking_and_recheck is true, LockRow must have
-            been called. The row is unlocked by this call. May only be called for subqueries with 1 source.
+        /** Deletes a specified row. May only be called for subqueries with 1 source.
             @param row Row to delete */
         void DeleteRow();
 
-        /** Updates a specified row. If trans->description.needs_locking_and_recheck is true, LockRow must have
-            been called. The row is unlocked by this call. May only be called for subqueries with 1 source.
+        /** Updates a specified row. May only be called for subqueries with 1 source.
             @param row Row to update
             @param newvalues Values to update the row with */
         void UpdateRow(VarId newvalues);
@@ -351,7 +339,6 @@ struct OpenQuery
 
         bool use_blocks;
         bool use_fase1;
-        bool fase2needslock;
         bool fase2_locks_implicitly;
 
         friend struct SubQuery;

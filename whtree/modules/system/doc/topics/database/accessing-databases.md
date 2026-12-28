@@ -48,18 +48,6 @@ IF (Length(errors) > 0)
   ABORT("Some errors occurred while committing database changes!");
 ```
 
-Other database types use other functions. For example, to open an anonymous connection to an LDAP server on a local network as a database, you can use the following code:
-```
-LOADLIB "wh::dbase/ldap.whlib";
-
-INTEGER transaction := OpenLDAPConnection("192.168.1.1", 0, ",
-                                          ", FALSE);
-IF (transaction <= 0)
-  ABORT("Could not open LDAP connection!");
-```
-
-Because we do not support changing LDAP data, there is no function to commit LDAP changes, so any LDAP connection is automatically rolled back at the end of the script.
-
 # Binding tables to transactions
 
 Table definitions only describe the layout of the tables, but do not yet associate the table with any transaction. This is done at run-time by using the BindTransactionToTable function, which associates a table with a WebHare transaction or an external database.
@@ -149,34 +137,4 @@ RECORD ARRAY errors := CommitWHDBTransaction(transaction);
 IF (Length(errors) > 0)
   FOREVERY (RECORD error FROM errors)
     PRINT("Database error: " || error.message || "\n");
-```
-
-## An LDAP server
-
-You can use an LDAP server as a normal (read-only) database. Like with any other database you will have to define a table, specifying which data you want from the server, open a transaction (LDAP connection) and bind it to the table:
-
-```harescript
-<?wh
-LOADLIB "wh::dbase/ldap.whlib";
-
-// Table definition
-TABLE < STRING dn, STRING cn, STRING o, STRING c > test1;
-
-// Open an anonymous connection to a local LDAP server
-INTEGER transid := OpenLDAPConnection("192.168.1.1", 0, ",");
-IF (transid <= 0)
-  ABORT("Could not open LDAP connection!");
-
-// Bind the opened transaction to the table
-test1 := BindTransactionToTable(transid, "test1");
-
-// Set search scope
-SetLDAPSearchScope(transid, "o=B-lex,c=NL", 2);
-
-// Select data from the table
-RECORD ARRAY all\_data := SELECT dn
-                           FROM test1
-                          WHERE cn LIKE "Simp\*";
-
-Because you cannot make any changes to LDAP tables, you do not have to commit the transaction.
 ```

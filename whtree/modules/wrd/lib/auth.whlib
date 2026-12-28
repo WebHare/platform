@@ -6,6 +6,8 @@ LOADLIB "wh::internet/urls.whlib";
 
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
 
+LOADLIB "mod::system/lib/internal/webserver/support.whlib";
+
 LOADLIB "mod::wrd/lib/internal/userapi.whlib" EXPORT GetWRDAuthUserAPI;
 LOADLIB "mod::wrd/lib/internal/auth/support.whlib" EXPORT CreateAuthenticationSettingsFromPasswordHash, GetDefaultAuthenticationSettings, IsDefaultAuthenticationSettings;
 LOADLIB "mod::wrd/lib/internal/auth/saml.whlib";
@@ -113,6 +115,12 @@ PUBLIC BOOLEAN FUNCTION IsWHSafePublicEndpoint(STRING url)
 
   // Safe URLs. Too many, so we will slowly transition to moving all behind /.wh/
   STRING relpath := UnpackURL(url).urlpath;
+
+  /* Only accept canonical paths, otherwise '.wrd/../protected/' would skip the login required for 'protected/'. A path that
+     isn't canonical simply goes through the normal checks. */
+  IF(GetCanonicalRequestPath(url) = "")
+    RETURN FALSE;
+
   RETURN relpath LIKE ".wh/*" //this should be the ONLY url in the future except for those we can't control (like .well-known)
           OR relpath LIKE "wh_services/*"
           OR relpath LIKE ".ap/*"

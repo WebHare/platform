@@ -5,9 +5,6 @@
 #include "xml_provider.h"
 #include <harescript/vm/hsvm_dllinterface_blex.h>
 
-//ADDME: Merge our common code with blex/xml
-#define XML_PARSER_BUFFER_SIZE 8192
-
 //#define TRACECREATION
 
 #if defined(WHBUILD_DEBUG) && defined(TRACECREATION)
@@ -16,10 +13,6 @@
  #define TC_PRINT(x) (void)0
 #endif
 
-
-namespace Blex { namespace XML {
-xmlCharEncodingHandlerPtr GetxmlCopyCharEncodingHandler();
-} } //end blex::xml
 
 namespace HareScript
 {
@@ -213,139 +206,155 @@ xmlSchemaPtr XMLContextReadData::GetSchemaPtr()
         return lock->schema;
 }
 
-/**
- * I/O Callbacks
- */
-static int ReadBlob (void *context, char *buffer, int len)
+/// Routes libxml2 errors to an error catcher while in scope, and restores the previous error handler afterwards
+class ScopedXMLErrorCatcher
 {
-        XMLBlobData *blobdata = static_cast<XMLBlobData*>(context);
-//        DEBUGPRINT("Reading blob");
-        return HSVM_BlobRead(blobdata->hsvm, blobdata->blobid, len, buffer);
-}
-
-static int CloseBlob (void *context)
-{
-//        DEBUGPRINT("Closing blob");
-        XMLBlobData *blobdata = static_cast<XMLBlobData*>(context);
-        HSVM_BlobClose(blobdata->hsvm, blobdata->blobid);
-        return 0;
-}
-
-void LibXMLBugWorkAround(char *buffer, std::size_t *len)
-{
-        if(*len == 1)
+    public:
+        explicit ScopedXMLErrorCatcher(Blex::XML::ErrorCatcher *catcher)
+        : prevhandler(xmlStructuredError)
+        , prevcontext(xmlStructuredErrorContext)
         {
-                // encoding as entity didn't work either
-                std::string newbuffer = "&#";
-                Blex::EncodeNumber(unsigned(buffer[0]), 10, std::back_inserter(newbuffer));
-                newbuffer += ";";
-
-                std::copy(newbuffer.begin(), newbuffer.end(), buffer);
-                *len = newbuffer.size();
+                xmlSetStructuredErrorFunc(catcher, HareScript::Xml::HandleXMLError);
         }
-}
-
-xmlDocPtr ParseXMLDocument(XMLBlobData *blobdata, xmlCharEncoding enc)
-{
-        xmlDocPtr doc = NULL;
-        xmlParserCtxtPtr ctx = xmlCreateIOParserCtxt(NULL, NULL,
-                                                     &ReadBlob, &CloseBlob, blobdata,
-                                                     XML_CHAR_ENCODING_NONE); // We'll switch to the correct encoding later
-        if (ctx)
+        ~ScopedXMLErrorCatcher()
         {
-                TC_PRINT("Got context, READING");
-
-                if (enc != XML_CHAR_ENCODING_NONE)
-                {
-                        xmlCharEncodingHandlerPtr handler;
-                        if (enc == XML_CHAR_ENCODING_UTF8)
-                            handler = Blex::XML::GetxmlCopyCharEncodingHandler();
-                        else
-                            handler = xmlGetCharEncodingHandler(enc);
-                        xmlSwitchToEncoding(ctx, handler);
-                }
-
-                xmlCtxtUseOptions(ctx, XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_NONET | XML_PARSE_NODICT);
-
-                xmlParseDocument(ctx);
-                doc = ctx->myDoc;
-                if(!doc)
-                    DEBUGPRINT("who toke my doc?");
-
-                xmlFreeParserCtxt(ctx);
+                xmlSetStructuredErrorFunc(prevcontext, prevhandler);
         }
-        return doc;
+
+    private:
+        xmlStructuredErrorFunc prevhandler;
+        void *prevcontext;
+};
+
+/** Read the complete contents of a blob into memory
+    @return False if the blob was too big to parse (an exception has been thrown in that case) */
+static bool ReadWholeBlob(HSVM *hsvm, HSVM_VariableId blob, std::string *data)
+{
+        long long int length = HSVM_BlobLength(hsvm, blob);
+        if (length > std::numeric_limits< int >::max()) //sanity limit: the whole document is kept in memory next to the parsed tree, and HSVM_BlobRead takes an int
+        {
+                HSVM_ThrowException(hsvm, "Document is too big to parse");
+                return false;
+        }
+
+        data->resize(length);
+        int blobid = HSVM_BlobOpen(hsvm, blob);
+        std::size_t pos = 0;
+        while (pos < data->size())
+        {
+                int numread = HSVM_BlobRead(hsvm, blobid, data->size() - pos, &(*data)[pos]);
+                if (numread <= 0)
+                    break;
+                pos += numread;
+        }
+        HSVM_BlobClose(hsvm, blobid);
+        data->resize(pos);
+        return true;
 }
+
+/** Feeds a document that's already in memory to libxml2 through a read callback, so libxml2 converts and discards the
+    input in chunks.
+    We don't use xml/htmlCreateMemoryParserCtxt: with a memory buffer, libxml2 converts the whole document at once when
+    an encoding is set. With libxml2 2.11 that stopped parsing beyond 10MB ('Huge input lookup'). A standalone test with
+    libxml2 2.11.9 and 2.13.9 didn't reproduce that limit, but the callback avoids converting everything up front. */
+struct MemoryReader
+{
+        explicit MemoryReader(std::string const &_data) : data(_data), pos(0) {}
+
+        static int Read(void *context, char *buffer, int len)
+        {
+                MemoryReader *reader = static_cast< MemoryReader * >(context);
+                std::size_t toread = std::min< std::size_t >(len, reader->data.size() - reader->pos);
+                std::copy(reader->data.data() + reader->pos, reader->data.data() + reader->pos + toread, buffer);
+                reader->pos += toread;
+                return toread;
+        }
+
+        std::string const &data;
+        std::size_t pos;
+};
 
 bool XMLContextReadData::ParseHTMLBlob(HSVM *hsvm, HSVM_VariableId blob, HSVM_VariableId encoding, bool readonly, bool noimplied)
 {
-        // Get encoding
+        std::string data;
+        if (!ReadWholeBlob(hsvm, blob, &data))
+            return false;
+
         xmlCharEncoding enc = GetEncoding(HSVM_StringGetSTD(hsvm, encoding));
-
-        // First chunk of HTML data, used to strip off BOM (ADDME: In this case, you can force the encoding to UTF-8?)
-        int blobid = HSVM_BlobOpen(hsvm, blob);
-        char buffer[XML_PARSER_BUFFER_SIZE];
-        std::size_t len = HSVM_BlobRead(hsvm, blobid, sizeof buffer, buffer);
-
-        // Force UTF-8 if we encounter a BOM
-        if (len > 2 && buffer[0] == (char)0xEF && buffer[1] == (char)0xBB && buffer[2] == (char)0xBF)
-            enc = XML_CHAR_ENCODING_UTF8;
-
-        LibXMLBugWorkAround(buffer, &len);
-
-        // Open and parse blob
-        xmlSetStructuredErrorFunc(&errorcatcher, HareScript::Xml::HandleXMLError);
-        htmlParserCtxtPtr ctx = htmlCreatePushParserCtxt(NULL, NULL,
-                                                         buffer, len, NULL,
-                                                         XML_CHAR_ENCODING_NONE); // We'll switch to the correct encoding later
-
-        if (ctx)
+        // A BOM forces UTF-8
+        if (data.size() >= 3 && data[0] == (char)0xEF && data[1] == (char)0xBB && data[2] == (char)0xBF)
         {
-                if (enc != XML_CHAR_ENCODING_NONE)
-                {
-                        xmlSwitchEncoding(ctx, enc);
-                        if (enc == XML_CHAR_ENCODING_UTF8)
-                        {
-                                //Hack to prevent libxml from interpreting META tags when we already explicitly indicated the character set
-                                if (ctx->input->encoding)
-                                    xmlFree((xmlChar *) ctx->input->encoding);
-                                ctx->input->encoding = xmlStrdup((xmlChar*)"UTF-8");
-                        }
-                }
+                enc = XML_CHAR_ENCODING_UTF8;
+                data.erase(0, 3);
+        }
+        if (data.empty()) //MakeXMLDocumentFromHTML deals with empty documents
+            return false;
 
-                htmlCtxtUseOptions(ctx, HTML_PARSE_RECOVER | HTML_PARSE_NODEFDTD | XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_NONET | XML_PARSE_NODICT | (noimplied ? HTML_PARSE_NOIMPLIED : 0));
+        ScopedXMLErrorCatcher catcher(&errorcatcher);
 
-                while(len > 0)
-                {
-                        len = HSVM_BlobRead(hsvm, blobid, sizeof buffer, buffer);
-                        htmlParseChunk(ctx, buffer, len, (len == 0));
-                }
+        // There is no htmlCreateIOParserCtxt, so set up the input like htmlCreateMemoryParserCtxt does
+        MemoryReader reader(data);
+        htmlParserCtxtPtr ctx = htmlNewParserCtxt();
+        if (!ctx)
+            return false;
 
-                HSVM_BlobClose(hsvm, blobid);
-
-                doc.reset(ctx->myDoc, readonly);
+        xmlParserInputBufferPtr inputbuffer = xmlParserInputBufferCreateIO(&MemoryReader::Read, NULL, &reader, XML_CHAR_ENCODING_NONE);
+        xmlParserInputPtr input = inputbuffer ? xmlNewIOInputStream(ctx, inputbuffer, XML_CHAR_ENCODING_NONE) : NULL; //takes ownership of inputbuffer, also when it fails
+        if (!input)
+        {
                 htmlFreeParserCtxt(ctx);
+                return false;
         }
-        xmlSetStructuredErrorFunc(NULL, NULL);
-
-        if(GetDocPtr())
+        if (inputPush(ctx, input) < 0) //doesn't take ownership of input when it fails
         {
-                from_html = true;
-                return true;
+                xmlFreeInputStream(input);
+                htmlFreeParserCtxt(ctx);
+                return false;
         }
-        return false;
+
+        // The HTML parser assumes Latin-1 by default, so also switch to UTF-8. An explicit UTF-8 overrides <meta charset>
+        if (enc != XML_CHAR_ENCODING_NONE)
+            xmlSwitchEncoding(ctx, enc);
+
+        htmlCtxtUseOptions(ctx, HTML_PARSE_RECOVER | HTML_PARSE_NODEFDTD | XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_NONET | XML_PARSE_NODICT | (noimplied ? HTML_PARSE_NOIMPLIED : 0) | (enc == XML_CHAR_ENCODING_UTF8 ? HTML_PARSE_IGNORE_ENC : 0));
+
+        htmlParseDocument(ctx);
+
+        doc.reset(ctx->myDoc, readonly);
+        htmlFreeParserCtxt(ctx);
+
+        if (!GetDocPtr())
+            return false;
+
+        from_html = true;
+        return true;
 }
 
 bool XMLContextReadData::ParseXMLBlob(HSVM *hsvm, HSVM_VariableId blob, HSVM_VariableId encoding, bool readonly)
 {
-        doc.reset(xmlNewDoc(reinterpret_cast<xmlChar const *>("1.0")), readonly);
-        int xmlblob = HSVM_BlobOpen(hsvm, blob);
-        XMLBlobData xmlblobdata(hsvm, xmlblob);
+        std::string data;
+        if (!ReadWholeBlob(hsvm, blob, &data) || data.empty()) //MakeXMLDocument deals with empty documents
+            return false;
+
         xmlCharEncoding enc = GetEncoding(HSVM_StringGetSTD(hsvm, encoding));
 
-        xmlSetStructuredErrorFunc(&errorcatcher, HareScript::Xml::HandleXMLError);
-        doc.reset(ParseXMLDocument(&xmlblobdata, enc), readonly);
-        xmlSetStructuredErrorFunc(NULL, NULL);
+        ScopedXMLErrorCatcher catcher(&errorcatcher);
+
+        MemoryReader reader(data);
+        xmlParserCtxtPtr ctx = xmlCreateIOParserCtxt(NULL, NULL, &MemoryReader::Read, NULL, &reader, XML_CHAR_ENCODING_NONE); // We'll switch to the correct encoding later
+        if (!ctx)
+            return false;
+
+        // An explicitly specified encoding overrides the encoding declaration. UTF-8 needs no conversion
+        if (enc != XML_CHAR_ENCODING_NONE && enc != XML_CHAR_ENCODING_UTF8)
+            xmlSwitchEncoding(ctx, enc);
+
+        xmlCtxtUseOptions(ctx, XML_PARSE_NOERROR | XML_PARSE_NOWARNING | XML_PARSE_NONET | XML_PARSE_NODICT | (enc != XML_CHAR_ENCODING_NONE ? XML_PARSE_IGNORE_ENC : 0));
+
+        xmlParseDocument(ctx);
+
+        doc.reset(ctx->myDoc, readonly);
+        xmlFreeParserCtxt(ctx);
         return GetDocPtr();
 }
 

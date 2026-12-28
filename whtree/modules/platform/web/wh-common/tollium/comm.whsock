@@ -230,7 +230,7 @@ MACRO OnLinkSignalled(OBJECT link)
       SELECT *
            , messages :=
                 SELECT *
-                     , data := COLUMN data.type = "response" ? COLUMN data.response : COLUMN data
+                     , data := CellExists(COLUMN data, "response") ? COLUMN data.response : COLUMN data
                   FROM messages
         FROM rec.msg.data;
 

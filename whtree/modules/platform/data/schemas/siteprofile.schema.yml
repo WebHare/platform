@@ -159,6 +159,9 @@ $defs:
     properties:
       metaType:
         const: dataFile
+      onRenderPreview:
+        type: string
+        description: "TypeScript function (eg. preview.ts#renderPreview) that renders the Publisher preview of files of this type, including drafts and older versions"
       apply:
         $ref: "#/$defs/ApplyRule"
 
@@ -194,6 +197,9 @@ $defs:
       browserPreview:
         type: string
         description: "If set, this URL is used to preview files of this type in the Publisher's preview browser"
+      onRenderPreview:
+        type: string
+        description: "TypeScript function (eg. preview.ts#renderPreview) that renders the Publisher preview of files of this type, including drafts and older versions. Takes precedence over browserPreview"
       apply:
         $ref: "#/$defs/ApplyRule"
 

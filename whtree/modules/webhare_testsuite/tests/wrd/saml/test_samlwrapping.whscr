@@ -1,0 +1,207 @@
+<?wh
+/* Test that SAML responses can't be forged by wrapping a genuine signed assertion (XML signature wrapping) */
+
+LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::files.whlib";
+LOADLIB "wh::xml/dom.whlib";
+LOADLIB "wh::xml/signature.whlib";
+
+LOADLIB "mod::system/lib/resources.whlib";
+LOADLIB "mod::system/lib/testframework.whlib";
+
+LOADLIB "mod::wrd/lib/internal/auth/saml.whlib";
+
+
+CONSTANT STRING ns_samlp := "urn:oasis:names:tc:SAML:2.0:protocol";
+CONSTANT STRING ns_saml := "urn:oasis:names:tc:SAML:2.0:assertion";
+CONSTANT STRING ns_ds := "http://www.w3.org/2000/09/xmldsig#";
+CONSTANT STRING forgedid := "_FORGED_ASSERTION_ID";
+
+OBJECT FUNCTION GetGenuineAssertion(OBJECT doc) {
+  RETURN doc->documentelement->GetChildElementsByTagNameNS(ns_saml, "Assertion")->Item(0);
+}
+
+//Same key and certificate as test_samlsigning.whscr
+STRING FUNCTION GetPrivateKey() {
+  RETURN
+      '-----BEGIN PRIVATE KEY-----\n' ||
+      'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDkT6t/6YbvtVcl\n' ||
+      'xL8AfjrArFXCURrPvZpyI5BhRlQnGxCNl7E6QTEPRibycPoHNoTen51zENI0mxA5\n' ||
+      'hSRz8xwwL4ISYyaKC9LzM80Xq0dqteJuxr5a1AGDbNu+1eu0miPUBCVA7uJYMe/7\n' ||
+      'aX5ne94Y8lj9y6JewBZvJQVbk8yBluAZLebaToytRO/cFKpcqRDq1vaIgf9xQjdj\n' ||
+      'OeJYx/RYkQVZiC2FHltfvSFTx2OByI0Ou0JMPseVkKwmb5wTg3kQl9m4B7hEzlvc\n' ||
+      'u/zCmGncvFSvB7/HI6yLH4nBommbUms4Fuodfj+UkGNQDLZuGgDzpg2YXiwh7Zdt\n' ||
+      'tcOuB46NAgMBAAECggEAP4kkUt5sHL08WVhdRwfZ1dCftQnZCkLbfjQDc+6ccJ2J\n' ||
+      'h73VJj8KJhQBtqpWCjfT1hhZOrJNrTIR28//ivz2tTojWnaZPQV5WRDrXFDf+QRQ\n' ||
+      '1T8dri0dlrNum7bwdzwGCHR24ZEZEC4leLOs56OC9TJMLaTDtNaD575HtWp2GQGb\n' ||
+      'H0lV8s3J5M4sJse2WPDJERyqARdPArB75YzPrJL1vwsEo2HYWkhOwu9knfh8+XNo\n' ||
+      'D7OjOz+s0zZDC8h7wQaLcpegbhURAg8mDN6bBPZ7s3eRPxZnrqscl5F2rov3SYgW\n' ||
+      'kBa8W97mFIcUOIJpNoBlLkrGOvUz7rfBIXTSjA+YAQKBgQDz9NKtht4uYhfo8bnC\n' ||
+      'prfTuej96OS7U16bsCtlkX+98G2lwTrf2EGg0RlegilFAgXpjrRo6ySyd1F28vLI\n' ||
+      'ZfReQWXVxs2L0K3H75VUBM/YWxHdv31hSt198bf1mt9CCKd2PNFwIMF7ysaCVYmZ\n' ||
+      '+Zs7b14/uP7di0DIl3x+H6NPAQKBgQDvlR7DzzCFHFIZLYIbjYduSu3fDVzAl/Vt\n' ||
+      'LnwYplffdsDszDsPPRC0rCR7sKwWGyPyifDazHD32nZ6/Zfzvphj7JnfQS/a/0/v\n' ||
+      'ldWAPNmZeuHmNXnSuMLIEPCSm3QopZHi3y4OoGozuW8F9PHdMXY2ssxqN1ygpdbH\n' ||
+      'k7DV7LALjQKBgD4F4oJHpbk5K0cIHehFJrtnqrrTOUP/ADCo63+ZLFcIB3h61hMP\n' ||
+      'EjBmuQJ0KTXoO8STiX6bOes9trJ9NgiJE0Xbbp6ZOqzvUx9f5CFGT+l7zeEIzEGu\n' ||
+      'HP3mNJT22Qga1yiScdUGHurwNOPyB1fkQ/kqaVXeHL4Kp1/YU8hlFsoBAoGBAM4i\n' ||
+      'DFVG96Ufh9eX2yDftY2EtIM8WPhwBj8JRsZioKpo33ceBRaIYM5CaiVuDbH7agNt\n' ||
+      'AakPS4dFFLmfZVTXQQCAeqemy4juMJWf4hEyyboPCzvp+MYAJ77BLGvHirrKMen0\n' ||
+      'QgldpeKZAlgqtsqsmtxXHB+rQGwMI+6VOQnmWlWlAoGAC2K0/mR40oCJA8SmGaW4\n' ||
+      'xiWdx8hfG+Sa3L/WMHZXtHDvEMY6sN30sN8ZHfX4G5m3XO+9r06TFCPMS0k9vnzy\n' ||
+      'ttr/of5ixQJIYxCx6V8qTSg2yIARBe1vuDV3eq8U/w0VtDX8lUEHwZsLpBQLpq3r\n' ||
+      'H86smi5SwE9SSvUIWRsZeFQ=\n' ||
+      '-----END PRIVATE KEY-----\n';
+}
+
+STRING FUNCTION GetCertificate() {
+  RETURN
+`-----BEGIN CERTIFICATE-----
+MIIDoDCCAoigAwIBAgIQes0EXSxWROElRpEdKBNNuTANBgkqhkiG9w0BAQsFADBq
+MQswCQYDVQQGEwJOTDETMBEGA1UECAwKT3Zlcmlqc3NlbDERMA8GA1UEBwwIRW5z
+Y2hlZGUxEzARBgNVBAoMCldlYkhhcmUgQlYxHjAcBgNVBAMMFVNBTUwgdGVzdCBj
+ZXJ0aWZpY2F0ZTAeFw0yMjA5MDQyMTExMDJaFw0wMDAxMDEwMDAwMDBaMGoxCzAJ
+BgNVBAYTAk5MMRMwEQYDVQQIDApPdmVyaWpzc2VsMREwDwYDVQQHDAhFbnNjaGVk
+ZTETMBEGA1UECgwKV2ViSGFyZSBCVjEeMBwGA1UEAwwVU0FNTCB0ZXN0IGNlcnRp
+ZmljYXRlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5E+rf+mG77VX
+JcS/AH46wKxVwlEaz72aciOQYUZUJxsQjZexOkExD0Ym8nD6BzaE3p+dcxDSNJsQ
+OYUkc/McMC+CEmMmigvS8zPNF6tHarXibsa+WtQBg2zbvtXrtJoj1AQlQO7iWDHv
++2l+Z3veGPJY/cuiXsAWbyUFW5PMgZbgGS3m2k6MrUTv3BSqXKkQ6tb2iIH/cUI3
+YzniWMf0WJEFWYgthR5bX70hU8djgciNDrtCTD7HlZCsJm+cE4N5EJfZuAe4RM5b
+3Lv8wphp3LxUrwe/xyOsix+JwaJpm1JrOBbqHX4/lJBjUAy2bhoA86YNmF4sIe2X
+bbXDrgeOjQIDAQABo0IwQDAdBgNVHQ4EFgQUfXxeFVZjar01I3906Hm/x6fBoXow
+HwYDVR0jBBgwFoAUfXxeFVZjar01I3906Hm/x6fBoXowDQYJKoZIhvcNAQELBQAD
+ggEBALHWpSlqdCBwfXyq8YNLeHdWIAHSIltrPf9ajZ551T174lpYcAt91UfEbMu3
+Zf4O1gTDLtTQA6LI9kWv9EhMcZxC6XclT44pPH6rsXw6Q++ZpZj9AaH/96pLniAm
+Vs/uFtOf67G6XlEi9saDAE9yXMJ+J8eNWmtY0D76AwEFVLUNyrRRlVRx3vS1xmeW
+/rVsS8IIpzXjtW0JKzIVUtGCWnubMDhX1qIbgbD3MnSi0fKL6RSLOxIxlQGJgAvg
+J5n7fFxcasOdwv+heJwwi8KRLmbwmuLcyWOPLRsOVr6D5fBDToXiprh/ZWB3rV50
+FxQQ+f+xXvBD1hdRwFcZD+2TA04=
+-----END CERTIFICATE-----`;
+}
+
+/** Load a real SURFconext response, with its assertion signed by the IdP (the case that allowed signature wrapping).
+    It's signed with RSA-SHA1, which we no longer accept, so sign the assertion again with our own key */
+OBJECT FUNCTION LoadSampleResponse() {
+  OBJECT doc := MakeXMLDocument(GetWebhareResource("mod::webhare_testsuite/tests/wrd/saml/ut-sso-response.xml"));
+  OBJECT signature := doc->GetElementsByTagNameNS(ns_ds, "Signature")->Item(0);
+  signature->GetElementsByTagNameNS(ns_ds, "SignatureMethod")->Item(0)->SetAttribute("Algorithm", "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256");
+  signature->GetElementsByTagNameNS(ns_ds, "DigestMethod")->Item(0)->SetAttribute("Algorithm", "http://www.w3.org/2001/04/xmlenc#sha256");
+  GetXMLSignatureContextByNodes([ GetGenuineAssertion(doc) ])->SignDocument(GetPrivateKey(), "");
+  RETURN doc;
+}
+
+RECORD ARRAY FUNCTION GetCertificates(OBJECT doc) {
+  RETURN [ [ acceptuntil := MakeDate(2100, 1, 1)
+           , data := WrapBlob(StringToBlob(GetCertificate()), "certificate.pem")
+           ]
+         ];
+}
+
+/// Decode and validate a SAML response like the SP's assertion consumer service does
+RECORD FUNCTION DecodeAndValidate(OBJECT doc, RECORD ARRAY certificates) {
+  RECORD webdata := GetSAMLData("urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST", "https://sp.example.net/acservice",
+      [ [ name := "SAMLResponse", value := EncodeBase64(BlobToString(doc->GetDocumentBlob(FALSE))) ] ]);
+  RECORD decoded := DecodeSAMLMessage(webdata, FALSE);
+  decoded.validate(certificates, DEFAULT RECORD);
+  RETURN decoded.message;
+}
+
+/// Clone the genuine assertion as a forged one claiming to be 'admin', without its signature
+OBJECT FUNCTION CreateForgedAssertion(OBJECT doc) {
+  OBJECT forged := GetGenuineAssertion(doc)->CloneNode(TRUE);
+  forged->SetAttribute("ID", forgedid);
+  OBJECT nameid := forged->GetElementsByTagNameNS(ns_saml, "NameID")->Item(0);
+  WHILE(ObjectExists(nameid->firstchild))
+    nameid->RemoveChild(nameid->firstchild);
+  nameid->AppendChild(doc->CreateTextNode("admin"));
+  FOREVERY(OBJECT sig FROM forged->GetElementsByTagNameNS(ns_ds, "Signature")->GetCurrentElements())
+    sig->parentnode->RemoveChild(sig);
+  RETURN forged;
+}
+
+/// Add a reference to the forged assertion inside a <ds:Object> of the genuine signature
+MACRO AddFakeReference(OBJECT doc, OBJECT genuine) {
+  OBJECT signature := genuine->GetChildElementsByTagNameNS(ns_ds, "Signature")->Item(0);
+  OBJECT fakeref := doc->CreateElementNS(ns_ds, "ds:Reference");
+  fakeref->SetAttribute("URI", "#" || forgedid);
+  OBJECT digestmethod := doc->CreateElementNS(ns_ds, "ds:DigestMethod");
+  digestmethod->SetAttribute("Algorithm", "http://www.w3.org/2001/04/xmlenc#sha256");
+  fakeref->AppendChild(digestmethod);
+  OBJECT digestvalue := doc->CreateElementNS(ns_ds, "ds:DigestValue");
+  digestvalue->AppendChild(doc->CreateTextNode("AAAA"));
+  fakeref->AppendChild(digestvalue);
+
+  OBJECT obj := doc->CreateElementNS(ns_ds, "ds:Object");
+  obj->AppendChild(fakeref);
+  signature->AppendChild(obj);
+}
+
+MACRO TestGenuineResponse() {
+  OBJECT doc := LoadSampleResponse();
+  RECORD message := DecodeAndValidate(doc, GetCertificates(doc));
+  TestEq(1, LENGTH(message.assertion));
+  TestEq(FALSE, message.assertion[0].subject.nameid.value = "admin");
+
+  //Changing the signed assertion must break the signature
+  OBJECT nameid := GetGenuineAssertion(doc)->GetElementsByTagNameNS(ns_saml, "NameID")->Item(0);
+  WHILE(ObjectExists(nameid->firstchild))
+    nameid->RemoveChild(nameid->firstchild);
+  nameid->AppendChild(doc->CreateTextNode("admin"));
+  TestThrowsLike("*Digest*did not match*", PTR DecodeAndValidate(doc, GetCertificates(doc)));
+}
+
+MACRO TestWrappedInStatusDetail() {
+  //The attack as reported: the genuine assertion hidden in StatusDetail, a forged one in its place and a fake reference to it
+  OBJECT doc := LoadSampleResponse();
+  RECORD ARRAY certificates := GetCertificates(doc);
+  OBJECT genuine := GetGenuineAssertion(doc);
+  OBJECT forged := CreateForgedAssertion(doc);
+  AddFakeReference(doc, genuine);
+
+  OBJECT status := doc->documentelement->GetChildElementsByTagNameNS(ns_samlp, "Status")->Item(0);
+  OBJECT statusdetail := doc->CreateElementNS(ns_samlp, "samlp:StatusDetail");
+  status->AppendChild(statusdetail);
+  doc->documentelement->RemoveChild(genuine);
+  statusdetail->AppendChild(genuine);
+  doc->documentelement->InsertBefore(forged, status->nextsibling);
+
+  TestThrowsLike("*only accepted as direct children*", PTR DecodeAndValidate(doc, certificates));
+}
+
+MACRO TestWrappedInAdvice() {
+  //The genuine assertion hidden inside the forged one
+  OBJECT doc := LoadSampleResponse();
+  RECORD ARRAY certificates := GetCertificates(doc);
+  OBJECT genuine := GetGenuineAssertion(doc);
+  OBJECT forged := CreateForgedAssertion(doc);
+  AddFakeReference(doc, genuine);
+
+  doc->documentelement->InsertBefore(forged, genuine);
+  doc->documentelement->RemoveChild(genuine);
+  OBJECT advice := doc->CreateElementNS(ns_saml, "saml:Advice");
+  advice->AppendChild(genuine);
+  OBJECT conditions := forged->GetChildElementsByTagNameNS(ns_saml, "Conditions")->Item(0);
+  forged->InsertBefore(advice, conditions->nextsibling); //the schema requires <Advice> right after <Conditions>
+
+  TestThrowsLike("*Could not find a <Signature> element*", PTR DecodeAndValidate(doc, certificates));
+}
+
+MACRO TestForgedNextToGenuine() {
+  //A forged assertion next to the genuine one, only 'signed' through a fake reference
+  OBJECT doc := LoadSampleResponse();
+  RECORD ARRAY certificates := GetCertificates(doc);
+  OBJECT genuine := GetGenuineAssertion(doc);
+  OBJECT forged := CreateForgedAssertion(doc);
+  AddFakeReference(doc, genuine);
+  doc->documentelement->InsertBefore(forged, genuine);
+
+  TestThrowsLike("*Could not find a <Signature> element*", PTR DecodeAndValidate(doc, certificates));
+}
+
+RunTestframework(
+    [ PTR TestGenuineResponse
+    , PTR TestWrappedInStatusDetail
+    , PTR TestWrappedInAdvice
+    , PTR TestForgedNextToGenuine
+    ]);

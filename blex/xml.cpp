@@ -14,12 +14,6 @@
 namespace Blex {
 namespace XML {
 
-static xmlCharEncodingHandlerPtr xmlCopyCharEncodingHandler = NULL;
-xmlCharEncodingHandlerPtr BLEXLIB_PUBLIC GetxmlCopyCharEncodingHandler() //hack until we have the xml parsers moved to this file
-{
-        return xmlCopyCharEncodingHandler;
-}
-
 class XMLThreadContextData
 {
     public:
@@ -33,7 +27,7 @@ typedef Context< XMLThreadContextData, 2, void > XMLThreadContext;
 
 #define XML_PARSER_BUFFER_SIZE 8192
 
-XMLError BLEXLIB_PUBLIC ParsexmlErrorPtr(xmlErrorPtr error)
+XMLError BLEXLIB_PUBLIC ParsexmlErrorPtr(const xmlError *error)
 {
         XMLError err;
         err.code = error->code;
@@ -68,7 +62,7 @@ XMLError BLEXLIB_PUBLIC ParsexmlErrorPtr(xmlErrorPtr error)
 
 extern "C" {
 
-void BLEXLIB_PUBLIC HandleXMLError(void * user_data, xmlErrorPtr error)
+void BLEXLIB_PUBLIC HandleXMLError(void * user_data, const xmlError *error)
 {
         XMLError err = ParsexmlErrorPtr(error);
         DEBUGPRINT("Caught libxml error: " << err.code << " on line " << err.line << ": " << err.message);
@@ -80,17 +74,6 @@ void BLEXLIB_PUBLIC HandleXMLError(void * user_data, xmlErrorPtr error)
 }
 
 } //end extern "C"
-
-// Just copy input characters to output (no character conversion)
-int xmlCharCopyFunc(unsigned char *out, int *outlen,
-                    const unsigned char *in, int *inlen)
-{
-        int n = std::min(*outlen, *inlen);
-        for (int i = 0; i < n; ++i)
-            out[i] = in[i];
-        *inlen = *outlen = n;
-        return n;
-}
 
 void EntityLoader::SetFile(std::string const &_path)
 {
@@ -267,10 +250,6 @@ InitXMLParse::InitXMLParse()
 
         xmlSetStructuredErrorFunc(NULL, Blex::XML::HandleXMLError);
         xmlThrDefSetStructuredErrorFunc(NULL, Blex::XML::HandleXMLError);
-
-        xmlThrDefIndentTreeOutput(1);
-
-        xmlCopyCharEncodingHandler = xmlNewCharEncodingHandler("COPY",&xmlCharCopyFunc,&xmlCharCopyFunc);
 }
 
 InitXMLParse initxmlparse;

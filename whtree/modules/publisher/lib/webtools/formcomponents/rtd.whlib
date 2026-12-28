@@ -7,6 +7,7 @@ LOADLIB "wh::adhoccache.whlib";
 LOADLIB "wh::util/algorithms.whlib";
 
 LOADLIB "mod::publisher/lib/embedvideo.whlib";
+LOADLIB "mod::publisher/lib/internal/rtd/imageupload.whlib";
 LOADLIB "mod::publisher/lib/internal/rtd/service.whlib";
 LOADLIB "mod::publisher/lib/internal/siteprofiles/cache.whlib";
 LOADLIB "mod::publisher/lib/internal/siteprofiles/reader.whlib";
@@ -198,5 +199,29 @@ PUBLIC OBJECTTYPE RTDField EXTEND FormFieldBase
       LogHarescriptException(e);
       THROW NEW Exception("Unable to insert video due to a local error - check the notice log");
     }
+  }
+
+  MACRO VerifyAcceptsImages() {
+    IF(NOT RecordExists(SELECT FROM this->rtdeditor->structuredef->structure.blockstyles WHERE "img" IN textstyles))
+      THROW NEW Exception(`Field '${this->field.name}' doesn't accept images`);
+  }
+
+  /** Request permission to upload an image to add to this field. Anyone can call this RPC, so only fields that accept images
+      allow it, and only for a single image of a supported type and size
+      @param manifest Manifest of the upload, from the \@webhare/upload uploader
+      @return Upload instructions for the uploader */
+  PUBLIC RECORD FUNCTION RPC_RequestImageUpload(RECORD manifest) {
+    this->VerifyAcceptsImages();
+    RETURN RequestRTDImageUpload(manifest);
+  }
+
+  /** Store an uploaded image and get the URL to show it in the editor. The field takes the image from that URL when the form
+      is submitted
+      @param token Token of the uploaded file, from the uploader
+      @param filename Name of the image on the uploader's computer. Empty for a pasted image
+      @return Image cache URL of the image */
+  PUBLIC STRING FUNCTION RPC_GetUploadedImageURL(STRING token, STRING filename) {
+    this->VerifyAcceptsImages();
+    RETURN GetUploadedRTDImageURL(token, filename);
   }
 >;

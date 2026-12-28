@@ -21,6 +21,13 @@
 namespace WebServer
 {
 
+/// Maximum size of a request body (Content-Length or the total of all chunks)
+const uint64_t MaxRequestBodySize = 100 * 1024 * 1024;
+/// Seconds a client may take to send the request line and headers, counted from the first byte of the request
+const unsigned RequestHeadersTimeout = 60;
+/// Seconds a client may wait between sending parts of the request body
+const unsigned RequestBodyIdleTimeout = 60;
+
 bool Connection::PreprocessHeader()
 {
         RequestParser const &reqparser = GetRequestParser();
@@ -94,6 +101,8 @@ uint8_t const *Connection::SubHookIncomingData(uint8_t const *start, uint8_t con
                 return start;
         }
 
+        reqparser.SetMaxBodySize(MaxRequestBodySize);
+
         //We need to read the 'incoming' buffer, and delete any data
         //we parsed from it. We should cease parsing if we have not sent
         //all outbound data yet (protocolstate==Flushing)
@@ -107,7 +116,26 @@ uint8_t const *Connection::SubHookIncomingData(uint8_t const *start, uint8_t con
         //ADDME: on non-persisent connections we canb probably SKIP the body (hangup?) if Status is already != OK
 
         if(reqparser.IsExpectingData()) //need more data
-            return start;
+        {
+                /* Don't let clients hold on to a connection by sending a request very slowly (or stopping halfway): the
+                   request line and headers must arrive within RequestHeadersTimeout seconds of the first byte, and while
+                   receiving the body every RequestBodyIdleTimeout seconds some data must arrive. Once the request is
+                   complete, ProcessRequest replaces this timer with the script timeout */
+                if (reqparser.IsParsingHeaders())
+                {
+                        //Set the deadline on any data, even empty lines before the request line, or a client could avoid it with just "\r\n"
+                        if (!protocol.receive_deadline_set)
+                        {
+                                SetTimer(Blex::DateTime::Now() + Blex::DateTime::Seconds(RequestHeadersTimeout));
+                                protocol.receive_deadline_set = true;
+                        }
+                }
+                else
+                {
+                        SetTimer(Blex::DateTime::Now() + Blex::DateTime::Seconds(RequestBodyIdleTimeout));
+                }
+                return start;
+        }
 
         //Now see if we can finalize anything
         switch(reqparser.GetErrorCode())
@@ -125,6 +153,15 @@ uint8_t const *Connection::SubHookIncomingData(uint8_t const *start, uint8_t con
                 break;
         case RequestParser::ErrorIO:
                 FailRequest(StatusInternalError,"I/O error storing request data");
+                break;
+        case RequestParser::ErrorUriTooLong:
+                FailRequest(StatusRequestURITooLong,"Request URI too long");
+                break;
+        case RequestParser::ErrorHeadersTooLarge:
+                FailRequest(StatusRequestHeaderFieldsTooLarge,"Request headers too large");
+                break;
+        case RequestParser::ErrorBodyTooLarge:
+                FailRequest(StatusRequestEntityTooLarge,"Request body too large");
                 break;
         default:
                 FailRequest(StatusInternalError,"Parser failed - internal error");

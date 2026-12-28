@@ -247,6 +247,9 @@ class BLEXLIB_PUBLIC VarMemory
         /** Delete an element on the heap */
         void  DeleteHeapBuffer(HeapId heap_id);
 
+        /** Calculate the size of a buffer with a number of elements. Throws if that is too big for the backing pool */
+        static unsigned GetElementsBufferSize(uint64_t count, unsigned eltsize);
+
         void* WriteableBuffer(VarBackedType *var, unsigned newsize,bool preserve_contents);
 
         /** Check if a VarID is stored on the heap */
@@ -402,6 +405,10 @@ class BLEXLIB_PUBLIC VarMemory
         VMProf *prof;
 #endif
 */
+        /** Add cells to a record, up to a new length. If that throws, the record contains the cells created so far
+            @param columns Buffer of the record, with room for newlength cells */
+        void AppendNewRecordCells(VarId id, RecordColumn *columns, unsigned newlength);
+
         void InternalSetRecord  (VarId id, unsigned length, VariableTypes::Type type);
         VarId RecordCellRefByNameCreate (VarId record_id, ColumnNameId num, bool create, bool exclusive);
 

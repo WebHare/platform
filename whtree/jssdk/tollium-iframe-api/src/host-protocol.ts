@@ -7,6 +7,7 @@ export type HostRuntimeMessage
   | { tollium_iframe: "createdImage"; id: number; src: string; width: number; height: number }
   | { tollium_iframe: "screenResult"; id: number; button: string }
   | { tollium_iframe: "focus" }
+  | { tollium_iframe: "captureKeys"; capture: boolean }
   | { tollium_iframe: "theme"; name: string };
 export type HostMessage = HostInitMessage | HostRuntimeMessage;
 
@@ -19,4 +20,5 @@ export type GuestMessage
   | { tollium_iframe: "closeAllMenus" }
   | { tollium_iframe: "actionEnabler"; selectionFlags: FlagSet } //TODO if we ever npm publish @webhare/tollium-iframe-api we'll need to avoid importing from @mod-tollium
   | { tollium_iframe: "focused" }
+  | { tollium_iframe: "key"; key: string; code: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean; repeat: boolean }
   ;

@@ -12,14 +12,11 @@ namespace SQLLib
 struct DBDescription
 {
         bool supports_block_cursors;
-        bool supports_single;
         bool supports_data_modify;
         bool supports_nulls;
         bool supports_limit;
-        bool needs_locking_and_recheck;
         bool fase2_locks_implicitly;
         bool needs_uppercase_names;
-        bool add_missing_default_columns;
         unsigned max_joined_tables;             ///< Maximum number of joined tables per query (0 for no limit)
         unsigned max_multiinsertrows;           ///< Maximum number of rows in a multinsert (0 for no limit)
 };
@@ -248,21 +245,6 @@ struct BLEXLIB_PUBLIC DatabaseTransactionDriverInterface
             @param is_last_fase2_req_for_block If true, no more fase 2 requests will be done for this block */
         virtual void RetrieveFase2Records(CursorId id, VarId recarr, Blex::PodVector< Fase2RetrieveRow > &rowlist, bool is_last_fase2_req_for_block) = 0;
 
-        /** Locks the specified row within the current block for update or delete. Only called when
-            'needs_locking_and_recheck' is true in the description member. The values of
-            the results pointed to by the cursor may change after calling this function, but must still
-            adhere to all conditions marked 'handled'! Only allowed for single-table queries.
-            @param id Id identifying query
-            @param recarr Array in which the records are currently stored. Missing columns indicate NULL.
-            @param row Row that must be locked
-            @return Result for the lock */
-        virtual LockResult LockRow(CursorId id, VarId recarr, unsigned row) = 0;
-
-        /** Unlocks a row with the current block.
-            @param id Id identifying query
-            @param row Row that must be locked */
-        virtual void UnlockRow(CursorId id, unsigned row) = 0;
-
         /** Deletes the record pointed to by the current cursor. Only allowed for single-table queries.
             @param id Id identifying query
             @param row Row that must be deleted */
@@ -359,12 +341,6 @@ void DeleteNullDefaults(StackMachine &stackm, TableSource &ts, VarId rec);
     @param rec Record to delete NULL columns from
     @param fases Fases to correct this record for */
 void FillWithNullDefaults(StackMachine &stackm, TableSource &ts, VarId rec, Fases::_type fases);
-
-/** Adds missing cells for an insert
-    @param stackm Stack machine
-    @param ts TableSource for the table
-    @param rec Record to add non-NULL column values to */
-void AddMissingDefaultColumns(StackMachine &stackm, TableSource &ts, VarId rec);
 
 } // End of namespace SQLLib
 } // End of namespace HareScript

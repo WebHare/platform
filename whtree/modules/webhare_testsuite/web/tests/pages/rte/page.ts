@@ -237,7 +237,10 @@ function initRTE() {
     bodyclass: "body-class",
     allowundo: true,
     enabled: params.get("disabled") !== "true",
-    propertiesaction: true
+    propertiesaction: true,
+    /* There's no server side for this editor to store images, so we keep them in the browser. Uploading to a form or
+       Tollium component is tested by publisher.forms.testrte and tollium.richdoc.teststructured */
+    onUploadImage: async (image: Blob) => URL.createObjectURL(image)
   };
 
   if (params.get("toolbarlayout")) {

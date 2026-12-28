@@ -16,8 +16,7 @@ test.runTests(
       await test.waitForUI();
     },
     async function () {
-      test.click(test.getCurrentScreen().getListRow('filelist!mylist', 'testapp-editrtd.rtd'));
-      test.click(test.getCurrentScreen().getListRow('filelist!mylist', 'testapp-editrtd.rtd'));
+      test.doubleClick(test.getCurrentScreen().getListRow('filelist!mylist', 'testapp-editrtd.rtd'));
 
       await test.waitForUI();
     },
@@ -65,8 +64,7 @@ test.runTests(
       // Close and reopen the editor
       await test.load(setupdata!.testportalurl + "?app=publisher(" + setupdata!.rtdid + ")");
       await test.wait("ui");
-      test.click(test.getCurrentScreen().getListRow('filelist!mylist', 'testapp-editrtd.rtd'));
-      test.click(test.getCurrentScreen().getListRow('filelist!mylist', 'testapp-editrtd.rtd'));
+      test.doubleClick(test.getCurrentScreen().getListRow('filelist!mylist', 'testapp-editrtd.rtd'));
       await test.waitForUI();
 
       body = test.getCurrentScreen().qR(".wh-rtd-editor-bodynode");

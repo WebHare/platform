@@ -6,6 +6,7 @@
 //---------------------------------------------------------------------------
 
 #include "hsvm_pgsql_wasm.h"
+#include "hsvm_pgsql_protocol.h"
 #include <harescript/vm/hsvm_context.h>
 #include <harescript/vm/hsvm_sqlinterface.h>
 #include <harescript/vm/errors.h>
@@ -61,302 +62,6 @@ namespace PGSQL
 
 using namespace std::literals::string_view_literals;
 
-#define PqMsg_Bind 'B'
-#define PqMsg_Close 'C'
-#define PqMsg_Describe 'D'
-#define PqMsg_Execute 'E'
-#define PqMsg_FunctionCall 'F'
-#define PqMsg_Flush 'H'
-#define PqMsg_Parse 'P'
-#define PqMsg_Query 'Q'
-#define PqMsg_Sync 'S'
-#define PqMsg_Terminate 'X'
-#define PqMsg_CopyFail 'f'
-#define PqMsg_GSSResponse 'p'
-#define PqMsg_PasswordMessage 'p'
-#define PqMsg_SASLInitialResponse 'p'
-#define PqMsg_SASLResponse 'p'
-
-#define PqMsg_ParseComplete '1'
-#define PqMsg_BindComplete '2'
-#define PqMsg_CloseComplete '3'
-#define PqMsg_NotificationResponse 'A'
-#define PqMsg_CommandComplete 'C'
-#define PqMsg_DataRow 'D'
-#define PqMsg_ErrorResponse 'E'
-#define PqMsg_CopyInResponse 'G'
-#define PqMsg_CopyOutResponse 'H'
-#define PqMsg_EmptyQueryResponse 'I'
-#define PqMsg_BackendKeyData 'K'
-#define PqMsg_NoticeResponse 'N'
-#define PqMsg_AuthenticationRequest 'R'
-#define PqMsg_ParameterStatus 'S'
-#define PqMsg_RowDescription 'T'
-#define PqMsg_FunctionCallResponse 'V'
-#define PqMsg_CopyBothResponse 'W'
-#define PqMsg_ReadyForQuery 'Z'
-#define PqMsg_NoData 'n'
-#define PqMsg_PortalSuspended 's'
-#define PqMsg_ParameterDescription 't'
-#define PqMsg_NegotiateProtocolVersion 'v'
-
-
-/* These are the codes sent by both the frontend and backend. */
-
-#define PqMsg_CopyDone				'c'
-#define PqMsg_CopyData				'd'
-
-
-struct QueryDataRow {
-        uint32_t offset;
-        uint32_t length;
-};
-
-struct QueryResultErrorField {
-        char code;
-        std::string value;
-};
-
-class WasmQueryResult: public QueryResult {
-        char *data;
-        unsigned length;
-
-        uint32_t cachedrowidx = std::numeric_limits< uint32_t >::max();
-        Blex::PodVector< QueryResultValue > cachedrowvalues;
-
-        Blex::PodVector< QueryDataRow > rows;
-        bool have_error;
-        std::vector< QueryResultErrorField > errorfields;
-
-        void ParseBuffer();
-        void EnsureRowCached(uint32_t rowid);
-
-        std::string cmdline;
-
-    public:
-        std::vector< QueryResultField > fields;
-
-        /** Called with all result buffers concatenated. Buffer was malloc'ed and will be freed by destructor */
-        WasmQueryResult(char *data, unsigned length);
-        ~WasmQueryResult();
-
-        virtual std::vector< QueryResultField > GetResultFields() const;
-        virtual std::string GetErrorField(PG_DIAG_CODE fieldcode) const;
-        uint32_t GetRowCount() const { return rows.size(); }
-        bool HasError() const { return have_error; }
-        QueryResultValue GetValue(uint32_t rowid, uint32_t colid);
-        virtual std::string GetErrorMessage() const;
-        virtual std::string GetVerboseErrorMessage() const;
-        virtual std::string GetCmd();
-        virtual unsigned GetCmdTuples();
-};
-
-
-WasmQueryResult::WasmQueryResult(char *data_, unsigned length_)
-: data(data_)
-, length(length_)
-, have_error(false) {
-        this->ParseBuffer();
-}
-
-WasmQueryResult::~WasmQueryResult() {
-        free(data);
-}
-
-std::vector< QueryResultField > WasmQueryResult::GetResultFields() const {
-        return fields;
-}
-
-std::string WasmQueryResult::GetErrorField(PG_DIAG_CODE fieldcode) const {
-        for (auto const &field: errorfields)
-            if (field.code == static_cast<char>(fieldcode))
-                return field.value;
-        return std::string();
-}
-
-
-void WasmQueryResult::ParseBuffer() {
-        unsigned idx = 0;
-
-        while (idx + 5 < length) {
-                auto code = data[idx++];
-                uint32_t len = Blex::getu32msb(&data[idx]);
-                unsigned packetend = idx + len;
-                idx += 4;
-                if (packetend > length)
-                    throw std::runtime_error("Invalid result buffer");
-                switch (code) {
-                        case PqMsg_RowDescription: { // Row description
-                                if (len < 2)
-                                        throw std::runtime_error("Invalid row description message");
-                                unsigned colcount = Blex::getu16msb(&data[idx]);
-                                idx += 2;
-                                for (unsigned i = 0; i < colcount; ++i) {
-                                        // field name (null-terminated string)
-                                        auto itr = std::find(data + idx, data + packetend, 0);
-                                        if (itr == data + packetend)
-                                            throw std::runtime_error("Invalid row description message");
-                                        std::string_view fieldname(data + idx, itr - (data + idx));
-                                        idx += fieldname.size() + 1;
-                                        if (idx + 18 > packetend)
-                                            throw std::runtime_error("Invalid row description message");
-                                        //uint32_t tableoid = Blex::getu32msb(&data[idx]); // unused
-                                        idx += 4;
-                                        //uint16_t attrnum = Blex::getu16msb(&data[idx]); // unused
-                                        idx += 2;
-                                        OID typeoid = static_cast<OID>(Blex::getu32msb(&data[idx]));
-                                        idx += 4;
-                                        //int16_t datatypesize = Blex::gets16msb(&data[idx]);
-                                        idx += 2;
-                                        int32_t typemodifier = Blex::gets32msb(&data[idx]);
-                                        idx += 4;
-                                        int16_t formatcode = Blex::gets16msb(&data[idx]);
-                                        idx += 2;
-
-                                        // Store field information
-                                        QueryResultField field{ .name = fieldname, .typeoid = typeoid, .typemodifier = typemodifier, .formatcode = formatcode };
-                                        // Fill field details
-                                        fields.push_back(field);
-                                        cachedrowvalues.push_back(QueryResultValue{});
-                                }
-                        } break;
-                        case PqMsg_DataRow: { // Data row
-                                QueryDataRow row{ .offset = idx, .length = len };
-                                rows.push_back(row);
-                        } break;
-                        case PqMsg_ErrorResponse: { // Error message
-                                have_error = true;
-                                while (idx < packetend) {
-                                        char fieldcode = data[idx++];
-                                        if (fieldcode == 0)
-                                            break;
-                                        auto itr = std::find(data + idx, data + packetend, 0);
-                                        if (itr == data +packetend)
-                                            throw std::runtime_error("Invalid error message");
-                                        std::string fieldvalue(data + idx, itr - (data + idx));
-                                        idx += fieldvalue.size() + 1;
-
-                                        QueryResultErrorField errorfield{ .code = fieldcode, .value = fieldvalue };
-                                        errorfields.push_back(errorfield);
-                                }
-                        } break;
-                        case PqMsg_CommandComplete: { // Command complete
-                                // Command tag is a null-terminated string
-                                auto itr = std::find(data + idx, data + packetend, 0);
-                                if (itr == data + packetend)
-                                    throw std::runtime_error("Invalid command complete message");
-                                cmdline = std::string(data + idx, itr - (data + idx));
-                                idx += cmdline.size() + 1;
-                        } break;
-                        default:
-                                // Skip unknown message types
-                                break;
-                }
-                idx = packetend;
-        }
-
-        if (idx < length)
-                throw std::runtime_error("Invalid result buffer: extra data at end");
-}
-
-void WasmQueryResult::EnsureRowCached(uint32_t rowid) {
-        if (cachedrowidx != rowid) {
-                cachedrowidx = rowid;
-
-                auto const &rowdata = rows[rowid];
-
-                // Parse DataRow packet
-                unsigned idx = rowdata.offset;
-                if (rowdata.length < 2)
-                    throw std::runtime_error("Invalid data row message");
-                unsigned colcount = Blex::getu16msb(&data[idx]);
-                idx += 2;
-                if (colcount != fields.size())
-                    throw std::runtime_error("Column count mismatch in data row message");
-                for (unsigned colidx = 0; colidx < colcount; colidx++) {
-                        if (idx + 4 > length)
-                            throw std::runtime_error("Invalid data row message");
-                        int32_t datalen = Blex::gets32msb(&data[idx]);
-                        idx += 4;
-                        if (datalen == -1) {
-                                // NULL value
-                                cachedrowvalues[colidx] = QueryResultValue{ .data = nullptr, .length = 0, .isnull = true };
-                        } else {
-                                if (idx + datalen > length)
-                                    throw std::runtime_error("Invalid data row message");
-                                char *dataptr = &data[idx];
-                                idx += datalen;
-                                cachedrowvalues[colidx] = QueryResultValue{ .data = dataptr, .length = datalen, .isnull = false };
-                        }
-                }
-        }
-}
-
-QueryResultValue WasmQueryResult::GetValue(uint32_t rowid, uint32_t colid)
-{
-        EnsureRowCached(rowid);
-        return cachedrowvalues[colid];
-}
-
-std::string WasmQueryResult::GetErrorMessage() const
-{
-        // FIXME: see which fields are actually returned by fe-protocol3.c:pqBuildErrorMessage3
-        std::string message;
-        auto severity = GetErrorField(PG_DIAG_CODE::SEVERITY_NONLOCALIZED);
-        if (!severity.empty())
-                message += severity + ":  ";
-        auto sqlstate = GetErrorField(PG_DIAG_CODE::SQLSTATE);
-        if (!sqlstate.empty())
-                message += sqlstate + ": ";
-        message += GetErrorField(PG_DIAG_CODE::MESSAGE_PRIMARY);
-        message += "\n";
-        auto detail = GetErrorField(PG_DIAG_CODE::MESSAGE_DETAIL);
-        if (!detail.empty())
-                message += "DETAIL: " + detail + "\n";
-        auto hint = GetErrorField(PG_DIAG_CODE::MESSAGE_HINT);
-        if (!hint.empty())
-                message += "HINT: " + hint + "\n";
-        auto context = GetErrorField(PG_DIAG_CODE::CONTEXT);
-        if (!context.empty())
-                message += "CONTEXT: " + context + "\n";
-
-        return message;
-}
-
-std::string WasmQueryResult::GetCmd()
-{
-        return { cmdline.begin(), std::find(cmdline.begin(), cmdline.end(), ' ') };
-}
-
-unsigned WasmQueryResult::GetCmdTuples()
-{
-        auto ptr = cmdline.c_str();
-        if (Blex::StrStartsWith(cmdline, "INSERT "))
-            ptr += 7;
-        else if (!Blex::CStrCompare(ptr, "SELECT ", 7) &&
-            !Blex::CStrCompare(ptr, "DELETE ", 7) &&
-            !Blex::CStrCompare(ptr, "UPDATE ", 7) &&
-            !Blex::CStrCompare(ptr, "FETCH ", 6) &&
-                !Blex::CStrCompare(ptr, "MERGE ", 6) &&
-                !Blex::CStrCompare(ptr, "MOVE ", 5) &&
-                !Blex::CStrCompare(ptr, "COPY ", 5))
-            return 0;
-
-        // Skip command verb (or INSERT OID)
-        while (*ptr && *ptr != ' ')
-            ++ptr;
-        if (!*ptr)
-            return 0;
-        ++ptr;
-
-        return Blex::DecodeUnsignedNumber<unsigned, const char *>(ptr, cmdline.c_str() + cmdline.size(), 10).first;
-}
-
-std::string WasmQueryResult::GetVerboseErrorMessage() const
-{
-        // FIXME: replicate libpq building the verbose error message from postgresql fe-protocol3.c:pqBuildErrorMessage3
-        return GetErrorMessage();
-}
 
 inline std::string HSVM_GetStringCell(HSVM *hsvm, HSVM_VariableId id_get, HSVM_ColumnId colid)
 {
@@ -551,93 +256,10 @@ std::unique_ptr< QueryResult > PGSQLWasmTransactionDriver::ExecQuery(Query &quer
         }
 
         {
-                PQ_PRINT("build query");
-
-                std::string querystr = logprefix.empty() ? query.querystr.c_str() : (logprefix + query.querystr).c_str();
+                std::string querystr = logprefix.empty() ? query.querystr : logprefix + query.querystr;
                 bool must_parse = prep_name.empty() || should_prepare;
-
-                unsigned parsesize = must_parse ? 9 + prep_name.size() + querystr.size() + 4 * query.params.types.size() : 0;
-                unsigned bindsize = 15 + prep_name.size() + 2 * query.params.formats.size() + 4 * query.params.types.size();
-                for (auto len: query.params.lengths)
-                        bindsize += len;
-
-                unsigned buffersize = 22 + parsesize + bindsize; // 7 for describe, 10 for execute message, 5 for sync
-
+                unsigned idx = BuildExtendedQueryMessages(query, querystr, prep_name, must_parse);
                 Blex::PodVector< char > &fullquerybuf = query.fullquerybuf;
-                fullquerybuf.resize(buffersize);
-                unsigned idx = 0;
-
-                // Parse
-                if (must_parse)
-                {
-                        fullquerybuf[idx++] = PqMsg_Parse;
-                        Blex::putu32msb(&fullquerybuf[idx], parsesize - 1);
-                        idx += 4;
-                        for (auto itr: prep_name) // statement
-                            fullquerybuf[idx++] = itr;
-                        fullquerybuf[idx++] = 0;
-                        for (auto itr: querystr)
-                            fullquerybuf[idx++] = itr;
-                        fullquerybuf[idx++] = 0; // end of query string
-                        Blex::putu16msb(&fullquerybuf[idx], query.params.types.size());
-                        idx += 2;
-                        for (auto itr: query.params.types) {
-                                Blex::putu32msb(&fullquerybuf[idx], itr);
-                                idx += 4;
-                        }
-                }
-
-                // Bind
-                fullquerybuf[idx++] = PqMsg_Bind;
-                Blex::putu32msb(&fullquerybuf[idx], bindsize - 1);
-                idx += 4;
-                fullquerybuf[idx++] = 0; // unnamed portal
-                for (auto itr: prep_name) // statement
-                    fullquerybuf[idx++] = itr;
-                fullquerybuf[idx++] = 0;
-                Blex::putu16msb(&fullquerybuf[idx], query.params.formats.size());
-                idx += 2;
-                for (auto itr: query.params.formats) {
-                        Blex::putu16msb(&fullquerybuf[idx], itr); // parameter binary format
-                        idx += 2;
-                }
-                Blex::putu16msb(&fullquerybuf[idx], query.params.lengths.size());
-                idx += 2;
-                for (unsigned pidx = 0, e = query.params.lengths.size(); pidx < e; ++pidx) {
-                        unsigned len = query.params.lengths[pidx];
-                        Blex::putu32msb(&fullquerybuf[idx], len);
-                        idx += 4;
-                        std::copy(query.params.dataptrs[pidx], query.params.dataptrs[pidx] + len, &fullquerybuf[idx]);
-                        idx += len;
-                }
-                // result formats
-                Blex::putu16msb(&fullquerybuf[idx], 1);
-                idx += 2;
-                Blex::putu16msb(&fullquerybuf[idx], query.astext ? 0 : 1);
-                idx += 2;
-
-                // describe
-                fullquerybuf[idx++] = PqMsg_Describe;
-                Blex::putu32msb(&fullquerybuf[idx], 6);
-                idx += 4;
-                fullquerybuf[idx++] = 'P'; // portal
-                fullquerybuf[idx++] = 0; // unnamed portal
-
-                // execute
-                fullquerybuf[idx++] = PqMsg_Execute;
-                Blex::putu32msb(&fullquerybuf[idx], 9);
-                idx += 4;
-                fullquerybuf[idx++] = 0; // unnamed portal
-                Blex::putu32msb(&fullquerybuf[idx], 0); // max rows
-                idx += 4;
-
-                // sync
-                fullquerybuf[idx++] = PqMsg_Sync;
-                Blex::putu32msb(&fullquerybuf[idx], 4);
-                idx += 4;
-
-                if (idx != buffersize)
-                    throw std::runtime_error("Internal error: query buffer size mismatch");
 
                 supportSendPgQuery(this->sqllib_transid, fullquerybuf.data(), idx);
         }
@@ -647,33 +269,6 @@ std::unique_ptr< QueryResult > PGSQLWasmTransactionDriver::ExecQuery(Query &quer
             retval = GetLastResult().first;
 
         return retval;
-}
-
-bool PGSQLWasmTransactionDriver::CheckResultStatus(std::unique_ptr< QueryResult > const &res)
-{
-        if (!res)
-        {
-                HSVM_ThrowException(*vm, "Unknown fatal error returned");
-                return false;
-        }
-
-        if (res->HasError()) {
-                auto severity = res->GetErrorField(PG_DIAG_CODE::SEVERITY_NONLOCALIZED);
-                auto message = res->GetErrorField(PG_DIAG_CODE::MESSAGE_PRIMARY);
-                if (severity == "FATAL" || severity == "PANIC") {
-                        PQ_PRINT("Got fatal error: " << message);
-                        if (HandleMessage(*res) && !vm->is_unwinding)
-                            HSVM_ThrowException(*vm, ("Fatal error returned: " + message).c_str());
-                        return !vm->is_unwinding;
-                } else {
-                        PQ_PRINT("Got non-fatal error: " << message);
-                        if (HandleMessage(*res) && !vm->is_unwinding)
-                            HSVM_ThrowException(*vm, ("Non-fatal error returned: " + message).c_str());
-                        return !vm->is_unwinding;
-                }
-        }
-
-        return true;
 }
 
 EM_ASYNC_JS(bool, supportWaitForResult, (int32_t trans_id, char **data, unsigned *len, int32_t timeout_secs), {
@@ -692,7 +287,7 @@ std::unique_ptr< QueryResult > PGSQLWasmTransactionDriver::WaitForResult() {
         if (!len)
             return std::unique_ptr< QueryResult >();
 
-        return std::unique_ptr< QueryResult >(new WasmQueryResult(data, len));
+        return std::unique_ptr< QueryResult >(new ProtocolQueryResult(data, len));
 }
 
 std::pair< std::unique_ptr< QueryResult >, bool > PGSQLWasmTransactionDriver::GetLastResult()
@@ -711,7 +306,7 @@ std::pair< std::unique_ptr< QueryResult >, bool > PGSQLWasmTransactionDriver::Ge
                 if (goterror)
                     continue;
 
-                if (!CheckResultStatus(res))
+                if (!CheckProtocolResultStatus(res))
                 {
                         goterror = true;
                         lastres.reset();

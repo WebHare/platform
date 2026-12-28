@@ -2,7 +2,7 @@ import { fetchPreviewAsDoc } from "@mod-webhare_testsuite/js/whfs";
 import * as test from "@mod-webhare_testsuite/js/wts-backend.ts";
 import { throwError } from "@webhare/std";
 import { beginWork, commitWork } from "@webhare/whdb";
-import { listInstances, lookupURL, whfsType, type HistoryEntry, type WHFSTypeName } from "@webhare/whfs";
+import { listInstances, lookupURL, openFile, whfsType, type HistoryEntry, type WHFSFolder, type WHFSTypeName } from "@webhare/whfs";
 import { openWorkflowManager } from "@webhare/whfs/src/workflow";
 import { generateForm } from "../data/whfs-testhelpers";
 
@@ -123,9 +123,102 @@ async function testListHistory() {
   test.eq(history, (await file.listHistory({ includeAutosaves: true })).filter(entry => entry.type !== "autosave" && entry.type !== "abandoned-autosave"));
 }
 
+// A file type with onRenderPreview renders the preview of its files and their drafts itself, using a page in a site design
+async function testPreviewRenderer() {
+  const previewType = "webhare_testsuite:base_test.previewrendered";
+
+  async function createPreviewFile(folder: WHFSFolder, previewPage: string, text: string) {
+    await using work = await beginWork();
+    await (await folder.openFile("previewrendered", { allowMissing: true }))?.delete(); //left behind by an earlier run outside the temp folders
+    const file = await folder.createFile("previewrendered", { type: previewType });
+    await whfsType(previewType).set(file.id, { text, previewPage: (await openFile(previewPage)).id });
+    await work.commit();
+    return file;
+  }
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: An HS dynamic page in a TS design (preview.shtml, the TS renderer, then the HS page)
+  const file = await createPreviewFile(await test.getTestSiteJSTemp(), "site::webhare_testsuite.testsitejs/TestPages/dynamicpage", "live text");
+  let preview = await fetchPreviewAsDoc(file.id);
+  test.eq("live text", preview.headers.get("X-WTS-Preview-Text"));
+  test.eq("dynamic page", preview.doc.getElementsByTagName("title")[0]?.textContent);
+  test.assert(preview.htmlClasses.includes("html--dynamicpage"));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A draft previews its own data
+  {
+    await using work = await beginWork();
+    const workflowMgr = await openWorkflowManager(file.id, { useWorkflow: true, workflowTypes: [previewType], assumeWriteAccess: true });
+    await workflowMgr.set(previewType, { text: "draft text" });
+    await workflowMgr.save();
+    await work.commit();
+  }
+
+  const history = await file.listHistory();
+  test.eqPartial([{ type: "import", version: "1.0" }, { type: "saved", version: "1.1" }], history);
+  preview = await fetchPreviewAsDoc(history[1].snapshot ?? throwError("No snapshot for draft save?"));
+  test.eq("draft text", preview.headers.get("X-WTS-Preview-Text"));
+  test.eq("dynamic page", preview.doc.getElementsByTagName("title")[0]?.textContent);
+  preview = await fetchPreviewAsDoc(history[0].snapshot ?? throwError("No snapshot for original import?"));
+  test.eq("live text", preview.headers.get("X-WTS-Preview-Text"));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Password protected preview links. browserPreview isn't used for these, so this only works through onRenderPreview
+  //A file that isn't published (and data files never are) previews its most recent version, so the live file shows the draft too
+  const draft = await openFile(history[1].snapshot!, { allowHistoric: true });
+  const original = await openFile(history[0].snapshot!, { allowHistoric: true });
+  for (const [what, toPreview, expectText] of [["live file", file, "draft text"], ["draft", draft, "draft text"], ["original", original, "live text"]] as const) {
+    using p = test.scopedPrefix(what); void (p);
+    const protectedLink = await toPreview.getPreviewLink({ validUntil: "P1D", password: "secret" });
+
+    //Without (or with the wrong) password we get the password form, and the renderer doesn't run
+    for (const tryLink of [protectedLink, protectedLink + "?password=wrong"]) {
+      const response = await fetch(tryLink);
+      const body = await response.text();
+      test.eq(null, response.headers.get("X-WTS-Preview-Text"));
+      test.eq(/This preview requires a password/, body);
+      test.assert(!body.includes(expectText));
+      test.eq(tryLink.includes("wrong"), body.includes("Incorrect password!"));
+    }
+
+    //With the password we get the rendered preview, in the page's design
+    const response = await fetch(protectedLink + "?password=secret");
+    test.eq(200, response.status);
+    test.eq(expectText, response.headers.get("X-WTS-Preview-Text"));
+    test.eq(/<title>dynamic page<\/title>/, await response.text());
+  }
+
+  //An expired link doesn't run the renderer, even with the right password
+  const expiredLink = await draft.getPreviewLink({ validUntil: new Date(Date.now() - 60_000), password: "secret" });
+  const expiredResponse = await fetch(expiredLink + "?password=secret");
+  test.eq(null, expiredResponse.headers.get("X-WTS-Preview-Text"));
+  test.assert(!(await expiredResponse.text()).includes("draft text"));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A file outside any site, previewed with a TS page
+  const noSiteFile = await createPreviewFile(await test.getWHFSTestRoot(), "site::webhare_testsuite.testsitejs/TestPages/dynamicpage-js", "no site text");
+  preview = await fetchPreviewAsDoc(noSiteFile.id);
+  test.eq("no site text", preview.headers.get("X-WTS-Preview-Text"));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: onRenderPreview takes precedence over browserPreview (which would redirect a preview link without a password)
+  {
+    await using work = await beginWork();
+    const folder = await test.getTestSiteJSTemp();
+    const uploadFile = await folder.createFile("previewrendered-upload.html", { type: "webhare_testsuite:base_test.previewrendered_upload" });
+    await work.commit();
+
+    const response = await fetch(await uploadFile.getPreviewLink(), { redirect: "manual" });
+    test.eq(200, response.status);
+    test.eq("upload preview", response.headers.get("X-WTS-Preview-Text"));
+    test.eq(/upload preview of previewrendered-upload.html/, await response.text());
+  }
+}
+
 test.runTests([
   test.reset,
   testVersionedForm,
   testVersionedStaticPage,
-  testListHistory
+  testListHistory,
+  testPreviewRenderer
 ]);

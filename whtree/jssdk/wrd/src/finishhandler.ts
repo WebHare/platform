@@ -93,6 +93,10 @@ class WRDFinishHandler implements FinishHandler {
     this.entityChange(wrdSchemaId, wrdTypeId, entityId, "deleted");
   }
 
+  entityInvalidateAll(wrdSchemaId: number, wrdTypeId: number): void {
+    this.getTypeRecord(wrdTypeId).allinvalidated = true;
+  }
+
   addLinkCheckedSettings(settingids: number[]): void {
     for (const id of settingids)
       this.linkCheckedSettings.add(id);
@@ -108,3 +112,20 @@ class WRDFinishHandler implements FinishHandler {
 }
 
 export const wrdFinishHandler = finishHandlerFactory(WRDFinishHandler);
+
+/** Methods HareScript's GetWRDCommitHandler() forwards to us when native HareScript runs its work in JavaScript */
+const hsForwardedMethods = [
+  "entityCreated", "entityUpdated", "entityDeleted", "entityInvalidateAll", "schemaMetadataChanged", "schemaNameChanged", "getAutoChangeSet",
+  "setAutoChangeSet"
+] as const satisfies Array<keyof WRDFinishHandler>;
+
+/** Invoke a method of the WRD finish handler of the current work for HareScript (after BeginWork([ js := TRUE ]))
+    @private */
+export function __callWRDFinishHandlerForHS(method: string, args: unknown[]): number {
+  if (!(hsForwardedMethods as readonly string[]).includes(method))
+    throw new Error(`Method '${method}' of the WRD finish handler cannot be invoked from HareScript`);
+
+  const handler = wrdFinishHandler();
+  //HareScript expects an INTEGER from getAutoChangeSet, and ignores the result of the other methods
+  return (handler[method as typeof hsForwardedMethods[number]] as (...params: unknown[]) => number | null | void).apply(handler, args) ?? 0;
+}

@@ -545,6 +545,8 @@
       </textgroup>
     </textgroup>
     <textgroup gid="rte">   <!-- components.rte -->
+      <text tid="imagetoolarge">This image is too large. Images can be at most <param p="1"/> MB.</text>
+      <text tid="imageuploadfailed">The image could not be added.</text>
       <text tid="inspect">Inspect</text>
       <text tid="properties">Properties</text>
       <text tid="table_addcolumn_after">Add Column to the Right</text>

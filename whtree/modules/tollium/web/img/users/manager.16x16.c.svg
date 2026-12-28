@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <mask id="opening"><rect width="32" height="32" fill="white"/><path fill="black" d="M12,16 L20,16 L20,32 L12,32Z"/></mask>
+  <circle cx="16" cy="10" r="6" fill="#ffffff"/>
+  <path fill="#4a4a4a" fill-rule="evenodd" d="M16,2a8,8 0 1,0 0,16a8,8 0 1,0 0,-16ZM16,4a6,6 0 1,0 0,12a6,6 0 1,0 0,-12Z"/>
+  <path fill="#935d89" mask="url(#opening)" d="M5,30L4,24C4,21 7,19.5 10,18a10,10 0 0,0 12,0C25,19.5 28,21 28,24L27,30Z"/>
+  <path fill="#4a4a4a" d="M14,20 L18,20 L18,28 L16,30 L14,28Z"/>
+</svg>

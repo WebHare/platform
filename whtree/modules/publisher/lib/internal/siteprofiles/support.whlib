@@ -56,6 +56,7 @@ PUBLIC RECORD FUNCTION GetBaseFiletypeRecord()
          , generatepreview := FALSE
          , searchcontentprovider := ""
          , browserpreview := ""
+         , onrenderpreview := ""
          , indexversion := ""
          , isacceptableindex := FALSE
          , needstemplate := FALSE

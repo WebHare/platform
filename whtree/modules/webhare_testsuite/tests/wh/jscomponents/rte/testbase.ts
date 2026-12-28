@@ -366,8 +366,7 @@ test.runTests(
 
         await test.sleep(1); // FF needs to load the image
         await test.sleep(100); // chrome needs some extra wait too
-        test.click(test.qS(rte.getBody(), "img"));
-        test.click(test.qS(rte.getBody(), "img")); //doubleclick
+        test.doubleClick(test.qS(rte.getBody(), "img"));
         test.eq(null, win.imgpropshandler); //ensure it was invoked
       }
     },

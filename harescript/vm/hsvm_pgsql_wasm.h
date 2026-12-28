@@ -15,8 +15,6 @@ namespace SQLLib
 namespace PGSQL
 {
 
-class WasmQueryResult;
-
 
 /** PostgreSQL transaction object */
 class PGSQLWasmTransactionDriver : public PGSQLTransactionDriverBase
@@ -47,7 +45,6 @@ class PGSQLWasmTransactionDriver : public PGSQLTransactionDriverBase
 
         void PrepareForQuery();
         std::unique_ptr< QueryResult > ExecQuery(Query &query, bool asyncresult);
-        bool CheckResultStatus(std::unique_ptr< QueryResult > const &res);
         std::unique_ptr< QueryResult > WaitForResult();
         std::pair< std::unique_ptr< QueryResult >, bool > GetLastResult();
 

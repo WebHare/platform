@@ -17,6 +17,7 @@ LOADLIB "mod::system/lib/internal/remoting/support.whlib";
 LOADLIB "mod::system/lib/internal/remoting/transports.whlib";
 LOADLIB "mod::system/lib/internal/resourcemanager.whlib";
 LOADLIB "mod::system/lib/internal/webserver/auth.whlib";
+LOADLIB "mod::system/lib/internal/webserver/support.whlib";
 LOADLIB "mod::system/lib/internal/modules/bridgesupport.whlib";
 
 
@@ -43,67 +44,49 @@ MACRO SetupLogging(RECORD servicedef, RECORD callinfo)
     debugconfig := servicedef.debugsettings;
 }
 
-BOOLEAN FUNCTION HandleRightsAndPermissions(RECORD servicedef, RECORD callinfo)
-{
-  //Verify authentication/authorization, and do rights drop
-  INTEGER userid;
-  RECORD userrec;
-  BOOLEAN success := TRUE;
-  BOOLEAN requireauth := servicedef.require_whauth = TRUE;
+/** Verify that the current user may access the service. Doesn't return if access is denied
+    The webserver should already have checked this using the access rules for the service's URL, but we can't rely on that: the
+    rules that were applied depend on how the URL is written, and services implemented in JavaScript have no other checks. */
+MACRO VerifyServiceAccess(RECORD servicedef) {
+  RECORD accesscheck := servicedef.checkandvm.accesscheck;
+  IF(NOT servicedef.require_whauth AND NOT RecordExists(accesscheck))
+    RETURN;
 
-  IF(requireauth)
-  {
-    IF(NOT ObjectExists(trans))
-      trans := OpenPrimary();
+  IF(NOT ObjectExists(trans))
+    trans := OpenPrimary();
 
-    INTEGER currententityid := GetAuthenticatedWebhareUserEntityId();
-    IF(currententityid = 0)
-      THROW NEW Exception("Not authenticated");
+  INTEGER currententityid := GetAuthenticatedWebhareUserEntityId();
+  IF(currententityid != 0)
+    __SetEffectiveUser(GetCurrentUserAPI()->GetTolliumUserFromEntityId(currententityid));
 
-    OBJECT userapi := GetCurrentUserAPI();
-    __SetEffectiveUser(userapi->GetTolliumUserFromEntityId(currententityid));
+  IF(servicedef.require_whauth AND NOT ObjectExists(GetEffectiveUser())) {
+    AddHTTPHeader("WWW-Authenticate", 'Basic realm="RPC"', FALSE);
+    AbortWithHTTPError(401);
   }
 
-  RECORD switchres;
+  IF(NOT DoAccessCheckFor(accesscheck, GetEffectiveUser()))
+    AbortWithHTTPError(403);
+}
 
-  // Having a webhare account is enough to access documentation
-  IF(success)
-  {
-    IF(NOT ObjectExists(trans) AND servicedef.keeptrans)
-      trans := OpenPrimary();
-
-    // Access check is already handled by the access control script
-    switchres := ApplyAccessCheck(DEFAULT RECORD, TRUE, GetEffectiveUser());
-    success := RecordExists(switchres) AND switchres.success;
-
-    IF(servicedef.keeptrans)
-    {
-      //IF(NOT ObjectExists(trans))
-      //  trans := OpenPrimary();
-      IF(NOT servicedef.makeautotrans)
-        trans->BeginWork();
-    }
-    ELSE
-    {
-      IF(ObjectExists(trans))
-      {
-        trans->Close();
-        trans := DEFAULT OBJECT;
-        SetPrimaryWebhareTransaction(0);
-      }
-    }
+MACRO CloseTransaction() {
+  IF(ObjectExists(trans)) {
+    trans->Close();
+    trans := DEFAULT OBJECT;
+    SetPrimaryWebhareTransaction(0);
   }
+}
 
-  IF(NOT success)
-  {
-    IF(requireauth)
-      THROW NEW Exception("Shouldn't have gotten here, rpc.whscr should have prevented access");
+/// Setup the authentication record and transaction for a service. VerifyServiceAccess must have approved the request
+MACRO SetupRightsAndTransaction(RECORD servicedef) {
+  IF(NOT ObjectExists(trans) AND servicedef.keeptrans)
+    trans := OpenPrimary();
 
-    AddHTTPHeader("Status","403",FALSE); //forbidden. no way to get around it, as requirewhaccount is off
-    success := FALSE;
-  }
+  ApplyAccessCheck(DEFAULT RECORD, TRUE, GetEffectiveUser()); //no accesscheck needed, VerifyServiceAccess did that
 
-  RETURN success;
+  IF(NOT servicedef.keeptrans)
+    CloseTransaction();
+  ELSE IF(NOT servicedef.makeautotrans)
+    trans->BeginWork();
 }
 
 RECORD FUNCTION HandleCrossOriginResourceSharing(RECORD servicedef)
@@ -251,12 +234,17 @@ BOOLEAN FUNCTION ExecuteServiceCall(RECORD tp, RECORD servicedef, RECORD callinf
   OBJECT transport;
   BOOLEAN allow_getresource;
 
+  VerifyServiceAccess(servicedef);
+
   transport := tp.transport;
   allow_getresource := tp.allow_getresource;
 
   IF (ObjectExists(transport))
   {
-    // Transport exists: handle persistent sessions if needed
+    // Transport exists: handle persistent sessions if needed. Don't hold on to a database connection while waiting for the session
+    IF (GetWebVariable("whs-srh") != "")
+      CloseTransaction();
+
     RECORD encoded_result := transport->HandlePersistentSessions(GetRequestBody(), GetWebVariable("whs-srh"));
     IF (RecordExists(encoded_result))
     {
@@ -306,12 +294,9 @@ BOOLEAN FUNCTION ExecuteServiceCall(RECORD tp, RECORD servicedef, RECORD callinf
   }
 
   // Login and privilege drop
-  BOOLEAN rip_result := HandleRightsAndPermissions(servicedef, callinfo);
+  SetupRightsAndTransaction(servicedef);
   IF (debugconfig.log_raw_requests)
     LogDebug("system:console", "Incoming raw request:\n" || GetPrintableRawData(GetRequestBody()));
-
-  IF (NOT rip_result)
-    RETURN TRUE;
 
   IF (NOT ObjectExists(transport))
   {
@@ -428,44 +413,43 @@ PUBLIC MACRO RunRequest(RECORD ARRAY errors, STRING error_groupid, BOOLEAN isweb
   IF (HavePrimaryTransaction())
     ABORT("Have primary transaction!");
 
-  STRING url := GetRequestURL();
-  IF(SearchSubstring(url,';')!=-1)
-    url:=Left(url, SearchSubstring(url,';'));
-  IF(SearchSubstring(url,'?')!=-1)
-    url:=Left(url, SearchSubstring(url,'?'));
+  //Use the same path as the webserver did when it applied the access rules
+  STRING path := GetCanonicalRequestPath(GetRequestURL());
+  IF(path = "")
+    AbortWithHTTPError(400, "Invalid path");
 
-  STRING hostbaseurl; //the URL hosting services, /wh-services/modulename/
-  STRING modulename;
+  STRING ARRAY pathtoks := Tokenize(path, "/"); // [ "", "wh_services", module, service, function, ... ]
 
-  // Allow .whsock at the end, nginx recognizes websocket connections on that postfix
-  IF (url LIKE "*.whsock")
-    url := Left(url, LENGTH(url) - 7);
+  // Allow .whsock after the function name, nginx recognizes websocket connections on that postfix
+  IF(Length(pathtoks) >= 5 AND path LIKE "*.whsock")
+    pathtoks[END-1] := Left(pathtoks[END-1], Length(pathtoks[END-1]) - 7);
 
-  STRING ARRAY urltoks := Tokenize(url,"/");
+  //Resolve the module and service provider
+  RECORD callinfo := [ modulename := Length(pathtoks) >= 3 ? pathtoks[2] : ""
+                     , servicename := Length(pathtoks) >= 4 ? pathtoks[3] : ""
+                     , functionname := Length(pathtoks) >= 5 ? pathtoks[4] : ""
+                     , rpclibname := ""
+                     ];
 
-  IF(Length(urltoks) >= 5)
-    modulename := DecodeURL(urltoks[4]);
-
-  IF(modulename = "")
+  IF(callinfo.modulename = "")
   {
     AddHTTPHeader("Status", "404", FALSE);
     RETURN;
   }
-  hostbaseurl := Detokenize(ArraySlice(urltoks, 0, 4),"/") || "/";
-  urltoks := ArraySlice(urltoks, 5);
-
-  //Resolve the module and service provider
-  RECORD callinfo := [ modulename := modulename
-                     , servicename := Length(urltoks) >= 1 ? urltoks[0] : ""
-                     , functionname := Length(urltoks) >= 2 ? urltoks[1] : ""
-                     , rpclibname := ""
-                     ];
 
   RECORD servicedef := GetServiceDefinition(callinfo.modulename, callinfo.servicename);
   IF(NOT RecordExists(servicedef))
   {
     AddHTTPHeader("Status","404",FALSE);
     RETURN;
+  }
+
+  /* The websocket transport passes binary packets to the native unmarshaller. That validates them, but as defense in depth
+     we don't let anonymous users reach it. Only offer it to services that require a WebHare account, and refuse before
+     accepting the websocket or reading any packet */
+  IF (iswebsocket AND NOT servicedef.require_whauth) {
+    AddHTTPHeader("Status", "403 Websocket transport not accepted", FALSE);
+    SendWebFile(StringToBlob("Websocket connections are only accepted by services that require a WebHare account"));
   }
 
   // Check if we have to send HTTP access control headers
@@ -504,6 +488,9 @@ PUBLIC MACRO RunRequest(RECORD ARRAY errors, STRING error_groupid, BOOLEAN isweb
   }
   ELSE IF(servicedef.service != "")
   {
+    VerifyServiceAccess(servicedef);
+    CloseTransaction();
+
     //service object. pass through to javascript
     OBJECT service := WaitForPromise(OpenWebHareService("platform:jsonapicaller"));
     RECORD response := WaitForPromise(service->runJSONAPICall(servicedef, EncodeWebRequestForJS()));

@@ -14,6 +14,8 @@ import type { EditorBaseOptions } from '@mod-tollium/web/ui/components/richedito
 import type RPCFormBase from '../../rpc';
 import type { RTEWidget } from '@mod-tollium/web/ui/components/richeditor/internal/types';
 import { JSFormElement } from '@webhare/forms/src/jsformelement';
+import { SingleFileUploader, type UploadInstructions } from '@webhare/upload';
+import { toCamelCase, type ToSnakeCase } from '@webhare/std';
 
 //FIXME  Are we sure we want to have one control handling both Free and Structured RTD? does the form RPC currently even support Free? might remove 'as' below if we dont eg insertVideo...
 
@@ -64,6 +66,8 @@ export class RTDEditElement extends JSFormElement<string> {
       hidebuttons: hidebuttons,
       editembeddedobjects: false,
       onRenderEmbeddedObjects: instancerefs => this.renderEmbeddedObjects(instancerefs),
+      //the server refuses the upload if the field doesn't accept images
+      onUploadImage: structure?.blockstyles.some(style => "textstyles" in style && style.textstyles.includes("img")) ? (image, fileName) => this.uploadImage(image, fileName) : undefined,
       ...specifiedopts
     };
     //FIXME
@@ -125,6 +129,19 @@ export class RTDEditElement extends JSFormElement<string> {
       throw new Error(`RTE no longer associated with a form`);
 
     return await (formhandler as RPCFormBase).invokeRPC(this.name + '.renderEmbeddedObjects', instancerefs) as RTEWidget[];
+  }
+
+  /** Upload an image added to the RTE through the form, which checks whether this field accepts it */
+  private async uploadImage(image: Blob, fileName: string): Promise<string> {
+    const formhandler = this.node.closest('form')?.propWhFormhandler as RPCFormBase | undefined;
+    if (!formhandler)
+      throw new Error(`RTE no longer associated with a form`);
+
+    const uploader = new SingleFileUploader(image);
+    //The instructions come from HareScript, which can't keep the case of their names
+    const instructions = toCamelCase(await formhandler.invokeRPC(this.name + '.requestImageUpload', uploader.manifest) as ToSnakeCase<Omit<UploadInstructions, "signal">>);
+    const uploaded = await uploader.upload(instructions);
+    return await formhandler.invokeRPC(this.name + '.getUploadedImageURL', uploaded.token, fileName) as string;
   }
 
   async insertVideoByURL(url: string) {

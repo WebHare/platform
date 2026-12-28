@@ -130,10 +130,10 @@ runCli({
         const site = await openSite(args.site.id, { allowMissing: true });
 
         if (!site) {
-          console.error(`Site ${siteId} not found`);
+          console.error(`Site ${siteId.name} not found`);
           return 1;
         } else if (!site.webRoot) {
-          console.error(`Site ${siteId} does not have an output web server configured`);
+          console.error(`Site ${siteId.name} does not have an output web server configured`);
           return 1;
         }
         const toPrint = {

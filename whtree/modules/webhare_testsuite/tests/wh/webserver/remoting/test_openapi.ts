@@ -213,13 +213,13 @@ async function testCORS() {
   { // Fake preflight requests
     const res = await authService.invoke("OPTIONS", "/dummy", null, {
       headers: {
-        "Access-Control-Request-Method": "DELETE", // invalid method
+        "Access-Control-Request-Method": "TRACE", // invalid method
         "Access-Control-Request-Headers": "Authorization",
         "Origin": "http://localhost",
       }
     });
     test.eq(HTTPErrorCode.MethodNotAllowed, res.status);
-    test.eq(/Cannot match request method 'DELETE'/, res.headers.get("X-WebHare-CORS-Error"));
+    test.eq(/Cannot match request method 'TRACE'/, res.headers.get("X-WebHare-CORS-Error"));
   }
 
   {
@@ -301,6 +301,20 @@ async function testCORS() {
     test.eq("http://example.org", res.headers.get("Access-Control-Allow-Origin"));
     test.eq(/POST/, res.headers.get("Access-Control-Allow-Methods")); // preflight header
     test.assert(!("body" in res)); // dummy service not actually executed, only preflight
+  }
+
+  { // Cross-origin PUT, PATCH and DELETE are allowed too, the spec decides which methods an endpoint supports
+    const res = await authService.invoke("OPTIONS", "/dummy", null, {
+      headers: {
+        "Access-Control-Request-Method": "PATCH",
+        "Access-Control-Request-Headers": "Authorization",
+        "Origin": "http://example.org",
+        "Authorization": "secretb",
+      }
+    });
+    //@ts-expect-error See above
+    test.eq(HTTPSuccessCode.Ok, res.status);
+    test.eq(/\bPUT\b.*\bPATCH\b.*\bDELETE\b/, res.headers.get("Access-Control-Allow-Methods"));
   }
 
   {
@@ -587,7 +601,7 @@ async function testLogFile() {
   test.eq(2, usercalls.length);
 
   const authtestcalls = loglines.filter(_ => _.service === 'webhare_testsuite:authtests' && _.status >= 200 && _.status < 300);
-  test.eq(9, authtestcalls.length); // 3 from testAuthorization, 6 from testCORS
+  test.eq(10, authtestcalls.length); // 3 from testAuthorization, 7 from testCORS
   test.eqPartial([
     { authorized: { lastchar: 't' } },
     { authorized: { lastchar: 't' } },
@@ -596,9 +610,10 @@ async function testLogFile() {
     { authorized: undefined }, // preflight calls
     { authorized: undefined }, // preflight calls
     { authorized: undefined }, // preflight calls
+    { authorized: undefined }, // preflight calls
     { authorized: { lastchar: 'f' } },
     { authorized: { lastchar: 'g' } },
-  ], authtestcalls, "Ensure all 9 calls had an authorized (even if we cache in the future!");
+  ], authtestcalls, "Ensure all 10 calls had an authorized (even if we cache in the future!");
 }
 
 async function testGeneratedClient() { //test the client online

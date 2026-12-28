@@ -266,6 +266,11 @@ async function libraries() {
   test.eq(false, script.hasComponent(""));
 
   await test.throws(/Missing component name/, () => script.run({ bla: (ctx: WittyCallContext) => ctx.embed("mod::system/whlibs/tests/test2.witty") }));
+
+  //Witty code may come from content (eg. a Witty block widget), so it may not embed files from disk
+  await test.throws(/'direct::' resources is not allowed/, () => new WittyTemplate("[embed direct::/etc/passwd:]").run());
+  await test.throws(/'direct::' resources is not allowed/, () => new WittyTemplate("[embed DIRECT::/etc/passwd:]").run());
+  await test.throws(/'direct::' resources is not allowed/, () => script.run({ bla: (ctx: WittyCallContext) => ctx.embed("direct::/etc/passwd:") }));
 }
 
 async function funcPtrsComponents() {

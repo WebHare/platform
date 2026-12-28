@@ -1,0 +1,104 @@
+<?wh
+/** Images added to a rich text editor: an RTD field in a form or Tollium's RTE. The browser asks the editor's owner for
+    permission to upload an image (RequestRTDImageUpload), uploads it with \@webhare/upload and trades the upload for an
+    image cache URL (GetUploadedRTDImageURL). The RTD code takes the image from that URL when the document is saved */
+
+LOADLIB "wh::crypto.whlib";
+LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
+LOADLIB "wh::util/langspecific.whlib";
+
+LOADLIB "mod::system/lib/cache.whlib";
+LOADLIB "mod::system/lib/logging.whlib";
+LOADLIB "mod::system/lib/webserver.whlib";
+LOADLIB "mod::system/lib/networking/antivirus.whlib";
+
+LOADLIB "mod::publisher/lib/internal/rtd/service.whlib";
+
+
+/// Image types we accept, the same as pastedImageTypes in the editor. No SVG, as it can contain scripts
+CONSTANT STRING ARRAY acceptedimagetypes := [ "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif" ];
+
+/// Maximum size of an image, the same as pastedImageMaxSize in the editor
+CONSTANT INTEGER64 maximagesize := 20 * 1024 * 1024;
+
+/** Get the file name to keep for an uploaded or pasted image. Such names are whatever the file was called on the uploader's
+    computer, and end up in the URL of the image, so we store a slug
+    @param filename File name sent by the uploader, possibly with a (Windows) path
+    @return Lowercase name with only letters, digits and hyphens, and its extension. Empty if nothing usable is left */
+STRING FUNCTION GetFileNameForUploadedImage(STRING filename) {
+  filename := GetNameFromPath(Substitute(filename, "\\", "/"));
+  STRING extension := GetSafeName(GetExtensionFromPath(filename), [ fallback := "" ]);
+  STRING basename := GetSafeName(GetBasenameFromPath(filename), [ fallback := "" ]);
+  IF(basename = "")
+    RETURN "";
+
+  IF(extension != "")
+    extension := "." || UCLeft(extension, 10);
+  basename := UCLeft(basename, 100 - UCLength(extension));
+  WHILE(basename LIKE "*-") //we may have cut it off after a hyphen
+    basename := Left(basename, Length(basename) - 1);
+  RETURN basename || extension;
+}
+
+/** Check a request to upload an image to a rich text editor and start an upload session for it. The caller must already
+    have checked that the editor accepts images. These checks only spare the visitor a pointless upload: other upload
+    sessions can be created without them, so GetUploadedRTDImageURL checks the uploaded data again
+    @param manifest Manifest of the upload, from the \@webhare/upload uploader. Must contain exactly one image
+    @return Upload instructions for the uploader */
+PUBLIC RECORD FUNCTION RequestRTDImageUpload(RECORD manifest) {
+  //An INTEGER size, not INTEGER64: that would reach the upload session as a bigint, which it can't store
+  manifest := EnforceStructure([ files := [[ name := "", size := 0, type := "" ]] ], manifest, [ removeunexpected := TRUE ]);
+  IF(Length(manifest.files) != 1)
+    THROW NEW Exception(`Expected one image to upload, got ${Length(manifest.files)}`);
+
+  RECORD file := manifest.files[0];
+  IF(file.type NOT IN acceptedimagetypes)
+    THROW NEW Exception(`Unsupported image type '${file.type}'`);
+  IF(file.size <= 0 OR file.size > maximagesize)
+    THROW NEW Exception(`Invalid image size ${file.size}, at most ${maximagesize} bytes are allowed`);
+
+  RETURN CallJS("./imageupload.ts#createRTDImageUploadSession", manifest);
+}
+
+/** Store an image uploaded to a rich text editor and get the URL to show it in the editor. This closes the upload session,
+    so a token can only be traded in once
+    @param token Token of the uploaded file, from the uploader. Can come from any upload session, so we check the data itself
+    @param filename Name of the image on the uploader's computer. Empty for a pasted image, which has no real name
+    @return Image cache URL of the image */
+PUBLIC STRING FUNCTION GetUploadedRTDImageURL(STRING token, STRING filename) {
+  RECORD uploaded := GetUploadedFile(token);
+  IF(Length64(uploaded.data) > maximagesize)
+    THROW NEW Exception(`The image is too large, at most ${maximagesize} bytes are allowed`);
+
+  /* Scan it like Tollium's other uploads (DoAntiVirusCheck), with the same audit events so an admin can find a refused
+     image, but without their supervisor override: a form has no one to ask */
+  RECORD scanresult := RunAntivirusScan(uploaded.data);
+  IF(scanresult.errorcode != "noscannersavailable") {
+    LogAuditEvent(scanresult.success ? "system:antivirusscan.ok" : "system:antivirusscan.fail",
+                  CELL[ client_filename := filename
+                      , client_mimetype := uploaded.mimetype
+                      , filehash := ToLowercase(EncodeBase16(GetHashForBlob(uploaded.data, "SHA-256")))
+                      , scanresult.errorcode
+                      , scanresult.detail
+                      , scanresult.message
+                      ]);
+    IF(NOT scanresult.success)
+      THROW NEW Exception(`The image was refused by the virus scanner: ${scanresult.message}`);
+  }
+
+  /* We check the data itself, the type the browser declared doesn't matter. The name mustn't influence the detected file
+     type, so we only set it afterwards. The scan must be complete, or CreateTempUploadedFile scans the data again, with the
+     name. The rich text editor stores the name with the image */
+  RECORD wrapped := WrapBlob(uploaded.data, "", [ generatehash := TRUE, extractdominantcolor := TRUE ]);
+  IF(wrapped.mimetype NOT IN acceptedimagetypes OR wrapped.width <= 0 OR wrapped.height <= 0)
+    THROW NEW Exception(`The uploaded file is not a supported image (type '${wrapped.mimetype}')`);
+
+  wrapped.filename := GetFileNameForUploadedImage(filename);
+  STRING url := GetCachedFSImageURL("", CreateTempUploadedFile(wrapped)->id, [ method := "none", fixorientation := TRUE ]);
+
+  /* Trading the token in again would store the image again, and the uploaded data would stay on disk until the session
+     expires. Don't close it if the image couldn't be stored: the browser may retry */
+  CloseWebSession(Tokenize(token, "#")[0], "platform:uploadsession");
+  RETURN url;
+}

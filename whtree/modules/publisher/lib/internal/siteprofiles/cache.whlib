@@ -151,6 +151,7 @@ PUBLIC RECORD FUNCTION DescribeContentTypeById(INTEGER id, RECORD options DEFAUL
          , capturesubpaths := RecordExists(type.filetype) AND type.filetype.capturesubpaths
          , siteprofile := ismissing ? "" : type.siteprofile
          , browserpreview := RecordExists(type.filetype) ? type.filetype.browserpreview : ""
+         , onrenderpreview := RecordExists(type.filetype) ? type.filetype.onrenderpreview : ""
          , line := ismissing ? 0 : type.line
          , iswidgettype := RecordExists(type.filetype) AND type.filetype.generatepreview
          , ispublishedassubdir := RecordExists(type.filetype) AND type.filetype.ispublishedassubdir

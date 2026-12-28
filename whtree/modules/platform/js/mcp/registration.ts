@@ -1,6 +1,8 @@
 /* Dynamic client registration for MCP clients. Every WRD schema with MCP servers lets MCP clients register themselves
-   with its identity provider, independent of the schema's own dynamicRegistration.enabled. Those clients can only get
-   tokens for the schema's MCP servers, and must use a redirect URI listed in mcp-clients.yml (or added for the schema) */
+   with its identity provider, independent of the schema's own dynamicRegistration.enabled. They register at the schema's
+   MCP issuer (getMCPIssuer in auth/openid.ts), which the MCP servers' protected resource metadata points them to. Those
+   clients can only get tokens for the schema's MCP servers, and must use a redirect URI listed in mcp-clients.yml (or
+   added for the schema) */
 
 import { getSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { getMCPServersForSchema } from "./servers";

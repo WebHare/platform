@@ -107,10 +107,34 @@ MACRO TestWHRemoting(BOOLEAN whsock)
 }
 
 
+MACRO TestAnonymousWebsocketRefused() {
+  RECORD port := testfw->GetLocalhostWebinterface();
+  STRING baseurl := "http://127.0.0.1:" || port.portnumber;
+
+  // Anonymous services are still available through plain HTTP
+  TestEq(expect_complexresults, InvokeRemoteFunction(baseurl || "/wh_services/webhare_testsuite/testnoauth/complexresults", expect_complexresults));
+  TestEq(FALSE, InvokeRemoteFunction(baseurl || "/wh_services/system/auth/GetConnectionState", "").isloggedin);
+
+  IF(IsWASM()) {
+    Print(`WASM: no support for whsock remoting\n`);
+    RETURN;
+  }
+
+  // But their websocket should be refused during the HTTP upgrade, before any packet is decoded
+  FOREVERY(STRING service FROM [ "webhare_testsuite/testnoauth/complexresults", "system/auth/GetConnectionState" ]) {
+    OBJECT browser := NEW WebBrowser;
+    RECORD res := browser->OpenWebSocket(`${baseurl}/wh_services.whsock/${service}.whsock`, RECORD[]);
+    TestEq(FALSE, res.success, service);
+    TestEq(403, browser->GetHTTPStatusCode(), service);
+    browser->Close();
+  }
+}
+
 RunTestframework([ PTR TestLogin(FALSE)
                  , PTR TestWHRemoting(FALSE)
                  , PTR TestLogin(TRUE)
                  , PTR TestWHRemoting(TRUE)
+                 , PTR TestAnonymousWebsocketRefused
                  ],
                  [ testusers := [ [ login := "sysop", grantrights := [ "system:sysop" ] ]
                                 ]

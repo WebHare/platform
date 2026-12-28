@@ -219,6 +219,7 @@ async function disableDynamicRegistration() {
   const metadataUrl = testsite.webRoot + ".well-known/oauth-authorization-server";
   const metadata: { registration_endpoint?: string } = await (await fetch(metadataUrl)).json();
   test.assert(metadata.registration_endpoint);
+  const registrationEndpoint = metadata.registration_endpoint;
 
   const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
   await runInWork(() => updateSchemaSettings(testSchema, { dynamicRegistration: { enabled: false } }));
@@ -233,30 +234,30 @@ async function disableDynamicRegistration() {
       test.eq(401, (await fetch(server.registrationClientUri, { headers: { Authorization: "Bearer " + server.registrationAccessToken } })).status);
     }
 
-  /* The test schema has an MCP server, so MCP clients can still register. A peer with an https callback can't: it's refused
-     with a 403, so it falls back to legacy peering */
-  test.eq({ status: "dynamicRegistrationUnavailable" },
-    await registerAtRemoteWebHare(testsite.webRoot, { wrdSchema: userSchema, authCallback: "https://peer.example.net/.wh/common/oauth2/" }));
-  test.eq(existingServers.length, (await userSchema.query("wrdauthServer").select("wrdId").execute()).length);
-
-  /* Our own callback is on http://127.0.0.1/ in CI, which MCP registration accepts as a local application, so disable MCP
-     registration too to test the default callback and the metadata of a schema without any registration */
-  await runInWork(() => updateSchemaSettings(testSchema, { dynamicRegistration: { enabled: false, mcp: { enabled: false } } }));
-  test.eq({ status: "dynamicRegistrationUnavailable" },
-    await registerAtRemoteWebHare(testsite.webRoot, { wrdSchema: userSchema }));
-  test.eq(existingServers.length, (await userSchema.query("wrdauthServer").select("wrdId").execute()).length);
-
-  const disabledMetadataResponse = await fetch(metadataUrl);
-  test.eq(200, disabledMetadataResponse.status);
-  const disabledMetadata = await disabledMetadataResponse.json();
-  test.eq(false, "registration_endpoint" in disabledMetadata);
-  // A previously discovered endpoint must reject registration independently.
-  const registrationResponse = await fetch(metadata.registration_endpoint, {
+  const register = async (redirectURI: string) => await fetch(registrationEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ redirect_uris: ["http://localhost:3000/cb"] })
+    body: JSON.stringify({ redirect_uris: [redirectURI] })
   });
-  test.eq(403, registrationResponse.status);
+
+  /* The test schema has an MCP server, so MCP clients can still register, but only with its MCP issuer. Its own metadata
+     offers no registration endpoint, so peers fall back to legacy peering. That includes peers with a loopback callback,
+     which MCP registration would accept as a local application (eg. a development server, and our own default callback
+     in CI): those used to be registered as MCP clients, which can't get the tokens a peer needs */
+  test.eq(false, "registration_endpoint" in await (await fetch(metadataUrl)).json());
+  for (const authCallback of ["https://peer.example.net/.wh/common/oauth2/", "http://127.0.0.1:8000/.wh/common/oauth2/", undefined])
+    test.eq({ status: "dynamicRegistrationUnavailable" }, await registerAtRemoteWebHare(testsite.webRoot, { wrdSchema: userSchema, authCallback }));
+  test.eq(existingServers.length, (await userSchema.query("wrdauthServer").select("wrdId").execute()).length);
+  // A previously discovered endpoint must reject registration independently, also for redirect URIs MCP clients may use
+  for (const redirectURI of ["http://localhost:3000/cb", "http://127.0.0.1:8000/.wh/common/oauth2/"])
+    test.eq(403, (await register(redirectURI)).status);
+
+  //Without MCP registration either, the schema accepts no registrations at all
+  await runInWork(() => updateSchemaSettings(testSchema, { dynamicRegistration: { enabled: false, mcp: { enabled: false } } }));
+  const disabledMetadataResponse = await fetch(metadataUrl);
+  test.eq(200, disabledMetadataResponse.status);
+  test.eq(false, "registration_endpoint" in await disabledMetadataResponse.json());
+  test.eq(403, (await register("http://localhost:3000/cb")).status);
   test.eq(0, (await testSchema.query("wrdauthApplication").select(["wrdId"]).execute()).length);
 }
 

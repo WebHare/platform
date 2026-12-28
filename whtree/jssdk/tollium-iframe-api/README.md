@@ -134,6 +134,11 @@ window.addEventListener("click", event => {
 });
 ```
 
+While a Tollium menu is open, the iframe keeps the focus, so your page doesn't see a `blur` and keeps its selection
+(and actions depending on it stay enabled). The keyboard controls the menu instead: the key events are cancelled before
+your page's own handlers see them (except capturing listeners on `window` added before `setupGuest()`, so call it
+early). A mouse click in the iframe closes the open menus.
+
 ### Images
 
 Use the `createTolliumImage` function to create a Tollium image. This function returns a Promise that resolves with the image

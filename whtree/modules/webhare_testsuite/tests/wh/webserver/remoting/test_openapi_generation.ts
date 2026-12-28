@@ -238,6 +238,68 @@ type EmptyWebhook = Assert<Equal<keyof webhooks["empty"]["post"]["responses"], n
   test.assert(!generated.includes("notAnOperation"));
 }
 
+async function testDiscriminators() {
+  // Subtypes of a nullable base with a discriminator mapping (eg. Elsevier Pure's ContentRef)
+  const specification = decodeYAML(`
+openapi: 3.0.1
+info: { title: Discriminators, version: "1" }
+paths:
+  /holder:
+    get:
+      responses:
+        "200":
+          description: Holder
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Holder" }
+components:
+  schemas:
+    Holder:
+      type: object
+      properties:
+        organization: { $ref: "#/components/schemas/OrganizationRef" }
+        any: { $ref: "#/components/schemas/ContentRef" }
+    # An alias listed before the schema it refers to must not take over its name
+    AOrganizationAlias: { $ref: "#/components/schemas/OrganizationRef" }
+    ContentRef:
+      type: object
+      nullable: true
+      required: [systemName, uuid]
+      properties:
+        uuid: { type: string }
+        systemName: { type: string }
+      discriminator:
+        propertyName: systemName
+        mapping:
+          Organization: "#/components/schemas/OrganizationRef"
+          Person: "#/components/schemas/PersonRef"
+    OrganizationRef:
+      type: object
+      nullable: true
+      required: [uuid]
+      allOf: [{ $ref: "#/components/schemas/ContentRef" }]
+    PersonRef:
+      type: object
+      nullable: true
+      required: [uuid]
+      allOf: [{ $ref: "#/components/schemas/ContentRef" }]
+`) as OpenAPIV3_1.Document;
+  const generated = await createOpenAPITypeDocuments(specification, undefined, { name: "test", spec: "" }, "test", "test", false);
+  test.assert(!generated.includes("__sharedDef"));
+  checkTypes(generated, `
+type Assert<T extends true> = T;
+type Equal<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
+type Organization = NonNullable<components["schemas"]["OrganizationRef"]>;
+type OrganizationKeys = Assert<Equal<keyof Organization, "uuid" | "systemName">>;
+type OrganizationUUID = Assert<Equal<Organization["uuid"], string>>;
+type OrganizationName = Assert<Equal<Organization["systemName"], "Organization">>;
+type PersonName = Assert<Equal<NonNullable<components["schemas"]["PersonRef"]>["systemName"], "Person">>;
+type HolderOrganization = Assert<Equal<NonNullable<components["schemas"]["Holder"]["organization"]>, Organization>>;
+type Alias = Assert<Equal<components["schemas"]["AOrganizationAlias"], components["schemas"]["OrganizationRef"]>>;
+type Content = Assert<Equal<components["schemas"]["ContentRef"], { uuid: string; systemName: string } | null>>;
+`);
+}
+
 function testMergePrototypeGuard() {
   const target: { nested: { kept: boolean; added?: number } } = { nested: { kept: true } };
   mergeIntoBundled(target, JSON.parse('{"__proto__":{"polluted":true},"nested":{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"added":42}}'), "");
@@ -251,5 +313,6 @@ test.runTests([
   testGeneratedTypes,
   testExternalReferences,
   testOpenAPI31EdgeCases,
+  testDiscriminators,
   testMergePrototypeGuard
 ]);

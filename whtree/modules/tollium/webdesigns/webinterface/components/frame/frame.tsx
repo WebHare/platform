@@ -207,6 +207,9 @@ export class ObjFrame extends ToddCompBase {
     this.nodes.title.textContent = this.title;
     this.nodes.closewindow.addEventListener("click", this.onCancel.bind(this, false));
     this.nodes.closewindow.addEventListener("mousedown", event => dompack.stop(event));
+    // Keep a touch on the close cross away from the movable header, which would cancel it and so suppress the click.
+    // Only stop propagation: preventing the default would suppress the click too
+    this.nodes.closewindow.addEventListener("touchstart", event => event.stopPropagation());
     movable.enable(this.nodes.windowheader);
 
     this.node.addEventListener("keydown", this._onKeyboard);

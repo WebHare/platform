@@ -270,9 +270,9 @@ async function selectListRow(listname: string, textinrow: string, options: { rig
 
   const button = options && options.rightclick ? 2 : 0;
   if (options && options.doubleclick)
-    await test.sendMouseGesture([{ el: el, down: button }, { up: button }, { el: el, down: button }, { up: button }]);
+    test.doubleClick(el, { button });
   else
-    await test.sendMouseGesture([{ el: el, down: button }, { up: button }]);
+    test.click(el, { button });
 
   if (options && options.waits) {
     for (const waitstep of options.waits)

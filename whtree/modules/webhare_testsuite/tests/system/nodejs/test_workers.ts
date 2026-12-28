@@ -115,11 +115,40 @@ async function workerPoolTest() {
   }));
 }
 
+async function workerPoolReservationTest() {
+  {
+    // Calls go to an idle worker before a reserved one
+    const pool = new WorkerPool("test", 2, 10);
+    const reservation = pool.reserveWorker();
+    test.eq(true, await pool.runInWorker(async worker => worker !== reservation.worker));
+    reservation.release();
+    pool.close();
+  }
+
+  const pool = new WorkerPool("test", 1, 2);
+  const reservation = pool.reserveWorker();
+  test.eq(18, await reservation.worker.callRemote(`${__filename}#myTestFunc`, 11, 7));
+
+  // A reservation isn't exclusive. This call reaches maxCallsPerWorker for the reserved worker
+  test.eq(true, await pool.runInWorker(async worker => worker === reservation.worker));
+
+  // The reserved worker isn't recycled until it's released, but no longer gets new calls
+  test.eq(true, pool.workers.some(entry => entry.worker === reservation.worker));
+  test.eq(true, await pool.runInWorker(async worker => worker !== reservation.worker));
+  test.eq(18, await reservation.worker.callRemote(`${__filename}#myTestFunc`, 11, 7));
+
+  reservation.release();
+  reservation.release(); // has no effect
+  test.eq(false, pool.workers.some(entry => entry.worker === reservation.worker));
+  pool.close();
+}
+
 // Only run the tests in the main thread
 if (isMainThread) {
   test.runTests([
     runWorkerTest,
     runCleanupTest,
     workerPoolTest,
+    workerPoolReservationTest,
   ]);
 }

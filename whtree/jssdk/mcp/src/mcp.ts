@@ -46,6 +46,6 @@ export type MCPToolOutput<Handler extends (...args: never[]) => unknown> =
   Awaited<ReturnType<Handler>> extends infer Result ? Result extends { structuredContent: infer Structured extends Record<string, unknown> } ? Structured : never : never;
 
 export { createMCPClient, MCPProtocolError, MCPHTTPError, defaultProtocolVersion } from "./client";
-export type { MCPClient, MCPClientOptions, MCPToolDefinition, MCPToolAnnotations, MCPImplementation, MCPInitializeResult } from "./client";
+export type { MCPClient, MCPClientOptions, MCPToolDefinition, MCPToolAnnotations, MCPImplementation, MCPInitializeResult, MCPResource, MCPResourceContents, MCPPrompt, MCPPromptResult, MCPSkill, MCPSkillFile } from "./client";
 export { openMCPServer, describeMCPServer, MCPServerOpenError } from "@mod-platform/js/mcp/local";
 export type { MCPServerConnection, MCPServerDescription, MCPServerOpenErrorCode, OpenMCPServerOptions } from "@mod-platform/js/mcp/local";

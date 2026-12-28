@@ -587,6 +587,15 @@ MACRO WittyLibrarys()
 
   TestThrowsLike("*Missing component name*", PTR CaptureRun(script, [ bla := PTR EmbedWittyComponent("wh::tests/test2.witty") ]));
 
+  //Witty code may come from content (eg. a Witty block widget), so it may not embed files from disk
+  OBJECT inlinewitty := NEW WittyTemplate("HTML");
+  inlinewitty->LoadCodeDirect("[embed direct::/etc/passwd:]");
+  TestThrowsLike("*'direct::' resources is not allowed*", PTR CaptureRun(inlinewitty, DEFAULT RECORD));
+  inlinewitty := NEW WittyTemplate("HTML");
+  inlinewitty->LoadCodeDirect("[embed DIRECT::/etc/passwd#]");
+  TestThrowsLike("*'direct::' resources is not allowed*", PTR CaptureRun(inlinewitty, DEFAULT RECORD));
+  TestThrowsLike("*'direct::' resources is not allowed*", PTR CaptureRun(script, [ bla := PTR EmbedWittyComponent("direct::/etc/passwd:") ]));
+
   CloseTesT("WittyLibrary");
 }
 

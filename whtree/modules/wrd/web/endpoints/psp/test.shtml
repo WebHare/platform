@@ -5,6 +5,7 @@ LOADLIB "wh::internet/urls.whlib";
 
 LOADLIB "mod::publisher/lib/webdesign.whlib";
 
+LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/internal/webhareconstants.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/services.whlib";
@@ -29,7 +30,8 @@ PUBLIC STATIC OBJECTTYPE PSPTestPage EXTEND DynamicPageBase
 
     RECORD data := ReinstantiatePayment(GetWebVariable("pi"));
 
-    IF (issubmit OR GetWebVariable("notified") = "") //don't sleep until PI is verified, light abuse check (we don't want users to generate thousands of sleeping jobs by hitting this endpoint)
+    //Only sleep on development servers: anyone can reach this page, and sleeping on request would let them tie up connections and database transactions
+    IF (GetDTAPStage() = "development" AND (issubmit OR GetWebVariable("notified") = ""))
     {
       INTEGER sleeptime := ToInteger(GetWebVariable("sleep"),1000);
       IF(sleeptime > 0 AND sleeptime <= 60000)

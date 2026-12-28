@@ -6,7 +6,8 @@ import { canMCPClientsRegister, getMCPRegistrationSettings } from "@mod-platform
 import { matchMCPRedirectURI } from "@mod-platform/js/mcp/clients";
 //TOOD make this a public export somewhere? but should it include wrdOrg and wrdPerson though
 import { getSchemaSettings, wrd, type WRDSchema, type WRDSchemaLike, type WRDSchemaType } from "@webhare/wrd";
-import { listSites, openFileOrFolder, openFolder, openSite } from "@webhare/whfs";
+import { listSites, openFileOrFolder, openFolder } from "@webhare/whfs";
+import { resolveLoginPageURL } from "@webhare/auth/src/support";
 import { decompressUUID, hashClientSecret, IdentityProvider, listTokens, type AuthTokenOptions } from "@webhare/auth/src/identity";
 import { closeServerSession, createServerSession, encryptForThisServer, getServerSession, importJSObject, logDebug, updateServerSession } from "@webhare/services";
 import { registerOAuthApplication } from "@webhare/auth/src/oauth2";
@@ -118,24 +119,6 @@ function normalizeResource(resource: string): string | null {
   }
 }
 
-/** Joins a path to a URL, eliminating any double slash (similar to NodeJS path.join)
- * @param baseurl - URL to join to
- * @param path - Path to join. May not contain '.' or '..' segments in the path
- * @returns Joined URL, with a single slash between both parts
-*/
-export function joinURL(baseurl: string, path: string) {
-  const pathtoks = path.match(/([^?#]*)(.*)/)!; //this will always return something
-  if (pathtoks[1].match(/(\/\/)|:/))
-    throw new Error(`Invalid path to merge with: ${path}`);
-  //look for any . or .. path segments
-  if (("/" + path + "/").match(/\/\.\.?\//))
-    throw new Error(`Invalid path to merge with: ${path}`);
-
-  if (baseurl.endsWith("/"))
-    baseurl = baseurl.substring(0, baseurl.length - 1);
-  return baseurl + (path.startsWith("/") ? path : "/" + path);
-}
-
 async function findLoginPageForSchema(schema: string) {
   const sites = (await listSites(["webFeatures", "webRoot"])).filter((site) => site.webFeatures?.includes("platform:identityprovider"));
   const candidates = [];
@@ -153,22 +136,14 @@ async function findLoginPageForSchema(schema: string) {
   if (!candidates[0].webRoot)
     throw new Error(`Site ${candidates[0].name} hosting identity provider for schema ${schema} has no webroot`);
 
-  let loginPage = candidates[0].wrdauth.loginPage;
-  if (!loginPage)
+  if (!candidates[0].wrdauth.loginPage)
     throw new Error(`Site ${candidates[0].name} hosting identity provider for schema ${schema} has no loginPage`);
 
-  if (loginPage.startsWith("currentsite::")) // this might be the only remaining user in TS on currentsite:: and it's not really a resource path
-    loginPage = joinURL(candidates[0].webRoot, loginPage.substring(13));
-  else {
-    const targeted = loginPage.match(/^site::([^/]+)\/(.+)$/);
-    if (!targeted)
-      throw new Error(`Site ${candidates[0].name} hosting identity provider for schema ${schema} has invalid loginPage ${loginPage}`);
-
-    const site = await openSite(targeted[1]);
-    if (!site.webRoot)
-      throw new Error(`Site ${candidates[0].name} hosting identity provider for schema ${schema} loginpage ${loginPage} is not on a published website`);
-
-    loginPage = joinURL(site.webRoot, targeted[2]);
+  let loginPage;
+  try {
+    loginPage = await resolveLoginPageURL(candidates[0].wrdauth.loginPage, candidates[0].webRoot);
+  } catch (e) {
+    throw new Error(`Site ${candidates[0].name} hosting identity provider for schema ${schema}: ${(e as Error).message}`);
   }
   return {
     loginPage,
@@ -203,9 +178,38 @@ export async function isOpenIDServer(wrdschema: WRDSchemaType<WRDSchemaLike["wrd
   return (await getSchemaSettings(wrdschema, ["loginSettings"])).loginSettings?.openIdServer === true;
 }
 
-function getOpenIdBase(wrdschema: WRDSchemaType<WRDSchemaLike["wrd:idp"]>) {
-  const schemaparts = wrdschema.tag.split(":");
+function getOpenIdBase(wrdschema: WRDSchemaType<WRDSchemaLike["wrd:idp"]> | string) {
+  const schemaparts = (typeof wrdschema === "string" ? wrdschema : wrdschema.tag).split(":");
   return "/.wh/openid/" + encodeURIComponent(schemaparts[0]) + "/" + encodeURIComponent(schemaparts[1]) + "/";
+}
+
+/** Get the base URL of a WRD schema's OpenID/OAuth2 endpoints (/.wh/openid/<module>/<schema>/)
+ * @param schema - WRD schema tag
+ * @param baseURL - URL of the host to use
+ */
+export function getOpenIDBaseURL(schema: string, baseURL: string): string {
+  return new URL(getOpenIdBase(schema), baseURL).toString();
+}
+
+/** Get the issuer that a WRD schema's MCP servers send their clients to. It's a separate authorization server sharing
+ * the schema's authorize and token endpoints, but with its own registration endpoint. Only clients that discover it
+ * through an MCP server's protected resource metadata register there, so the schema's own registration endpoint
+ * doesn't have to guess which clients are MCP clients (eg. WebHare peers also use loopback redirect URIs)
+ * @param schema - WRD schema tag
+ * @param issuer - The schema's own issuer (getOpenIDIssuer)
+ * @returns The MCP issuer: /.wh/openid/<module>/<schema>/mcp on the host of the schema's issuer
+ */
+export function getMCPIssuer(schema: string, issuer: string): string {
+  return new URL(issuer).origin + getOpenIdBase(schema) + "mcp";
+}
+
+/** Get the location of the authorization server metadata (RFC 8414) of an MCP issuer. The issuer has a path, so the
+ * well-known path is inserted between its host and its path
+ * @param mcpIssuer - The MCP issuer (getMCPIssuer)
+ */
+export function getMCPAuthServerMetadataURL(mcpIssuer: string): string {
+  const url = new URL(mcpIssuer);
+  return url.origin + "/.well-known/oauth-authorization-server" + url.pathname;
 }
 
 export function createCodeChallenge(verifier: string, method: CodeChallengeMethod) {
@@ -666,8 +670,10 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
   if (!await wrdschema.exists() || !await wrdschema.hasType("wrdauthApplication"))
     return createJSONResponse(404, { error: "Provider not configured" });
 
-  if (endpoint[3] === 'register') {
-    const registrationClientId = pathname.match(/\/register\/([^/]+)\/?$/)?.[1];
+  //MCP clients register at the registration endpoint of the schema's MCP issuer (getMCPIssuer), others at the schema's own
+  const mcpRegistrationEndpoint = endpoint[3] === "mcp" && pathname === endpoint[0] + "/register";
+  if (endpoint[3] === 'register' || mcpRegistrationEndpoint) {
+    const registrationClientId = mcpRegistrationEndpoint ? undefined : pathname.match(/\/register\/([^/]+)\/?$/)?.[1];
     if (registrationClientId) {
       const registrationAccessToken = req.headers.get("Authorization")?.match(/^Bearer +(.+)$/i)?.[1];
       const unauthorized = () => createJSONResponse(401, { error: "invalid_token" }, { headers: { "www-authenticate": "Bearer" } });
@@ -702,12 +708,17 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
       }, { headers: { "cache-control": "no-store", pragma: "no-cache" } });
     }
 
-    /* Anyone can register once the admin has enabled dynamic registration for the schema. Otherwise only MCP clients can,
-       if the schema has MCP servers: they must use a redirect URI listed for MCP clients, and only get tokens for those
-       servers. Clients may retain the endpoint after it disappears from discovery */
+    /* Anyone can register at either endpoint once the admin has enabled dynamic registration for the schema. Otherwise
+       only MCP clients can, at the MCP issuer's endpoint and if the schema has MCP servers: they must use a redirect URI
+       listed for MCP clients, and only get tokens for those servers.
+       The schema's own endpoint refuses everyone else with a 403, as it did before MCP registration existed. WebHare peers
+       (registerDynamicClient) take that as 'dynamic registration unavailable' and fall back to legacy peering. We can't
+       tell peers and MCP clients apart by their redirect URIs, as peers on a development server use loopback URIs too.
+       Clients may retain an endpoint after it disappears from discovery */
     const settings = await getSchemaSettings(wrdschema, ["dynamicRegistration"]);
-    const mcpRegistration = settings.dynamicRegistration?.enabled === true ? null : await getMCPRegistrationSettings(wrdschemaTag);
-    if (mcpRegistration && !mcpRegistration.acceptsMCPClients)
+    const openRegistration = settings.dynamicRegistration?.enabled === true;
+    const mcpRegistration = !openRegistration && mcpRegistrationEndpoint ? await getMCPRegistrationSettings(wrdschemaTag) : null;
+    if (!openRegistration && !mcpRegistration?.acceptsMCPClients)
       return createJSONResponse(403, { error: "Dynamic registration is disabled" });
     if (req.method !== "POST")
       return createJSONResponse(405, { error: "Registration requires POST" }, { headers: { allow: "POST" } });
@@ -726,8 +737,6 @@ export async function openIdRouter(req: WebRequest): Promise<WebResponse> {
       || !registration.redirect_uris.every((url: unknown) => typeof url === "string" && URL.canParse(url)
         && ["http:", "https:"].includes(new URL(url).protocol) && !new URL(url).hash))
       return createJSONResponse(400, { error: "invalid_redirect_uri", error_description: "Expected nonempty HTTP(S) redirect_uris without fragments" });
-    /* Without open registration, other clients are refused with a 403 like before MCP registration existed: WebHare peers
-       (registerDynamicClient) take that as 'dynamic registration unavailable' and fall back to legacy peering */
     if (mcpRegistration)
       for (const redirectURI of registration.redirect_uris as string[])
         if (!await matchMCPRedirectURI(redirectURI, mcpRegistration.extraRedirectURIs))

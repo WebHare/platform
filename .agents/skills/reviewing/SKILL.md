@@ -1,12 +1,22 @@
 ---
 name: reviewing
-description: "Review a change to the WebHare platform itself (a diff, branch or pull request in this repository). Lists the platform-specific things to check on top of a general code review: the change against the modules installed on your machine, the scope of a commit, storage formats shared by HareScript and TypeScript, made-up names stored as real ones, visitor-supplied input in public RPCs, API design, what tests should look like, and release notes. Use when reviewing, re-reviewing or self-reviewing platform code, eg. before or after creating a PR."
+description: "Review a change to the WebHare platform itself (a diff, branch or pull request in this repository). Lists the platform-specific things to check on top of a general code review: the change against the modules installed on your machine, the scope of a commit, storage formats shared by HareScript and TypeScript, made-up names stored as real ones, visitor-supplied input in public RPCs, API design, what tests should look like, and release notes. Also describes how to do that general review yourself when the built-in `code-review` can't run (eg. in a subagent). Use when reviewing, re-reviewing or self-reviewing platform code, eg. before or after creating a PR."
 ---
 
 # Reviewing changes to the WebHare platform
 
 This skill adds what is specific to the platform to a general code review (eg. the built-in `code-review`, or a team
-skill that posts a review on a pull request). It doesn't replace one: look for bugs as usual, and check these points too.
+skill that posts a review on a pull request). It doesn't replace one: check these points on top of the general review.
+
+Use the built-in `code-review` skill for the general review when you can. If it isn't available (eg. in a subagent that
+can't start subagents of its own), do the general review yourself:
+
+- Go through the whole diff looking for correctness bugs, not only the parts the points below mention, eg. wrong
+  conditions, missing imports or `await`s, unhandled empty or null values, and callers of a changed function that
+  weren't updated.
+- Look for code that could reuse an existing helper, be simpler, or do less work (eg. a query repeated in a loop).
+- Check each finding against the code before you report it: read the surrounding code and callers, and drop findings
+  you can't point to a concrete failing input or state for.
 
 The repository's instructions apply to a review as well: [AGENTS.md](../../../AGENTS.md),
 [naming conventions](../naming-conventions/SKILL.md) and [release notes](../release-notes/SKILL.md).

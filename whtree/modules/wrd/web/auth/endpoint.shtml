@@ -45,6 +45,16 @@ IF(claimedbackurl = "")
   }
 }
 
+/* claimedbackurl is a path without its leading '/'. Don't let it turn into a URL on another site: 'b=/evil.com' would
+   redirect to '//evil.com'. Browsers also treat '\' as '/' and ignore tabs and newlines, so check without those, and
+   as a last check make sure the result stays on this site. Otherwise just go to the server root */
+STRING cleanedbackurl := Substitute(Substitute(Substitute(claimedbackurl, "\t", ""), "\n", ""), "\r", "");
+IF(cleanedbackurl LIKE "/*" OR cleanedbackurl LIKE "\\*"
+   OR UnpackURL(ResolveToAbsoluteURL(GetRequestURL(), "/" || claimedbackurl)).origin != UnpackURL(GetRequestURL()).origin)
+{
+  claimedbackurl := "";
+}
+
 //get our plugin. claimedbackurl lacks the starting '/', so add it (and empty just means 'server root')
 OBJECT authplugin := GetWRDAuthPlugin(ResolveToAbsoluteURL(GetRequestURL(), "/" || claimedbackurl), [ clientwebserver := GetClientWebserver() ]);
 

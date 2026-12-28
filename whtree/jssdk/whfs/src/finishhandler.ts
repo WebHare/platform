@@ -580,3 +580,22 @@ class WHFSFinishHandler extends HSVMMarshallableOpaqueObject implements FinishHa
 }
 
 export const whfsFinishHandler = finishHandlerFactory(WHFSFinishHandler);
+
+/** Methods HareScript's GetWHFSCommitHandler() forwards to us when the work is run by JavaScript */
+const hsForwardedMethods = [
+  "addCompletionEvent", "addLinkCheckSettings", "checkSiteSettings", "filePublicationFinished", "fileRepublish",
+  "fileUnpublish", "folderIndexDocUpdated", "folderRepublish", "fsTypesChanged", "objectCreate", "objectDelete",
+  "objectHistoryChange", "objectMove", "objectRename", "objectReordered", "objectUpdate", "removeLinkCheckSettings",
+  "siteUpdated", "triggerEmptyUpdateOnCommit", "triggerReindexOnCommit", "updateSiteProfiles", "updateWebserverConfig"
+] as const satisfies Array<keyof WHFSFinishHandler>;
+
+/** Invoke a method of the WHFS finish handler of the current work for HareScript (when its work is run by JavaScript:
+    always in WASM, after BeginWork([ js := TRUE ]) in native HareScript)
+    @private */
+export function __callWHFSFinishHandlerForHS(method: string, args: unknown[]): void {
+  if (!(hsForwardedMethods as readonly string[]).includes(method))
+    throw new Error(`Method '${method}' of the WHFS finish handler cannot be invoked from HareScript`);
+
+  const handler = whfsFinishHandler();
+  (handler[method as typeof hsForwardedMethods[number]] as (...params: unknown[]) => void).apply(handler, args);
+}

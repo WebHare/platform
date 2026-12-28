@@ -34,6 +34,7 @@ LOADLIB "mod::tollium/lib/internal/appmgmt.whlib";
 LOADLIB "mod::tollium/lib/internal/controllerbase.whlib";
 LOADLIB "mod::tollium/lib/internal/support.whlib";
 LOADLIB "mod::tollium/lib/internal/gettid.whlib";
+LOADLIB "mod::tollium/lib/internal/language.whlib";
 LOADLIB "mod::tollium/lib/internal/types.whlib";
 
 LOADLIB "mod::tollium/lib/todd/internal/communication.whlib";
@@ -766,6 +767,31 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
     }
   }
 
+  /** Check whether the current user may start a TypeScript application, as LaunchApplicationInsideApp does for HareScript applications
+      @param app The application, from GetApplicationToLaunch
+      @param parameters The parameters from the application's URL
+      @return The error to show, or an empty string if the user may start the application */
+  STRING FUNCTION GetTSAppLaunchError(RECORD app, STRING ARRAY parameters) {
+    IF(NOT IsApplicationAccessible(this->currentuser, app)) {
+      STRING err := GetTid("tollium:shell.controller.rightsproblem", ObjectExists(this->currentuser) ? this->currentuser->login : "");
+      IF(IsWHDebugOptionSet("tol") OR GetDtapStage() = "development")
+        err := err || "\n\n" || GetTid("tollium:shell.controller.neededrights", DescribeAccessCheck(app.accesscheck));
+      RETURN err;
+    }
+
+    //Require sysop debuggers, as LaunchApplicationInsideApp does
+    IF(Length(parameters) > 0 AND NOT app.allowuntrustedparams
+       AND NOT (ObjectExists(this->currentuser) AND this->currentuser->HasRight("system:sysop")
+                AND (this->currentuser->HasRight("platform:debug") OR IsDebugTagEnabled("tollium:trustparams")))) {
+      STRING message := GetTid("tollium:shell.controller.untrustedparams");
+      IF(GetDtapStage() = "development")
+        message := message || "\n\n" || GetTid("tollium:shell.controller.untrustedparams_debugflag", "tollium:trustparams");
+      RETURN message;
+    }
+
+    RETURN "";
+  }
+
   //marking params as unused as dropping them can give JS errors when updating
   PUBLIC RECORD FUNCTION WCS_StartApp(STRING appname, RECORD options DEFAULTSTO DEFAULT RECORD)
   {
@@ -794,6 +820,14 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
     IF (options.frontendid = "")
       THROW NEW Exception("Missing frontendid");
 
+    IF(CellExists(app, "onstart") AND app.onstart != "") {
+      /* A HareScript application's host checks these in LaunchApplicationInsideApp (controllerbase.whlib). The
+         TypeScript application host has no user to check them for, so we check them before we start the application */
+      STRING launcherror := this->GetTSAppLaunchError(app, parsedappname.parameters);
+      IF(launcherror != "")
+        RETURN CELL[ error := "launcherror", errormessage := launcherror ];
+    }
+
     RECORD invoke := CELL[ ...options
                          , app :=          parsedappname.appname
                          , parameters :=   parsedappname.parameters
@@ -816,6 +850,15 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
                          , launchuserinfo := this->launchuserinfo
                          , lang := GetTidLanguage()
                          ];
+
+    IF(CellExists(app, "onstart") AND app.onstart != "") {
+      //For ?app=<module> GetApplicationToLaunch picked the module's first application. The TypeScript host uses the name to identify the application
+      invoke.app := app.name;
+      //Pick the application's language as LaunchApplicationInsideApp does for HareScript applications
+      invoke.lang := GetBestLanguageFor(Tokenize(app.name, ":")[0], invoke.lang);
+      IF(Length(app.supportedlanguages) > 0 AND invoke.lang NOT IN app.supportedlanguages)
+        invoke.lang := app.supportedlanguages[0];
+    }
 
     RETURN BootApp(app, invoke);
   }

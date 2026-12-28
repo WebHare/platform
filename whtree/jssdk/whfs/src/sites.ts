@@ -412,6 +412,7 @@ export class Site {
       await checkConflicts(webServer);
 
     await db<PlatformDB>().updateTable("system.sites").set({ outputweb: webServer, outputfolder: folder }).where("id", "=", this.id).execute();
+    whfsFinishHandler().updateWebserverConfig(); //the webserver config maps sites to their output location
     await this.finishUpdate(Boolean(webServer));
     await this.reload();
   }

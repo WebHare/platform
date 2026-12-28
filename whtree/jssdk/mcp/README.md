@@ -22,7 +22,8 @@ mcpServers:
 - The server is offered at `/.wh/mcp/<module>/<server>` (eg. `/.wh/mcp/mymodule/portal`) on the host of the schema's
   identity provider.
 
-`wh mcp list` lists the declared servers and `wh mcp describe <server>` shows a server's URL, tools and instructions.
+`wh mcp list` lists the declared servers and `wh mcp describe <server>` shows a server's URL, tools, skills and
+instructions.
 In code, `describeMCPServer` returns a server's title, WRD schema and URL:
 
 ```ts
@@ -37,9 +38,11 @@ hasn't been declared.
 
 ## Client registration
 
-MCP clients register themselves with the schema's identity provider (RFC 7591 dynamic client registration). A schema
-with MCP servers accepts such registrations even when its dynamic registration (`wh auth setup --dynamic-registrations`)
-is disabled, with two restrictions:
+MCP clients register themselves with the schema's identity provider (RFC 7591 dynamic client registration). The
+server's protected resource metadata sends them to a separate issuer for MCP clients,
+`/.wh/openid/<module>/<schema>/mcp`, which shares the schema's authorize and token endpoints but has its own
+registration endpoint. A schema with MCP servers accepts registrations there even when its dynamic registration
+(`wh auth setup --dynamic-registrations`) is disabled, with two restrictions:
 
 - Every redirect URI must be listed in `mod::platform/data/facts/mcp-clients.yml`: a loopback address with any port
   (for local applications such as Claude Code and VS Code), or the callback of a known hosted client (eg claude.ai,
@@ -47,7 +50,10 @@ is disabled, with two restrictions:
 - The client can only get tokens for the schema's MCP servers, without scopes. It can't get tokens for the schema's
   other APIs.
 
-Clients registered while dynamic registration is enabled have neither restriction.
+Clients registered while dynamic registration is enabled have neither restriction. The schema's own registration
+endpoint only accepts registrations, and is only listed in its metadata, while dynamic registration is enabled: we can't
+tell MCP clients from other clients by their redirect URIs (eg. WebHare peers on a development server use loopback
+redirect URIs too).
 
 `wh mcp setup <server>` configures this per schema, so for all servers of the schema: `--registration=false` stops MCP
 clients from registering (and makes the servers unavailable unless dynamic registration is enabled), and
@@ -138,6 +144,47 @@ mcpInstructions:
 - A server joins its contributions with a blank line between them, ordered by module name and then by key. Without
   contributions it returns no `instructions`.
 
+## Offering skills
+
+Skills are instructions for specific kinds of tasks that a client's model loads when it needs them. A skill is a folder
+with a `SKILL.md` in the [Agent Skills](https://agentskills.io/) format (YAML frontmatter with a `name` and a
+`description` saying what the skill does and when to use it) and optional supporting files. Any module can offer skills
+on any MCP server:
+
+```yaml
+mcpSkills:
+  orders:
+    addToServers: [portal]
+    path: data/skills/orders/
+```
+
+- The key is the skill's name: lowercase letters, digits and `-`, at most 64 characters. It must equal the `name` in the
+  frontmatter of the skill's `SKILL.md`.
+- `path` is the folder containing `SKILL.md`, relative to the module. All files in it are part of the skill, except
+  those starting with a `.`.
+- `addToServers` works as it does for tools. If two modules offer a skill with the same name on a server, the server
+  only offers the one from the module whose name sorts first. A skill without a valid `SKILL.md` isn't offered, so it
+  doesn't hide a valid skill with the same name.
+- Every user of the server can read every skill, so keep internal details out of them.
+- The files are read when clients ask for them, so changes to a skill don't need a `wh apply config`. Adding or
+  removing a skill in `mcpSkills` does.
+
+`wh validate` checks that the folder has a `SKILL.md` whose frontmatter has the right name and a description, and that
+the skill stays within the limits of the Skills extension (512 files, 16 MiB).
+
+A server offers its skills in several ways, as MCP clients differ in what they support:
+
+- The MCP Skills extension (`io.modelcontextprotocol/skills`): `skills/list` and `skills/get`. The extension is
+  declared in the `capabilities` of `initialize`.
+- Every file of a skill as a resource, at `skill://<module>/<skill>/<file>` (`resources/list`, `resources/read`).
+- Every skill as a prompt named after the skill (`prompts/list`, `prompts/get`). Claude Code offers these as
+  `/mcp__<server>__<skill>`.
+- A `get_skill` tool, whose description lists the skills, for clients that support none of the above. The platform
+  module offers it, so it's `platform-get_skill` on other modules' servers. The server's instructions end with a line
+  pointing to it.
+
+A server without skills offers none of these.
+
 ## Calling an MCP server
 
 `createMCPClient` creates a client for any MCP server that uses the Streamable HTTP transport, including WebHare's
@@ -159,7 +206,8 @@ if (!result.isError)
 `initialize()` must be called before other requests. A tool that fails returns a result with `isError: true`. JSON-RPC
 errors from the server, such as calling an unknown tool, throw an `MCPProtocolError` with the error `code`. HTTP errors,
 such as a missing or invalid bearer token, throw an `MCPHTTPError` with the `status` and `headers` of the response.
-`request()` and `notify()` send any other JSON-RPC request or notification.
+`listResources()`, `readResource()`, `listPrompts()`, `getPrompt()`, `listSkills()` and `getSkill()` give access to a
+server's skills. `request()` and `notify()` send any other JSON-RPC request or notification.
 
 ## Calling a server in-process
 
@@ -192,3 +240,5 @@ const result = await server.callTool("whoami");
   with code `-32602`.
 - `scopes` (optional) sets the `scopes` tools get in their context. It defaults to none.
 - `instructions` has the server's instructions, as returned on `initialize`.
+- `listResources()`, `readResource()`, `listPrompts()`, `getPrompt()`, `listSkills()` and `getSkill()` give access to
+  the server's skills, as over HTTP.

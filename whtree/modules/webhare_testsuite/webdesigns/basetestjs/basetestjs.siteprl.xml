@@ -65,6 +65,12 @@
     <sitelanguage lang="nl" />
   </apply>
 
+  <!-- Gives files a different RTD type than their neighbours. basetest.siteprl.xml has the same rule -->
+  <apply>
+    <to type="file" pathmask="*rtdtype-testrichdoc*" />
+    <rtddoc rtdtype="http://www.webhare.net/xmlns/webhare_testsuite/testrichdoc" />
+  </apply>
+
   <apply>
     <to type="folder" />
     <folderindex indexfile="newfile"

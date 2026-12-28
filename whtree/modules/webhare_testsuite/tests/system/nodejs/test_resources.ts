@@ -1,6 +1,7 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import * as services from "@webhare/services";
 import { WebHareBlob } from "@webhare/services";
+import { addMissingScanData, decodeScanData, looksLikeSVG } from "@webhare/services/src/descriptor";
 import { getFetchResourceCacheCleanups, getCachePaths, readCacheMetadata } from "@webhare/services/src/fetchresource";
 import { storeDiskFile } from "@webhare/system-tools";
 import { rm } from "node:fs/promises";
@@ -489,6 +490,42 @@ async function testGIFs() {
   }, brokenparsedgif.getMetadata());
 }
 
+async function testSVGs() {
+  //The SVG prefix check
+  test.assert(looksLikeSVG(`<svg xmlns="http://www.w3.org/2000/svg"/>`));
+  test.assert(looksLikeSVG(`\uFEFF<?xml version="1.0"?>\n<!-- made by hand -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg>`));
+  test.assert(looksLikeSVG(`<!DOCTYPE svg [ <!ENTITY a "b"> ]><svg\nwidth="1">`));
+  test.assert(looksLikeSVG(`<!DOCTYPE svg [ <!ENTITY a "b"> ] >\n<svg/>`));
+  test.assert(looksLikeSVG(`<!DOCTYPE\n          svg>\n<svg/>`));
+  test.assert(looksLikeSVG(`<!-- Generator: an editor -->\n<svg xmlns="http://www.w3.org/2000/svg">`));
+  test.assert(!looksLikeSVG(`<?xml version="1.0"?><html><svg/></html>`));
+  test.assert(!looksLikeSVG(`<svgx/>`));
+  test.assert(!looksLikeSVG(`<SVG/>`)); //XML is case-sensitive
+  test.assert(!looksLikeSVG(`<!DOCTYPE svgfoo><svg/>`));
+  test.assert(!looksLikeSVG(`<!DOCTYPE html><svg/>`));
+  test.assert(!looksLikeSVG(`<!-- <svg> but the comment never ends`));
+  test.assert(!looksLikeSVG(`Some text`));
+
+  //An SVG with an explicit mediaType keeps it, even when asked for image metadata
+  const svgWithDecl = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><text x="5" y="25">svg</text></svg>`;
+  const explicitSVG = await services.ResourceDescriptor.from(Buffer.from(svgWithDecl), { mediaType: "image/svg+xml" });
+  test.eqPartial({ mediaType: "image/svg+xml", extension: ".svg" }, explicitSVG.getMetadata());
+  test.eqPartial({ mediaType: "image/svg+xml", extension: ".svg", width: null, height: null, dominantColor: null }, decodeScanData(await addMissingScanData(explicitSVG)));
+  const explicitSVGClone = await services.ResourceDescriptor.from(WebHareBlob.from(svgWithDecl, { type: "image/svg+xml" }), { getImageMetadata: true, getDominantColor: true });
+  test.eqPartial({ mediaType: "image/svg+xml", extension: ".svg" }, explicitSVGClone.getMetadata());
+
+  //An SVG without an XML declaration stored as application/octet-stream is recognized
+  const svgNoDecl = `\n<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20"/></svg>`;
+  const octetSVG = await services.ResourceDescriptor.from(Buffer.from(svgNoDecl));
+  test.eq("application/octet-stream", octetSVG.mediaType);
+  test.eqPartial({ mediaType: "image/svg+xml", extension: ".svg" }, decodeScanData(await addMissingScanData(octetSVG)));
+  const scannedSVG = await services.ResourceDescriptor.from(Buffer.from(svgNoDecl), { getImageMetadata: true });
+  test.eqPartial({ mediaType: "image/svg+xml", extension: ".svg", width: null }, scannedSVG.getMetadata());
+
+  //Other octet streams aren't affected
+  test.eq("application/octet-stream", decodeScanData(await addMissingScanData(await services.ResourceDescriptor.from(Buffer.from("<html><svg/></html>")))).mediaType);
+}
+
 async function testFetchResource() {
   const testsitejs = await test.getTestSiteJS();
   const snowbeagle = await testsitejs.openFile("photoalbum/snowbeagle.jpg");
@@ -545,5 +582,6 @@ test.runTests(
     testWebHareBlobs,
     testResourceDescriptors,
     testGIFs,
+    testSVGs,
     testFetchResource,
   ]);

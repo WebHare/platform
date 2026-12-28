@@ -1,7 +1,7 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import { createFirstPartyToken, type JWTPayload } from "@webhare/auth";
 import { createCodeVerifier, decompressUUID, IdentityProvider } from "@webhare/auth/src/identity";
-import { createMCPClient, describeMCPServer, openMCPServer, type MCPHTTPError, type MCPProtocolError, type MCPServerOpenError, type MCPToolOutput } from "@webhare/mcp";
+import { createMCPClient, describeMCPServer, openMCPServer, type MCPClient, type MCPHTTPError, type MCPProtocolError, type MCPServerConnection, type MCPServerOpenError, type MCPToolOutput } from "@webhare/mcp";
 import type { whoami } from "@mod-webhare_testsuite/js/mcp-tools";
 import { HTTPSuccessCode } from "@webhare/router";
 import { IncomingWebRequest } from "@webhare/router/src/request";
@@ -18,9 +18,12 @@ import { getMCPServerPropertiesForHS, getMCPServerTreeForHS, getMCPToolSchemasFo
 import { getPrimaryUserSchemaTag } from "@webhare/auth/src/support";
 import { getAuthSettings } from "@webhare/auth/src/settings";
 import { getMCPServerInstructions, getTools } from "@mod-platform/js/mcp/tools";
-import { collectMCPInstructions } from "@mod-system/js/internal/generation/gen_extract_mcp";
+import { getSkillFileURI, parseSkillFrontmatter } from "@mod-platform/js/mcp/skills";
+import { collectMCPInstructions, collectMCPSkills } from "@mod-system/js/internal/generation/gen_extract_mcp";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { YAML } from "@webhare/deps";
 
 const mcpClientCallback = "http://127.0.0.1:33418/callback";
@@ -47,6 +50,9 @@ async function getMCPURLs() {
   const origin = new URL(testsite.webRoot).origin;
   return {
     issuer: testsite.webRoot.replace(/\/$/, ""),
+    //The issuer MCP clients are sent to, where they register. Its metadata is at the well-known path inserted before its path
+    mcpIssuer: origin + "/.wh/openid/webhare_testsuite/testschema/mcp",
+    mcpIssuerMetadataUrl: origin + "/.well-known/oauth-authorization-server/.wh/openid/webhare_testsuite/testschema/mcp",
     mcpUrl: origin + "/.wh/mcp/webhare_testsuite/testserver",
     protectedResourceUrl: origin + "/.well-known/oauth-protected-resource/.wh/mcp/webhare_testsuite/testserver"
   };
@@ -251,19 +257,40 @@ async function printConnectionInfo() {
 }
 
 async function testProtectedResourceMetadata() {
-  const { issuer, mcpUrl, protectedResourceUrl } = await getMCPURLs();
+  const { issuer, mcpIssuer, mcpIssuerMetadataUrl, mcpUrl, protectedResourceUrl } = await getMCPURLs();
 
+  //MCP clients are sent to the schema's MCP issuer, not to the schema's own issuer
   const metadataResponse = await fetch(protectedResourceUrl);
   test.assert(metadataResponse.ok, "Cannot find protected resource metadata on " + metadataResponse.url);
   test.eq({
     resource: mcpUrl,
-    authorization_servers: [issuer],
+    authorization_servers: [mcpIssuer],
     bearer_methods_supported: ["header"],
     scopes_supported: []
   }, await metadataResponse.json());
 
-  /* The authorization server advertised in the protected resource metadata must offer its metadata. The issuer has a path, so
-     RFC 8414 clients look for it with the well-known path inserted, OpenID clients with the well-known path appended */
+  /* The MCP issuer has a path, so RFC 8414 clients look for its metadata with the well-known path inserted. It shares the
+     schema's endpoints, except for its registration endpoint. It's plain OAuth2, without OpenID Connect fields */
+  const mcpIssuerMetadataResponse = await fetch(mcpIssuerMetadataUrl);
+  test.assert(mcpIssuerMetadataResponse.ok, "Cannot find authorization server metadata on " + mcpIssuerMetadataUrl);
+  const mcpIssuerMetadata = await mcpIssuerMetadataResponse.json() as Record<string, unknown>;
+  const issuerMetadata = await (await fetch(issuer + "/.well-known/oauth-authorization-server")).json() as Record<string, unknown>;
+  test.eqPartial({
+    issuer: mcpIssuer,
+    authorization_endpoint: issuerMetadata.authorization_endpoint,
+    token_endpoint: issuerMetadata.token_endpoint,
+    registration_endpoint: mcpIssuer + "/register",
+    code_challenge_methods_supported: ["S256"]
+  }, mcpIssuerMetadata);
+  test.eq(false, "jwks_uri" in mcpIssuerMetadata);
+  //Unknown schemas have no MCP issuer, and invalid paths are a 404, not a crash
+  for (const issuerPath of ["webhare_testsuite/nosuchschema/mcp", "webhare_testsuite/test%3Aschema/mcp"]) {
+    const metadataUrl = mcpIssuerMetadataUrl.replace("webhare_testsuite/testschema/mcp", issuerPath);
+    test.eq(404, (await fetch(metadataUrl)).status, `Expected a 404 for ${metadataUrl}`);
+  }
+
+  /* The schema's own issuer still offers its metadata. It has a path, so RFC 8414 clients look for it with the well-known
+     path inserted, OpenID clients with the well-known path appended */
   const issuerUrl = new URL(issuer);
   const insertedMetadataUrl = issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname;
   test.assert(issuerUrl.pathname.length > 1, "This test expects an issuer with a path");
@@ -286,7 +313,7 @@ async function testProtectedResourceMetadata() {
 
   //Browser based MCP clients read all metadata with cross-origin requests
   const browserHeaders = { origin: "https://claude.ai" };
-  for (const metadataUrl of [protectedResourceUrl, insertedMetadataUrl, issuerUrl.origin + "/.well-known/oauth-authorization-server", issuer + "/.well-known/openid-configuration"])
+  for (const metadataUrl of [protectedResourceUrl, mcpIssuerMetadataUrl, insertedMetadataUrl, issuerUrl.origin + "/.well-known/oauth-authorization-server", issuer + "/.well-known/openid-configuration"])
     test.eq("*", (await fetch(metadataUrl, { headers: browserHeaders })).headers.get("access-control-allow-origin"), `Missing CORS headers on ${metadataUrl}`);
 
   //Servers that aren't declared have no metadata
@@ -295,10 +322,11 @@ async function testProtectedResourceMetadata() {
 }
 
 async function testMCPClientRegistration() {
-  const { issuer, mcpUrl, protectedResourceUrl } = await getMCPURLs();
+  const { issuer, mcpIssuerMetadataUrl, mcpUrl, protectedResourceUrl } = await getMCPURLs();
   const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
   const issuerUrl = new URL(issuer);
-  const getMetadata = async () => await (await fetch(issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname)).json() as { registration_endpoint?: string };
+  const getMetadata = async () => await (await fetch(mcpIssuerMetadataUrl)).json() as { registration_endpoint?: string };
+  const getIssuerMetadata = async () => await (await fetch(issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname)).json() as { registration_endpoint?: string };
   const register = async (registrationEndpoint: string, redirectURIs: string[]) => await fetch(registrationEndpoint, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -309,7 +337,12 @@ async function testMCPClientRegistration() {
   // STORY: A schema with MCP servers lets MCP clients register, even though its dynamic registration isn't enabled
   test.eq({ dynamicRegistration: null }, await getSchemaSettings(testSchema, ["dynamicRegistration"]));
   const registrationEndpoint = (await getMetadata()).registration_endpoint;
-  test.assert(registrationEndpoint, "The schema has an MCP server, so its metadata should offer a registration_endpoint");
+  test.assert(registrationEndpoint, "The schema has an MCP server, so its MCP issuer should offer a registration_endpoint");
+
+  /* The schema's own issuer doesn't offer one, and its endpoint refuses MCP clients. Only clients that came through an MCP
+     server's metadata register as MCP clients: WebHare peers on a development server use a loopback redirect URI too */
+  test.eq(undefined, (await getIssuerMetadata()).registration_endpoint);
+  test.eq(403, (await register(issuerUrl.origin + "/.wh/openid/webhare_testsuite/testschema/register", [mcpClientCallback])).status);
 
   //Only redirect URIs listed for MCP clients are accepted, and all redirect URIs must be. Others get a 403, like when registration is disabled
   for (const redirectURIs of [["https://www.example.net/callback"], [mcpClientCallback, "https://www.example.net/callback"], ["http://192.168.1.1:33418/callback"]]) {
@@ -351,7 +384,7 @@ async function testMCPClientRegistration() {
 
   //Without any registration, MCP clients can't connect, so the MCP server is unavailable
   await runInWork(() => updateSchemaSettings(testSchema, { dynamicRegistration: { enabled: false, mcp: { enabled: false } } }));
-  test.eq(undefined, (await getMetadata()).registration_endpoint);
+  test.eq(404, (await fetch(mcpIssuerMetadataUrl)).status);
   test.eq(403, (await register(registrationEndpoint, [mcpClientCallback])).status);
   test.eq(404, (await fetch(protectedResourceUrl)).status);
   test.eq(404, (await test.throws(/HTTP status 404/, createMCPClient(mcpUrl).ping()) as MCPHTTPError).status);
@@ -361,14 +394,15 @@ async function testMCPClientRegistration() {
 }
 
 async function testDynamicRegistration() {
-  const { issuer, mcpUrl, protectedResourceUrl } = await getMCPURLs();
+  const { issuer, mcpIssuerMetadataUrl, mcpUrl, protectedResourceUrl } = await getMCPURLs();
   const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
   const issuerUrl = new URL(issuer);
   const insertedMetadataUrl = issuerUrl.origin + "/.well-known/oauth-authorization-server" + issuerUrl.pathname;
   const getMetadata = async () => await (await fetch(insertedMetadataUrl)).json() as { registration_endpoint?: string };
 
-  //Open dynamic registration is up to the admin. The metadata already offers the endpoint for MCP clients (testMCPClientRegistration)
+  //Open dynamic registration is up to the admin. Until then, the schema's own metadata offers no registration endpoint (MCP clients register with the MCP issuer, see testMCPClientRegistration)
   test.eq({ dynamicRegistration: null }, await getSchemaSettings(testSchema, ["dynamicRegistration"]));
+  test.eq(undefined, (await getMetadata()).registration_endpoint);
 
   //The MCP server doesn't need it, as MCP clients can register anyway
   test.eq(200, (await fetch(protectedResourceUrl)).status);
@@ -387,6 +421,18 @@ async function testDynamicRegistration() {
   const registered = await registration.json() as { client_id: string; client_secret: string; client_name: string; redirect_uris: string[] };
   test.eqPartial({ client_name: "test_mcp", redirect_uris: [mcpClientCallback] }, registered);
   mcpClient = { clientId: registered.client_id, clientSecret: registered.client_secret };
+
+  //With open registration, MCP clients registering with the MCP issuer aren't limited to MCP redirect URIs and servers either
+  const mcpRegistrationEndpoint = (await (await fetch(mcpIssuerMetadataUrl)).json() as { registration_endpoint: string }).registration_endpoint;
+  const openMCPRegistration = await fetch(mcpRegistrationEndpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ client_name: "test_mcp (open registration)", redirect_uris: ["https://www.example.net/callback"] })
+  });
+  test.eq(201, openMCPRegistration.status);
+  const { client_id: openClientId } = await openMCPRegistration.json() as { client_id: string };
+  const [openClient] = await testSchema.query("wrdauthApplication").where("wrdGuid", "=", decompressUUID(openClientId)).select(["dynamicRegistration"]).execute();
+  test.eq(undefined, openClient.dynamicRegistration?.mcpOnly);
 }
 
 async function testMCPEndpoint() {
@@ -563,6 +609,24 @@ async function testToolsFromOtherModules() {
   /* Install a module that adds tools to webhare_testsuite:testserver, and declares a server of its own for the same schema.
      Its tools reuse the testsuite's implementations */
   const otherModule = `${test.tempModuleNamePrefix}mcptools`;
+  /* A module that sorts before otherModule and offers a broken other-skill (its frontmatter name doesn't match the key).
+     It must not hide otherModule's valid other-skill */
+  const brokenSkillModule = `${test.tempModuleNamePrefix}mcpskills`;
+  await installTestModule(brokenSkillModule, {
+    "moduledefinition.xml": `<?xml version="1.0"?>
+<module xmlns="http://www.webhare.net/xmlns/system/moduledefinition">
+  <meta>
+    <version>0.0.1</version>
+  </meta>
+</module>`,
+    "moduledefinition.yml": `
+mcpSkills:
+  other-skill:
+    addToServers: [webhare_testsuite:testserver]
+    path: skills/other-skill/
+`,
+    "skills/other-skill/SKILL.md": "---\nname: not-other-skill\ndescription: A broken skill\n---\n"
+  });
   await installTestModule(otherModule, {
     "moduledefinition.xml": `<?xml version="1.0"?>
 <module xmlns="http://www.webhare.net/xmlns/system/moduledefinition">
@@ -587,7 +651,16 @@ mcpTools:
   crash:
     addToServers: [webhare_testsuite:testserver]
     onCall: mod::webhare_testsuite/js/mcp-tools.ts#failTool
-`
+mcpSkills:
+  test-skill: # testserver already offers a test-skill from webhare_testsuite, which sorts first
+    addToServers: [webhare_testsuite:testserver]
+    path: skills/test-skill/
+  other-skill:
+    addToServers: [webhare_testsuite:testserver]
+    path: skills/other-skill/
+`,
+    "skills/test-skill/SKILL.md": "---\nname: test-skill\ndescription: Duplicate of the testsuite's test-skill\n---\n",
+    "skills/other-skill/SKILL.md": "---\nname: other-skill\ndescription: A skill another module adds to testserver\n---\n\nOther skill\n"
   });
 
   const { mcpUrl } = await getMCPURLs();
@@ -617,17 +690,36 @@ mcpTools:
   test.eq({ content: [{ type: "text", text: `Tool '${crashName}' failed with an internal error` }], isError: true }, await client.callTool(crashName, {}));
 
   ////////////////////////////////////////////////////////////////
+  // STORY: Other modules can add skills to the server. Of valid skills with the same name, the module sorting first wins
+  const skills = await client.listSkills();
+  test.eq([testSkillURI + "SKILL.md"], skills.filter(skill => skill.frontmatter.name === "test-skill").map(skill => skill.uri));
+  test.eq({
+    uri: `skill://${otherModule}/other-skill/SKILL.md`,
+    frontmatter: { name: "other-skill", description: "A skill another module adds to testserver" },
+    resources: [{ uri: `skill://${otherModule}/other-skill/SKILL.md`, digest: /^sha256:[0-9a-f]{64}$/, size: 94 }]
+  }, skills.find(skill => skill.frontmatter.name === "other-skill"));
+  test.eq({ content: [{ type: "text", text: "---\nname: other-skill\ndescription: A skill another module adds to testserver\n---\n\nOther skill\n" }] }, await client.callTool("platform-get_skill", { name: "other-skill" }));
+  test.eq(-32002, (await test.throws(/error -32002/, client.readResource(`skill://${otherModule}/test-skill/SKILL.md`)) as MCPProtocolError).code);
+  test.eq(-32002, (await test.throws(/error -32002/, client.readResource(`skill://${brokenSkillModule}/other-skill/SKILL.md`)) as MCPProtocolError).code);
+
+  ////////////////////////////////////////////////////////////////
   // STORY: The module's own server offers its tools without prefix. Servers of the same schema don't accept each other's tokens
   await test.throws(/HTTP status 401/, createMCPClient(otherServerUrl, { bearerToken: accessToken }).ping());
   const otherToken = await createFirstPartyToken(testSchema, "api", sysopId, { resource: otherServerUrl });
   await test.throws(/HTTP status 401/, createMCPClient(mcpUrl, { bearerToken: otherToken.accessToken }).ping());
 
   const otherClient = createMCPClient(otherServerUrl, { bearerToken: otherToken.accessToken });
-  test.eqPartial({ serverInfo: { name: `${otherModule}:otherserver` } }, await otherClient.initialize());
+  //A server without skills only declares tools, and has no instructions
+  const otherInit = await otherClient.initialize();
+  test.eqPartial({ serverInfo: { name: `${otherModule}:otherserver` }, capabilities: { tools: {} } }, otherInit);
+  test.eq({ tools: {} }, otherInit.capabilities);
+  test.eq(undefined, otherInit.instructions);
+  test.eq([], await otherClient.listSkills());
   test.eq(["hello"], (await otherClient.listTools()).map(tool => tool.name));
   test.eqPartial({ structuredContent: { greeting: "Hello, Arnold!" } }, await otherClient.callTool("hello", { name: "Arnold" }));
 
   await test.deleteTestModule(otherModule);
+  await test.deleteTestModule(brokenSkillModule);
 }
 
 function testInstructions() {
@@ -660,6 +752,131 @@ function testInstructions() {
   //A server without contributions gets no instructions at all
   test.eq(undefined, getMCPServerInstructions(contributions, "mod_c:customers"));
   test.eq(undefined, getMCPServerInstructions([], "mod_a:customers"));
+
+  //File paths are percent-encoded in skill:// URIs
+  test.eq("skill://mod_a/a-skill/references/api%20notes.md", getSkillFileURI({ name: "mod_a:a-skill", module: "mod_a", skillName: "a-skill", addToServers: [], path: "mod::mod_a/skills/a/" }, "references/api notes.md"));
+
+  //Frontmatter is found after a UTF-8 BOM too
+  test.eq({ frontmatter: { name: "a-skill", description: "A skill" }, body: "# A skill\n" }, parseSkillFrontmatter("\uFEFF---\nname: a-skill\ndescription: A skill\n---\n# A skill\n"));
+}
+
+const testSkillURI = "skill://webhare_testsuite/test-skill/";
+const testSkillDescription = "A skill offered by the MCP server of the WebHare testsuite. Used to test mcpSkills";
+
+/** Get the size and digest of a file of the testsuite's test skill, as skills/list reports them */
+function getTestSkillFile(file: string) {
+  const data = readFileSync(backendConfig.module.webhare_testsuite.root + "data/mcp-skills/test-skill/" + file);
+  return { uri: testSkillURI + file, digest: "sha256:" + createHash("sha256").update(data).digest("hex"), size: data.length };
+}
+
+/** Verify the skills of webhare_testsuite:testserver, over HTTP or in-process (both offer the same methods) */
+async function verifyTestServerSkills(server: MCPClient | MCPServerConnection) {
+  ////////////////////////////////////////////////////////////////
+  // STORY: Skills are offered through the Skills extension. Files starting with a '.' aren't part of a skill
+  const testSkill = {
+    uri: testSkillURI + "SKILL.md",
+    frontmatter: { name: "test-skill", description: testSkillDescription, metadata: { version: "1.0" } },
+    resources: ["SKILL.md", "references/binary.bin", "references/details.md"].map(getTestSkillFile)
+  };
+  //Other installed modules may add skills to testserver too, so only verify ours
+  test.eq(testSkill, (await server.listSkills()).find(skill => skill.frontmatter.name === "test-skill"));
+  test.eq(testSkill, await server.getSkill(testSkillURI + "SKILL.md"));
+  for (const uri of [testSkillURI + "references/details.md", testSkillURI, "skill://webhare_testsuite/no-such-skill/SKILL.md", "skill://other_module/test-skill/SKILL.md"])
+    test.eq(-32602, (await test.throws(/error -32602.*Unknown skill/, server.getSkill(uri)) as MCPProtocolError).code, `skills/get should refuse ${uri}`);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The files of the skill are resources
+  test.eq([
+    { uri: testSkillURI + "SKILL.md", name: "test-skill/SKILL.md", description: testSkillDescription, mimeType: "text/markdown" },
+    { uri: testSkillURI + "references/binary.bin", name: "test-skill/references/binary.bin", mimeType: "application/octet-stream" },
+    { uri: testSkillURI + "references/details.md", name: "test-skill/references/details.md", mimeType: "text/markdown" }
+  ], (await server.listResources()).filter(resource => resource.uri.startsWith(testSkillURI)));
+
+  const [skillMD] = await server.readResource(testSkillURI + "SKILL.md");
+  test.eqPartial({ uri: testSkillURI + "SKILL.md", mimeType: "text/markdown", text: /^---\nname: test-skill\n/ }, skillMD);
+  test.eq([{ uri: testSkillURI + "references/details.md", mimeType: "text/markdown", text: "Details of the test skill.\n" }], await server.readResource(testSkillURI + "references/details.md"));
+  //File paths in URIs are percent-encoded. The canonical URI is returned
+  test.eq([{ uri: testSkillURI + "references/details.md", mimeType: "text/markdown", text: "Details of the test skill.\n" }], await server.readResource(testSkillURI + "references/details%2Emd"));
+  test.eq(-32002, (await test.throws(/error -32002/, server.readResource(testSkillURI + "references/%E0.md")) as MCPProtocolError).code);
+  //Files that aren't valid UTF-8 are returned as a base64 encoded blob
+  test.eq([{ uri: testSkillURI + "references/binary.bin", mimeType: "application/octet-stream", blob: "AAEC/w==" }], await server.readResource(testSkillURI + "references/binary.bin"));
+
+  //Only the files listed for a skill can be read
+  for (const uri of [
+    testSkillURI + ".hidden.md",
+    testSkillURI + "references",
+    testSkillURI + "../../moduledefinition.yml",
+    testSkillURI + "references/../../../moduledefinition.yml",
+    "skill://webhare_testsuite/test-skill",
+    "skill://webhare_testsuite/no-such-skill/SKILL.md",
+    "file:///etc/passwd"
+  ])
+    test.eq(-32002, (await test.throws(/error -32002.*Resource not found/, server.readResource(uri)) as MCPProtocolError).code, `resources/read should refuse ${uri}`);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Skills are prompts too
+  test.eq({ name: "test-skill", description: testSkillDescription }, (await server.listPrompts()).find(prompt => prompt.name === "test-skill"));
+  const prompt = await server.getPrompt("test-skill");
+  test.eq(testSkillDescription, prompt.description);
+  test.eq(1, prompt.messages.length);
+  test.eqPartial({ role: "user", content: { type: "text", text: /^---\nname: test-skill\n[\s\S]*# Test skill[\s\S]*Supporting files of this skill, load them with the platform-get_skill tool \(name: 'test-skill', file: <file>\)[^\n]*\n- references\/binary.bin\n- references\/details.md\n$/ } }, prompt.messages[0]);
+  test.eq(-32602, (await test.throws(/error -32602.*Unknown prompt/, server.getPrompt("no-such-skill")) as MCPProtocolError).code);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The server offers a get_skill tool for clients that don't support the Skills extension. The platform module
+  // offers it, so it gets the platform- prefix on other modules' servers
+  const getSkillTool = (await server.listTools()).find(tool => tool.name === "platform-get_skill");
+  test.eqPartial({
+    title: "Get skill",
+    annotations: { readOnlyHint: true, idempotentHint: true },
+    inputSchema: { properties: { name: { enum: (enumValues: string[]) => enumValues.includes("test-skill") } }, required: ["name"] }
+  }, getSkillTool);
+  test.eq(new RegExp(`\n- test-skill: ${testSkillDescription}(\n|$)`), getSkillTool?.description);
+
+  test.eq({ content: [{ type: "text", text: prompt.messages[0].content.text }] }, await server.callTool("platform-get_skill", { name: "test-skill" }));
+  test.eq({ content: [{ type: "text", text: prompt.messages[0].content.text }] }, await server.callTool("platform-get_skill", { name: "test-skill", file: "SKILL.md" }));
+  test.eq({ content: [{ type: "text", text: "Details of the test skill.\n" }] }, await server.callTool("platform-get_skill", { name: "test-skill", file: "references/details.md" }));
+  test.eqPartial({ isError: true, content: [{ text: /^File 'references\/binary.bin' of skill 'test-skill' is not a text file/ }] }, await server.callTool("platform-get_skill", { name: "test-skill", file: "references/binary.bin" }));
+  test.eq({ isError: true, content: [{ type: "text", text: "Skill 'test-skill' has no file '../../moduledefinition.yml'" }] }, await server.callTool("platform-get_skill", { name: "test-skill", file: "../../moduledefinition.yml" }));
+  test.eqPartial({ isError: true, content: [{ text: /^Invalid arguments for tool 'platform-get_skill'/ }] }, await server.callTool("platform-get_skill", { name: "no-such-skill" }));
+}
+
+async function testSkills() {
+  //Skills are collected ordered by module name and then by key, with their path resolved and ending with a slash
+  test.eq([
+    { name: "mod_a:a-skill", module: "mod_a", skillName: "a-skill", addToServers: ["mod_a:customers", "mod_b:other"], path: "mod::mod_a/skills/a/" },
+    { name: "mod_a:b-skill", module: "mod_a", skillName: "b-skill", addToServers: ["mod_a:customers"], path: "mod::mod_a/data/b/" },
+    { name: "mod_b:a-skill", module: "mod_b", skillName: "a-skill", addToServers: ["mod_a:customers"], path: "mod::mod_b/a/" }
+  ], collectMCPSkills([
+    { module: "mod_b", baseResourcePath: "mod::mod_b/moduledefinition.yml", mcpSkills: { "a-skill": { addToServers: ["mod_a:customers"], path: "a" } } },
+    {
+      module: "mod_a",
+      baseResourcePath: "mod::mod_a/moduledefinition.yml",
+      mcpSkills: {
+        "b-skill": { addToServers: ["customers"], path: "data/b/" },
+        "a-skill": { addToServers: ["customers", "mod_b:other"], path: "skills/a/" },
+        "no-path": { addToServers: ["customers"] } as unknown as { addToServers: string[]; path: string }, //invalid, reported by validation
+        "outside": { addToServers: ["customers"], path: "../mod_b/a/" }, //leaves the module, reported by validation
+        "absolute": { addToServers: ["customers"], path: "mod::mod_b/a/" }, //absolute paths are refused too, reported by validation
+        "storage": { addToServers: ["customers"], path: "storage::mod_a/skills/" }
+      }
+    }
+  ]));
+
+  const { mcpUrl } = await getMCPURLs();
+  const testSchema = wrd<WRDSchemaLike["webhare_testsuite:oidcschema"]>("webhare_testsuite:testschema");
+  const { accessToken } = await createFirstPartyToken(testSchema, "api", test.getUser("sysop").wrdId, { resource: mcpUrl });
+  const client = createMCPClient(mcpUrl, { bearerToken: accessToken });
+
+  //A server offering skills declares resources, prompts and the Skills extension, and its instructions point to get_skill
+  const initializeResult = await client.initialize();
+  test.eq({ tools: {}, resources: {}, prompts: {}, extensions: { "io.modelcontextprotocol/skills": {} } }, initializeResult.capabilities);
+  test.eq(/\n\nThis server offers skills: .*load the skill with that tool/, initializeResult.instructions);
+  test.assert(initializeResult.instructions?.includes("listed in the description of the platform-get_skill tool"));
+  test.eq({ resourceTemplates: [] }, await client.request("resources/templates/list"));
+
+  await verifyTestServerSkills(client);
+  await verifyTestServerSkills(await openMCPServer("webhare_testsuite:testserver", { user: test.getUser("sysop").wrdId }));
 }
 
 /** Run an authorization code flow like an MCP client does: requesting a token for the MCP server with the resource
@@ -928,6 +1145,7 @@ test.runTests([
   testMCPEndpoint,
   testToolsFromOtherModules,
   testInstructions,
+  testSkills,
   testAuthorizeWithResource,
   testMCPCli
 ]);

@@ -167,6 +167,92 @@ PUBLIC OBJECT FUNCTION ImportJS(STRING name)
 
 RECORD calljs_services;
 
+/// The JavaScript work session of the primary transaction, if it has JavaScript work open (BeginWork([ js := TRUE ]))
+OBJECT current_jswork;
+
+STRING FUNCTION GetCallJSServiceName(STRING servicename) {
+  RETURN IsDebugTagEnabled("calljs-alt") ? "platform:calljs-alt" : servicename;
+}
+
+/** A connection to the CallJS service that holds JavaScript work for the primary transaction. The service keeps a
+    worker reserved for us until Close() */
+STATIC OBJECTTYPE JSWorkSession <
+  OBJECT service;
+
+  MACRO NEW() {
+    STRING servicename := GetCallJSServiceName("platform:calljs");
+    this->service := __OpenSynchronousWebHareService(servicename, [ arguments := VARIANT[ [ alt := servicename LIKE "*-alt" ] ] ]);
+  }
+
+  PUBLIC MACRO BeginWork(STRING isolationlevel, STRING ARRAY mutexes) {
+    this->service->BeginJSWork(CELL[ isolationlevel, mutexes ], CELL[ auth := __auditcontext ]);
+  }
+
+  /// Run PostgreSQL protocol messages in the work, returns the backend messages
+  PUBLIC STRING FUNCTION RunPGMessages(STRING messages) {
+    RETURN DecodeBase64(this->service->RunPGMessages(EncodeBase64(messages)));
+  }
+
+  /** Commit the work
+      @return Result
+      @cell(record array) return.errors Commit errors, in the format of DoCommitWork. The work was rolled back
+      @cell(string) return.finisherror Error of a JavaScript finish handler that failed after the commit
+  */
+  PUBLIC RECORD FUNCTION CommitWork() {
+    RECORD result := this->service->CommitJSWork();
+    RECORD ARRAY errors;
+    FOREVERY(RECORD error FROM result.errors)
+      INSERT error INTO errors AT END;
+    RETURN CELL[ errors, result.finisherror ];
+  }
+
+  /** Roll back the work
+      @return Error of a JavaScript finish handler that failed after the rollback, if any
+  */
+  PUBLIC STRING FUNCTION RollbackWork() {
+    RETURN this->service->RollbackJSWork().finisherror;
+  }
+
+  PUBLIC BOOLEAN FUNCTION HasMutex(STRING mutexname) {
+    RETURN this->service->HasJSWorkMutex(mutexname);
+  }
+
+  PUBLIC BOOLEAN FUNCTION TryLockMutex(STRING mutexname, DATETIME wait_until) {
+    RETURN this->service->TryLockJSWorkMutex(mutexname, wait_until);
+  }
+
+  PUBLIC VARIANT FUNCTION Invoke(STRING lib, STRING name, VARIANT ARRAY args, RECORD hscontext, RECORD options) {
+    RETURN this->service->Invoke(lib, name, args, hscontext, options);
+  }
+
+  /// End the work (rolling it back if still open) and release the worker
+  PUBLIC MACRO Close() {
+    IF(current_jswork = this)
+      current_jswork := DEFAULT OBJECT;
+    IF(NOT ObjectExists(this->service))
+      RETURN;
+    TRY {
+      this->service->EndJSWork();
+    } CATCH (OBJECT e) {
+      //The work has ended, so this can only fail if the service went away. That rolls back anything still open
+    } FINALLY {
+      this->service->CloseService();
+      this->service := DEFAULT OBJECT;
+    }
+  }
+>;
+
+/** @private Open a JavaScript work session for the primary transaction (used by BeginWork([ js := TRUE ]) on native
+    HareScript). CallJS calls run in the session's work until it's closed */
+PUBLIC OBJECT FUNCTION __OpenJSWorkSession() {
+  IF(IsWasm())
+    THROW NEW Exception("JavaScript work sessions are not needed in WASM mode");
+  IF(ObjectExists(current_jswork))
+    THROW NEW Exception("A JavaScript work session is already open");
+  current_jswork := NEW JSWorkSession;
+  RETURN current_jswork;
+}
+
 /** @shoret Invoke a JavaScript function by name
     @long CallJS will directly invoke (and share any open transactions) with the function when running in a WASM HareScript engine or use a remote JS service when running under Native
          Optionally the lib_and__name parameter can be prefixed with options such as
@@ -217,7 +303,11 @@ PUBLIC VARIANT FUNCTION CallJS(VARIANT ARRAY args) __ATTRIBUTES__(VARARG) {
   IF(IsWasm())
     RETURN WaitForPromise(EM_Syscall("jsCall", CELL[ lib, name, args, hscontext, options ]));
 
-  STRING calljsservicename := IsDebugTagEnabled("calljs-alt") ? "platform:calljs-alt" : options.service;
+  //While the primary transaction has JavaScript work open, run calls in that work
+  IF(ObjectExists(current_jswork) AND options.service = "platform:calljs")
+    RETURN current_jswork->Invoke(lib, name, args, hscontext, options);
+
+  STRING calljsservicename := GetCallJSServiceName(options.service);
   OBJECT eventmanager, service;
 
   IF(CellExists(calljs_services, calljsservicename)) {

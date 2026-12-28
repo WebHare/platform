@@ -619,6 +619,12 @@
     <rtddoc rtdtype="http://www.webhare.dev/xmlns/basetestjs/defaultrtdtype" />
   </apply>
 
+  <!-- Gives files a different RTD type than their neighbours. basetestjs.siteprl.xml has the same rule -->
+  <apply>
+    <to type="file" pathmask="*rtdtype-testrichdoc*" />
+    <rtddoc rtdtype="http://www.webhare.net/xmlns/webhare_testsuite/testrichdoc" />
+  </apply>
+
   <apply>
     <to type="file" pathmask="/testpages/staticpage-en-gb" />
     <sitelanguage lang="en-GB" />

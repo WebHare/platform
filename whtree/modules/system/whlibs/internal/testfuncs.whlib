@@ -194,6 +194,45 @@ PUBLIC OBJECT FUNCTION TestThrowsLike(STRING mask, FUNCTION PTR testfunc, STRING
   THROW NEW TestFailException(annotation);
 }
 
+/** Tests if an async function throws an exception that matches a LIKE mask
+    @topic testframework/api
+    @public
+    @loadlib mod::system/lib/testframework.whlib
+    @param mask Like mask to test the exception's what() against
+    @param testfunc Async function to execute
+    @param annotation Message to display when the test fails
+    @return Promise for the thrown exception
+*/
+PUBLIC OBJECT ASYNC FUNCTION TestThrowsLikeAsync(STRING mask, FUNCTION PTR testfunc, STRING annotation DEFAULTSTO "") __ATTRIBUTES__(SKIPTRACE)
+{
+  TRY
+  {
+    VARIANT retval := AWAIT testfunc();
+    PRINT("Expected async test to throw, but it didn't\n");
+    IF(annotation != "")
+      Print("\nAnnotation: " || annotation || "\n");
+    PRINT(`Return value:\n` || AnyToString(retval, "tree:3"));
+  }
+  CATCH (OBJECT e)
+  {
+    IF (ToUppercase(e->what) NOT LIKE ToUppercase(mask))
+    {
+      IF(annotation != "")
+        Print("\nAnnotation: " || annotation || "\n");
+
+      PRINT("Expected an async throw with a what like '"||mask||"', but it threw: '"||e->what||"'\nTrace:\n");
+      FOREVERY (RECORD rec FROM e->trace)
+        PRINT("At " || rec.filename || "(" || rec.line || "," || rec.col || ") (" || rec.func || ")\n");
+      PRINT("\n");
+      Print(FormatHarescriptStackTrace(GetAsyncStackTrace()));
+      THROW NEW TestFailException(annotation);
+    }
+    RETURN e;
+  }
+  Print("\n" || FormatHarescriptStackTrace(GetAsyncStackTrace()));
+  THROW NEW TestFailException(annotation);
+}
+
 /** Waits until a promise fulfulls, and tests if it is rejected
     @topic testframework/api
     @public

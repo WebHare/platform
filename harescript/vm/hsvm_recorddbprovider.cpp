@@ -34,10 +34,8 @@ RecordDBTransactionDriver::RecordDBTransactionDriver(VirtualMachine *vm)
         // Fill the description structure
         description.supports_block_cursors = true;
         description.max_joined_tables = 1;
-        description.supports_single = false;
         description.supports_data_modify = true;
         description.supports_nulls = false;
-        description.needs_locking_and_recheck = false;
         description.fase2_locks_implicitly = false;
         description.needs_uppercase_names = true;
 }
@@ -222,17 +220,6 @@ unsigned RecordDBTransactionDriver::RetrieveNextBlock(CursorId id, VarId recarr)
 void RecordDBTransactionDriver::RetrieveFase2Records(CursorId /*id*/, VarId /*recarr*/, Blex::PodVector< Fase2RetrieveRow > &/*rowlist*/, bool/*last_fase2_req_in_block*/)
 {
         // Ignored; this db provider always returns all columns
-}
-
-LockResult RecordDBTransactionDriver::LockRow(CursorId /*id*/, VarId /*recarr*/, unsigned /*row*/)
-{
-        // Ignored; this db provider does not need locking
-        return LockResult::Unchanged;
-}
-
-void RecordDBTransactionDriver::UnlockRow(CursorId /*id*/, unsigned /*row*/)
-{
-        // Ignored; this db provider does not need locking
 }
 
 void RecordDBTransactionDriver::DeleteRecord(CursorId id, unsigned row)

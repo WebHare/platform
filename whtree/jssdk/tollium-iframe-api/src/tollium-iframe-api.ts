@@ -35,6 +35,26 @@ const screenQueue: Map<number, { id: number; resolve: (value: string) => void }>
 
 let lastFocusNode: HTMLElement | SVGElement | null = null;
 
+/** Whether we're sending the keyboard to the host, because a Tollium menu is open while we have focus */
+let capturingKeys = false;
+
+/* While a Tollium menu is open, the keyboard controls that menu. We keep the focus (so the page doesn't see a blur), but
+   intercept the key events before the page sees them and pass them to the host */
+function onCapturedKey(event: KeyboardEvent) {
+  if (!capturingKeys)
+    return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.type === "keydown")
+    postToHost({ tollium_iframe: "key", key: event.key, code: event.code, ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey, repeat: event.repeat });
+}
+
+/* Tollium doesn't see clicks in our iframe, so a click here closes the open menus */
+function onPressWhileCapturing() {
+  if (capturingKeys)
+    closeAllTolliumMenus();
+}
+
 function postToHost(message: GuestMessage) {
   if (setup?.stage !== "active" || !setup.origin) {
     outgoingQueue.push({ msg: message });
@@ -227,6 +247,11 @@ async function processMessage(msg: HostRuntimeMessage) {
       break;
     }
 
+    case "captureKeys": {
+      capturingKeys = msg.capture;
+      break;
+    }
+
     case "theme": {
       // The host changed the theme, dispatch the 'theme-change' event
       window.dispatchEvent(new CustomEvent("tollium-iframe-api:theme-change", { detail: { name: msg.name } }));
@@ -249,6 +274,10 @@ export function setupGuest<InitData = any>(
   setup = { init: init as GuestInitFunction<unknown> || null, endpoints: endpoints || null, stage: "waitfororigin", origin: null };
   window.addEventListener("message", onParentMessage);
   window.parent.postMessage({ tollium_iframe: "requestInit" } satisfies GuestMessage, "*");
+  for (const type of ["keydown", "keypress", "keyup"] as const)
+    window.addEventListener(type, onCapturedKey, true);
+  window.addEventListener("mousedown", onPressWhileCapturing, true);
+  window.addEventListener("touchstart", onPressWhileCapturing, true);
   window.addEventListener("focusin", event => {
     if (setup?.stage === "active" && setup.origin)
       window.parent.postMessage({ tollium_iframe: "focused" }, setup.origin);

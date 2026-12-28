@@ -1303,11 +1303,9 @@ PGSQLTransactionDriverBase::PGSQLTransactionDriverBase(HSVM *_vm, /*PGconn *_con
 {
         assumeblobsexist = Blex::GetEnvironVariable("WEBHARE_PGSQL_ASSUMEBLOBSEXIST") == "1";
         description.supports_block_cursors = false;
-        description.supports_single = true; // unused!!
         description.supports_data_modify = true;
         description.supports_nulls = true;
         description.supports_limit = true;
-        description.needs_locking_and_recheck = false;
         description.fase2_locks_implicitly = true;
         description.needs_uppercase_names = false;
         description.max_joined_tables = 0;
@@ -1320,6 +1318,11 @@ PGSQLTransactionDriverBase::~PGSQLTransactionDriverBase()
 
 void PGSQLTransactionDriverBase::PrepareForQuery()
 {
+}
+
+void PGSQLTransactionDriverBase::SetRemoteMode(bool)
+{
+        HSVM_ThrowException(*vm, "This PostgreSQL transaction doesn't support running its queries in a JavaScript transaction");
 }
 
 std::string_view PGSQLTransactionDriverBase::ReadResultCell(std::unique_ptr< QueryResult > &resultset, unsigned row, unsigned col)
@@ -2051,18 +2054,6 @@ void PGSQLTransactionDriverBase::RetrieveFase2Records(CursorId id, VarId recarr,
             rowlist[i].lockresult = lockresults[i];
 }
 
-LockResult PGSQLTransactionDriverBase::LockRow(CursorId, VarId, unsigned)
-{
-        // No locking in this driver
-        throw std::logic_error("locking not needed in PostgreSQL driver");
-}
-
-void PGSQLTransactionDriverBase::UnlockRow(CursorId, unsigned)
-{
-        // No locking in this driver
-        throw std::logic_error("locking not needed in PostgreSQL driver");
-}
-
 void PGSQLTransactionDriverBase::DeleteRecord(CursorId id, unsigned row)
 {
         QueryData &querydata = *queries.Get(id);
@@ -2308,6 +2299,19 @@ void PGSQL_SetWorkOpen(HSVM *hsvm)
         driver->SetWorkOpen(HSVM_BooleanGet(hsvm, HSVM_Arg(1)));
 }
 
+void PGSQL_SetRemoteMode(HSVM *hsvm)
+{
+        int32_t transid = HSVM_IntegerGet(hsvm, HSVM_Arg(0));
+        auto driver = dynamic_cast< PGSQLTransactionDriverBase *>(GetVirtualMachine(hsvm)->GetSQLSupport().GetTransaction(transid));
+        if (!driver)
+        {
+                HSVM_ThrowException(hsvm, "The specified transaction is not a PostgreSQL transaction");
+                return;
+        }
+
+        driver->SetRemoteMode(HSVM_BooleanGet(hsvm, HSVM_Arg(1)));
+}
+
 void PGSQL_SetAllowWriteErrorDelay(HSVM *hsvm)
 {
         int32_t transid = HSVM_IntegerGet(hsvm, HSVM_Arg(0));
@@ -2444,6 +2448,7 @@ void PGSQLRegisterSharedFunctions(HSVM_RegData *regdata) {
         HSVM_RegisterMacro(regdata, "__PGSQL_CLOSE:::I", PGSQL_Close);
         HSVM_RegisterFunction(regdata, "__PGSQL_EXEC::V:ISVAIABB", PGSQL_Exec);
         HSVM_RegisterMacro(regdata, "__PGSQL_SETWORKOPEN:::IB", PGSQL_SetWorkOpen);
+        HSVM_RegisterMacro(regdata, "__PGSQL_SETREMOTEMODE:::IB", PGSQL_SetRemoteMode);
         HSVM_RegisterMacro(regdata, "__PGSQL_SETALLOWWRITEERRRORDELAY:::IB", PGSQL_SetAllowWriteErrorDelay);
         HSVM_RegisterFunction(regdata, "__PGSQL_GETWORKOPEN::B:I", PGSQL_GetWorkOpen);
         HSVM_RegisterFunction(regdata, "__PGSQL_GETDEBUGSETTINGS::R:I", PGSQL_GetDebugSettings);

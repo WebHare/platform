@@ -33,13 +33,17 @@ class BLEXLIB_PUBLIC EventServer
                 Blex::DateTime expires;
         };
 
+        /** Messages are sent without holding the lock, while other threads may remove them from their group. So everyone using
+            a message shares its ownership, and a message may not be changed anymore after it has been added to a group */
+        typedef std::shared_ptr< Message const > MessagePtr;
+
         struct Group
         {
                 std::string groupid;
 
                 std::map< WebServer::Connection *, uint64_t > listeners;
 
-                std::map< uint64_t, Message > messages;
+                std::map< uint64_t, MessagePtr > messages;
         };
 
         struct Connection
@@ -69,9 +73,9 @@ class BLEXLIB_PUBLIC EventServer
 
         void HandleTimeout(WebServer::Connection *webcon);
         void DistributeMessage(Message &message, std::string const &groupid, std::string const &encoded_data, Blex::DateTime const &now);
-        void SendMessages(WebServer::Connection *conn, std::vector< Message const * > const &messages, uint64_t sentid, uint64_t lastid, bool async_close, bool iseventsource);
+        void SendMessages(WebServer::Connection *conn, std::vector< MessagePtr > const &messages, uint64_t sentid, uint64_t lastid, bool async_close, bool iseventsource);
 
-        void GatherMessages(LockedData::WriteRef &lock, std::vector< std::pair< std::string, uint64_t > > const &groupids, Blex::DateTime const &now, std::vector< Message const * > *messages);
+        void GatherMessages(LockedData::WriteRef &lock, std::vector< std::pair< std::string, uint64_t > > const &groupids, Blex::DateTime const &now, std::vector< MessagePtr > *messages);
         Message * FindFirstMessage(LockedData::WriteRef &lock, std::string const &groupid, uint64_t minid, Blex::DateTime const &now);
 
     public:

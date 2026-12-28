@@ -6,6 +6,7 @@
 //---------------------------------------------------------------------------
 
 #include "hsvm_pgsql_native.h"
+#include "hsvm_pgsql_protocol.h"
 #include <harescript/vm/hsvm_context.h>
 #include <harescript/vm/hsvm_sqlinterface.h>
 #include <harescript/vm/errors.h>
@@ -65,6 +66,7 @@ PGSQLNativeTransactionDriver::PGSQLNativeTransactionDriver(HSVM *_vm, PGconn *_c
 : PGSQLTransactionDriverBase(_vm, options)
 , conn(_conn)
 , prepared_statements_counter(0)
+, remote(false)
 , isworkopen(false)
 {
         PQsetNoticeReceiver(conn, &NoticeReceiverCallback, this);
@@ -90,6 +92,66 @@ bool PGSQLNativeTransactionDriver::IsWorkOpen()
 void PGSQLNativeTransactionDriver::SetWorkOpen(bool open)
 {
         isworkopen = open;
+}
+
+void PGSQLNativeTransactionDriver::SetRemoteMode(bool newremote)
+{
+        if (newremote == remote)
+            return;
+
+        // Process the results of queries still in flight on the current connection first
+        AwaitPendingQueries();
+
+        if (newremote)
+        {
+                if (vm->is_unwinding) // a pending query failed, stay on our own connection
+                    return;
+        }
+        else
+        {
+                // Always go back to our own connection, also when a pending result reported an error (the JavaScript
+                // work is gone after this, so its results can't be processed anymore)
+                remote_result.reset();
+        }
+
+        PQ_PRINT("Switching to " << (newremote ? "remote" : "local") << " mode");
+        remote = newremote;
+}
+
+std::unique_ptr< QueryResult > PGSQLNativeTransactionDriver::ExecRemoteQuery(Query &query, std::string const &querystr, bool asyncresult)
+{
+        /* Prepared statements aren't used, they only exist on the connection that prepared them. Results arrive
+           synchronously, they're kept in remote_result until GetLastResult picks them up so errors are reported at
+           the same moment as for queries on our own connection
+        */
+        BuildExtendedQueryMessages(query, querystr, std::string(), true);
+
+        PQ_PRINT("Execute remote" << (asyncresult ? " async" : "") << " query: " << querystr);
+
+        HSVM_OpenFunctionCall(*vm, 2);
+        HSVM_IntegerSet(*vm, HSVM_CallParam(*vm, 0), sqllib_transid);
+        HSVM_StringSet(*vm, HSVM_CallParam(*vm, 1), query.fullquerybuf.begin(), query.fullquerybuf.end());
+
+        const HSVM_VariableType args[2] = { HSVM_VAR_Integer, HSVM_VAR_String };
+        HSVM_VariableId retval = HSVM_CallFunction(*vm, "wh::dbase/postgresql.whlib", "__SendRemotePGMessages", HSVM_VAR_String, 2, args);
+        if (!retval)
+            return std::unique_ptr< QueryResult >(); // exception was thrown
+
+        char const *begin, *end;
+        HSVM_StringGet(*vm, retval, &begin, &end);
+        unsigned len = end - begin;
+        char *data = static_cast< char * >(malloc(len ? len : 1));
+        if (!data)
+            throw std::bad_alloc();
+        std::copy(begin, end, data);
+        HSVM_CloseFunctionCall(*vm);
+
+        // ProtocolQueryResult takes ownership of data
+        remote_result.reset(new ProtocolQueryResult(data, len));
+
+        if (asyncresult)
+            return std::unique_ptr< QueryResult >();
+        return GetLastResult().first;
 }
 
 std::unique_ptr< QueryResult > PGSQLNativeTransactionDriver::ExecQuery(Query &query, bool asyncresult)
@@ -143,7 +205,7 @@ std::unique_ptr< QueryResult > PGSQLNativeTransactionDriver::ExecQuery(Query &qu
         std::string hash = sha1.FinalizeHash().stl_str();
 
         PreparedStatement &prep = prepared_statements[hash];
-        if (prep.use < 16 && (query.querystr.compare(0, 7, "SELECT "sv) == 0 || query.querystr.compare(0, 7, "INSERT "sv) == 0) && logprefix.empty())
+        if (!remote && prep.use < 16 && (query.querystr.compare(0, 7, "SELECT "sv) == 0 || query.querystr.compare(0, 7, "INSERT "sv) == 0) && logprefix.empty())
         {
                 if (++prep.use == 16)
                 {
@@ -192,6 +254,9 @@ std::unique_ptr< QueryResult > PGSQLNativeTransactionDriver::ExecQuery(Query &qu
                 else
                     return std::unique_ptr< QueryResult >();
         }
+
+        if (remote)
+            return ExecRemoteQuery(query, logprefix.empty() ? query.querystr : logprefix + query.querystr, asyncresult);
 
         int res = 0;
         if (!prep.name.empty() && logprefix.empty())
@@ -399,6 +464,16 @@ bool PGSQLNativeTransactionDriver::CancelAndDiscardResults()
 
 std::pair< std::unique_ptr< QueryResult >, bool > PGSQLNativeTransactionDriver::GetLastResult()
 {
+        if (remote)
+        {
+                std::unique_ptr< QueryResult > res = std::move(remote_result);
+                if (!res)
+                    return std::make_pair(std::unique_ptr< QueryResult >(), false);
+                if (!CheckProtocolResultStatus(res))
+                    return std::make_pair(std::unique_ptr< QueryResult >(), true);
+                return std::make_pair(std::move(res), false);
+        }
+
         std::unique_ptr< NativeQueryResult > lastres;
         bool goterror = false;
 

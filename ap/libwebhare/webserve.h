@@ -33,7 +33,10 @@ enum StatusCodes
         StatusNotFound=404,
         StatusMethodNotAllowed=405,
         StatusRequestTimeout=408,
+        StatusRequestEntityTooLarge=413,
+        StatusRequestURITooLong=414,
         StatusRangeNotSatisfiable=416,
+        StatusRequestHeaderFieldsTooLarge=431,
         StatusInternalError=500,
         StatusServiceUnavailable=503
 };

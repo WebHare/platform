@@ -42,6 +42,23 @@ types:
     dynamicExecution:
       onRenderContent: mod::webhare_testsuite/webdesigns/basetestjs/pages/jsrendered.ts#renderAuthTestPage
 
+  base_test.previewrendered:
+    metaType: dataFile
+    title: WTS data file with a preview renderer
+    clone: onDraft
+    onRenderPreview: mod::webhare_testsuite/webdesigns/basetestjs/pages/preview.ts#renderTestPreview
+    members:
+      text:
+        type: string
+      previewPage:
+        type: whfsRef
+
+  base_test.previewrendered_upload:
+    metaType: upload
+    title: WTS upload with both a preview renderer and a browserPreview
+    browserPreview: /.wh/common/preview/direct.shtml
+    onRenderPreview: mod::webhare_testsuite/webdesigns/basetestjs/pages/preview.ts#renderTestUploadPreview
+
 apply:
   - comment: Configure widgets. We need this rule so basetest webdesign can also run base_test.testsuite_rtd_ts files
     to:

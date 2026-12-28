@@ -24,6 +24,50 @@ export type MCPToolDefinition = {
   annotations?: MCPToolAnnotations;
 };
 
+/** A file of a skill, as listed in the Skills extension */
+export type MCPSkillFile = {
+  uri: string;
+  /** sha256:<lowercase hex> */
+  digest: string;
+  size: number;
+};
+
+/** A skill as listed by skills/list and returned by skills/get */
+export type MCPSkill = {
+  /** URI of the skill's SKILL.md */
+  uri: string;
+  /** The YAML frontmatter of SKILL.md, as an object */
+  frontmatter: { name: string; description: string;[key: string]: unknown };
+  /** All files of the skill, including SKILL.md */
+  resources: MCPSkillFile[];
+};
+
+/** A resource as listed by resources/list */
+export type MCPResource = {
+  uri: string;
+  name: string;
+  title?: string;
+  description?: string;
+  mimeType?: string;
+  size?: number;
+};
+
+/** Contents of a resource as returned by resources/read */
+export type MCPResourceContents = { uri: string; mimeType?: string } & ({ text: string } | { blob: string });
+
+/** A prompt as listed by prompts/list */
+export type MCPPrompt = {
+  name: string;
+  title?: string;
+  description?: string;
+};
+
+/** Result of prompts/get */
+export type MCPPromptResult = {
+  description?: string;
+  messages: Array<{ role: "user" | "assistant"; content: { type: "text"; text: string } }>;
+};
+
 /** Name and version of an MCP client or server */
 export type MCPImplementation = {
   name: string;
@@ -203,6 +247,70 @@ export class MCPClient {
       cursor = page.nextCursor;
     } while (cursor);
     return tools;
+  }
+
+  /** List the resources offered by the server. WebHare's MCP servers offer the files of their skills as resources */
+  async listResources(): Promise<MCPResource[]> {
+    const resources: MCPResource[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.request<{ resources: MCPResource[]; nextCursor?: string }>("resources/list", cursor ? { cursor } : undefined);
+      resources.push(...page.resources);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return resources;
+  }
+
+  /** Read a resource
+   * @param uri - URI of the resource
+   * @returns The resource's contents. Text resources have a text, others a base64 encoded blob
+   * @throws MCPProtocolError if the resource doesn't exist (code -32002 on WebHare's MCP servers)
+   */
+  async readResource(uri: string): Promise<MCPResourceContents[]> {
+    return (await this.request<{ contents: MCPResourceContents[] }>("resources/read", { uri })).contents;
+  }
+
+  /** List the prompts offered by the server. WebHare's MCP servers offer every skill as a prompt */
+  async listPrompts(): Promise<MCPPrompt[]> {
+    const prompts: MCPPrompt[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.request<{ prompts: MCPPrompt[]; nextCursor?: string }>("prompts/list", cursor ? { cursor } : undefined);
+      prompts.push(...page.prompts);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return prompts;
+  }
+
+  /** Get a prompt
+   * @param name - Name of the prompt
+   * @param args - Arguments for the prompt, if it takes any
+   * @throws MCPProtocolError if the prompt doesn't exist
+   */
+  async getPrompt(name: string, args?: Record<string, string>): Promise<MCPPromptResult> {
+    return await this.request<MCPPromptResult>("prompts/get", { name, ...(args ? { arguments: args } : {}) });
+  }
+
+  /** List the skills offered by the server, using the Skills extension (skills/list). Check that the server declares the
+   * extension (io.modelcontextprotocol/skills in serverInfo.capabilities.extensions) before using this
+   */
+  async listSkills(): Promise<MCPSkill[]> {
+    const skills: MCPSkill[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.request<{ skills: MCPSkill[]; nextCursor?: string }>("skills/list", cursor ? { cursor } : undefined);
+      skills.push(...page.skills);
+      cursor = page.nextCursor;
+    } while (cursor);
+    return skills;
+  }
+
+  /** Get a skill using the Skills extension (skills/get). Read its files with {@link readResource}
+   * @param uri - URI of the skill's SKILL.md
+   * @throws MCPProtocolError (code -32602) if the server has no such skill
+   */
+  async getSkill(uri: string): Promise<MCPSkill> {
+    return (await this.request<{ skill: MCPSkill }>("skills/get", { uri })).skill;
   }
 
   /** Call a tool. A failing tool returns a result with isError set, it doesn't throw

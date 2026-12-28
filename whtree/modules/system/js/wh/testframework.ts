@@ -37,6 +37,7 @@ export {
   canClick as canClick,
   canClick as isElementClickable,
   click as click,
+  doubleClick,
   sendMouseGesture as sendMouseGesture,
   getValidatedElementFromPoint as getValidatedElementFromPoint,
   startExternalFileDrag,

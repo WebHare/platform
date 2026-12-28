@@ -95,6 +95,8 @@ export interface CSPContentType {
   filetype: {
     blobiscontent: boolean;
     browserpreview: string;
+    /** TypeScript function that renders the Publisher preview of files of this type */
+    onrenderpreview: string;
     capturesubpaths: boolean;
     extensions: string[];
     generatepreview: boolean;

@@ -83,6 +83,8 @@ export default class ObjIFrame extends ComponentBase {
   private postQueue: HostRuntimeMessage[] | null = [];
   /** Abort signal set up by onload events so we can cancel them if we change our mind */
   private abortLastLoad: AbortController | null = null;
+  /** Whether we asked the guest to send us its key events because a menu is open */
+  private capturingKeys = false;
 
   constructor(parentcomp: ToddCompBase, data: IframeAttributes) {
     super(parentcomp, data);
@@ -284,6 +286,9 @@ export default class ObjIFrame extends ComponentBase {
 
   gotIFrameLoad() {
     this.loaded = true;
+    //A new document is loaded. Until it sends us a requestInit, we don't know if it can capture keys
+    menus.setIframeKeyCapture(this.iframe, null);
+    this.capturingKeys = false;
     this.postQueuedMessages(true);
 
     try {
@@ -344,6 +349,17 @@ export default class ObjIFrame extends ComponentBase {
       }
 
       case "requestInit": {
+        //The guest runs @webhare/tollium-iframe-api, so it can send us its keys while a menu is open and keep the focus
+        menus.setIframeKeyCapture(this.iframe, {
+          start: () => {
+            this.capturingKeys = true;
+            this.postTypedMessage({ tollium_iframe: "captureKeys", capture: true });
+          },
+          stop: () => {
+            this.capturingKeys = false;
+            this.postTypedMessage({ tollium_iframe: "captureKeys", capture: false });
+          }
+        });
         this.postTypedMessage({ tollium_iframe: "init", initdata: this.initdata });
         if (this.postQueue) {
           this.postQueue.forEach(m => this.postTypedMessage(m));
@@ -413,8 +429,8 @@ export default class ObjIFrame extends ComponentBase {
       }
 
       case "contextMenu": {
-        const menu = this.owner.getComponent(msg.name) ?? this.owner.getComponent(`${this.owner.screenname}:${msg.name}`);
-        if (!(menu instanceof ObjMenuItem))
+        const menu = this.getMenu(msg.name);
+        if (!menu)
           return;
 
         const iframepos = this.node!.getBoundingClientRect();
@@ -438,9 +454,39 @@ export default class ObjIFrame extends ComponentBase {
         return;
       }
 
+      case "key": { //a key pressed in the guest while it lets the open menu handle the keyboard
+        if (!this.capturingKeys) //a late key after the menu closed, or the guest wasn't asked to capture
+          return;
+        this.iframe.dispatchEvent(new KeyboardEvent("keydown", {
+          key: msg.key,
+          code: msg.code,
+          ctrlKey: msg.ctrlKey,
+          shiftKey: msg.shiftKey,
+          altKey: msg.altKey,
+          metaKey: msg.metaKey,
+          repeat: msg.repeat,
+          bubbles: true,
+          cancelable: true
+        }));
+        return;
+      }
+
       default: //verify we don't miss any new message types (msg is never if all cases are handled, then cast it back to HostRuntimeMessage)
         console.error(`Unsupported tollium_iframe type '${(msg satisfies never as GuestMessage).tollium_iframe}'`);
     }
+  }
+
+  /** Find a menu the iframe refers to by name. The iframe may be in an embedded screen, whose components are prefixed
+      with that screen's name instead of the frame's screen name, so also look for the name next to the iframe's own */
+  getMenu(name: string): ObjMenuItem | null {
+    const ownPrefix = this.name.includes(":") ? this.name.slice(0, this.name.lastIndexOf(":") + 1) : "";
+    for (const candidate of [name, ownPrefix + name, `${this.owner.screenname}:${name}`]) {
+      const menu = this.owner.getComponent(candidate);
+      if (menu instanceof ObjMenuItem)
+        return menu;
+    }
+    console.error(`IFrame '${this.name}' requested unknown menu '${name}'`);
+    return null;
   }
 
   handleWindowMessage = (event: MessageEvent) => {
@@ -469,8 +515,8 @@ export default class ObjIFrame extends ComponentBase {
         break;
 
       case "contextmenu": {
-        const menu = this.owner.getComponent(data.name) ?? this.owner.getComponent(`${this.owner.screenname}:${data.name}`);
-        if (!(menu instanceof ObjMenuItem))
+        const menu = this.getMenu(data.name);
+        if (!menu)
           return;
 
         const iframepos = this.node!.getBoundingClientRect();

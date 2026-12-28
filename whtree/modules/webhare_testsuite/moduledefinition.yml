@@ -43,6 +43,8 @@ backendServices:
     onCreateClient: js/demoservice.ts#openDemoService
   controlleddemoservice:
     onCreateController: js/demoservice.ts#createDemoMain
+  linkecho:
+    onCreateController: tests/tollium/comm/lib/linkecho.ts#createLinkEchoService
 
 openApiServices:
   testservice:
@@ -179,6 +181,11 @@ mcpInstructions:
   elsewhere:
     addToServers: [nosuchmodule:nosuchserver]
     instructions: "These instructions are for a server that doesn't exist, so no server returns them."
+
+mcpSkills:
+  test-skill: # tests/wrd/nodejs/test_mcp.ts
+    addToServers: [testserver]
+    path: data/mcp-skills/test-skill/
 
 pxlEvents:
   aa:

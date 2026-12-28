@@ -110,6 +110,40 @@ Code that runs in other processes of the running WebHare (services and the webse
 binaries. Testing that requires installing the build (see above). `WHBUILD_DEBUG=1` also selects the debug build for
 `wh execbuilt` and `wh usebuiltwasm`.
 
+## Building a git worktree or second checkout
+
+`wh make` builds the sources of the checkout its `wh` belongs to, not those in the current directory. The `wh` of your
+WebHare (eg. through runkit) builds the WebHare's own checkout, even when run from inside a worktree.
+
+1. Initialize the submodules in the worktree first: `git submodule update --init` (`vendor/libxml2`, `vendor/njs`, ...).
+1. Run the worktree's own `whtree/bin/wh make`, without `WEBHARE_DIR` and `WEBHARE_CHECKEDOUT_TO` from another
+   checkout in the environment. Set the build directory explicitly. By default it is
+   `<parent of the checkout>/whbuild/release-<checkout dirname>`, which for a worktree is a new `whbuild` directory
+   inside the worktrees folder, so the shared ccache and download cache aren't used:
+
+   ```bash
+   cd <worktree>
+   export WHBUILD_BUILDROOT=<directory containing the main checkout>/whbuild
+   export WEBHARE_BUILDDIR=$WHBUILD_BUILDROOT/release-<worktree name>
+   env -u WEBHARE_DIR -u WEBHARE_CHECKEDOUT_TO whtree/bin/wh make
+   ```
+
+1. Check that the build log's `Compile...` lines show the worktree's paths.
+1. Use a separate build directory for each checkout. The dependency files store absolute source paths, so a build
+   directory that was built from another checkout isn't rebuilt correctly when you switch checkouts. Objects from both
+   checkouts get linked together, and the binaries can crash on startup (eg. a segfault in `HareScript::VarMemory`).
+   If that happened, delete the build directory and build again.
+
+To run the worktree's binaries against your running WebHare, use the WebHare's `wh` with that build directory:
+`WEBHARE_BUILDDIR=<build dir> wh execbuilt runscript ...`, or `WEBHARE_BUILDDIR=<build dir> wh usebuiltwasm wh runwasm
+...`. HareScript and TypeScript code still comes from the WebHare's own checkout:
+
+- `mod::` paths resolve to the running WebHare's modules. Setting `WEBHARE_DIR` doesn't change that.
+- A script run by its disk path can't use relative paths such as `Resolve()`.
+
+So a test that the worktree changes runs in its old version. Copy the new test code into a scratch script and run
+that, or leave the test to CI.
+
 ## Verifying
 
 1. Run `wh make` and check that it ends without `Make failed`. Fix compiler warnings in code you touched.

@@ -359,23 +359,6 @@ void SubQuery::ReadAndCache()
         }
 }
 
-LockResult SubQuery::LockRow()
-{
-        if (trans)
-            return trans->LockRow(cursorid, rec_array, block_pos);
-        else
-        {
-                // What to do in record array case?
-                return LockResult::Unchanged;
-        }
-}
-
-void SubQuery::UnlockRow()
-{
-        if (trans)
-            trans->UnlockRow(cursorid, block_pos);
-}
-
 void SubQuery::DeleteRow()
 {
         if (trans)
@@ -449,7 +432,6 @@ OpenQuery::OpenQuery(VirtualMachine *_vm, DatabaseTransactionDriverInterface::Cu
         in_fase2 = false;
         limitcounter = -1;
         use_blocks = false;
-        fase2needslock = false;
         fase2_locks_implicitly = false;
         locked = false;
 }
@@ -625,9 +607,6 @@ void OpenQuery::Open(QueryDefinition &querydef, std::vector<VarId> &_values)
 
         if (cursortype != DatabaseTransactionDriverInterface::Select)
         {
-                fase2needslock = subqueries[0].GetTransaction() && subqueries[0].GetTransaction()->description.needs_locking_and_recheck;
-                if (fase2needslock)
-                    use_blocks = false;
                 fase2_locks_implicitly = subqueries[0].GetTransaction() && subqueries[0].GetTransaction()->description.fase2_locks_implicitly;
         }
 }
@@ -812,57 +791,14 @@ QueryActions::_type OpenQuery::GetNextAction()
                         evaluated_where_ok = true;
                 }
 
-                /* 5 entry possibilities here:
-                   1: just did fase1, result: false             (in_fase2 == false, locked = false, evaluated_where_ok == false)
+                /* 3 entry possibilities here:
+                   1: just did fase1, result: false             (in_fase2 == false, evaluated_where_ok == false)
                         we advance the cursor (stop at block boundary, then move to do fase2 for all in the current block)
-                   2: just did fase1, result: true              (in_fase2 == false, locked = false, evaluated_where_ok == true)
-                        if fase2needslock, we lock the row, then (unchanged) move to fase2/(changed) reevaluate/(removed) advance the cursor (stop at block boundary, then move to do fase2 for all in the current block)
-                        else we mark the row for fase 2.
-                   3: just did locked-fase1, result: false      (in_fase2 == false, locked = true, evaluated_where_ok == false, fase2needslock == true)
-                        we unlock, advance the cursor to block boundary, then move to do fase2 for all in the current block
-                   4: just did locked-fase2, result: true       (in_fase2 == false, locked = true, evaluated_where_ok == true, fase2needslock == true)
+                   2: just did fase1, result: true              (in_fase2 == false, evaluated_where_ok == true)
                         we mark the row for fase 2.
-                   5: just did fase2                            (in_fase2 == true)
-                        we unlock if not deleted or updated */
+                   3: just did fase2                            (in_fase2 == true) */
                 if (!in_fase2)
                 {
-                        if (fase2needslock)
-                        {
-                                if (!locked)
-                                {
-                                        if (evaluated_where_ok)
-                                        {
-                                                // Try to lock the current row
-                                                switch (sq0.LockRow())
-                                                {
-                                                case LockResult::Unchanged:
-                                                    {
-                                                            // Inv: evaluated_where_ok == true
-                                                            locked = true;
-                                                            // Add this to fase2 set (use_blocks is false, so fase2 will be entered immediately)
-                                                    } break;
-                                                case LockResult::Changed:
-                                                    {
-                                                            locked = true;
-                                                            want_fase_1 = true;
-                                                            continue;
-                                                    }
-                                                default:// equals DatabaseTransactionDriverInterface::Removed:
-                                                    evaluated_where_ok = false;
-                                                }
-                                        }
-                                }
-                                else
-                                {
-                                        // We're locked, unlock if this row is not necessary
-                                        if (!evaluated_where_ok)
-                                        {
-                                                sq0.UnlockRow();
-                                                locked = false;
-                                        }
-                                }
-                        }
-
                         if (evaluated_where_ok)
                         {
                                 // Just did fase1, it was a match. Add to matching rows
@@ -891,15 +827,6 @@ QueryActions::_type OpenQuery::GetNextAction()
                                         want_fase_1 = true;
                                         continue;
                                 }
-                        }
-                }
-                else
-                {
-                        // We just got back from a fase2 evaluation. Unlock if it didn't do that
-                        if (fase2needslock && locked)
-                        {
-                                sq0.UnlockRow();
-                                locked = false;
                         }
                 }
 

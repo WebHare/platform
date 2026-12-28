@@ -16,6 +16,7 @@ import type { PreloadedCSS } from '@mod-tollium/web/ui/components/richeditor/int
 import type { SelectionMatch } from '@mod-tollium/web/ui/js/types';
 import type { ActionState, GetPlainTextMethod, GetPlainTextOptions, RTEContextMenuEvent, RTEWidget, TargetInfo } from '@mod-tollium/web/ui/components/richeditor/internal/types';
 import type StructuredEditor from '@mod-tollium/web/ui/components/richeditor/internal/structurededitor';
+import { SingleFileUploader, type UploadInstructions } from '@webhare/upload';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 require("@mod-tollium/web/ui/components/richeditor/richeditor.lang.json"); //TODO use our own language section.
@@ -118,7 +119,8 @@ export default class ObjRTE extends ComponentBase {
       bodyclass: data.bodyclass,
       csscode: data.csscode,
       propertiesaction: true,
-      onRenderEmbeddedObjects: instancerefs => this.renderEmbeddedObjects(instancerefs)
+      onRenderEmbeddedObjects: instancerefs => this.renderEmbeddedObjects(instancerefs),
+      onUploadImage: !data.structure || data.structure.blockstyles.some(style => "textstyles" in style && style.textstyles.includes("img")) ? (image, fileName) => this.uploadImage(image, fileName) : undefined
     };
 
     if (!this.rteoptions.structure) {
@@ -256,6 +258,16 @@ export default class ObjRTE extends ComponentBase {
   private async renderEmbeddedObjects(instancerefs: string[]): Promise<RTEWidget[]> {
     const result = await this.asyncRequest<{ widgets: RTEWidget[] }>("renderEmbeddedObjects", { instancerefs }, { modal: false });
     return result.widgets;
+  }
+
+  /** Upload an image added to the RTE through our server side component */
+  private async uploadImage(image: Blob, fileName: string): Promise<string> {
+    const uploader = new SingleFileUploader(image);
+    const instructions = await this.asyncRequest<UploadInstructions>("requestImageUpload", { manifest: uploader.manifest }, { modal: false });
+    const uploaded = await uploader.upload(instructions);
+    //'filename', not 'fileName': asyncRequest would send that as 'file_name'
+    const result = await this.asyncRequest<{ url: string }>("getUploadedImageURL", { token: uploaded.token, filename: fileName }, { modal: false });
+    return result.url;
   }
 
   doButtonClick(button: string, messagetag: string) {

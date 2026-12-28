@@ -234,8 +234,7 @@ test.runTests(
 
         // doubleclick should not crash (we used to target the embobj directly for doubleclicks, but that no longer works now since pointer events fix)
         test.assert(!test.canClick(embobj[2]));
-        test.click(embobj[0]);
-        test.click(embobj[0]);
+        test.doubleClick(embobj[0]);
         await test.wait("ui");
         test.assert(test.compByName('fragment1!rtdleft'));
         test.clickTolliumButton("OK");

@@ -294,9 +294,42 @@ MACRO TestChoiceInSequence()
 {
   // Problem was that CHOICE fields in a sequence had their tags overwritten, in this case
   // the [APPLICATION 19] tag of searchResRef was replaced by [APPLICATION 0] (bindRequest)
-  BLOB asn1_ldap := GetHarescriptResource("mod::system/whres/asn1/ldap.asn1");
+  // (the definitions are a subset of the LDAP (RFC 4511) ASN.1 module)
+  STRING asn1_ldap := `
+Test-Choice-In-Sequence DEFINITIONS
+        IMPLICIT TAGS ::=
+
+        BEGIN
+
+        LDAPMessage ::= SEQUENCE {
+                messageID       MessageID,
+                protocolOp      CHOICE {
+                        bindRequest     BindRequest,
+                        unbindRequest   UnbindRequest,
+                        searchResRef    SearchResultReference } }
+
+        MessageID ::= INTEGER (0 .. maxInt)
+
+        maxInt INTEGER ::= 2147483647
+
+        LDAPString ::= OCTET STRING
+
+        LDAPDN ::= LDAPString
+
+        LDAPURL ::= LDAPString
+
+        BindRequest ::= [APPLICATION 0] SEQUENCE {
+                version         INTEGER (1 .. 127),
+                name            LDAPDN }
+
+        UnbindRequest ::= [APPLICATION 2] NULL
+
+        SearchResultReference ::= [APPLICATION 19] SEQUENCE OF LDAPURL
+
+        END
+`;
   OBJECT asn1_parser := GetASN1Parser();
-  asn1_parser->ParseDocument(BlobToString(asn1_ldap));
+  asn1_parser->ParseDocument(asn1_ldap);
   OBJECT asn1_codec := GetASN1BERDecoder(asn1_parser->GetDescription());
 
   INTEGER msgid := 10;

@@ -147,5 +147,23 @@ test.runTests([
       "menu2:beforetoggle", "menu1:beforetoggle",
       "menu2:toggle", "menu1:toggle"
     ], events);
+  },
+
+  "Double click",
+  async function () {
+    test.getDoc().body.innerHTML = `<button id="target" type="button">Double click me</button>`;
+    const events: string[] = [];
+    for (const type of ["mousedown", "mouseup", "click", "dblclick"])
+      test.qR("#target").addEventListener(type, event => events.push(`${type}:${(event as MouseEvent).detail}`));
+
+    test.doubleClick("#target");
+    test.eq(["mousedown:1", "mouseup:1", "click:1", "mousedown:2", "mouseup:2", "click:2", "dblclick:2"], events);
+
+    // A doubleClick right after a click doesn't count that click as its first click
+    events.length = 0;
+    await test.sleep(150); //make sure the click below isn't counted as the third click of the previous doubleClick
+    test.click("#target");
+    test.doubleClick("#target");
+    test.eq(["mousedown:1", "mouseup:1", "click:1", "mousedown:1", "mouseup:1", "click:1", "mousedown:2", "mouseup:2", "click:2", "dblclick:2"], events);
   }
 ]);

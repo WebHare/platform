@@ -5,7 +5,7 @@ import { getIdCookieName } from "./cookie-support";
 import type { ServersideCookieOptions } from "@webhare/dompack/src/cookiebuilder";
 import { getSchemaSettings } from "@webhare/wrd/src/settings";
 import { updateURL } from "@webhare/std";
-import { openFolder } from "@webhare/whfs";
+import { openFolder, openSite } from "@webhare/whfs";
 import { whconstant_whfsid_webharebackend } from "@mod-system/js/internal/webhareconstants";
 export { getAuthSettings } from "./settings";
 
@@ -188,4 +188,42 @@ export function getAuthPageURL(url: string, vars?: Record<string, string>): URL 
     pathname: parsed.pathname !== '/' ? parsed.pathname.substring(1) : null,
     ...vars
   });
+}
+
+/** Joins a path to a URL, eliminating any double slash (similar to NodeJS path.join)
+ * @param baseurl - URL to join to
+ * @param path - Path to join. May not contain '.' or '..' segments in the path
+ * @returns Joined URL, with a single slash between both parts
+*/
+export function joinURL(baseurl: string, path: string) {
+  const pathtoks = path.match(/([^?#]*)(.*)/)!; //this will always return something
+  if (pathtoks[1].match(/(\/\/)|:/))
+    throw new Error(`Invalid path to merge with: ${path}`);
+  //look for any . or .. path segments
+  if (("/" + path + "/").match(/\/\.\.?\//))
+    throw new Error(`Invalid path to merge with: ${path}`);
+
+  if (baseurl.endsWith("/"))
+    baseurl = baseurl.substring(0, baseurl.length - 1);
+  return baseurl + (path.startsWith("/") ? path : "/" + path);
+}
+
+/** Resolve the loginPage of a wrdauth configuration to a URL
+ * @param loginPage - The loginPage setting: `currentsite::<path>` or `site::<sitename>/<path>`
+ * @param currentWebRoot - Webroot of the site the wrdauth configuration applies to
+ * @returns The URL of the login page
+ */
+export async function resolveLoginPageURL(loginPage: string, currentWebRoot: string): Promise<string> {
+  if (loginPage.startsWith("currentsite::")) // this might be the only remaining user in TS on currentsite:: and it's not really a resource path
+    return joinURL(currentWebRoot, loginPage.substring(13));
+
+  const targeted = loginPage.match(/^site::([^/]+)\/(.+)$/);
+  if (!targeted)
+    throw new Error(`Invalid loginPage '${loginPage}'`);
+
+  const site = await openSite(targeted[1]);
+  if (!site.webRoot)
+    throw new Error(`loginPage '${loginPage}' is not on a published website`);
+
+  return joinURL(site.webRoot, targeted[2]);
 }

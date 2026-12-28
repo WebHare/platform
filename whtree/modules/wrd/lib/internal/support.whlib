@@ -2,6 +2,7 @@
 
 LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::ipc.whlib";
+LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::money.whlib";
 LOADLIB "wh::regex.whlib";
 LOADLIB "wh::dbase/transaction.whlib";
@@ -766,6 +767,24 @@ STATIC OBJECTTYPE WRDEntityCommitHandler EXTEND TransactionFinishHandlerBase <
 
   PUBLIC INTEGER ARRAY datachanges;
 
+  /** Whether the work is run by JavaScript (BeginWork([ js := TRUE ]) in native mode). Entity and schema changes and
+      auto changesets are then forwarded to the JavaScript WRD finish handler, which processes them together with the
+      changes made by JavaScript. The rest (link checks, schema checks, settings changes) is still handled here */
+  BOOLEAN forwardtojs;
+
+  /// Schemas whose metadata changed while forwarding to JavaScript, to check them before commit
+  INTEGER ARRAY forwardedmetadataschemas;
+
+  MACRO NEW(BOOLEAN forwardtojs)
+  {
+    this->forwardtojs := forwardtojs;
+  }
+
+  VARIANT FUNCTION CallJSHandler(STRING method, VARIANT ARRAY args) __ATTRIBUTES__(VARARG)
+  {
+    RETURN CallJS("@webhare/wrd/src/finishhandler.ts#__callWRDFinishHandlerForHS", method, args);
+  }
+
   // ---------------------------------------------------------------------------
   //
   // Helper functions
@@ -805,7 +824,7 @@ STATIC OBJECTTYPE WRDEntityCommitHandler EXTEND TransactionFinishHandlerBase <
     IF (LENGTH(this->linkcheckedsettings) != 0)
       UpdateCheckedLinksForSettings(this->linkcheckedsettings);
     IF (this->metadatachanges) {
-      INTEGER ARRAY changedschemas := SELECT AS INTEGER ARRAY wrdschema FROM this->types WHERE metadatachanged GROUP BY wrdschema;
+      INTEGER ARRAY changedschemas := GetSortedSet((SELECT AS INTEGER ARRAY wrdschema FROM this->types WHERE metadatachanged) CONCAT this->forwardedmetadataschemas);
       FOREVERY (INTEGER wrdschema FROM changedschemas) {
         STRING ARRAY issues := CheckSchemaMetadata(wrdschema);
         IF (IsValueSet(issues))
@@ -859,6 +878,12 @@ STATIC OBJECTTYPE WRDEntityCommitHandler EXTEND TransactionFinishHandlerBase <
     FOREVERY(MACRO PTR onentitychange FROM this->onentitychanges)
       onentitychange(wrdschema, type, entityid, cellname);
 
+    IF (this->forwardtojs)
+    {
+      this->CallJSHandler("entity" || ToUppercase(Left(cellname, 1)) || Substring(cellname, 1), wrdschema, type, entityid);
+      RETURN DEFAULT RECORD;
+    }
+
     INTEGER tpos := this->GetTypePosition(wrdschema, type);
     IF(this->types[tpos].allinvalidated)
       RETURN DEFAULT RECORD;
@@ -904,17 +929,34 @@ STATIC OBJECTTYPE WRDEntityCommitHandler EXTEND TransactionFinishHandlerBase <
 
   PUBLIC MACRO EntityInvalidateAll(INTEGER wrdschema, INTEGER type)
   {
+    IF (this->forwardtojs)
+    {
+      this->CallJSHandler("entityInvalidateAll", wrdschema, type);
+      RETURN;
+    }
     this->types[this->GetTypePosition(wrdschema, type)].allinvalidated := TRUE;
   }
 
   PUBLIC MACRO MetadataChanged(INTEGER wrdschema)
   {
     this->metadatachanges := TRUE;
+    IF (this->forwardtojs)
+    {
+      IF (wrdschema NOT IN this->forwardedmetadataschemas)
+        INSERT wrdschema INTO this->forwardedmetadataschemas AT END;
+      this->CallJSHandler("schemaMetadataChanged", wrdschema);
+      RETURN;
+    }
     this->types[this->GetTypePosition(wrdschema, 0)].metadatachanged := TRUE;
   }
 
   PUBLIC MACRO SchemaNameChanged(INTEGER wrdschema)
   {
+    IF (this->forwardtojs)
+    {
+      this->CallJSHandler("schemaNameChanged", wrdschema);
+      RETURN;
+    }
     this->types[this->GetTypePosition(wrdschema, 0)].metadatachanged := TRUE;
     this->types[this->GetTypePosition(wrdschema, 0)].namechanged := TRUE;
   }
@@ -946,12 +988,21 @@ STATIC OBJECTTYPE WRDEntityCommitHandler EXTEND TransactionFinishHandlerBase <
 
   PUBLIC INTEGER FUNCTION GetAutoChangeset(INTEGER wrdschema)
   {
+    IF (this->forwardtojs)
+      RETURN this->CallJSHandler("getAutoChangeSet", wrdschema);
+
     RECORD pos := RecordLowerBound(this->auto_changesets, CELL[ wrdschema ], [ "wrdschema" ]);
     RETURN pos.found ? this->auto_changesets[pos.position].changeset : 0;
   }
 
   PUBLIC MACRO SetAutoChangeset(INTEGER wrdschema, INTEGER changeset)
   {
+    IF (this->forwardtojs)
+    {
+      this->CallJSHandler("setAutoChangeSet", wrdschema, changeset);
+      RETURN;
+    }
+
     RECORD pos := RecordLowerBound(this->auto_changesets, CELL[ wrdschema ], [ "wrdschema" ]);
     IF (pos.found)
       DELETE FROM this->auto_changesets AT pos.position;
@@ -967,7 +1018,7 @@ PUBLIC OBJECT FUNCTION GetWRDCommitHandler()
   OBJECT handler := trans->GetFinishHandler("wrd:entitycommithandler");
   IF (NOT ObjectExists(handler))
   {
-    handler := NEW WRDEntityCommitHandler;
+    handler := NEW WRDEntityCommitHandler(NOT IsWasm() AND trans->IsJSTransaction());
     trans->SetFinishHandler("wrd:entitycommithandler", handler);
   }
   RETURN handler;

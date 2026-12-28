@@ -101,6 +101,15 @@ class PGSQLNativeTransactionDriver : public PGSQLTransactionDriverBase
         bool CancelAndDiscardResults();
         std::pair< std::unique_ptr< QueryResult >, bool > GetLastResult();
 
+        /// Whether queries are sent to a JavaScript transaction instead of our own connection (see SetRemoteMode)
+        bool remote;
+
+        /// Result of the last query sent in remote mode that hasn't been retrieved yet
+        std::unique_ptr< QueryResult > remote_result;
+
+        /// Send a query to the JavaScript transaction
+        std::unique_ptr< QueryResult > ExecRemoteQuery(Query &query, std::string const &querystr, bool asyncresult);
+
     public:
         /// Initializes PG transaction
         PGSQLNativeTransactionDriver(HSVM *vm, PGconn *conn, Options const &options);
@@ -111,6 +120,7 @@ class PGSQLNativeTransactionDriver : public PGSQLTransactionDriverBase
 
         bool IsWorkOpen();
         void SetWorkOpen(bool open);
+        void SetRemoteMode(bool remote);
 
         bool isworkopen;
 };

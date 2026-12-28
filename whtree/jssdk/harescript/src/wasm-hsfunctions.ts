@@ -980,14 +980,17 @@ export function registerBaseFunctions(wasmmodule: WASMModule) {
     }
     scratchvar.dispose();
 
-    if (debugFlags.vmlifecycle && context.jobCachedWorker)
+    if (debugFlags.vmlifecycle)
       console.log(`[${vm.currentgroup}] Allocating job for ${JSON.stringify(var_mainscript.getString())}${context.jobCachedWorker ? ", using cached worker" : ", creating new worker"}`);
-    const worker = context.jobCachedWorker ?? new AsyncWorker({ ref: false });
+    const cachedWorker = context.jobCachedWorker;
+    //Take the cached worker out of the cache right away, or a job created before the cache is refilled would reuse it
+    context.jobCachedWorker = undefined;
+    const worker = cachedWorker ?? new AsyncWorker({ ref: false });
     const wasmHsvmPath = path.join(__filename, "../wasm-hsvm.ts");
-    if (context.jobCachedWorker) {
-      // init a new new worker into the cache, with a small delay
+    if (cachedWorker) {
+      // init a new worker into the cache, with a small delay
       setTimeout(() => {
-        if (context.jobCachedWorker) {
+        if (context.jobCacheEnabled && !context.jobCachedWorker) {
           if (debugFlags.vmlifecycle)
             console.log(`[${vm.currentgroup}] Preparing new cached job worker, preload scripts`, context.jobCachedPreloadLibs);
           context.jobCachedWorker = new AsyncWorker({ ref: false });

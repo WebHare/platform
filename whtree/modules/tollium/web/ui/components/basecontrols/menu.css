@@ -36,6 +36,26 @@
   inset: auto;
   margin: 0;
 }
+.wh-menulist-anchor
+{
+  position: fixed;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.wh-menulist--anchored:popover-open
+{
+  width: max-content;
+  max-width: calc(100vw - 8px);
+  max-height: calc(100vh - 8px);
+  position-try-fallbacks: flip-block;
+}
+.wh-menulist--anchored-submenu:popover-open
+{
+  /* If the menu doesn't fit above or below its anchor, center it vertically and let it overlap the anchor's row */
+  position-try-fallbacks: flip-inline, flip-block, flip-inline flip-block, right span-all, left span-all;
+}
 .wh-menu li.divider:before
 {
   display:inline;
@@ -46,16 +66,4 @@
 {
   cursor:default;
   color:rgb(152, 152, 152);
-}
-
-.wh-submenu-noscroll
-{
-  overflow-x: hidden;
-}
-
-.wh-menu-expose-for-measurement
-{
-  display: block !important;
-  position: absolute !important;
-  visibility: hidden !important;
 }

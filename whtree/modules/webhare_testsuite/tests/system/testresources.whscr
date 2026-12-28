@@ -111,7 +111,7 @@ MACRO TestGetResourceNameFromDiskPath()
   TestEq("mod::system/lib/tests/cluster.whlib", GetResourceNameFromDiskPath("mod::system/lib/tests/cluster.whlib"));
   TestEq("mod::system/lib/tests/cluster.whlib", GetResourceNameFromDiskPath("module::system/tests/cluster.whlib"));
   TestEq("mod::system/lib/tests/cluster.whlib", GetResourceNameFromDiskPath("moduleroot::system/lib/tests/cluster.whlib"));
-  TestEq("wh::asn1/ldap.asn1", GetResourceNameFromDiskPath("mod::system/whlibs/asn1/ldap.asn1"));
+  TestEq("wh::asn1/x509.asn1", GetResourceNameFromDiskPath("mod::system/whlibs/asn1/x509.asn1"));
   TestEq("site::a/b/test.whscr", GetResourceNameFromDiskPath("site::a/b/test.whscr"));
 }
 

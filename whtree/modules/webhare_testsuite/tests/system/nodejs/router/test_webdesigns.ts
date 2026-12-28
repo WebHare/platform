@@ -7,7 +7,7 @@ import { IncomingWebRequest } from "@webhare/router/src/request";
 import { getTidLanguage } from "@webhare/gettid";
 import { parseDocAsXML } from "@mod-system/js/internal/generation/xmlhelpers";
 import { litty, littyToString } from "@webhare/litty";
-import { backendConfig, buildInstance, buildRTD, buildWidget, ResourceDescriptor } from "@webhare/services";
+import { backendConfig, buildInstance, buildRTD, buildWidget, IntExtLink, ResourceDescriptor } from "@webhare/services";
 import type { } from "@mod-publisher/js/internal/plugins/gtmplugin.ts"; //make config["socialite:gtm"] work
 import { parseResponse, getWHConfig, getAsDoc, fetchPreviewAsDoc } from "@mod-webhare_testsuite/js/whfs";
 import { loadlib } from "@webhare/harescript";
@@ -646,6 +646,41 @@ async function testPageResponseJSRTD() {
   test.eq(["wh-widgetpreview"], jsWidgetJSSite.htmlClasses);
 }
 
+//A content link to a rich document renders with the RTD type of the content link's location, as if the document lived there
+async function testContentLinkRTDType() {
+  //The target gets the basetestjs RTD type, which has a HEADING3 style. The content link gets testrichdoc, which hasn't, so its h3s become normal paragraphs
+  //Both RTD types render MYCUSTOMSTYLE as a div
+  const rtd = await buildRTD([
+    { "div.mycustomstyle": "Custom style" },
+    { "h3.heading3": "Heading" }
+  ]);
+
+  for (const tmp of [await test.getTestSiteHSTemp(), await test.getTestSiteJSTemp()]) {
+    using p1 = test.scopedPrefix(tmp.whfsPath); void (p1);
+
+    await beginWork();
+    const target = await tmp.createFile("clinktarget-blockstyles.rtd", { type: "platform:filetypes.richdocument" });
+    await whfs.whfsType("platform:filetypes.richdocument").set(target.id, { data: rtd });
+    //The content link needs to be published, or the preview shows its own (empty) draft instead of following the link
+    const clink = await tmp.createFile("clink-rtdtype-testrichdoc.rtd", { type: "platform:filetypes.contentlink", target: new IntExtLink(target.id), publish: true });
+    await commitWork();
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: At its own location the target is rendered with its own RTD type
+    test.eqPartial([
+      { tag: "div", attributes: { class: "mycustomstyle" }, children: ["Custom style"] },
+      { tag: "h3", attributes: { class: "heading3" }, children: ["Heading"] }
+    ], (await fetchPreviewAsDoc(target.id)).contentElements);
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Through the content link the document is rendered with the RTD type of the content link's location
+    test.eqPartial([
+      { tag: "div", attributes: { class: "mycustomstyle" }, children: ["Custom style"] },
+      { tag: "p", attributes: { class: "normal" }, children: ["Heading"] }
+    ], (await fetchPreviewAsDoc(clink.id)).contentElements);
+  }
+}
+
 async function testPublishedJSSite() {
   //TODO this is a weird edge case, reconsider this file - the file isn't marked as needstemplate so preview etc break too for unrelated reasons
   const jsrendereddoc = await whfs.openFile("site::webhare_testsuite.testsitejs/testpages/staticpage-nl-jsrendered.html");
@@ -724,6 +759,7 @@ test.runTests([
   testPageResponsePlainPages,
   testPageResponseCaptureSubPages,
   testPageResponseJSRTD,
+  testContentLinkRTDType,
   testPublishedJSSite,
   testCaptureJSRendered,
   testRouter_HSWebDesign,
