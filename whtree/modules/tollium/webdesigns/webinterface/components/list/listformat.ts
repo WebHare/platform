@@ -404,10 +404,8 @@ export function getListSortValue(column: ListColumnFormat, value: unknown, setti
       return normalizeText(value, settings.language);
     if (typeof value === "number" || typeof value === "boolean")
       return value;
-    if (Array.isArray(value)) { //Inline items. This is how the server made their sort key: the whole text for every plain text item, nothing for the other items
-      const text = normalizeText(getInlineItemsText(value), settings.language);
-      return value.map(item => typeof item === "string" ? text : "").join("\t");
-    }
+    if (Array.isArray(value)) //Inline items
+      return normalizeText(getInlineItemsText(value), settings.language);
     return ""; //structured cells don't sort
   }
 

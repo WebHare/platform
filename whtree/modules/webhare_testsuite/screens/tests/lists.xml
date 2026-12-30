@@ -447,6 +447,7 @@
           </mapping>
         </column>
         <column type="text" name="keyed" title="Keyed" width="6x" sortkeyname="keyed_sortkey" />
+        <column type="text" name="keyedinline" title="Keyedinline" width="6x" sortkeyname="keyedinline_sortkey" />
         <column type="email" name="email" title="Email" width="12x" />
         <column type="url" name="url" title="URL" width="12x" />
         <column type="integer" name="int" title="Int" width="8x" />

@@ -16,6 +16,16 @@ LOADLIB "mod::tollium/lib/internal/uploads.whlib";
 
 CONSTANT STRING ARRAY validlistclasses := [ "", "verticaltabs" ];
 
+/** Is this value a list of inline items: only plain texts and records with a text */
+BOOLEAN FUNCTION IsInlineItems(VARIANT value) {
+  IF(TypeID(value) != TypeID(VARIANT ARRAY))
+    RETURN FALSE;
+  FOREVERY(VARIANT el FROM value)
+    IF(TypeID(el) != TypeID(STRING) AND NOT (TypeID(el) = TypeID(RECORD) AND CellExists(el, "text")))
+      RETURN FALSE;
+  RETURN TRUE;
+}
+
 STRING FUNCTION InlineItemsToString(VARIANT ARRAY inlineitems) {
   STRING out := "";
   FOREVERY(VARIANT el FROM inlineitems) {
@@ -1701,6 +1711,9 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
         RETURN coldef.sortkeyname != "" ? sortval : formattedvalue;
       }
     }
+
+    IF(IsInlineItems(sortval))
+      RETURN InlineItemsToString(sortval);
 
     IF(IsTypeidArray(TypeID(sortval))) {
       VARIANT ARRAY result;

@@ -146,7 +146,8 @@ function testSortValues() {
   test.eq("", getListSortValue({ valuetype: "text" }, "", settings));
   test.eq(5, getListSortValue({ valuetype: "text" }, 5, settings));
   test.eq("", getListSortValue({ valuetype: "text" }, { value: 1, text: ["Structured"] }, settings));
-  test.eq("big deal\t\tbig deal", getListSortValue({ valuetype: "text" }, ["Big ", { text: "D", bold: true }, "eal"], settings), "The sort key the server made for inline items");
+  test.eq("big deal", getListSortValue({ valuetype: "text" }, ["Big ", { text: "D", bold: true }, "eal"], settings), "Inline items sort on their text");
+  test.eq("zed start", getListSortValue({ valuetype: "text" }, [{ text: "Zed", bold: true }, " start"], settings));
 
   test.eq(null, getListSortValue({ valuetype: "integer" }, "", settings));
   test.eq(null, getListSortValue({ valuetype: "integer" }, { value: 1, text: ["Structured"] }, settings));

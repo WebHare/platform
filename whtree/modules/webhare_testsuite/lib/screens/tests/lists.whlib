@@ -813,6 +813,8 @@ PUBLIC OBJECTTYPE ListFormat EXTEND TolliumScreenBase <
       , onoff :=         TRUE
       , keyed :=         "three"
       , keyed_sortkey := 3m
+      , keyedinline :=   "first"
+      , keyedinline_sortkey := "zebra"
       , email :=         "zoe@example.net"
       , url :=           "https://www.webhare.dev/"
       , int :=           5
@@ -844,6 +846,8 @@ PUBLIC OBJECTTYPE ListFormat EXTEND TolliumScreenBase <
       , onoff :=         FALSE
       , keyed :=         "ten"
       , keyed_sortkey := 10m
+      , keyedinline :=   "second"
+      , keyedinline_sortkey := VARIANT[ "apple ", [ text := "pie", bold := TRUE ] ]
       , email :=         "Adam@example.net"
       , url :=           "https://example.net/"
       , int :=           -17
@@ -875,6 +879,8 @@ PUBLIC OBJECTTYPE ListFormat EXTEND TolliumScreenBase <
       , onoff :=         TRUE
       , keyed :=         "one"
       , keyed_sortkey := 1m
+      , keyedinline :=   "third"
+      , keyedinline_sortkey := VARIANT[ [ text := "Apple", bold := TRUE ], " cake" ]
       , email :=         ""
       , url :=           ""
       , int :=           100
@@ -906,6 +912,8 @@ PUBLIC OBJECTTYPE ListFormat EXTEND TolliumScreenBase <
       , onoff :=         FALSE
       , keyed :=         "two"
       , keyed_sortkey := 2m
+      , keyedinline :=   "fourth"
+      , keyedinline_sortkey := "mango"
       , email :=         "bob@example.net"
       , url :=           "http://b.example.net/"
       , int :=           5
