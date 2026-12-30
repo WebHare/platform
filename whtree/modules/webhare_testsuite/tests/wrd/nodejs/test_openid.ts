@@ -238,8 +238,31 @@ async function verifyRoutes_TSClient() {
     const { wrdGuid: sysopguid } = await oidcAuthSchema.getFields("wrdPerson", test.getUser("sysop").wrdId, ["wrdGuid"]);
     test.eq(sysopguid, landing.idPayload?.sub);
     test.eq("sysop@beta.webhare.net", landing.idPayload?.email);
+
+    /* Whoever started the flow knows the state, but may have sent the authorize link to someone else. So the state must not
+       give access to the result */
+    const state = new URL(authorize.url).searchParams.get("state");
+    test.assert(state);
+    test.assert(state !== oauth2session, "The landing must use a new session id");
+    test.eq(null, await handleOAuth2AuthorizeLanding(clientScope, state));
   }
 
+
+  { //STORY: Failed authorizations are also only returned under a new session id
+    const authorize = await client.createAuthorizeLink(callbackUrl, { codeVerifier: createCodeVerifier(), responseMode: "query" });
+    test.assert(authorize.type === "redirect");
+    const authorizeParams = new URL(authorize.url).searchParams;
+    const state = authorizeParams.get("state")!;
+    const errorLanding = new URL(authorizeParams.get("redirect_uri")!);
+    errorLanding.searchParams.set("state", state);
+    errorLanding.searchParams.set("error", "access_denied");
+
+    const oauth2session = new URL((await fetch(errorLanding, { redirect: "manual" })).headers.get("location")!).searchParams.get("oauth2session");
+    test.assert(oauth2session && oauth2session !== state);
+    const landing = await handleOAuth2AuthorizeLanding(clientScope, oauth2session);
+    test.assert(landing && !landing.tokens);
+    test.eq(null, await handleOAuth2AuthorizeLanding(clientScope, state));
+  }
 
   { //STORY: Authorize flow with response_mode form_post
     const authorize = await client.createAuthorizeLink(callbackUrl, { addScopes: ["openid"], codeVerifier: createCodeVerifier(), responseMode: "form_post", userData: { testData: 47 } });
@@ -392,6 +415,20 @@ async function verifyAsOpenIDSP() {
     const usernameNode = await page.waitForSelector("#dashboard-user-name");
     test.eq(/portal1-oidc\/$/, page.url(), "We should be on the OIDC protected portal (and especially NOT on /portal1/ or it forgot to redirect us back");
     test.eq("Sysop McTestsuite (OIDC)", await page.evaluate(el => el?.textContent, usernameNode), "If (OIDC) is missing we're on the wrong portal!");
+  }
+
+  { //the login can't be redeemed again by someone else, not with the state (known to whoever started the login) nor with the URL the user landed on
+    const landingUrl = recorder.urls.find(_ => _.pathname === "/.wrd/endpoints/oidc.shtml");
+    test.assert(landingUrl);
+    const state = authrequest.searchParams.get("state");
+    test.assert(state);
+    for (const oauth2session of [state, landingUrl.searchParams.get("oauth2session")!]) {
+      const replayUrl = new URL(landingUrl);
+      replayUrl.searchParams.set("oauth2session", oauth2session);
+      const replay = await fetch(replayUrl, { redirect: "manual" });
+      test.eq(410, replay.status);
+      test.eq([], replay.headers.getSetCookie().filter(_ => _.includes("webharelogin")));
+    }
   }
 
   //verify user's lastlogin was updated

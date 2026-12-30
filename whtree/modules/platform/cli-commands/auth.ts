@@ -102,7 +102,7 @@ runCli({
         const sessions = await db<PlatformDB>().selectFrom("system.sessions").select(["id", "data", "datablob", "sessionid", "created"]).where("scope", "=", "system:oauth2").execute();
         const withData = await Promise.all(sessions.map(async s => ({ ...s, data: await readAnyFromDatabase(s.data, s.datablob) as SessionScopes["system:oauth2"] })));
         const finalList = withData.map(s => ({
-          created: s.created,
+          created: s.data?.requeststart ?? s.created, //the landing page moves the data to a new session, so s.created may be the time of landing
           sessionid: s.sessionid,
           userData: s.data?.user_data || null,
           idToken: s.data?.tokeninfo?.id_token ? jwt.decode(s.data.tokeninfo.id_token) : null,
