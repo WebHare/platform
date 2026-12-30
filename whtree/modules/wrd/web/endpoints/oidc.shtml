@@ -58,6 +58,13 @@ MACRO RunOpenIDAuth() {
   IF(NOT RecordExists(decodedinfo)) //we lost the session
     AbortWithHTTPError(410);
 
+  /* We always land on the host we'll return to. If this is another host, someone else is using a session id that was sent there.
+     GetWRDAuthPlugin below wouldn't notice: on ports without virtual hosting it accepts any host. That's also why we need the
+     host the client used: GetRequestURL has the host of the base URL there.
+     This doesn't stop a client that sends a fake Host header, only refusing unknown hosts when the login starts would */
+  IF(ToUppercase(UnpackURL(decodedinfo.userdata.redirect).host) != ToUppercase(UnpackURL(GetClientRequestURL()).host))
+    AbortWithHTTPError(403);
+
   RECORD clientinfo := DescribeWRDEntity(decodedinfo.userdata.provider);
   OBJECT wrdschema := OpenWRDSchemaById(clientinfo.wrdschema);
   IF(NOT CellExists(decodedinfo,'tokens')) //eg a 'none' prompt that failed to find a session simply redirects back to us
@@ -75,6 +82,8 @@ MACRO RunOpenIDAuth() {
   OBJECT targetplugin := GetWRDAuthPlugin(decodedinfo.userdata.redirect);
   IF(NOT ObjectExists(targetplugin))
     THROW NEW Exception(`No authplugin found for target ` || decodedinfo.userdata.redirect);
+  IF(targetplugin->wrdschema->id != clientinfo.wrdschema) //a provider may only be used to log in to its own schema
+    AbortWithHTTPError(403);
 
   INTEGER userid;
   VARIANT lookupresult := CallJS("@mod-platform/js/auth/harescript.ts#lookupOIDCUser", targetplugin->__WRDAuthPluginSettings_HS(), decodedinfo.tokens, spinfo.loginfield, decodedinfo.userdata.provider, decodedinfo.userdata.redirect);

@@ -159,10 +159,13 @@ export class OAuth2Client {
   }
 
   /** Create an OpenID login request
-   * @param redirectTo - URL to redirect to after login
+   * @param redirectTo - Absolute URL to redirect to after login
    * @param options - Options for the authorize request
    */
   async createLoginRequest(redirectTo: string, options?: OAuth2LoginRequestOptions): Promise<NavigateInstruction> {
+    /* Store the URL as we (and browsers) parse it. HareScript's UnpackURL sees another host in eg. 'https://a.example\@b.example/',
+       so the landing would look up the login for b.example after we sent the user (and the session id) to a.example */
+    redirectTo = new URL(redirectTo).toString();
     const finalurl = options?.rawLanding ? redirectTo : new URL("/.wrd/endpoints/oidc.shtml", redirectTo).toString();
 
     return await this.createAuthorizeLink(finalurl, {
