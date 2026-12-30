@@ -48,14 +48,18 @@ MACRO AbortLogin(STRING redirecturl, RECORD data) {
 }
 
 MACRO RunOpenIDAuth() {
-  //FIXME replay protections. we currently just keep accepting the URL
+  STRING oauth2session := GetWebVariable("oauth2session");
+  //The result of a login can only be used once, so the URL can't be replayed
+  IF(NOT CallJS([ runinseparatework := TRUE ], "@mod-platform/js/auth/oauth2-initiations.ts#claimOAuth2Login", oauth2session))
+    AbortWithHTTPError(410);
 
   //TODO can't 'why' be combined into the oauth2session we're creating anyway during oidc ?
-  RECORD decodedinfo := HandleOAuth2AuthorizeRequestLanding("platform:openidlogin", GetWebVariable("oauth2session"));
-  RECORD clientinfo := DescribeWRDEntity(decodedinfo.userdata.provider);
-  OBJECT wrdschema := OpenWRDSchemaById(clientinfo.wrdschema);
+  RECORD decodedinfo := HandleOAuth2AuthorizeRequestLanding("platform:openidlogin", oauth2session);
   IF(NOT RecordExists(decodedinfo)) //we lost the session
     AbortWithHTTPError(410);
+
+  RECORD clientinfo := DescribeWRDEntity(decodedinfo.userdata.provider);
+  OBJECT wrdschema := OpenWRDSchemaById(clientinfo.wrdschema);
   IF(NOT CellExists(decodedinfo,'tokens')) //eg a 'none' prompt that failed to find a session simply redirects back to us
     Redirect(decodedinfo.userdata.redirect);
 
@@ -108,7 +112,7 @@ MACRO RunOpenIDAuth() {
                                                                     ]);
   IF(loginres.success) {
     //Record who logged in, for wh auth list-oauth2-initiations and the dashboard
-    CallJS([ runinseparatework := TRUE ], "@mod-platform/js/auth/oauth2-initiations.ts#setOAuth2InitiationLocalUser", GetWebVariable("oauth2session"), wrdschema->tag, userid);
+    CallJS([ runinseparatework := TRUE ], "@mod-platform/js/auth/oauth2-initiations.ts#setOAuth2InitiationLocalUser", oauth2session, wrdschema->tag, userid);
     Redirect(decodedinfo.userdata.redirect);
   }
   ELSE

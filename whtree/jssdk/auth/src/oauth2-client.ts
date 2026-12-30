@@ -4,7 +4,7 @@ import { verifyJWT, type JWKS } from "./identity";
 import type { AnyWRDSchema, WRDEntityMatch, WRDSchema, WRDSchemaLike, WRDSchemaType } from "@webhare/wrd";
 import { encodeString, pick, throwError, toCamelCase, toSnakeCase, type ToSnakeCase } from "@webhare/std";
 import { debugFlags, type NavigateInstruction } from "@webhare/env";
-import { backendConfig, createServerSession, getServerSession, logDebug, logNotice, subscribe, updateServerSession, type SessionScopes } from "@webhare/services";
+import { backendConfig, closeServerSession, createServerSession, getServerSession, logDebug, logNotice, subscribe, type SessionScopes } from "@webhare/services";
 import type { GrantTypesSupported, OAuth2Tokens, OpenIdConfiguration, ResponseModesScopes, ResponseType } from "./types";
 import { runInWork } from "@webhare/whdb/src/impl";
 import * as crypto from "node:crypto";
@@ -41,6 +41,8 @@ declare module "@webhare/services" {
       scopes?: string[];
       /** WRD schema of the client's wrdauthServer, if known (not set by HS) */
       wrd_schema?: string;
+      /** Set once a login used this session, see claimOAuth2Login (not set by HS) */
+      redeemed?: boolean;
     };
   }
 }
@@ -96,6 +98,9 @@ interface OIDCMetadata {
   expires: number; //Date
   jwks?: JWKS;
 }
+
+/** How long the user has to complete the authorization, and how long we keep its result for listOAuth2Initiations */
+const oauth2SessionExpiry = "PT90M";
 
 let crudeMetadataCache: Record<string, OIDCMetadata> | undefined;
 
@@ -194,7 +199,7 @@ export class OAuth2Client {
   /** Create a redirect instruction that starts the OAuth2 authorization flow.
    * @param finalurl - Absolute URL to visit after the OAuth2 landing page exchanges the authorization code for tokens.
    * Receives an `oauth2session` query parameter; pass it to handleOAuth2AuthorizeLanding to retrieve the result.
-   * This is not the redirect URI registered with the provider.
+   * This is not the redirect URI registered with the provider, and the session id is not the `state` sent to the provider.
    * @param options - Optional authorization request settings.
    * @param options.prompt - Provider prompt behavior, such as `login`, `consent`, or `none`.
    * @param options.addScopes - Scopes to request in addition to the client's configured scopes.
@@ -237,7 +242,7 @@ export class OAuth2Client {
     if (this.clientinfo.wrdSchema)
       state.wrd_schema = this.clientinfo.wrdSchema;
 
-    const session = await runInWork(() => createServerSession("system:oauth2", state, { expires: "PT90M" }));
+    const session = await runInWork(() => createServerSession("system:oauth2", state, { expires: oauth2SessionExpiry }));
     const authurl = new URL(authorizeurl);
     authurl.searchParams.set("state", session);
     authurl.searchParams.set("client_id", this.clientinfo.clientId);
@@ -416,7 +421,6 @@ export async function handleOAuth2LandingPage(req: WebRequest): Promise<WebRespo
     logNotice("error", "Error from oauth2 redirect", { data: { error, error_description } });
     //Record the error so handleOAuth2AuthorizeLanding can report it
     sessdata.error = { error: error || "unknown_error", error_description: error_description || null };
-    await runInWork(() => updateServerSession("system:oauth2", state, sessdata));
   } else if (code) {
     const tokenRequest = new URLSearchParams;
     tokenRequest.set("code", code);
@@ -455,11 +459,18 @@ export async function handleOAuth2LandingPage(req: WebRequest): Promise<WebRespo
     } else {
       sessdata.tokeninfo = pick(await res.json(), ["access_token", "refresh_token", "expires_in", "token_type", "id_token"]) as OAuth2Tokens;
     }
-    await runInWork(() => updateServerSession("system:oauth2", state, sessdata));
   }
 
+  /* Never hand out the result under the original state. Whoever started the authorization knows the state, but may have sent
+     the authorize link to someone else. They could then use the state to pick up that user's tokens or login. Only the browser
+     that completed the authorization gets to see the new session id */
+  const landingSession = await runInWork(async () => {
+    await closeServerSession(state);
+    return await createServerSession("system:oauth2", sessdata, { expires: oauth2SessionExpiry });
+  });
+
   const gotoUrl = new URL(sessdata.finalreturnurl);
-  gotoUrl.searchParams.set("oauth2session", state);
+  gotoUrl.searchParams.set("oauth2session", landingSession);
   return createRedirectResponse(gotoUrl.toString());
 }
 
