@@ -217,3 +217,53 @@ export function formatTimestamp(msecs: number, precision: TimePrecision): string
     text += "." + pad(msecs % 1000, 3);
   return text;
 }
+
+/** The characters U+00C0 to U+017F without their accents. Characters that have no single unaccented letter are unchanged */
+const removeAccentLatin = "AAAAAA\u00C6CEEEEIIII\u00D0NOOOOO\u00D7OUUUUY\u00DE\u00DFaaaaaa\u00E6ceeeeiiii\u00F0nooooo\u00F7ouuuuy\u00FEyAaAaAaCcCcCcCcDd\u0110\u0111EeEeEeEeEeGgGgGgGgHh\u0126\u0127IiIiIiIiIi\u0132\u0133JjKk\u0138LlLlLlLl\u0141\u0142NnNnNnn\u014A\u014BOoOoOo\u0152\u0153RrRrRrSsSsSsSsTtTt\u0166\u0167UuUuUuUuUuUuWwYyYZzZzZzs";
+
+/** Languages NormalizeText supports */
+const normalizeLanguages = ["da", "de", "en", "es", "fr", "it", "nl", "pt"];
+
+/** Normalize a text for sorting, like HareScript's NormalizeText: lowercase it and remove accents from latin characters
+ * @param text - The text to normalize
+ * @param language - Language code of the text. In German a, e, i, o and u with an umlaut become ae, ee, ie, oe and ue
+ * @returns The normalized text. An empty string if the language isn't supported
+ */
+export function normalizeText(text: string, language: string): string {
+  language = language.substring(0, 2).toLowerCase();
+  if (!normalizeLanguages.includes(language))
+    return "";
+
+  let normalized = "";
+  for (const char of text) {
+    let code = char.codePointAt(0)!;
+    if (code === 0)
+      break;
+
+    if (language === "de" && "\u00C4\u00CB\u00CF\u00D6\u00DC\u00E4\u00EB\u00EF\u00F6\u00FC".includes(char)) {
+      normalized += removeAccentLatin[code - 0xC0].toLowerCase() + "e";
+      continue;
+    }
+
+    if (code === 0xDF) { // sharp s
+      normalized += "ss";
+    } else if (code === 0xC6 || code === 0xE6) { // AE ligature
+      normalized += "ae";
+    } else if (code === 0x132 || code === 0x133) { // IJ ligature
+      normalized += "ij";
+    } else if (code === 0x152 || code === 0x153) { // OE ligature
+      normalized += "oe";
+    } else {
+      if (code >= 0xC0 && code <= 0x17F)
+        code = removeAccentLatin.charCodeAt(code - 0xC0);
+
+      if ((code >= 0x41 && code <= 0x5A) || code === 0xD0 || code === 0xDE) // A-Z, eth and thorn
+        code |= 0x20;
+      else if (code === 0x110 || code === 0x126 || code === 0x141 || code === 0x166) // D, H, L and T with a stroke
+        ++code;
+
+      normalized += String.fromCodePoint(code);
+    }
+  }
+  return normalized;
+}

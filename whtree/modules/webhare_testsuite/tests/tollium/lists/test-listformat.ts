@@ -4,7 +4,7 @@ import * as test from "@webhare/test-backend";
 import { loadlib } from "@webhare/harescript";
 import { Money } from "@webhare/std";
 import { dateToParts, makeDateFromParts } from "@webhare/hscompat";
-import { formatDateTime, formatFileSize, formatFloat, formatMoney, formatTimestamp, type DateTimeFormatSettings, type TimePrecision } from "@mod-tollium/webdesigns/webinterface/components/list/listformat";
+import { formatDateTime, formatFileSize, formatFloat, formatMoney, formatTimestamp, normalizeText, type DateTimeFormatSettings, type TimePrecision } from "@mod-tollium/webdesigns/webinterface/components/list/listformat";
 
 async function testFormatFloat() {
   const hsFormatFloat = loadlib("wh::float.whlib").FormatFloat;
@@ -104,10 +104,27 @@ async function testFormatTimestamp() {
       test.eq(await hsFormatTimestamp(hsformats[precision], msecs), formatTimestamp(msecs, precision), `Timestamp ${msecs} with ${precision}`);
 }
 
+async function testNormalizeText() {
+  const hsNormalizeText = loadlib("wh::util/langspecific.whlib").NormalizeText;
+
+  //All characters up to U+024F (the range with accents removed ends at U+017F), in chunks of 16
+  const texts = ["", "apple", "Zebra", "\u00C4rger", "\u00E9clair", "Stra\u00DFe", "\u0132sselmeer", "c\u0153ur", "\u0391\u03B2\u03B3 \u042F\u0431", "a\tb\nc"];
+  for (let start = 0x20; start < 0x250; start += 16)
+    texts.push(String.fromCodePoint(...Array.from({ length: 16 }, (_, idx) => start + idx)));
+
+  for (const language of ["en", "nl", "de", "DE", "nl-BE", "fr", "da", "es", "it", "pt", "ja", "x", ""])
+    for (const text of texts)
+      test.eq(await hsNormalizeText(text, language), normalizeText(text, language), `NormalizeText(${JSON.stringify(text)}, '${language}')`);
+
+  //HareScript's NormalizeText garbles characters outside the BMP. We keep them
+  test.eq("\u{1F600} smile", normalizeText("\u{1F600} Smile", "en"));
+}
+
 test.runTests([
   testFormatFloat,
   testFormatMoney,
   testFormatFileSize,
   testFormatDateTime,
   testFormatTimestamp,
+  testNormalizeText,
 ]);
