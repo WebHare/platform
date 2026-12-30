@@ -10,7 +10,7 @@ import { fetchUserInfo, randomNonce, randomPKCECodeVerifier } from 'openid-clien
 import type { Puppeteer } from "@webhare/deps";
 import { registerOAuthApplication, enableOpenIDServer, type WRDAuthLoginSettings } from "@webhare/auth";
 import { createCodeVerifier, IdentityProvider } from "@webhare/auth/src/identity";
-import { broadcast, toResourcePath } from "@webhare/services";
+import { broadcast, getServerSession, toResourcePath } from "@webhare/services";
 import { AuthenticationSettings, createSchema, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { defaultWRDAuthLoginSettings, joinURL } from "@webhare/auth/src/support";
 import { handleOAuth2AuthorizeLanding, OAuth2Client } from "@webhare/auth/src/oauth2-client";
@@ -267,6 +267,16 @@ async function verifyRoutes_TSClient() {
     test.eq(null, await handleOAuth2AuthorizeLanding(clientScope, state));
   }
 
+  { //STORY: Login requests store the return URL the way it's parsed, so HareScript can't see another host in it
+    const loginClient = new OAuth2Client({ metadataURL, additionalScopes: [], extraParams: [], clientScope, clientId, clientSecret, clientWrdId });
+    const login = await loginClient.createLoginRequest("https://attacker.example.net\\@www.example.com/portal/");
+    test.assert(login.type === "redirect");
+    const session = await getServerSession("system:oauth2", new URL(login.url).searchParams.get("state")!);
+    test.eq("https://attacker.example.net/.wrd/endpoints/oidc.shtml", session?.finalreturnurl);
+    test.eq("https://attacker.example.net/@www.example.com/portal/", (session?.user_data as { redirect: string }).redirect);
+    test.eq("https://attacker.example.net", (await loadlib("wh::internet/urls.whlib").UnpackURL((session?.user_data as { redirect: string }).redirect)).origin);
+  }
+
   { //STORY: Authorize flow with response_mode form_post
     const authorize = await client.createAuthorizeLink(callbackUrl, { addScopes: ["openid"], codeVerifier: createCodeVerifier(), responseMode: "form_post", userData: { testData: 47 } });
     test.assert(authorize.type === "redirect");
@@ -380,6 +390,42 @@ async function consentToTestfwScope(page: Puppeteer.Page) {
     page.waitForNavigation(),
     page.click('button[name="approve"][value="yes"]')
   ]);
+}
+
+async function verifyLoginReturnURL() {
+  const testsite = await test.getTestSiteJS();
+  const oidcLandingURL = new URL("/.wrd/endpoints/oidc.shtml", testsite.webRoot);
+
+  { //STORY: the caller of the startLogin RPC can't choose the host to return to
+    const response = await fetch(new URL("/wh_services/wrd/auth", testsite.webRoot), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: 1, method: "startLogin", params: ["oidc", "TESTFW_OIDC_SP", `https://attacker.example.net${new URL(testsite.webRoot).pathname}portal1-oidc/`, {}] })
+    });
+    const { result } = await response.json() as { result: { url: string } };
+    const session = await getServerSession("system:oauth2", new URL(result.url).searchParams.get("state")!);
+    test.eq(oidcLandingURL.toString(), session?.finalreturnurl);
+    test.eq(testsite.webRoot + "portal1-oidc/", (session?.user_data as { redirect: string }).redirect);
+  }
+
+  //STORY: the landing page only accepts logins that return to its own host, and to a page that uses the provider's schema
+  const schemaSP = wrd<WRDSchemaLike["wrd:testschema"]>("webhare_testsuite:oidc-sp");
+  const provider = await schemaSP.find("wrdauthServer", { wrdTag: "TESTFW_OIDC_SP" });
+  const client = new OAuth2Client({ metadataURL: testsite.webRoot + ".well-known/openid-configuration", additionalScopes: [], extraParams: [], clientScope: "platform:openidlogin", clientId, clientSecret });
+  for (const redirect of [ //verifyAsOpenIDSP tests a login that's accepted
+    testsite.webRoot.replace(new URL(testsite.webRoot).hostname, "attacker.example.net") + "portal1-oidc/",
+    testsite.webRoot + "portal1/" //uses webhare_testsuite:testschema
+  ]) {
+    //Return to callbackUrl instead of the landing page, so we can open that one ourselves
+    const authorize = await client.createAuthorizeLink(callbackUrl, { addScopes: ["openid", "email"], codeVerifier: createCodeVerifier(), userData: { redirect, provider } });
+    test.assert(authorize.type === "redirect");
+    const { finalurl } = await runAuthorizeFlow(authorize.url);
+
+    const landingURL = new URL(oidcLandingURL);
+    landingURL.searchParams.set("oauth2session", new URL(finalurl).searchParams.get("oauth2session")!);
+    const landing = await fetch(landingURL, { redirect: "manual" });
+    test.eq(403, landing.status, `Login returning to '${redirect}' should be refused`);
+  }
 }
 
 async function verifyAsOpenIDSP() {
@@ -636,6 +682,7 @@ test.runTests([
   verifyRoutes_HSClient,
   verifyRoutes_TSClient,
   verifyOpenIDClient,
+  verifyLoginReturnURL,
   verifyAsOpenIDSP,
   verifyCustomOpenIDFlow,
   testUserAutoCreation,
