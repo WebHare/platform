@@ -1863,6 +1863,8 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       RETURN "datetime";
     IF(coldef.type = "time")
       RETURN "time";
+    IF(coldef.type = "blobrecord" AND coldef.show = "filesize")
+      RETURN "filesize";
     RETURN "text";
   }
 
@@ -1967,7 +1969,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
           CASE "filesize"
           {
             IF (CellExists(displayval, "data"))
-              RETURN this->owner->tolliumuser->FormatFileSize(Length(displayval.data), 0, FALSE);
+              RETURN Length(displayval.data);
           }
         }
         RETURN "";
