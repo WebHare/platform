@@ -1861,6 +1861,8 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       RETURN "money";
     IF(coldef.type IN ["date", "datetime"])
       RETURN "datetime";
+    IF(coldef.type = "time")
+      RETURN "time";
     RETURN "text";
   }
 
@@ -1881,6 +1883,9 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
         IF(coldef.type = "date")
           RETURN CELL[ valuetype, coldef.storeutc ];
         RETURN CELL[ valuetype, coldef.storeutc, coldef.precision ];
+      }
+      CASE "time" {
+        RETURN CELL[ valuetype, coldef.precision ];
       }
     }
     RETURN CELL[ valuetype ];
@@ -1915,7 +1920,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       }
       CASE "time"
       {
-        RETURN this->owner->tolliumuser->FormatTimestamp(displayval, coldef.precision);
+        RETURN displayval;
       }
       CASE "date", "datetime"
       {

@@ -89,8 +89,9 @@ ASYNC MACRO TestList_XML()
                       ];
 
   listinstr := SELECT * FROM GetTestController()->GrabInstructions() WHERE instr = "update" AND target = TT("list")->toddname;
-  TestEq(TRUE, "0:13" IN listinstr.rows[1]);
-  TestEq(TRUE, "25:12" IN listinstr.rows[0], "Check time duration not capped to 24h");
+  //The frontend formats times, see test-listformat.ts for that
+  TestEq(TRUE, 13*60000 IN listinstr.rows[1]);
+  TestEq(TRUE, 25*3600000i64 + 12*60000 + 18*1000 IN listinstr.rows[0]);
 
   AWAIT ExpectScreenChange(-1, PTR TTEscape);
 }

@@ -102,6 +102,9 @@ async function testFormatTimestamp() {
   for (const msecs of [0, 1, 999, 1000, 59999, 60000, 32887006, 45296789, 86399999, 86400000, 90000000, 360000000, -1])
     for (const precision of ["minutes", "seconds", "milliseconds"] as const)
       test.eq(await hsFormatTimestamp(hsformats[precision], msecs), formatTimestamp(msecs, precision), `Timestamp ${msecs} with ${precision}`);
+
+  test.eq("0:13", formatTimestamp(13 * 60000, "minutes"));
+  test.eq("25:12", formatTimestamp(25 * 3600000 + 12 * 60000 + 18 * 1000, "minutes"), "A duration isn't capped to 24h");
 }
 
 async function testNormalizeText() {

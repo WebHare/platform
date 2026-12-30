@@ -283,10 +283,11 @@ export interface ListFormatSettings extends DateTimeFormatSettings {
  * - float: a number
  * - money: a string with a decimal number, with '.' as decimal separator
  * - datetime: the HareScript day count and the milliseconds since midnight. The default and maximum datetime show nothing
+ * - time: a number of milliseconds
  *
  * Whatever the type, a cell that shows nothing is sent as an empty string, and a structured cell as it is
  */
-export type ListValueType = "text" | "integer" | "float" | "money" | "datetime";
+export type ListValueType = "text" | "integer" | "float" | "money" | "datetime" | "time";
 
 /** The properties of a list column that say how to format its values */
 export interface ListColumnFormat {
@@ -297,7 +298,7 @@ export interface ListColumnFormat {
   round?: boolean;
   /** The value is in UTC and shown in the user's time zone (datetime) */
   storeutc?: boolean;
-  /** Precision of the time to show. Not set to show only the date (datetime) */
+  /** Precision of the time to show (time, datetime). A datetime without it shows only the date */
   precision?: TimePrecision;
 }
 
@@ -320,5 +321,7 @@ export function formatListValue(column: ListColumnFormat, value: unknown, settin
       return formatMoney(value as string, column.decimals ?? 0, settings.decimalSeparator, settings.thousandSeparator, column.round ?? false);
     case "datetime":
       return formatDateTime(value as DayCountAndMsecs, settings, { storeUTC: column.storeutc ?? false, precision: column.precision });
+    case "time":
+      return formatTimestamp(value as number, column.precision ?? "minutes");
   }
 }
