@@ -256,6 +256,9 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
   /// The default rowlayout
   RECORD defaultrowlayout;
 
+  /// The format settings the frontend has (as HSON)
+  STRING sentformatsettings;
+
   PUBLIC OBJECT valuecontext; //experimental: the context in which this list is a value, for finding the arrayedit of a list..
 
   /// Firing mode of selectevent (synchronous/asynchronous)
@@ -2308,6 +2311,27 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
         ];
   }
 
+  /** Get the user's settings the frontend needs to format and sort the values of this list
+      @cell(string) return.language Language code
+      @cell(string) return.decimalseparator Decimal separator
+      @cell(string) return.thousandseparator Thousand separator
+      @cell(string) return.dateformat Format string for dates, as taken by FormatDateTime
+      @cell(boolean) return.time24h Whether to use a 24 hour clock
+      @cell(string) return.timezone Time zone to show UTC dates in
+      @cell(string array) return.datetexts The language's texts for am and pm, the months and the days
+  */
+  RECORD FUNCTION GetFormatSettings() {
+    OBJECT user := this->owner->tolliumuser;
+    RETURN CELL[ user->language
+               , user->decimalseparator
+               , user->thousandseparator
+               , dateformat := GetDateFormatString(user->shortdateformat, TRUE)
+               , time24h := user->timemilitary
+               , user->timezone
+               , datetexts := Tokenize(GetLanguageDatetimeStrings(user->language), ";")
+               ];
+  }
+
   RECORD ARRAY FUNCTION CleanupRowLayout(RECORD ARRAY inrows)
   {
     RETURN SELECT cells := (SELECT COLUMN cellnum, colspan, rowspan FROM inrow.cells) FROM inrows AS inrow;
@@ -2337,6 +2361,11 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
     this->stylerec := DEFAULT RECORD;
     FOREVERY (RECORD style FROM this->styles)
       this->stylerec := CellInsert(this->stylerec, style.name, style);
+
+    RECORD formatsettings := this->GetFormatSettings();
+    STRING encodedformatsettings := EncodeHSON(formatsettings);
+    BOOLEAN sendformatsettings := encodedformatsettings != this->sentformatsettings;
+    this->sentformatsettings := encodedformatsettings;
 
     IF (this->dirtyflags.fully) {
       STRING ARRAY unmask := GetUnmask(this,["select","check","iconclick","celledit","focusin"]);
@@ -2378,10 +2407,15 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
                          , debugactions      := this->GetDebugActions()
                          , class             := this->class
                          , icons             := this->icons
+                         , formatsettings
                          ];
 
       this->owner->tolliumcontroller->SendComponent(this, listinfo);
     } ELSE {
+      // Send changed format settings before any rows, the frontend needs them to show those
+      IF (sendformatsettings)
+        this->ToddUpdate(CELL[ type := "formatsettings", formatsettings ]);
+
       IF (this->dirtyflags.rows) {
         this->ToddUpdate([type:="rows", rows := this->Web_RenderRows(this->rows, TRUE)]);
       } ELSE {

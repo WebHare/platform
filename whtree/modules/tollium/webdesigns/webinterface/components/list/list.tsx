@@ -19,6 +19,7 @@ import type { Borders } from '../base/tools';
 import { leftsidepadding, colminwidth, rightsidepadding, smallleftsidepadding, type ListRowLayout, type ListCol } from './listsupport';
 import type { AcceptType, SelectionMatch } from '@mod-tollium/web/ui/js/types';
 import { throwError } from '@webhare/std';
+import type { ListFormatSettings } from './listformat';
 import type ObjMenuItem from '../menuitem/menuitem';
 import { calcAbsWidth } from '@mod-tollium/web/ui/js/support';
 
@@ -143,7 +144,21 @@ interface DebugAction {
 }
 
 
+/** The user's format settings as the server sends them */
+type WireFormatSettings = {
+  language: string;
+  decimalseparator: string;
+  thousandseparator: string;
+  dateformat: string;
+  time24h: boolean;
+  timezone: string;
+  datetexts: string[];
+};
+
 type ListUpdate = {
+  type: "formatsettings";
+  formatsettings: WireFormatSettings;
+} | {
   type: "sortorder";
   ascending: boolean;
   col: "<ordered>" | string;
@@ -288,6 +303,7 @@ interface ListAttributes extends ComponentStandardAttributes {
   debugactions: DebugAction[];
   class: string;
   icons: string[];
+  formatsettings: WireFormatSettings;
 }
 
 /****************************************************************************************************************************
@@ -304,6 +320,8 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
   flatrows: FlatRow[] = [];
   datacolumns: DataColumn[] = [];
   iconnames: string[] = [];
+  /** The user's settings to format and sort values with */
+  formatsettings!: ListFormatSettings;
 
   openaction: string;
   selectmode: "none" | "single" | "multiple" = "none";
@@ -473,6 +491,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
 
     this.availableRowLayouts = data.layouts;
 
+    this.setFormatSettings(data.formatsettings);
     this.initColumns(data.columns);
 
     this.sortable = data.sortable;
@@ -690,8 +709,28 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     return changed;
   }
 
+  private setFormatSettings(settings: WireFormatSettings) {
+    this.formatsettings = {
+      language: settings.language,
+      decimalSeparator: settings.decimalseparator,
+      thousandSeparator: settings.thousandseparator,
+      dateFormat: settings.dateformat,
+      time24h: settings.time24h,
+      timeZone: settings.timezone,
+      dateTexts: settings.datetexts
+    };
+  }
+
   applyUpdate(data: ListUpdate) {
     switch (data.type) {
+      case "formatsettings":
+        {
+          //Values may be shown and sorted differently now
+          this.setFormatSettings(data.formatsettings);
+          this.flattenRows();
+          this.invalidateAllRows();
+        } break;
+
       case "sortorder":
         this.updateSortSetting(data.col === "<ordered>" ? null : { colName: data.col, ascending: data.ascending }, { userAction: false });
         break;

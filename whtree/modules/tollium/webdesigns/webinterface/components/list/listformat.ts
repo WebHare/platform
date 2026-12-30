@@ -267,3 +267,12 @@ export function normalizeText(text: string, language: string): string {
   }
   return normalized;
 }
+
+/** The user's settings for formatting and sorting the values in a list */
+export interface ListFormatSettings extends DateTimeFormatSettings {
+  /** Language code, used to normalize texts when sorting */
+  language: string;
+  decimalSeparator: string;
+  /** Separator for groups of three digits, empty for none */
+  thousandSeparator: string;
+}
