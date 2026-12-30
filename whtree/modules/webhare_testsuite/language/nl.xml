@@ -12,6 +12,20 @@
   </textgroup>
   <textgroup gid="editors">   <!-- editors -->
   </textgroup>
+  <textgroup gid="listformat">   <!-- listformat -->
+    <textgroup gid="choice">   <!-- listformat.choice -->
+      <text tid="maybe">Misschien</text>
+      <text tid="no">Nee</text>
+      <text tid="yes">Ja</text>
+    </textgroup>
+    <textgroup gid="number">   <!-- listformat.number -->
+      <text tid="1">Een</text>
+      <text tid="10">Tien</text>
+      <text tid="2">Twee</text>
+    </textgroup>
+    <text tid="off">Uit</text>
+    <text tid="on">Aan</text>
+  </textgroup>
   <textgroup gid="localtests">   <!-- localtests -->
     <text tid="apptitle">Run lokale tests</text>
   </textgroup>

@@ -430,4 +430,47 @@
     </body>
   </screen>
 
+  <!-- Shows every column type with its formatting options. tests/tollium/lists/testlistformat.ts pins the text shown and
+       the sort order of every column -->
+  <screen name="listformat" title="List formatting test" width="250x" height="30x" allowresize="true">
+    <body>
+      <list name="list" selectmode="single" height="1pr" rowkeytype="integer" sortcolumn="&lt;ordered&gt;"
+            icons="tollium:mailclient/mail_opened tollium:mailclient/mail_closed tollium:media/soundon">
+        <column type="text" name="rowid" title="Rowid" width="6x" />
+        <column type="text" name="name" title="Name" width="8x" />
+        <column type="text" name="inline" title="Inline" width="8x" />
+        <column type="text" name="choice" title="Choice" width="8x" optiongid="webhare_testsuite:listformat.choice" />
+        <column type="text" name="onoff" title="Onoff" width="6x">
+          <mapping sourcetype="boolean">
+            <mapvalue value="true" resulttid="webhare_testsuite:listformat.on" />
+            <mapvalue value="false" resulttid="webhare_testsuite:listformat.off" />
+          </mapping>
+        </column>
+        <column type="text" name="keyed" title="Keyed" width="6x" sortkeyname="keyed_sortkey" />
+        <column type="email" name="email" title="Email" width="12x" />
+        <column type="url" name="url" title="URL" width="12x" />
+        <column type="integer" name="int" title="Int" width="8x" />
+        <column type="integer" name="intempty" title="Intempty" width="8x" emptyvalue="0" />
+        <column type="integer" name="number" title="Number" width="8x" optiongid="webhare_testsuite:listformat.number" />
+        <column type="integer64" name="int64" title="Int64" width="16x" />
+        <column type="float" name="float0" title="Float0" width="8x" />
+        <column type="float" name="float2" title="Float2" width="8x" decimals="2" />
+        <column type="money" name="money0" title="Money0" width="12x" />
+        <column type="money" name="money2" title="Money2" width="12x" decimals="2" round="true" />
+        <column type="date" name="date" title="Date" width="10x" />
+        <column type="date" name="dateutc" title="Dateutc" width="10x" storeutc="true" />
+        <column type="datetime" name="datetime" title="Datetime" width="14x" />
+        <column type="datetime" name="datetimeutc" title="Datetimeutc" width="16x" storeutc="true" precision="seconds" />
+        <column type="datetime" name="datetimems" title="Datetimems" width="18x" precision="milliseconds" />
+        <column type="time" name="time" title="Time" width="6x" />
+        <column type="time" name="timems" title="Timems" width="10x" precision="milliseconds" />
+        <column type="blobrecord" name="blobinfo" title="Blobinfo" width="14x" show="info" />
+        <column type="blobrecord" name="blobname" title="Blobname" width="8x" show="filename" />
+        <column type="blobrecord" name="blobsize" title="Blobsize" width="8x" show="filesize" />
+        <column type="richdocument" name="rtd" title="Rtd" width="10x" />
+        <column type="icons" name="icons" title="Icons" width="6x" />
+      </list>
+    </body>
+  </screen>
+
 </screens>

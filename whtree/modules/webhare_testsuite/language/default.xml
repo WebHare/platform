@@ -19,6 +19,20 @@
     <text tid="textcell">textcell</text>
     <text tid="whfscell">whfscell</text>
   </textgroup>
+  <textgroup gid="listformat">   <!-- listformat -->
+    <textgroup gid="choice">   <!-- listformat.choice -->
+      <text tid="maybe">Maybe</text>
+      <text tid="no">No</text>
+      <text tid="yes">Yes</text>
+    </textgroup>
+    <textgroup gid="number">   <!-- listformat.number -->
+      <text tid="1">One</text>
+      <text tid="10">Ten</text>
+      <text tid="2">Two</text>
+    </textgroup>
+    <text tid="off">Off</text>
+    <text tid="on">On</text>
+  </textgroup>
   <textgroup gid="localtests">   <!-- localtests -->
     <text tid="apptitle">Run local tests</text>
   </textgroup>
