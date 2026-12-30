@@ -277,8 +277,13 @@ export interface ListFormatSettings extends DateTimeFormatSettings {
   thousandSeparator: string;
 }
 
-/** How the server sends the values of a list column: 'text' for the text to show */
-export type ListValueType = "text";
+/** How the server sends the values of a list column:
+ * - text: the text to show
+ * - integer: a number, or a string with a decimal number if it's a 64 bit integer
+ *
+ * Whatever the type, a cell that shows nothing is sent as an empty string, and a structured cell as it is
+ */
+export type ListValueType = "text" | "integer";
 
 /** The properties of a list column that say how to format its values */
 export interface ListColumnFormat {
@@ -292,8 +297,11 @@ export interface ListColumnFormat {
  * @returns The text to show (a string or the inline items of a rich text)
  */
 export function formatListValue(column: ListColumnFormat, value: unknown, settings: ListFormatSettings): unknown {
+  if (column.valuetype === "text" || value === "" || value === null || (typeof value === "object" && !Array.isArray(value)))
+    return value;
+
   switch (column.valuetype) {
-    case "text":
-      return value;
+    case "integer":
+      return String(value);
   }
 }

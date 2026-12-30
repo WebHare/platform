@@ -1733,7 +1733,11 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
   STRING FUNCTION GetSortableListCell(RECORD coldef, RECORD listrow, VARIANT invalue) {
     //for structured list cells (RECORD type) just ignore formattedvalue. we should be looking at actual values
 
-    STRING formattedvalue := TYPEID(invalue) = TYPEID(RECORD) ? "" : TYPEID(invalue) = TYPEID(STRING) ? invalue : InlineItemsToString(invalue);
+    STRING formattedvalue;
+    IF(TYPEID(invalue) = TYPEID(STRING))
+      formattedvalue := invalue;
+    ELSE IF(TYPEID(invalue) != TYPEID(RECORD) AND this->GetColumnValueType(coldef) = "text") //other value types aren't sorted by their text
+      formattedvalue := InlineItemsToString(invalue);
     //Exceptions first
     IF(coldef.sortkeyname="")
     {
@@ -1848,6 +1852,9 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       @return 'text' if we send the text to show. Otherwise the kind of value we send, which the frontend formats
   */
   STRING FUNCTION GetColumnValueType(RECORD coldef) {
+    BOOLEAN showstid := coldef.titlefromrowkey OR coldef.optiongid != "";
+    IF(coldef.type IN ["integer", "integer64"] AND NOT showstid)
+      RETURN "integer";
     RETURN "text";
   }
 
@@ -1898,8 +1905,11 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       {
         IF (coldef.titlefromrowkey OR coldef.optiongid != "")
           RETURN this->GetParsedListCellTid(coldef, ToString(displayval));
-        ELSE
-          RETURN ToString(displayval);
+
+        //64 bit integers as a string, they don't fit into a JavaScript number
+        IF(TypeID(displayval) = TypeID(INTEGER))
+          RETURN displayval;
+        RETURN ToString(displayval);
       }
       CASE "icon"
       {
