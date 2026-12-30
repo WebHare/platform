@@ -19,7 +19,7 @@ import type { Borders } from '../base/tools';
 import { leftsidepadding, colminwidth, rightsidepadding, smallleftsidepadding, type ListRowLayout, type ListCol } from './listsupport';
 import type { AcceptType, SelectionMatch } from '@mod-tollium/web/ui/js/types';
 import { throwError } from '@webhare/std';
-import { formatListValue, type ListColumnFormat, type ListFormatSettings } from './listformat';
+import { compareListSortValues, decodeListSortValue, formatListValue, getListSortValue, type EncodedListSortValue, type ListColumnFormat, type ListFormatSettings, type ListSortValue } from './listformat';
 import type ObjMenuItem from '../menuitem/menuitem';
 import { calcAbsWidth } from '@mod-tollium/web/ui/js/support';
 
@@ -198,6 +198,8 @@ export interface DataColumn extends ListColumnFormat {
   minwidth: string;
   name: string;
   overlayidx: number;
+  /** Sort the rows on the value we show ('value'), on the sort cell at sortidx ('cell') or not at all ('none') */
+  sortmode: "value" | "cell" | "none";
   sortidx: number;
   title: string;
   tree: boolean;
@@ -500,7 +502,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
 
     this.initRows(data.rows);
 
-    this.recurseFlattenRows(this.createTreeFromFlatRows(data.footerrows), 0, undefined, this.footerrows);
+    this.recurseFlattenRows(this.createTreeFromFlatRows(data.footerrows), 0, undefined, this.footerrows, null); //footer rows aren't sorted on their values
 
     this.selectcontextmenu = data.selectcontextmenu;
     this.newcontextmenu = data.newcontextmenu;
@@ -774,7 +776,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
           const rows = this.createTreeFromFlatRows(data.footerrows);
           this.footerrows = [];
           let parentkey;
-          this.recurseFlattenRows(rows, 0, parentkey, this.footerrows);
+          this.recurseFlattenRows(rows, 0, parentkey, this.footerrows, null);
 
           this.invalidateAllRows();
         } break;
@@ -1105,29 +1107,34 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
   }
 
   /** Get the value to sort a row on in a column */
-  getSortValue(col: DataColumn, row: FlatRow): FlatRowCell {
-    return row[col.sortidx] as FlatRowCell;
+  getSortValue(col: DataColumn, row: FlatRow): ListSortValue {
+    switch (col.sortmode) {
+      case "value":
+        return getListSortValue(col, row[col.dataidx], this.formatsettings);
+      case "cell":
+        return decodeListSortValue(row[col.sortidx] as EncodedListSortValue, this.formatsettings);
+      default:
+        return null;
+    }
   }
 
-  compareRows(sortCol: number | null, sortAscending: boolean, lhs: FlatRow, rhs: FlatRow) {
-    let lhsdata, rhsdata, diff;
-    if (sortCol !== null) {
-      const col = this.datacolumns[sortCol];
-      lhsdata = this.getSortValue(col, lhs);
-      rhsdata = this.getSortValue(col, rhs);
-
-      if (lhsdata !== rhsdata) {
-        diff = lhsdata < rhsdata ? - 1 : 1;
-        return sortAscending ? diff : -diff;
+  /** Sort rows
+   * @param rows - The rows, which are sorted in place
+   * @param sortcol - The column to sort on, null to keep the original order
+   * @param sortAscending - False to reverse the order
+   */
+  private sortRows(rows: FlatRow[], sortcol: DataColumn | null, sortAscending: boolean) {
+    //Getting a sort value can be expensive (eg. normalizing a text), so do it once per row instead of for every comparison
+    const sortvalues = sortcol ? new Map(rows.map(row => [row, this.getSortValue(sortcol, row)])) : null;
+    rows.sort((lhs, rhs) => {
+      let diff = sortvalues ? compareListSortValues(sortvalues.get(lhs)!, sortvalues.get(rhs)!) : 0;
+      if (!diff) { // Fall back on original ordering to make the sort more stable
+        const lhsdata = lhs[0].ordering;
+        const rhsdata = rhs[0].ordering;
+        diff = lhsdata < rhsdata ? - 1 : lhsdata === rhsdata ? 0 : 1;
       }
-    }
-
-    // Fall back on original ordering to make the sort more stable
-    lhsdata = lhs[0].ordering;
-    rhsdata = rhs[0].ordering;
-
-    diff = lhsdata < rhsdata ? - 1 : lhsdata === rhsdata ? 0 : 1;
-    return sortAscending ? diff : -diff;
+      return sortAscending ? diff : -diff;
+    });
   }
   onSelectColumnsChange() {
     this.pendingValueSubmit = true;
@@ -1148,10 +1155,12 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     return changed_selection;
   }
 
-  recurseFlattenRows(rows: FlatRow[], depth: number, parentrowkey: string | undefined, resultrows: FlatRow[]): boolean { //NOTE: taken from designfiles/ui/lists.js, may be a good candidate for the base class
+  /** Sort rows and add them and their expanded subrows to a flat list
+   * @param sortcol - The column to sort on, null to keep the original order
+   */
+  recurseFlattenRows(rows: FlatRow[], depth: number, parentrowkey: string | undefined, resultrows: FlatRow[], sortcol: DataColumn | null): boolean { //NOTE: taken from designfiles/ui/lists.js, may be a good candidate for the base class
     let changed_selection = false;
-    const sortCol = this.sort ? this.datacolumns.findIndex(c => c.name === this.sort!.colName) : null;
-    rows = rows.sort(this.compareRows.bind(this, sortCol, this.sort?.ascending ?? true));
+    this.sortRows(rows, sortcol, this.sort?.ascending ?? true);
     for (let i = 0; i < rows.length; ++i) {
       const row = rows[i];
       row[3] = depth; //depth
@@ -1161,7 +1170,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
 
       if (row[0].subrows) {
         if (row[2])
-          changed_selection = this.recurseFlattenRows(row[0].subrows, depth + 1, row[0].rowkey, resultrows) || changed_selection;
+          changed_selection = this.recurseFlattenRows(row[0].subrows, depth + 1, row[0].rowkey, resultrows, sortcol) || changed_selection;
         else
           changed_selection = this.resetSelectionRecursive(row[0].subrows) || changed_selection;
       }
@@ -1172,7 +1181,8 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     const lostselection = this.getSingleSelectionLineage();
 
     this.flatrows = [];
-    let changed_selection = this.recurseFlattenRows(this.rows, 0, undefined, this.flatrows);
+    const sortcol = this.sort ? this.datacolumns.find(c => c.name === this.sort!.colName) ?? null : null;
+    let changed_selection = this.recurseFlattenRows(this.rows, 0, undefined, this.flatrows, sortcol);
     this.rownumbykey = new Map(this.flatrows.map((row, idx) => [row[0].rowkey, idx]));
 
     if (lostselection && !this.rownumbykey.has(lostselection[0]) && this.getFirstSelectedRow() === -1)

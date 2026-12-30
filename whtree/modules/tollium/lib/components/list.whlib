@@ -4,11 +4,8 @@
 LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::devsupport.whlib";
 LOADLIB "wh::files.whlib";
-LOADLIB "wh::float.whlib";
-LOADLIB "wh::money.whlib";
 LOADLIB "wh::filetypes/html.whlib";
 LOADLIB "wh::util/algorithms.whlib";
-LOADLIB "wh::util/langspecific.whlib";
 
 LOADLIB "mod::tollium/lib/componentbase.whlib";
 LOADLIB "mod::tollium/lib/gettid.whlib";
@@ -1662,88 +1659,70 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
     }
   }
 
-  STRING FUNCTION GetSortKeyForvalue(RECORD coldef, VARIANT sortval, STRING formattedvalue)
-  {
-    SWITCH(TypeId(sortval))
-    {
-      CASE TypeId(INTEGER)
-      {
-        IF(sortval>=0)
-          RETURN "1" || Right("000000000" || sortval,10);
-        RETURN "0" || Right("000000000" || (sortval+0x80000000),10);
-      }
-      CASE TypeId(INTEGER64)
-      {
-        IF(sortval>=0)
-          RETURN "1" || Right("000000000000000000" || sortval,19);
-        RETURN "0" || Right("000000000000000000" || (sortval+(-9223372036854775808i64)),19);
-      }
-      CASE TypeId(MONEY)
-      {
-        IF(sortval>=0)
-          RETURN "1" || Right("000000000000000000" || FormatMoney(sortval,-1,'','',FALSE),20);
-        RETURN "0" || Right("000000000000000000" || FormatMoney(92233720368547.75807m+sortval,-1,'','',FALSE),20);
-      }
-      CASE TypeId(FLOAT)
-      {
-        // Get exponent and mantissa. Mind that if sortval = 0, both exponent and mantissa are 0!
-        RECORD parts := FrExp(sortval);
-
-        // For negative numbers, the bigger the exponent, the smaller the sortkey
-        IF (parts.mantissa < 0)
-          parts.exponent := 0x7fffffff - parts.exponent;
-
-        // First, encode the exponent (an integer)
-        STRING exp;
-        IF (parts.exponent >= 0)
-          exp := (parts.mantissa <= 0 ? "0" : "1") || Right("000000000" || parts.exponent,10);
-        ELSE
-          exp := (parts.mantissa <= 0 ? "1" : "0") || Right("000000000" || parts.exponent+0x80000000,10);
-
-        // Then encode the mantissa (a float in the range [.5,1>)
-        IF (parts.mantissa >= 0)
-          RETURN "1" || exp || FormatFloat(parts.mantissa, -1);
-        RETURN "0" || exp || FormatFloat(Abs(parts.mantissa), -1);
-      }
-      CASE TypeId(DATETIME)
-      {
-        RETURN Right("000000000" || GetDayCount(sortval),10) || Right("000000000" || GetMsecondCount(sortval),10);
-      }
-      CASE TypeID(BOOLEAN)
-      {
-        RETURN sortval ? '1' : '0';
-      }
-      CASE TypeID(STRING)
-      {
-        // Only resolve tid if the sort column is not explicitly given (ADDME or let javascript do localeCompare?)
-        RETURN coldef.sortkeyname != "" ? NormalizeText(sortval, this->owner->tolliumuser->language)
-                                        : NormalizeText(formattedvalue /*this->GetParsedListCellTid(coldef, sortval)*/, this->owner->tolliumuser->language);
-      }
-      DEFAULT
-      {
-        RETURN "";
-      }
-    }
+  /** Get how the frontend sorts the rows on a column
+      @param coldef Column
+      @return 'value' to sort on the value we send to show, 'cell' to sort on a separate sort cell (see GetListSortCell),
+          'none' if the column's values can't be sorted
+  */
+  STRING FUNCTION GetColumnSortMode(RECORD coldef) {
+    IF(coldef.sortkeyname != "")
+      RETURN "cell";
+    IF(coldef.type IN ["image", "blobrecord", "richdocument"])
+      RETURN "none";
+    IF(coldef.emptyvalueisset) //a cell with the empty value shows nothing, but is sorted on its value
+      RETURN "cell";
+    IF(coldef.type IN ["integer", "integer64"] AND this->GetColumnValueType(coldef) = "text") //shows a text for the number, but is sorted on the number
+      RETURN "cell";
+    RETURN "value";
   }
 
-  /** Function that converts a value into a sortable (by javascript) value
-
-      @cell formattedvalue the title that was generated using GetFormattedListCell, used for values of type STRING to sort (without needing to know specifics on titlefromrowkey or optiongid)
+  /** Encode a value to sort on for the frontend, which decodes it with decodeListSortValue
+      @param coldef Column
+      @param sortval Value to sort on
+      @param formattedvalue The text the cell shows
+      @return The encoded value. A non-existing record for a value that can't be sorted
   */
-  STRING FUNCTION GetSortableListCell(RECORD coldef, RECORD listrow, VARIANT invalue) {
-    //for structured list cells (RECORD type) just ignore formattedvalue. we should be looking at actual values
+  VARIANT FUNCTION EncodeSortValue(RECORD coldef, VARIANT sortval, STRING formattedvalue) {
+    SWITCH(TypeID(sortval)) {
+      CASE TypeID(INTEGER), TypeID(FLOAT), TypeID(BOOLEAN) {
+        RETURN sortval;
+      }
+      CASE TypeID(INTEGER64) {
+        RETURN [ type := "integer64", value := ToString(sortval) ];
+      }
+      CASE TypeID(MONEY) {
+        RETURN [ type := "money", value := EncodeJSON(sortval) ];
+      }
+      CASE TypeID(DATETIME) {
+        RETURN [ type := "datetime", value := INTEGER[ GetDayCount(sortval), GetMsecondCount(sortval) ] ];
+      }
+      CASE TypeID(STRING) {
+        // The frontend normalizes texts. Without an explicit sort cell, the row is sorted on the text it shows (eg. the tid's text)
+        RETURN coldef.sortkeyname != "" ? sortval : formattedvalue;
+      }
+    }
 
+    IF(IsTypeidArray(TypeID(sortval))) {
+      VARIANT ARRAY result;
+      FOREVERY(VARIANT el FROM sortval)
+        INSERT this->EncodeSortValue(coldef, el, formattedvalue) INTO result AT END;
+      RETURN result;
+    }
+    RETURN DEFAULT RECORD;
+  }
+
+  /** Get the sort cell of a row, for a column the frontend can't sort on the values we send to show (see GetColumnSortMode)
+      @param coldef Column
+      @param listrow Row
+      @param invalue The value we send to show, as GetFormattedListCell returned it
+      @return The encoded value to sort on
+  */
+  VARIANT FUNCTION GetListSortCell(RECORD coldef, RECORD listrow, VARIANT invalue) {
     STRING formattedvalue;
     IF(TYPEID(invalue) = TYPEID(STRING))
       formattedvalue := invalue;
     ELSE IF(TYPEID(invalue) != TYPEID(RECORD) AND this->GetColumnValueType(coldef) = "text") //other value types aren't sorted by their text
       formattedvalue := InlineItemsToString(invalue);
-    //Exceptions first
-    IF(coldef.sortkeyname="")
-    {
-      IF(coldef.type="image")
-        RETURN ""; //don't sort an image, just break if someone did not specify an explicit sorting key.
-    }
 
     STRING takecell := coldef.sortkeyname != "" ? coldef.sortkeyname : coldef.name;
     IF(NOT CellExists(listrow, takecell))
@@ -1752,15 +1731,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
     VARIANT basevalue := GetCell(listrow, takecell);
     VARIANT mappedvalue := coldef.sortkeyname="" ? this->GetColumnMappedValue(coldef,basevalue) : basevalue;
     VARIANT sortval := ObjectExists(coldef.resolverobject) AND coldef.sortkeyname="" ? coldef.resolverobject->TranslateValue(mappedvalue) : mappedvalue;
-
-    IF(IsTypeidArray(TypeId(sortval))) //sort-of fix for arrays, eg icon lists. STRING ARRAYs will still confuse things because of the odd formattedvalue handling
-    {
-      STRING result;
-      FOREVERY(VARIANT el FROM sortval)
-        result := (#el=0 ? "" : result || "\t") || this->GetSortKeyForvalue(coldef, el, formattedvalue);
-      RETURN result;
-    }
-    RETURN this->GetSortKeyForvalue(coldef, sortval, formattedvalue);
+    RETURN this->EncodeSortValue(coldef, sortval, formattedvalue);
   }
 
 
@@ -1853,7 +1824,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
   */
   STRING FUNCTION GetColumnValueType(RECORD coldef) {
     BOOLEAN showstid := coldef.titlefromrowkey OR coldef.optiongid != "";
-    IF(coldef.type IN ["integer", "integer64"] AND NOT showstid)
+    IF(coldef.type = "icon" OR (coldef.type IN ["integer", "integer64"] AND NOT showstid))
       RETURN "integer";
     IF(coldef.type = "float")
       RETURN "float";
@@ -1931,6 +1902,10 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
         DATETIME date := displayval;
         RETURN INTEGER[ GetDayCount(date), GetMsecondCount(date) ];
       }
+      CASE "icon"
+      {
+        RETURN displayval;
+      }
       CASE "integer", "integer64"
       {
         IF (coldef.titlefromrowkey OR coldef.optiongid != "")
@@ -1939,10 +1914,6 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
         //64 bit integers as a string, they don't fit into a JavaScript number
         IF(TypeID(displayval) = TypeID(INTEGER))
           RETURN displayval;
-        RETURN ToString(displayval);
-      }
-      CASE "icon"
-      {
         RETURN ToString(displayval);
       }
       CASE "icons"
@@ -2716,7 +2687,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
         INSERT CELL styletextcolor := style.textcolor INTO col;
       }
 
-      col := CELL[ ...col, ...this->GetColumnFormat(this->columns[#col]) ];
+      col := CELL[ ...col, ...this->GetColumnFormat(this->columns[#col]), sortmode := this->GetColumnSortMode(this->columns[#col]) ];
 
       col.dataidx := datapos;
       datapos := datapos + 1;
@@ -2749,8 +2720,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
         col.collapsedidx := datapos;
         datapos := datapos + 1;
       }
-      //IF(newcol.sortkeyname != "")  //TODO don't send a sortable key if we don't really need it and can handle it on JS side with the original value
-      {
+      IF(col.sortmode = "cell") {
         col.sortidx := datapos;
         datapos := datapos + 1;
       }
@@ -2766,6 +2736,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
              , title := ""
              , type := "icon"
              , valuetype := "text"
+             , sortmode := "none"
              , hintidx := this->rowiconhintname != "" ? 5 + incr : -1
              ] INTO cols AT 0;
     }
@@ -2798,11 +2769,6 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       IF(Length(row.listrowclasses) > 0 )
         INSERT CELL classes := row.listrowclasses INTO meta;
 
-      /* FIXME
-      IF(this->IsActuallySortable())
-        FOREVERY(RECORD col FROM this->columns)
-          outrow := CellInsert(outrow, "sortkey" || #col, this->GetSortableListCell(col,row,this->GetFormattedListCell(col,row,col.name)) || "\t" || rowkey); //append rowkey to ensure stability
-      */
     }
 
     INSERT meta INTO outrow.cells AT END;
@@ -2881,10 +2847,13 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
           INSERT DEFAULT RECORD INTO outrow.cells AT END;
       }
 
-      IF(fullrow) {
-        INSERT this->GetSortableListCell(col, row, cellvalue) INTO outrow.cells AT END;
-      } ELSE {
-        INSERT 0 INTO outrow.cells AT END;
+      IF(this->GetColumnSortMode(col) = "cell") {
+        IF(fullrow)
+          INSERT this->GetListSortCell(col, row, cellvalue) INTO outrow.cells AT END;
+        ELSE
+          INSERT DEFAULT RECORD INTO outrow.cells AT END;
+      } ELSE IF(fullrow AND col.type != "image" AND NOT CellExists(row, col.name)) {
+        THROW NEW TolliumException(this, "A row passed to list '" || this->name || "' does not have a required cell named '" || col.name || "'");
       }
     }
 
