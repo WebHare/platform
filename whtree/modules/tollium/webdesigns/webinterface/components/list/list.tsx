@@ -335,7 +335,8 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
   selectedidx = 0; // index of the cell containing the selected state
   expandedidx = 0;
   depthidx = 0;
-  searchidx = 0;
+  /** The column whose text is searched using find-as-you-type */
+  searchcol: DataColumn | null = null;
 
   droptypes: AcceptType[] = [];
   selectionoriginal: null | string[];
@@ -1052,12 +1053,29 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     this.setDirty();
   }
 
+  /** Get the value of a row's cell in a column, as its renderer expects it */
+  getCellValue(col: DataColumn, row: FlatRow): unknown {
+    return row[col.dataidx];
+  }
+
+  /** Get the value to show for a row in a column: its value, or its 'collapsed' value if the row is collapsed and has one */
+  getShownCellValue(col: DataColumn, row: FlatRow): unknown {
+    if (this.expandedidx >= 0 && row[this.expandedidx] === false && col.collapsedidx >= 0 && row[col.collapsedidx] !== null)
+      return row[col.collapsedidx];
+    return this.getCellValue(col, row);
+  }
+
+  /** Get the value to sort a row on in a column */
+  getSortValue(col: DataColumn, row: FlatRow): FlatRowCell {
+    return row[col.sortidx] as FlatRowCell;
+  }
+
   compareRows(sortCol: number | null, sortAscending: boolean, lhs: FlatRow, rhs: FlatRow) {
     let lhsdata, rhsdata, diff;
     if (sortCol !== null) {
       const col = this.datacolumns[sortCol];
-      lhsdata = lhs[col.sortidx];
-      rhsdata = rhs[col.sortidx];
+      lhsdata = this.getSortValue(col, lhs);
+      rhsdata = this.getSortValue(col, rhs);
 
       if (lhsdata !== rhsdata) {
         diff = lhsdata < rhsdata ? - 1 : 1;
@@ -1199,19 +1217,16 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
   //
 
   getDataStructure() {
-    // searchidx is the index of the column containing the text which is searched using find-as-you-type. Maybe this could be
-    // a setting in the future, but for now we'll take the data cell of the first 'text' column.
-    let searchidx = -1;
-    for (let i = 0; searchidx < 0 && i < this.datacolumns.length; ++i)
-      if (this.datacolumns[i].type === "text")
-        searchidx = this.datacolumns[i].dataidx;
+    // searchcol is the column containing the text which is searched using find-as-you-type. Maybe this could be
+    // a setting in the future, but for now we'll take the first 'text' column.
+    const searchcol = this.datacolumns.find(col => col.type === "text") ?? null;
 
     const retval = {
       selectedidx: 1,
       expandedidx: 2,
       depthidx: 3,
       highlightidx: this.highlightidx,
-      searchidx: searchidx,
+      searchcol,
       datacolumns: this.datacolumns,
       cols: this.cols,
     };
@@ -1574,7 +1589,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     return allowed;
   }
 
-  selectFirstMatchFromCurrent(searchregex: RegExp, searchidx: number) {
+  selectFirstMatchFromCurrent(searchregex: RegExp, searchcol: DataColumn) {
     // First first selected row
     let firstselected = 0;
     const flatrowslen = this.flatrows.length;
@@ -1593,7 +1608,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
         continue;
       }
 
-      if ((this.flatrows[i][searchidx] as FlatRowCell).toString().match(searchregex)) {
+      if ((this.getCellValue(searchcol, this.flatrows[i]) as FlatRowCell).toString().match(searchregex)) {
         // Select only the matching row
         this.startSelectionUpdateGroup();
         this.clearSelection();
@@ -2100,11 +2115,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
       ++curcell;
 
       if (col.handler) {
-        let data = rowdata.cells[col.src.dataidx];
-        if (this.expandedidx >= 0 && rowdata.cells[this.expandedidx] === false && col.src.collapsedidx >= 0 && rowdata.cells[col.src.collapsedidx] !== null)
-          data = rowdata.cells[col.src.collapsedidx];
-
-        col.handler.render(this, col.src, rowdata, cell, data, false);
+        col.handler.render(this, col.src, rowdata, cell, this.getShownCellValue(col.src, rowdata.cells), false);
       }
 
       if (!rowel.childNodes[curcell])
@@ -2412,10 +2423,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     const col = this.lv_datacolumns[cellnum];
     if (col.handler) {
       const rowdata = this.visiblerows[rownum];
-      let data = rowdata.cells[col.src.dataidx];
-      if (this.expandedidx >= 0 && rowdata.cells[this.expandedidx] === false && col.src.collapsedidx >= 0 && rowdata.cells[col.src.collapsedidx] !== null)
-        data = rowdata.cells[col.src.collapsedidx];
-
+      const data = this.getShownCellValue(col.src, rowdata.cells);
       const cell = rowdata.node.childNodes[cellnum] as HTMLSpanElement;
       if (cancel)
         col.handler.cancelEdit(this, col.src, rowdata, cell, data, cellnum);
@@ -2964,7 +2972,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     this.selectedidx = structure.selectedidx;
     this.expandedidx = structure.expandedidx;
     this.depthidx = structure.depthidx;
-    this.searchidx = structure.searchidx;
+    this.searchcol = structure.searchcol;
     this.highlightidx = structure.highlightidx;
 
     const dscolumns = structure.datacolumns;
@@ -3567,12 +3575,12 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
   }
 
   _onFindAsYouTypeSearch(text: string) {
-    if (!text) //reset
+    if (!text || !this.searchcol) //reset, or nothing to search in
       return;
 
     const searchregex = new RegExp("^" + text.replace(/[-[\]/{}()*+?.\\^$|]/g, "\\$&"), "i");
 
-    const newidx = this.selectFirstMatchFromCurrent(searchregex, this.searchidx);
+    const newidx = this.selectFirstMatchFromCurrent(searchregex, this.searchcol);
     if (newidx >= 0) {
       this.setCursorRow(newidx);
       this.range_start_idx = newidx;

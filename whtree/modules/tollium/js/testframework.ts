@@ -377,7 +377,7 @@ export function getListRowData(listrow: HTMLElement): Record<string, unknown> {
   const rowdata = list.flatrows[rownum];
   const result: Record<string, unknown> = {};
   for (const col of list.datacolumns)
-    result[col.name] = rowdata[col.dataidx];
+    result[col.name] = list.getCellValue(col, rowdata);
 
   return result;
 }
