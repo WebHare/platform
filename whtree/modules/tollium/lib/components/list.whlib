@@ -1843,9 +1843,18 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
     RETURN this->FormatListCellValue(coldef, cellvalue.value);
   }
 
+  /** Get how the frontend receives the values of a column
+      @param coldef Column
+      @return 'text' if we send the text to show. Otherwise the kind of value we send, which the frontend formats
+  */
+  STRING FUNCTION GetColumnValueType(RECORD coldef) {
+    RETURN "text";
+  }
+
   /** Format a value for a list cell
       @param coldef Column
       @param displayval Value to format, of the type the column expects
+      @return The text to show, or the value for the frontend to format (see GetColumnValueType)
   */
   VARIANT FUNCTION FormatListCellValue(RECORD coldef, VARIANT displayval) {
     SWITCH(coldef.type)
@@ -2670,6 +2679,8 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
         INSERT CELL styletextcolor := style.textcolor INTO col;
       }
 
+      INSERT CELL valuetype := this->GetColumnValueType(this->columns[#col]) INTO col;
+
       col.dataidx := datapos;
       datapos := datapos + 1;
 
@@ -2717,6 +2728,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       INSERT [ dataidx := 4 + incr
              , title := ""
              , type := "icon"
+             , valuetype := "text"
              , hintidx := this->rowiconhintname != "" ? 5 + incr : -1
              ] INTO cols AT 0;
     }

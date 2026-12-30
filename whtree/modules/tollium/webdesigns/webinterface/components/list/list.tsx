@@ -19,7 +19,7 @@ import type { Borders } from '../base/tools';
 import { leftsidepadding, colminwidth, rightsidepadding, smallleftsidepadding, type ListRowLayout, type ListCol } from './listsupport';
 import type { AcceptType, SelectionMatch } from '@mod-tollium/web/ui/js/types';
 import { throwError } from '@webhare/std';
-import type { ListFormatSettings } from './listformat';
+import { formatListValue, type ListColumnFormat, type ListFormatSettings } from './listformat';
 import type ObjMenuItem from '../menuitem/menuitem';
 import { calcAbsWidth } from '@mod-tollium/web/ui/js/support';
 
@@ -182,7 +182,7 @@ type ListUpdate = {
   icons: string[];
 } | ComponentBaseUpdate;
 
-export interface DataColumn {
+export interface DataColumn extends ListColumnFormat {
   align: string;
   checkbox: string;
   checkboxenabledidx: number;
@@ -1094,13 +1094,13 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
 
   /** Get the value of a row's cell in a column, as its renderer expects it */
   getCellValue(col: DataColumn, row: FlatRow): unknown {
-    return row[col.dataidx];
+    return formatListValue(col, row[col.dataidx], this.formatsettings);
   }
 
   /** Get the value to show for a row in a column: its value, or its 'collapsed' value if the row is collapsed and has one */
   getShownCellValue(col: DataColumn, row: FlatRow): unknown {
     if (this.expandedidx >= 0 && row[this.expandedidx] === false && col.collapsedidx >= 0 && row[col.collapsedidx] !== null)
-      return row[col.collapsedidx];
+      return formatListValue(col, row[col.collapsedidx], this.formatsettings);
     return this.getCellValue(col, row);
   }
 

@@ -276,3 +276,24 @@ export interface ListFormatSettings extends DateTimeFormatSettings {
   /** Separator for groups of three digits, empty for none */
   thousandSeparator: string;
 }
+
+/** How the server sends the values of a list column: 'text' for the text to show */
+export type ListValueType = "text";
+
+/** The properties of a list column that say how to format its values */
+export interface ListColumnFormat {
+  valuetype: ListValueType;
+}
+
+/** Get what to show for a value in a list column
+ * @param column - The column
+ * @param value - The value as the server sent it
+ * @param settings - The user's format settings
+ * @returns The text to show (a string or the inline items of a rich text)
+ */
+export function formatListValue(column: ListColumnFormat, value: unknown, settings: ListFormatSettings): unknown {
+  switch (column.valuetype) {
+    case "text":
+      return value;
+  }
+}
