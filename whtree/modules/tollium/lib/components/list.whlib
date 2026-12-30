@@ -1857,6 +1857,8 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       RETURN "integer";
     IF(coldef.type = "float")
       RETURN "float";
+    IF(coldef.type = "money")
+      RETURN "money";
     RETURN "text";
   }
 
@@ -1869,6 +1871,9 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
     SWITCH(valuetype) {
       CASE "float" {
         RETURN CELL[ valuetype, coldef.decimals ];
+      }
+      CASE "money" {
+        RETURN CELL[ valuetype, coldef.decimals, coldef.round ];
       }
     }
     RETURN CELL[ valuetype ];
@@ -1895,7 +1900,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       }
       CASE "money"
       {
-        RETURN this->owner->tolliumuser->FormatMoney(displayval, coldef.decimals, coldef.round);
+        RETURN EncodeJSON(displayval); //a string with a plain decimal number, a JavaScript number can't hold every money value
       }
       CASE "image"
       {

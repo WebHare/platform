@@ -281,16 +281,19 @@ export interface ListFormatSettings extends DateTimeFormatSettings {
  * - text: the text to show
  * - integer: a number, or a string with a decimal number if it's a 64 bit integer
  * - float: a number
+ * - money: a string with a decimal number, with '.' as decimal separator
  *
  * Whatever the type, a cell that shows nothing is sent as an empty string, and a structured cell as it is
  */
-export type ListValueType = "text" | "integer" | "float";
+export type ListValueType = "text" | "integer" | "float" | "money";
 
 /** The properties of a list column that say how to format its values */
 export interface ListColumnFormat {
   valuetype: ListValueType;
-  /** Number of decimals to show (float) */
+  /** Number of decimals to show (float), or to show at least (money) */
   decimals?: number;
+  /** Round to the number of decimals (money) */
+  round?: boolean;
 }
 
 /** Get what to show for a value in a list column
@@ -308,5 +311,7 @@ export function formatListValue(column: ListColumnFormat, value: unknown, settin
       return String(value);
     case "float":
       return formatFloat(value as number, column.decimals ?? 0, settings.decimalSeparator);
+    case "money":
+      return formatMoney(value as string, column.decimals ?? 0, settings.decimalSeparator, settings.thousandSeparator, column.round ?? false);
   }
 }
