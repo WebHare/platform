@@ -1859,6 +1859,8 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       RETURN "float";
     IF(coldef.type = "money")
       RETURN "money";
+    IF(coldef.type IN ["date", "datetime"])
+      RETURN "datetime";
     RETURN "text";
   }
 
@@ -1874,6 +1876,11 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       }
       CASE "money" {
         RETURN CELL[ valuetype, coldef.decimals, coldef.round ];
+      }
+      CASE "datetime" {
+        IF(coldef.type = "date")
+          RETURN CELL[ valuetype, coldef.storeutc ];
+        RETURN CELL[ valuetype, coldef.storeutc, coldef.precision ];
       }
     }
     RETURN CELL[ valuetype ];
@@ -1913,14 +1920,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       CASE "date", "datetime"
       {
         DATETIME date := displayval;
-        IF(date!=DEFAULT DATETIME AND date!=MAX_DATETIME)
-        {
-          IF (coldef.type = "date")
-            RETURN this->owner->tolliumuser->FormatDate(date, coldef.storeutc, TRUE);
-          IF (coldef.type = "datetime")
-            RETURN this->owner->tolliumuser->FormatDateTime(date, coldef.precision, coldef.storeutc, TRUE);
-        }
-        RETURN "";
+        RETURN INTEGER[ GetDayCount(date), GetMsecondCount(date) ];
       }
       CASE "integer", "integer64"
       {
