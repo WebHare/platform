@@ -1800,26 +1800,51 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
     RETURN basevalue;
   }
 
-  /** Get the formatted value of a list cell
+  /** Get the value to show in a list cell: the cell's value after mapping it and translating it by a custom column type
       @param coldef Column
       @param listrow Row
+      @param cellname Name of the cell
+      @return The value, a non-existing record if the cell shows nothing
+      @cell(boolean) return.isstructured The row supplied a structured cell (a record with 'value' and 'text'), which is shown as it is
+      @cell(variant) return.value The value
   */
-  VARIANT FUNCTION GetFormattedListCell(RECORD coldef, RECORD listrow, STRING cellname) {
+  RECORD FUNCTION GetListCellValue(RECORD coldef, RECORD listrow, STRING cellname) {
     IF(NOT CellExists(listrow,cellname))
-      RETURN ""; //footer cells may be missing
+      RETURN DEFAULT RECORD; //footer cells may be missing
 
     VARIANT basevalue := GetCell(listrow, cellname);
     IF ((coldef.emptyvalueisset AND basevalue = coldef.emptyvalue)
         OR (TYPEID(basevalue) = TYPEID(RECORD) AND NOT RecordExists(basevalue))) //'null' cell
-      RETURN "";
+      RETURN DEFAULT RECORD;
 
     IF(IsStructuredListCell(basevalue))
-      RETURN basevalue;
+      RETURN [ isstructured := TRUE, value := basevalue ];
 
     VARIANT mappedvalue := this->GetColumnMappedValue(coldef, basevalue);
-
     VARIANT displayval := ObjectExists(coldef.resolverobject) ? coldef.resolverobject->TranslateValue(mappedvalue) : mappedvalue;
+    RETURN [ isstructured := FALSE, value := displayval ];
+  }
 
+  /** Get the formatted value of a list cell
+      @param coldef Column
+      @param listrow Row
+      @param cellname Name of the cell
+  */
+  VARIANT FUNCTION GetFormattedListCell(RECORD coldef, RECORD listrow, STRING cellname) {
+    RECORD cellvalue := this->GetListCellValue(coldef, listrow, cellname);
+    IF(NOT RecordExists(cellvalue))
+      RETURN "";
+    IF(cellvalue.isstructured)
+      RETURN cellvalue.value;
+
+    RETURN this->FormatListCellValue(coldef, cellvalue.value);
+  }
+
+  /** Format a value for a list cell
+      @param coldef Column
+      @param displayval Value to format, of the type the column expects
+  */
+  VARIANT FUNCTION FormatListCellValue(RECORD coldef, VARIANT displayval) {
     SWITCH(coldef.type)
     {
       CASE "text","email","url"
