@@ -550,7 +550,7 @@ export class IconColumn extends ListColumnBase<number> {
   }
 }
 
-export class IconsColumn extends ListColumnBase<string> {
+export class IconsColumn extends ListColumnBase<number[] | ""> {
   toddlist;
 
   constructor(list: ObjList) {
@@ -558,7 +558,7 @@ export class IconsColumn extends ListColumnBase<string> {
     this.toddlist = list;
   }
 
-  render(list: ObjList, columndef: DataColumn, row: VisibleRow, cell: HTMLElement, data: string, wrapped?: boolean) {
+  render(list: ObjList, columndef: DataColumn, row: VisibleRow, cell: HTMLElement, data: number[] | "", wrapped?: boolean) {
     const icondimensions = columndef.rowspan > 1 ? 24 : 16;
 
     if (columndef.align === "right")
@@ -568,8 +568,8 @@ export class IconsColumn extends ListColumnBase<string> {
     dompack.toggleClasses(cell, { bigicon: columndef.rowspan > 1 });
 
     if (data) {
-      data.split(" ").forEach(iconnr => {
-        const iconidx = parseInt(iconnr) - 1;
+      data.forEach(iconnr => {
+        const iconidx = iconnr - 1;
         const icon = iconidx >= 0 && iconidx < this.toddlist.iconnames.length ? this.toddlist.iconnames[iconidx] : null;
         if (!icon)
           cell.appendChild(dompack.create("div", { style: "display:inline-block;width:" + icondimensions + "px;height: " + icondimensions + "px;" }));

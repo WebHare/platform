@@ -285,10 +285,11 @@ export interface ListFormatSettings extends DateTimeFormatSettings {
  * - datetime: the HareScript day count and the milliseconds since midnight. The default and maximum datetime show nothing
  * - time: a number of milliseconds
  * - filesize: a number of bytes
+ * - icons: an array with the numbers of the icons to show (1 for the list's first icon)
  *
  * Whatever the type, a cell that shows nothing is sent as an empty string, and a structured cell as it is
  */
-export type ListValueType = "text" | "integer" | "float" | "money" | "datetime" | "time" | "filesize";
+export type ListValueType = "text" | "integer" | "float" | "money" | "datetime" | "time" | "filesize" | "icons";
 
 /** The properties of a list column that say how to format its values */
 export interface ListColumnFormat {
@@ -307,7 +308,7 @@ export interface ListColumnFormat {
  * @param column - The column
  * @param value - The value as the server sent it
  * @param settings - The user's format settings
- * @returns The text to show (a string or the inline items of a rich text)
+ * @returns The text to show (a string or the inline items of a rich text). For an icons column: the numbers of the icons
  */
 export function formatListValue(column: ListColumnFormat, value: unknown, settings: ListFormatSettings): unknown {
   if (column.valuetype === "text" || value === "" || value === null || (typeof value === "object" && !Array.isArray(value)))
@@ -326,5 +327,7 @@ export function formatListValue(column: ListColumnFormat, value: unknown, settin
       return formatTimestamp(value as number, column.precision ?? "minutes");
     case "filesize":
       return formatFileSize(value as number, 0, settings.decimalSeparator, false);
+    case "icons":
+      return value;
   }
 }

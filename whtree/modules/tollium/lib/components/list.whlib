@@ -1865,6 +1865,8 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       RETURN "time";
     IF(coldef.type = "blobrecord" AND coldef.show = "filesize")
       RETURN "filesize";
+    IF(coldef.type = "icons")
+      RETURN "icons";
     RETURN "text";
   }
 
@@ -1945,10 +1947,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       }
       CASE "icons"
       {
-        STRING retval;
-        FOREVERY (INTEGER icon FROM displayval)
-          retval := retval || " " || icon;
-        RETURN SubString(retval, 1);
+        RETURN displayval;
       }
       CASE "blobrecord"
       {
