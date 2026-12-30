@@ -4,6 +4,7 @@ import { getDebugSettings } from "./debug";
 import type { Transferable as TransferListItem } from "node:worker_threads";
 import type { AnyWRDSchema } from "@webhare/wrd";
 import Busboy from "@fastify/busboy";
+import { getCachedHostedSites, isExplicitlyHostedURL } from "@mod-platform/js/webserver/config";
 
 const validmethods = ["GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"] as const;
 
@@ -18,6 +19,7 @@ export type WebRequestTransferData = {
   body: ArrayBuffer | null;
   baseURL: string;
   localPath: string;
+  hasHostedOrigin?: boolean;
 };
 
 export type RPCContext = {
@@ -25,7 +27,7 @@ export type RPCContext = {
   request: SupportedRequestSubset & { clientIp: string }; //reduced to SupportedRequestSubset so we can move towards Response without users expecting any WebResponse-unique fields
   /** The function/method invoked (unrelated to the request.method which is currently always POST for WebHare RPCs) */
   method: string;
-  /** Get the URL of the caller */
+  /** Get the URL of the caller. Returns null if the caller's Origin or Referer isn't the host of the request or another URL configured for this WebHare */
   getOriginURL: () => string | null;
   /** Get the WRDAuth verified user that made the call (based on either login cookie or authorization header ) */
   getRequestUser: (wrdSchema: AnyWRDSchema) => Promise<number | null>;
@@ -41,29 +43,41 @@ export type RPCFilter = (context: RPCContext, args: unknown[]) => Promise<{ resu
 //TODO ideally we'll support the full Request interface so that some calls can rely on a public interface https://developer.mozilla.org/en-US/docs/Web/API/Request instead of WebRequest
 export type SupportedRequestSubset = Pick<Request, "method" | "headers" | "url" | "blob" | "json" | "text" | "formData">;
 
-/** Reconstruct the client's URL based on a pathname and unforgable headers (Origin or Referer) and on requesturl otherwise (if it's not a browser invoking us)
-  @param req - Request object
+/** Get the URL whose origin the client claims to be on: the Origin or Referer header if present, and otherwise the request URL (if it's not a browser invoking us)
+  @returns The URL or null if the header isn't a http(s) URL (eg 'Origin: null', sent for opaque origins) */
+function getClaimedOrigin(headers: Headers, requestURL: string): URL | null {
+  const url = URL.parse(headers.get("origin") || headers.get("referer") || requestURL);
+  return url && ["http:", "https:"].includes(url.protocol) ? url : null;
+}
+
+/** Check whether the Origin or Referer header refers to another host than the request, but one that's explicitly configured for one of our webservers.
+    Determined when creating a request, as getOriginURL isn't async
+    @param clientHost - Host (and optional port) the visitor used, if requestURL has the host from the webserver's base URL instead. Also accepted as origin */
+export async function checkHostedOrigin(headers: Headers, requestURL: string, clientHost?: string): Promise<boolean> {
+  const origin = getClaimedOrigin(headers, requestURL);
+  if (!origin || origin.hostname === URL.parse(requestURL)?.hostname)
+    return false; //no need to look up the hosts
+  if (clientHost && origin.hostname === URL.parse(`http://${clientHost}/`)?.hostname)
+    return true;
+  return isExplicitlyHostedURL(await getCachedHostedSites(), origin);
+}
+
+/** Reconstruct the client's URL based on a pathname and the Origin or Referer header, and on requesturl otherwise (if it's not a browser invoking us).
+    Clients can send any Origin or Referer, so these are only used if they refer to the host of the request or to a hostname explicitly configured
+    for one of our webservers (hostnames that only match a wildcard alias aren't accepted)
+  @param req - Request object. Other hosts than that of the request are only accepted for a WebRequest: we can't look them up for a plain Request
   @param pathname - Local path as specified by app. Browsers should pass `location.pathname`. The URL may or may not start with a slash but may not be a full url.
   @returns The pathname rebased to the actual origin URL or null if we couldn't safely determine it */
-export function getOriginURL(req: SupportedRequestSubset, pathname: string): string | null {
+export function getOriginURL(req: SupportedRequestSubset & { hasHostedOrigin?: boolean }, pathname: string): string | null {
   if (pathname.match(/^[a-zA-Z-0-9]*:/) || pathname.startsWith("//"))
     return null; //looks like a full url, not good
 
-  //Origin or Referer headers we can't parse (eg 'Origin: null', sent for opaque origins) mean we can't determine the origin
-  let origin: string | null = null;
-  const originHeader = req.headers.get("origin");
-  const referrer = req.headers.get("referer");
-  if (originHeader)
-    origin = URL.parse(originHeader)?.origin ?? null;
-  else if (referrer)
-    origin = URL.parse(referrer)?.origin ?? null;
-  else //neither header, so not sent cross-origin by a browser
-    origin = new URL(req.url).origin;
-
-  if (!origin || origin === "null") //'null' is the origin of eg file: and data: URLs
+  /* Don't fall back to the request URL if we don't accept the header: callers may use us to verify that a request came from our own pages */
+  const origin = getClaimedOrigin(req.headers, req.url);
+  if (!origin || (origin.hostname !== new URL(req.url).hostname && !req.hasHostedOrigin))
     return null;
 
-  return origin + (pathname.startsWith('/') ? '' : '/') + pathname;
+  return origin.origin + (pathname.startsWith('/') ? '' : '/') + pathname;
 }
 
 export function expandCookies(cookieHeader: string | null): Record<string, string> {
@@ -95,6 +109,8 @@ export interface WebRequest extends SupportedRequestSubset {
   readonly clientWebServer: number;
   ///Client remote IP address
   readonly clientIp: string;
+  ///Whether the Origin or Referer refers to another hostname than that of the url, but one we accept (see checkHostedOrigin). Used by getOriginURL
+  readonly hasHostedOrigin?: boolean;
 
   ///Request body as text
   text(): Promise<string>;
@@ -125,7 +141,7 @@ export interface WebRequest extends SupportedRequestSubset {
   */
   getDebugSettings(): { flags: DebugFlags };
 
-  /** Calculate origin of a request using unforgable headers (Origin or Referer)
+  /** Calculate origin of a request using the Origin or Referer header, if these refer to the host of the request or a hostname configured for this WebHare
       @param pathname - Local path as specified by app. Browsers should pass `location.pathname`. The URL may or may not start with a slash but may not be a full url. Leave empty to get just a URL to the root
       @returns The pathname rebased to the actual origin URL or null if we couldn't safely determine it */
   getOriginURL(pathname: string): string | null;
@@ -139,9 +155,11 @@ export class IncomingWebRequest implements WebRequest {
   readonly url: string;
   readonly clientWebServer: number;
   readonly clientIp: string;
+  /** Result of checkHostedOrigin. If not set, getOriginURL only accepts the host of the request itself */
+  hasHostedOrigin: boolean;
   private readonly __body: ArrayBuffer | null;
 
-  constructor(url: string, options?: { method?: HTTPMethod; headers?: Headers | Record<string, string>; body?: ArrayBuffer | null; clientWebServer?: number; clientIp?: string; clientBinding?: number }) {
+  constructor(url: string, options?: { method?: HTTPMethod; headers?: Headers | Record<string, string>; body?: ArrayBuffer | null; clientWebServer?: number; clientIp?: string; clientBinding?: number; hasHostedOrigin?: boolean }) {
     this.url = url;
     if (options?.method !== undefined) {
       if (!validmethods.includes(options.method)) {
@@ -160,6 +178,7 @@ export class IncomingWebRequest implements WebRequest {
     //TODO record binding or deprecate that?
     this.clientWebServer = options?.clientWebServer || 0;
     this.clientIp = options?.clientIp || "";
+    this.hasHostedOrigin = options?.hasHostedOrigin || false;
     this.method = options?.method || "GET";
     this.headers = options?.headers ? (options.headers instanceof Headers ? options.headers : new Headers(options.headers)) : new Headers;
     this.__body = options?.body || null;
@@ -210,7 +229,8 @@ export class IncomingWebRequest implements WebRequest {
         clientIp: this.clientIp,
         body: this.__body,
         baseURL: this.baseURL,
-        localPath: this.localPath
+        localPath: this.localPath,
+        hasHostedOrigin: this.hasHostedOrigin
       },
       transferList: this.__body ? [this.__body] : []
     };
@@ -271,6 +291,7 @@ class ForwardedWebRequest implements WebRequest {
   get headers() { return this.original.headers; }
   get clientWebServer() { return this.original.clientWebServer; } //FIXME is this corrrect or should it be updated for the new URL ?
   get clientIp() { return this.original.clientIp; }
+  get hasHostedOrigin() { return this.original.hasHostedOrigin; }
   async text() { return this.original.text(); }
   async json() { return this.original.json(); }
   async blob() { return this.original.blob(); }
@@ -290,10 +311,18 @@ class ForwardedWebRequest implements WebRequest {
   }
 }
 
-export async function newWebRequestFromInfo(req: WebRequestInfo): Promise<WebRequest> {
+/** Create a request without looking up whether its origin is hosted by us. Only throws if the request itself is invalid (eg. an unsupported method)
+    @returns Request. The caller must still set hasHostedOrigin */
+export async function newUncheckedWebRequestFromInfo(req: WebRequestInfo): Promise<IncomingWebRequest> {
   //'req' is from Harescript and thus uses HareScript Blobs, but that should not leak into the JS Router objects
   const body = req.body ? await req.body.arrayBuffer() : null;
   return new IncomingWebRequest(req.url, { method: req.method, headers: req.headers, body, clientIp: req.sourceip, clientWebServer: req.webserver, clientBinding: req.binding });
+}
+
+export async function newWebRequestFromInfo(req: WebRequestInfo): Promise<WebRequest> {
+  const webreq = await newUncheckedWebRequestFromInfo(req);
+  webreq.hasHostedOrigin = await checkHostedOrigin(webreq.headers, webreq.url);
+  return webreq;
 }
 
 export function newForwardedWebRequest(req: WebRequest, suburl: string): WebRequest {
@@ -328,7 +357,8 @@ class TransferredWebRequest extends IncomingWebRequest {
       headers: new Headers(encoded.headers),
       body: encoded.body,
       clientIp: encoded.clientIp,
-      clientWebServer: encoded.clientWebServer
+      clientWebServer: encoded.clientWebServer,
+      hasHostedOrigin: encoded.hasHostedOrigin
     });
     this.__baseURL = encoded.baseURL;
     this.__localPath = encoded.localPath;

@@ -655,9 +655,10 @@ PUBLIC OBJECTTYPE EmailChangeForm EXTEND Formbase
       //FIXME check if email already in use
       //FIXME fixup the audit event generation around passwordreset links and verification links. it looks a bit messed up now, different things going to different logs
 
+      STRING currenturl := authplugin->__GetMailableURL(GetFormRequestURL());
       RECORD emaildata := [ oldemail := oldemail
                           , newemail := ^email->value
-                          , hostname := UnpackURL(GetFormRequestURL()).host
+                          , hostname := UnpackURL(currenturl).host
                           , confirmlink := ""
                           ];
 
@@ -666,7 +667,7 @@ PUBLIC OBJECTTYPE EmailChangeForm EXTEND Formbase
         INTEGER match := authplugin->wrdschema->accounttype->Search(authplugin->wrdschema->accountemailtag, ^email->value, [matchcase := FALSE]);
         IF(match = 0) //not in use
         {
-          emaildata.confirmlink := authplugin->CreateVerificationLink(GetFormRequestURL(), authplugin->GetLoggedinEntity(), [ secret := [ newemail := ^email->value ]]).verifiedlink;
+          emaildata.confirmlink := authplugin->CreateVerificationLink(currenturl, authplugin->GetLoggedinEntity(), [ secret := [ newemail := ^email->value ]]).verifiedlink;
         }
       }
 

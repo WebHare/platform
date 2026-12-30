@@ -4,6 +4,7 @@ LOADLIB "wh::files.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
+LOADLIB "mod::system/lib/internal/webserver/confighelpers.whlib";
 LOADLIB "mod::system/lib/webserver/configure.whlib";
 
 MACRO TestAPIDry() //dry-run, we'll roll it all back!
@@ -103,7 +104,87 @@ MACRO TestJSWebServerPort() {
          virtual.webservers);
 }
 
+MACRO TestExplicitlyHostedURL() {
+  RECORD hostinginfo :=
+    [ hosts := EnrichWithListenHosts(
+        [ [ id := 1, baseurl := "https://secure.example.net/", port := whwebserverconfig_virtualportid ]
+        , [ id := 2, baseurl := "http://plain.example.net:8080/", port := whwebserverconfig_virtualportid ]
+        , [ id := 3, baseurl := "http://ownport.example.net:8000/", port := 7 ]
+        , [ id := 4, baseurl := "http://[::1]:8001/", port := 8 ]
+        , [ id := 5, baseurl := "http://[::3]/", port := 9 ]
+        ], TRUE)
+    , ports :=
+        [ [ id := 5, virtualhost := TRUE, port := 8443 ]
+        , [ id := 7, virtualhost := FALSE, port := 8000 ]
+        , [ id := 8, virtualhost := FALSE, port := 8001 ]
+        , [ id := 9, virtualhost := FALSE, port := 80 ]
+        , [ id := 10, virtualhost := TRUE, port := 80 ]
+        , [ id := whwebserverconfig_trustedportid, virtualhost := TRUE, port := 13684 ]
+        ]
+    ];
+  INSERT "*.WILDCARD.EXAMPLE.NET" INTO hostinginfo.hosts[0].listenhosts AT END;
+  INSERT "2001:DB8::5" INTO hostinginfo.hosts[0].listenhosts AT END; //aliases are listed as they're stored, so without brackets
+
+  FOREVERY(STRING url FROM
+      [ "https://secure.example.net/"
+      , "https://SECURE.example.net/page?a=b"
+      , "https://secure.example.net:8443/"
+      , "http://plain.example.net:8080/"
+      , "https://plain.example.net/"
+      , "http://ownport.example.net:8000"
+      , "http://[::1]:8001/"
+      , "http://[::3]/"
+      , "https://[2001:db8::5]/"
+      , "https://[2001:db8::5]:8443/"
+      ])
+    TestEq(TRUE, IsExplicitlyHostedURL(hostinginfo, url), url);
+
+  FOREVERY(STRING url FROM
+      [ ""
+      , "null"
+      , "//secure.example.net/"
+      , "ftp://secure.example.net/"
+      , "http://secure.example.net/" //the webserver has a https: base URL
+      , "https://secure.example.net:80/"
+      , "https://secure.example.net:8444/"
+      , "https://secure.example.net:13684/" //trusted port
+      , "https://secure.example.net@www.example.org/"
+      , "https://secure.example.net.example.org/"
+      , "https://site1.wildcard.example.net/"
+      , "https://*.wildcard.example.net/"
+      , "http://ownport.example.net/"
+      , "http://www.example.org:8000/"
+      , "http://[::2]:8001/"
+      , "https://[2001:db8::6]/"
+      , "https://[2001:db8::5]:8444/"
+      ])
+    TestEq(FALSE, IsExplicitlyHostedURL(hostinginfo, url), url);
+
+  //An origin with a hostname that's configured in full, also if the base URL has a wildcard
+  RECORD wildcardhost := [ baseurl := "https://*.example.net/", port := whwebserverconfig_virtualportid, listenhosts := [ "WWW.EXAMPLE.NET", "*.EXAMPLE.NET", "*.EXAMPLE.ORG" ] ];
+  TestEq("https://www.example.net", GetExplicitWebserverOrigin(wildcardhost));
+  TestEq("http://www.example.net:8080", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, baseurl := "http://*.example.net:8080/" ]));
+  TestEq("https://secure.example.net", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, baseurl := "https://secure.example.net/" ]));
+  TestEq("", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, listenhosts := [ "*.EXAMPLE.NET" ] ]));
+  //Prefer an alias that matches the wildcard, and don't use IP addresses
+  TestEq("https://www.example.net", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, listenhosts := [ "A.EXAMPLE.ORG", "WWW.EXAMPLE.NET", "LONGER.EXAMPLE.NET", "*.EXAMPLE.NET" ] ]));
+  TestEq("https://a.example.org", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, listenhosts := [ "A.EXAMPLE.ORG", "WWW.EXAMPLE.ORG", "*.EXAMPLE.NET" ] ]));
+  TestEq("https://www.example.net", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, listenhosts := [ "::1", "10.0.0.5", "2001:DB8::5", "WWW.EXAMPLE.NET", "*.EXAMPLE.NET" ] ]));
+  //Prefer names with a dot, but a name that matches the wildcard is better
+  TestEq("https://www.example.org", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, listenhosts := [ "LOCALHOST", "WWW.EXAMPLE.ORG", "*.EXAMPLE.NET" ] ]));
+  TestEq("https://www.example.net", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, listenhosts := [ "LOCALHOST", "A.EXAMPLE.ORG", "WWW.EXAMPLE.NET", "*.EXAMPLE.NET" ] ]));
+  TestEq("https://localhost", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, listenhosts := [ "LOCALHOST", "*.EXAMPLE.NET" ] ]));
+  TestEq("", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, listenhosts := [ "::1", "10.0.0.5", "2001:DB8::5", "*.EXAMPLE.NET" ] ]));
+  TestEq("", GetExplicitWebserverOrigin(CELL[ ...wildcardhost, baseurl := "http://*.example.net:8000/", port := 7, listenhosts := [ "*.EXAMPLE.NET:8000", "*:8000" ] ]));
+
+  TestEq("https://www.example.net", GetURLOrigin("https://www.example.net/page/?a=b"));
+  TestEq("http://www.example.net:8080", GetURLOrigin("http://www.example.net:8080/"));
+  TestEq("http://[::1]:8001", GetURLOrigin("http://[::1]:8001/page/"));
+  TestEq("https://[::1]", GetURLOrigin("https://[::1]/"));
+}
+
 RunTestframework([ PTR TestAPIDry
                  , PTR TestManageAccessRules
                  , PTR TestJSWebServerPort
+                 , PTR TestExplicitlyHostedURL
                  ]);

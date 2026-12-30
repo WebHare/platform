@@ -1,6 +1,7 @@
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { whconstant_webserver_hstrustedportoffset, whconstant_webserver_indexpages, whconstant_webserver_ssl_trustedportoffset, whconstant_webserver_trustedportoffset, whconstant_webservertype_interface, whwebserverconfig_hstrustedportid, whwebserverconfig_rescueportid, whwebserverconfig_rescueportoffset, whwebserverconfig_rescuewebserverid, whwebserverconfig_ssl_trustedportid, whwebserverconfig_trustedportid } from "@mod-system/js/internal/webhareconstants";
-import { lockMutex, toFSPath } from "@webhare/services";
+import { LocalCache, lockMutex, toFSPath } from "@webhare/services";
+import { CodeContext } from "@webhare/services/src/codecontexts";
 import { getBasePort } from "@webhare/services/src/config";
 import { appendToArray, regExpFromWildcards } from "@webhare/std";
 import { db } from "@webhare/whdb";
@@ -169,8 +170,46 @@ export async function getHostedSites() {
     port: getBasePort() + whwebserverconfig_rescueportoffset
   });
 
-  //FIXME ttl 15 * 60 * 1000, eventmasks ["system:internal.webserver.didconfigreload"]
   return { hosts: await enrichWithListenHosts(hosts, false), ports };
+}
+
+const hostedSitesCache = new LocalCache<Awaited<ReturnType<typeof getHostedSites>>>;
+
+/** Get the hosted sites, cached until the webserver configuration is reloaded */
+export async function getCachedHostedSites() {
+  return await hostedSitesCache.get("hostedsites", async () => {
+    //Use our own context (and database connection): we may be invoked from a long-lived context whose connection would then stay open, or may be broken
+    await using context = new CodeContext("platform:webserver.getCachedHostedSites");
+    return {
+      value: await context.run(() => getHostedSites()),
+      ttl: 15 * 60 * 1000,
+      masks: ["system:internal.webserver.didconfigreload"]
+    };
+  });
+}
+
+/** Check whether a URL points to a hostname explicitly configured for one of our webservers. Keep in sync with IsExplicitlyHostedURL in confighelpers.whlib
+    @param hostinginfo - Hosting information as returned by getHostedSites
+    @param url - URL to check
+    @returns True if the hostname and port of the URL are explicitly configured. Hostnames that only match a wildcard alias aren't accepted, and neither
+      are http: URLs for webservers that have a https: base URL */
+export function isExplicitlyHostedURL(hostinginfo: Pick<Awaited<ReturnType<typeof getHostedSites>>, "ports"> & { hosts: Array<{ baseurl: string; port: number; listenhosts: string[] }> }, url: URL): boolean {
+  const hostname = url.hostname.toUpperCase();
+  if (!["http:", "https:"].includes(url.protocol) || hostname.includes("*"))
+    return false;
+
+  const port = getActualPort(url);
+  //Ports with a negative id are for internal use, eg. the trusted ports
+  const isVirtualPort = isDefaultPort(url) || (![80, 443].includes(port) && hostinginfo.ports.some(_ => _.id > 0 && _.virtualhost && _.port === port));
+  return hostinginfo.hosts.some(host => {
+    const base = new URL(host.baseurl);
+    if (base.protocol === "https:" && url.protocol !== "https:")
+      return false;
+    if (host.port !== 0) //listens on its own port, listenhosts includes any non-default port
+      return host.listenhosts.includes(isDefaultPort(url) ? hostname : `${hostname}:${port}`);
+    //IPv6 addresses are listed without brackets if they're an alias
+    return (host.listenhosts.includes(hostname) || host.listenhosts.includes(hostname.replace(/^\[(.*)\]$/, "$1"))) && (isVirtualPort || getActualPort(base) === port);
+  });
 }
 
 export async function lookupWebserver(findhostname: string, findport: number) {
