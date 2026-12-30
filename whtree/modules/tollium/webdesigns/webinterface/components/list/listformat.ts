@@ -98,3 +98,122 @@ export function formatFileSize(size: number, decimals: number, decimalSeparator:
   const showsize = decimals === 0 ? Math.ceil(size / unitsize) : size / unitsize;
   return formatFloat(showsize, decimals, decimals > 0 && decimalSeparator ? decimalSeparator : ".") + " " + unit;
 }
+
+/** A date and time as HareScript stores it: the day number (1 is January 1st of the year 1) and the milliseconds since midnight */
+export type DayCountAndMsecs = [days: number, msecs: number];
+
+/** The user's settings for showing dates and times */
+export interface DateTimeFormatSettings {
+  /** Date format, with the codes %d, %m, %b (abbreviated month name), %B (month name) and %Y. Add a # to remove leading zeros (eg %#d) */
+  dateFormat: string;
+  /** Use a 24 hour clock */
+  time24h: boolean;
+  /** Time zone to show UTC values in, eg Europe/Amsterdam */
+  timeZone: string;
+  /** Texts for am and pm, the names of the 12 months and the 7 days, and the abbreviated names of the 12 months and the 7 days */
+  dateTexts: string[];
+}
+
+export type TimePrecision = "minutes" | "seconds" | "milliseconds";
+
+type WallClock = { year: number; month: number; day: number; hour: number; minute: number; second: number; msec: number };
+
+const msecsPerDay = 86400000;
+const unixEpochDayCount = 719163;
+const maxDayCount = 2147483647;
+
+const zoneformatters = new Map<string, Intl.DateTimeFormat>;
+
+/** Get the date and time a clock would show
+ * @param value - The date and time
+ * @param timeZone - Time zone to convert the value to, null to show the value as it is
+ * @returns The date and time, null if the value is outside the range of a JavaScript Date (beyond the year 275760)
+*/
+function getWallClock(value: DayCountAndMsecs, timeZone: string | null): WallClock | null {
+  const date = new Date((value[0] - unixEpochDayCount) * msecsPerDay + value[1]);
+  if (Number.isNaN(date.getTime()))
+    return null;
+  if (!timeZone)
+    return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(), hour: date.getUTCHours(), minute: date.getUTCMinutes(), second: date.getUTCSeconds(), msec: date.getUTCMilliseconds() };
+
+  let formatter = zoneformatters.get(timeZone);
+  if (!formatter) {
+    const options = { hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" } as const;
+    try {
+      formatter = new Intl.DateTimeFormat("en-US", { ...options, timeZone });
+    } catch { //unknown time zone: show the value in UTC, like HareScript's UTCToLocal
+      formatter = new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" });
+    }
+    zoneformatters.set(timeZone, formatter);
+  }
+
+  const parts: Record<string, number> = {};
+  for (const part of formatter.formatToParts(date))
+    parts[part.type] = parseInt(part.value);
+  return { year: parts.year, month: parts.month, day: parts.day, hour: parts.hour, minute: parts.minute, second: parts.second, msec: date.getUTCMilliseconds() };
+}
+
+/** Format a date and time using the codes of HareScript's FormatDateTime that the list needs */
+function formatWallClock(format: string, clock: WallClock, dateTexts: string[]): string {
+  return format.replace(/%(#?)(.)/g, (match, strip: string, code: string) => {
+    const pad = (value: number, length: number) => strip ? value.toString() : value.toString().padStart(length, "0");
+    switch (code) {
+      case "d": return pad(clock.day, 2);
+      case "m": return pad(clock.month, 2);
+      case "b": return dateTexts[20 + clock.month];
+      case "B": return dateTexts[1 + clock.month];
+      case "Y": return pad(clock.year, 4);
+      case "H": return pad(clock.hour, 2);
+      case "I": return pad(clock.hour % 12 || 12, 2);
+      case "M": return pad(clock.minute, 2);
+      case "S": return pad(clock.second, 2);
+      case "Q": return pad(clock.msec, 3);
+      case "p": return dateTexts[clock.hour < 12 ? 0 : 1];
+      case "%": return "%";
+      default: throw new Error(`Unsupported date format code '${match}'`);
+    }
+  });
+}
+
+/** Format a date, optionally with its time, like the HareScript Tollium user's FormatDate and FormatDateTime
+ * @param value - The date and time to format
+ * @param settings - The user's settings
+ * @param options - storeUTC: The value is in UTC and must be shown in the user's time zone. precision: Show the time too, with this precision
+ * @returns The formatted date, empty for the default and the maximum datetime, and for a value a JavaScript Date can't hold
+ */
+export function formatDateTime(value: DayCountAndMsecs, settings: DateTimeFormatSettings, options: { storeUTC: boolean; precision?: TimePrecision }): string {
+  if ((value[0] === 0 && value[1] === 0) || (value[0] === maxDayCount && value[1] === msecsPerDay - 1))
+    return "";
+
+  const clock = getWallClock(value, options.storeUTC ? settings.timeZone : null);
+  if (!clock)
+    return "";
+
+  let format = settings.dateFormat;
+  if (options.precision) {
+    format += settings.time24h ? " %H:%M" : " %#I:%M";
+    if (options.precision !== "minutes")
+      format += options.precision === "seconds" ? ":%S" : ":%S.%Q";
+    if (!settings.time24h)
+      format += " %p";
+  }
+  return formatWallClock(format, clock, settings.dateTexts);
+}
+
+/** Format a time of day or duration, like the HareScript Tollium user's FormatTimestamp
+ * @param msecs - The time in milliseconds (since midnight). Values of 24 hours and more are shown as eg 25:00
+ * @param precision - The precision to show
+ * @returns The formatted time, empty for a negative time
+ */
+export function formatTimestamp(msecs: number, precision: TimePrecision): string {
+  if (msecs < 0)
+    return "";
+
+  const pad = (value: number, length: number) => value.toString().padStart(length, "0");
+  let text = Math.floor(msecs / 3600000) + ":" + pad(Math.floor(msecs / 60000) % 60, 2);
+  if (precision !== "minutes")
+    text += ":" + pad(Math.floor(msecs / 1000) % 60, 2);
+  if (precision === "milliseconds")
+    text += "." + pad(msecs % 1000, 3);
+  return text;
+}

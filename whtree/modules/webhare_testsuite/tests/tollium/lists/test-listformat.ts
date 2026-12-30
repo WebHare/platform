@@ -3,7 +3,8 @@
 import * as test from "@webhare/test-backend";
 import { loadlib } from "@webhare/harescript";
 import { Money } from "@webhare/std";
-import { formatFileSize, formatFloat, formatMoney } from "@mod-tollium/webdesigns/webinterface/components/list/listformat";
+import { dateToParts, makeDateFromParts } from "@webhare/hscompat";
+import { formatDateTime, formatFileSize, formatFloat, formatMoney, formatTimestamp, type DateTimeFormatSettings, type TimePrecision } from "@mod-tollium/webdesigns/webinterface/components/list/listformat";
 
 async function testFormatFloat() {
   const hsFormatFloat = loadlib("wh::float.whlib").FormatFloat;
@@ -48,8 +49,65 @@ function testFormatFileSize() {
   test.eq("2 GB", formatFileSize(1073741825, 0, ",", true));
 }
 
+async function testFormatDateTime() {
+  const hsdatetime = loadlib("wh::datetime.whlib");
+
+  //A HareScript datetime can be far beyond what a JavaScript Date can hold. We show nothing for those
+  for (const storeUTC of [false, true])
+    test.eq("", formatDateTime([2147483647, 0], { dateFormat: "%d-%m-%Y", time24h: true, timeZone: "Europe/Amsterdam", dateTexts: [] }, { storeUTC, precision: "minutes" }));
+  const precisions: TimePrecision[] = ["minutes", "seconds", "milliseconds"];
+  const dates = [
+    new Date("2024-03-05T23:30:15.089Z"), new Date("2024-07-14T22:30:15Z"), new Date("2023-12-31T23:00:00Z"), new Date("1999-12-31T00:00:00Z"),
+    new Date("2024-03-31T00:59:59.999Z"), new Date("2024-03-31T01:00:00Z"), new Date("2024-10-27T00:59:59Z"), new Date("2024-10-27T01:00:00Z"), //Europe's DST changes
+    new Date("2024-06-01T12:00:00Z"), new Date("2024-06-01T00:00:00Z"), new Date("1936-02-29T12:00:00Z"), new Date("1850-01-01T00:00:00Z"),
+    makeDateFromParts(3, 0), makeDateFromParts(360000, 45296789), new Date("9999-12-31T23:59:59.999Z"),
+  ];
+
+  for (const language of ["en", "nl", "de", "fr"]) {
+    const dateTexts: string[] = (await hsdatetime.GetLanguageDatetimeStrings(language)).split(";");
+    for (const dateFormat of ["%d-%m-%Y", "%#d\u00A0%b\u00A0%Y", "%m/%d/%Y", "%#d %B %Y", "%Y.%#m.%d"]) {
+      for (const timeZone of ["Europe/Amsterdam", "America/New_York", "CET", "UTC", "Asia/Tokyo", "W. Europe Standard Time"]) { //the last one is unknown, so shown in UTC
+        for (const time24h of [true, false]) {
+          const settings: DateTimeFormatSettings = { dateFormat, time24h, timeZone, dateTexts };
+          for (const date of dates) {
+            const { days, msecs } = dateToParts(date);
+            for (const storeUTC of [false, true]) {
+              const showdate = storeUTC ? await hsdatetime.UTCToLocal(date, timeZone) : date;
+              test.eq(await hsdatetime.FormatDateTime(dateFormat, showdate, language), formatDateTime([days, msecs], settings, { storeUTC }),
+                `Date ${date.toISOString()} as '${dateFormat}' in ${language}, ${timeZone}, storeUTC: ${storeUTC}`);
+
+              for (const precision of precisions) {
+                const hstimeformat = (time24h ? "%H:%M" : "%#I:%M") + { minutes: "", seconds: ":%S", milliseconds: ":%S.%Q" }[precision] + (time24h ? "" : " %p");
+                test.eq(await hsdatetime.FormatDateTime(dateFormat + " " + hstimeformat, showdate, language), formatDateTime([days, msecs], settings, { storeUTC, precision }),
+                  `Datetime ${date.toISOString()} as '${dateFormat}' with ${precision} in ${language}, ${timeZone}, 24h: ${time24h}, storeUTC: ${storeUTC}`);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  //The default and maximum datetimes are shown as empty
+  const settings: DateTimeFormatSettings = { dateFormat: "%d-%m-%Y", time24h: true, timeZone: "Europe/Amsterdam", dateTexts: [] };
+  test.eq("", formatDateTime([0, 0], settings, { storeUTC: false }));
+  test.eq("", formatDateTime([0, 0], settings, { storeUTC: true, precision: "seconds" }));
+  test.eq("", formatDateTime([2147483647, 86399999], settings, { storeUTC: true, precision: "seconds" }));
+  test.eq("01-01-0001 00:00:00.001", formatDateTime([1, 1], settings, { storeUTC: false, precision: "milliseconds" }));
+}
+
+async function testFormatTimestamp() {
+  const hsFormatTimestamp = loadlib("wh::datetime.whlib").FormatTimestamp;
+  const hsformats = { minutes: "%#&H:%M", seconds: "%#&H:%M:%S", milliseconds: "%#&H:%M:%S.%Q" } as const; //as the Tollium user's FormatTimestamp uses them
+  for (const msecs of [0, 1, 999, 1000, 59999, 60000, 32887006, 45296789, 86399999, 86400000, 90000000, 360000000, -1])
+    for (const precision of ["minutes", "seconds", "milliseconds"] as const)
+      test.eq(await hsFormatTimestamp(hsformats[precision], msecs), formatTimestamp(msecs, precision), `Timestamp ${msecs} with ${precision}`);
+}
+
 test.runTests([
   testFormatFloat,
   testFormatMoney,
   testFormatFileSize,
+  testFormatDateTime,
+  testFormatTimestamp,
 ]);
