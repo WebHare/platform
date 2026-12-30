@@ -1855,7 +1855,23 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
     BOOLEAN showstid := coldef.titlefromrowkey OR coldef.optiongid != "";
     IF(coldef.type IN ["integer", "integer64"] AND NOT showstid)
       RETURN "integer";
+    IF(coldef.type = "float")
+      RETURN "float";
     RETURN "text";
+  }
+
+  /** Get what the frontend needs to know to format the values of a column
+      @param coldef Column
+      @return The column's value type, with the options for that type
+  */
+  RECORD FUNCTION GetColumnFormat(RECORD coldef) {
+    STRING valuetype := this->GetColumnValueType(coldef);
+    SWITCH(valuetype) {
+      CASE "float" {
+        RETURN CELL[ valuetype, coldef.decimals ];
+      }
+    }
+    RETURN CELL[ valuetype ];
   }
 
   /** Format a value for a list cell
@@ -1875,7 +1891,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
       }
       CASE "float"
       {
-        RETURN this->owner->tolliumuser->FormatFloat(displayval, coldef.decimals);
+        RETURN displayval;
       }
       CASE "money"
       {
@@ -2689,7 +2705,7 @@ PUBLIC OBJECTTYPE TolliumList EXTEND TolliumComponentBase <
         INSERT CELL styletextcolor := style.textcolor INTO col;
       }
 
-      INSERT CELL valuetype := this->GetColumnValueType(this->columns[#col]) INTO col;
+      col := CELL[ ...col, ...this->GetColumnFormat(this->columns[#col]) ];
 
       col.dataidx := datapos;
       datapos := datapos + 1;

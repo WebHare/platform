@@ -280,14 +280,17 @@ export interface ListFormatSettings extends DateTimeFormatSettings {
 /** How the server sends the values of a list column:
  * - text: the text to show
  * - integer: a number, or a string with a decimal number if it's a 64 bit integer
+ * - float: a number
  *
  * Whatever the type, a cell that shows nothing is sent as an empty string, and a structured cell as it is
  */
-export type ListValueType = "text" | "integer";
+export type ListValueType = "text" | "integer" | "float";
 
 /** The properties of a list column that say how to format its values */
 export interface ListColumnFormat {
   valuetype: ListValueType;
+  /** Number of decimals to show (float) */
+  decimals?: number;
 }
 
 /** Get what to show for a value in a list column
@@ -303,5 +306,7 @@ export function formatListValue(column: ListColumnFormat, value: unknown, settin
   switch (column.valuetype) {
     case "integer":
       return String(value);
+    case "float":
+      return formatFloat(value as number, column.decimals ?? 0, settings.decimalSeparator);
   }
 }
