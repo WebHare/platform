@@ -1,6 +1,6 @@
-/* Formats list cell values for display. These functions give the same results as the HareScript functions the list
-   used to format its cells with on the server (tests/tollium/lists/test-listformat.ts compares them). They don't use
-   the DOM, so they can also run on the server. */
+/* Formats list cell values for display, and gets the values to sort them on. The format functions give the same results
+   as the HareScript functions the list used to format its cells with on the server (tests/tollium/lists/test-listformat.ts
+   compares them). They don't use the DOM, so they can also run on the server. */
 
 /** Split a finite number into the digits and exponent of its shortest decimal notation (value = digits * 10^exponent) */
 function getDecimalParts(value: number): { digits: bigint; exponent: number } {
@@ -329,5 +329,123 @@ export function formatListValue(column: ListColumnFormat, value: unknown, settin
       return formatFileSize(value as number, 0, settings.decimalSeparator, false);
     case "icons":
       return value;
+  }
+}
+
+/** A value to sort list rows on. A missing value (null) sorts first. Arrays are compared element by element */
+export type ListSortValue = null | boolean | number | bigint | string | ListSortValue[];
+
+/** A sort value as the server sends it in a sort cell: a text (string), boolean, number, a tagged value for the types
+    JSON can't hold, or an array of these */
+export type EncodedListSortValue = null | boolean | number | string | { type: "integer64" | "money"; value: string } | { type: "datetime"; value: DayCountAndMsecs } | EncodedListSortValue[];
+
+function getSortTypeRank(value: ListSortValue): number {
+  if (value === null)
+    return 0;
+  if (typeof value === "boolean")
+    return 1;
+  if (typeof value === "number" || typeof value === "bigint")
+    return 2;
+  if (typeof value === "string")
+    return 3;
+  return 4;
+}
+
+/** Compare two sort values
+ * @returns A negative number if lhs sorts before rhs, a positive number if it sorts after rhs, 0 if they're equal
+ */
+export function compareListSortValues(lhs: ListSortValue, rhs: ListSortValue): number {
+  if (lhs === rhs)
+    return 0;
+
+  const rankdiff = getSortTypeRank(lhs) - getSortTypeRank(rhs);
+  if (rankdiff)
+    return rankdiff;
+
+  if (Array.isArray(lhs) && Array.isArray(rhs)) {
+    for (let i = 0; i < lhs.length && i < rhs.length; ++i) {
+      const diff = compareListSortValues(lhs[i], rhs[i]);
+      if (diff)
+        return diff;
+    }
+    return lhs.length - rhs.length;
+  }
+  return lhs! < rhs! ? -1 : lhs! > rhs! ? 1 : 0; //compares a number with a bigint too
+}
+
+/** Get a money value (a decimal string) as a number of 1/100000ths, which is the precision of a HareScript money */
+function getMoneySortValue(value: string): bigint {
+  const negative = value.startsWith("-");
+  const [whole, fraction = ""] = (negative ? value.substring(1) : value).split(".");
+  const scaled = BigInt(whole + fraction.padEnd(5, "0").substring(0, 5));
+  return negative ? -scaled : scaled;
+}
+
+/** Get the text of the inline items of a rich text, without its formatting */
+function getInlineItemsText(items: unknown[]): string {
+  let text = "";
+  for (const item of items) {
+    if (typeof item === "string")
+      text += item;
+    else if (item && typeof item === "object" && "text" in item)
+      text += String(item.text);
+  }
+  return text;
+}
+
+/** Get the value to sort a list cell on from the value the server sent for showing it
+ * @param column - The column
+ * @param value - The cell's value as the server sent it
+ * @param settings - The user's format settings
+ */
+export function getListSortValue(column: ListColumnFormat, value: unknown, settings: ListFormatSettings): ListSortValue {
+  if (column.valuetype === "text") {
+    if (typeof value === "string")
+      return normalizeText(value, settings.language);
+    if (typeof value === "number" || typeof value === "boolean")
+      return value;
+    if (Array.isArray(value)) { //Inline items. This is how the server made their sort key: the whole text for every plain text item, nothing for the other items
+      const text = normalizeText(getInlineItemsText(value), settings.language);
+      return value.map(item => typeof item === "string" ? text : "").join("\t");
+    }
+    return ""; //structured cells don't sort
+  }
+
+  if (value === "" || value === null || (typeof value === "object" && !Array.isArray(value)))
+    return null;
+
+  switch (column.valuetype) {
+    case "integer":
+      return typeof value === "string" ? BigInt(value) : value as number;
+    case "float":
+    case "time":
+    case "filesize":
+      return value as number;
+    case "money":
+      return getMoneySortValue(value as string);
+    case "datetime":
+    case "icons":
+      return value as number[];
+  }
+}
+
+/** Get the value to sort a list cell on from the sort cell the server sent for it
+ * @param value - The value of the sort cell
+ * @param settings - The user's format settings
+ */
+export function decodeListSortValue(value: EncodedListSortValue, settings: ListFormatSettings): ListSortValue {
+  if (typeof value === "string")
+    return normalizeText(value, settings.language);
+  if (value === null || typeof value !== "object")
+    return value;
+  if (Array.isArray(value))
+    return value.map(item => decodeListSortValue(item, settings));
+  switch (value.type) {
+    case "integer64":
+      return BigInt(value.value);
+    case "money":
+      return getMoneySortValue(value.value);
+    case "datetime":
+      return value.value;
   }
 }

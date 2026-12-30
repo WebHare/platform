@@ -1,10 +1,11 @@
-/* Tests the functions the list uses to format cell values, by comparing them with the HareScript functions they replace */
+/* Tests the functions the list uses to format and sort cell values. The format functions are compared with the HareScript
+   functions they replace */
 
 import * as test from "@webhare/test-backend";
 import { loadlib } from "@webhare/harescript";
 import { Money } from "@webhare/std";
 import { dateToParts, makeDateFromParts } from "@webhare/hscompat";
-import { formatDateTime, formatFileSize, formatFloat, formatMoney, formatTimestamp, normalizeText, type DateTimeFormatSettings, type TimePrecision } from "@mod-tollium/webdesigns/webinterface/components/list/listformat";
+import { compareListSortValues, decodeListSortValue, formatDateTime, formatFileSize, formatFloat, formatMoney, formatTimestamp, getListSortValue, normalizeText, type DateTimeFormatSettings, type ListFormatSettings, type ListSortValue, type TimePrecision } from "@mod-tollium/webdesigns/webinterface/components/list/listformat";
 
 async function testFormatFloat() {
   const hsFormatFloat = loadlib("wh::float.whlib").FormatFloat;
@@ -123,6 +124,57 @@ async function testNormalizeText() {
   test.eq("\u{1F600} smile", normalizeText("\u{1F600} Smile", "en"));
 }
 
+function testSortValues() {
+  const settings: ListFormatSettings = { language: "en", decimalSeparator: ".", thousandSeparator: "", dateFormat: "%d-%m-%Y", time24h: true, timeZone: "UTC", dateTexts: [] };
+
+  //Every value sorts before the values after it
+  const ordered: ListSortValue[] = [
+    null, false, true,
+    -(2n ** 63n), -5000000000n, -3, -2.5, -2n, 0, 0.5, 1, 2n, 3, 2 ** 53, 2n ** 53n + 1n, 2n ** 63n - 1n,
+    "", "a", "a\tb", "aa", "b",
+    [], [null], [1], [1, 1], [1, 2], [2], ["a"]
+  ];
+  for (const [lhsidx, lhs] of ordered.entries())
+    for (const [rhsidx, rhs] of ordered.entries())
+      test.eq(Math.sign(lhsidx - rhsidx), Math.sign(compareListSortValues(lhs, rhs)), `Comparing #${lhsidx} with #${rhsidx}`);
+
+  test.eq(0, compareListSortValues(2, 2n));
+  test.eq(0, compareListSortValues([1, ["a"]], [1, ["a"]]));
+
+  //Sort values from the values we show
+  test.eq("eclair", getListSortValue({ valuetype: "text" }, "\u00C9clair", settings));
+  test.eq("", getListSortValue({ valuetype: "text" }, "", settings));
+  test.eq(5, getListSortValue({ valuetype: "text" }, 5, settings));
+  test.eq("", getListSortValue({ valuetype: "text" }, { value: 1, text: ["Structured"] }, settings));
+  test.eq("big deal\t\tbig deal", getListSortValue({ valuetype: "text" }, ["Big ", { text: "D", bold: true }, "eal"], settings), "The sort key the server made for inline items");
+
+  test.eq(null, getListSortValue({ valuetype: "integer" }, "", settings));
+  test.eq(null, getListSortValue({ valuetype: "integer" }, { value: 1, text: ["Structured"] }, settings));
+  test.eq(-5, getListSortValue({ valuetype: "integer" }, -5, settings));
+  test.eq(-9223372036854775808n, getListSortValue({ valuetype: "integer" }, "-9223372036854775808", settings));
+  test.eq(1.5, getListSortValue({ valuetype: "float" }, 1.5, settings));
+  test.eq(90000000, getListSortValue({ valuetype: "time" }, 90000000, settings));
+  test.eq(1024, getListSortValue({ valuetype: "filesize" }, 1024, settings));
+  test.eq([730000, 1], getListSortValue({ valuetype: "datetime" }, [730000, 1], settings));
+  test.eq([3, 1], getListSortValue({ valuetype: "icons" }, [3, 1], settings));
+
+  test.eq(150000n, getListSortValue({ valuetype: "money" }, "1.5", settings));
+  test.eq(-1n, getListSortValue({ valuetype: "money" }, "-0.00001", settings));
+  test.eq(0n, getListSortValue({ valuetype: "money" }, "0", settings));
+  test.eq(9223372036854775807n, getListSortValue({ valuetype: "money" }, "92233720368547.75807", settings));
+  test.eq(-9223372036854775808n, getListSortValue({ valuetype: "money" }, "-92233720368547.75808", settings));
+
+  //Sort values from sort cells
+  test.eq(null, decodeListSortValue(null, settings));
+  test.eq(true, decodeListSortValue(true, settings));
+  test.eq(-2.5, decodeListSortValue(-2.5, settings));
+  test.eq("strasse", decodeListSortValue("Stra\u00DFe", settings));
+  test.eq(9223372036854775807n, decodeListSortValue({ type: "integer64", value: "9223372036854775807" }, settings));
+  test.eq(-250000n, decodeListSortValue({ type: "money", value: "-2.5" }, settings));
+  test.eq([730000, 1], decodeListSortValue({ type: "datetime", value: [730000, 1] }, settings));
+  test.eq(["a", 1, [5n]], decodeListSortValue(["A", 1, [{ type: "integer64", value: "5" }]], settings));
+}
+
 test.runTests([
   testFormatFloat,
   testFormatMoney,
@@ -130,4 +182,5 @@ test.runTests([
   testFormatDateTime,
   testFormatTimestamp,
   testNormalizeText,
+  testSortValues,
 ]);
