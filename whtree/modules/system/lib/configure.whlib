@@ -4,6 +4,7 @@
     @topic modules/config */
 
 LOADLIB "wh::adhoccache.whlib";
+LOADLIB "wh::ipc.whlib";
 LOADLIB "wh::os.whlib";
 LOADLIB "wh::promise.whlib";
 LOADLIB "wh::util/semver.whlib";
@@ -267,6 +268,7 @@ PUBLIC MACRO ApplyWebHareConfiguration(RECORD options DEFAULTSTO DEFAULT RECORD)
     IF("all" IN options.subsystems OR "config" IN options.subsystems)
       BroadcastLocalEvent("system:configupdate"); //ensure our process synchronously knows about any new module paths
   } FINALLY {
+    FenceEvents(); //the reply may overtake the events that invalidate our cached configuration, also if the apply failed halfway
     service->CloseService();
   }
 }
@@ -305,7 +307,11 @@ STATIC OBJECTTYPE ApplyFinishHandler EXTEND TransactionFinishHandlerBase
       IF(Length(this->subsystems) > 0)
       {
         service := WaitForPromise(OpenWebHareService("platform:configuration"));
-        WaitForPromise(service->applyConfiguration([ subsystems := this->subsystems, source := Detokenize(this->sources, ", ") ]));
+        TRY {
+          WaitForPromise(service->applyConfiguration([ subsystems := this->subsystems, source := Detokenize(this->sources, ", ") ]));
+        } FINALLY {
+          FenceEvents(); //the reply may overtake the events that invalidate our cached configuration, also if the apply failed halfway
+        }
       }
       this->defer.resolve(TRUE);
     }

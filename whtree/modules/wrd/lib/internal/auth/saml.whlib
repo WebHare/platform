@@ -256,6 +256,23 @@ MACRO ValidateSAMLDocument(RECORD data, RECORD ARRAY certificates, RECORD option
 
 }
 
+/** Check whether an assertion is a direct child of the response, or inside the <saml:Advice> of such an assertion
+    @param assertion Assertion element
+    @param response Response element (the document element)
+    @return TRUE if the assertion is in a place where we accept it
+*/
+BOOLEAN FUNCTION IsAcceptedAssertionLocation(OBJECT assertion, OBJECT response) {
+  OBJECT parent := assertion->parentnode;
+  IF(parent->IsSameNode(response))
+    RETURN TRUE;
+  IF(parent->namespaceuri != "urn:oasis:names:tc:SAML:2.0:assertion" OR parent->localname != "Advice")
+    RETURN FALSE;
+  OBJECT advisedassertion := parent->parentnode;
+  RETURN advisedassertion->namespaceuri = "urn:oasis:names:tc:SAML:2.0:assertion"
+         AND advisedassertion->localname = "Assertion"
+         AND IsAcceptedAssertionLocation(advisedassertion, response);
+}
+
 /** Decodes a SAML request
     @param data Data of a request/response (from #GetSAMLDataFromWebData) #includecelldef #GetSAMLDataFromWebData.return
     @param isrequest Whether this is a request (FALSE for a response)
@@ -306,9 +323,17 @@ PUBLIC RECORD FUNCTION DecodeSAMLMessage(RECORD data, BOOLEAN isrequest)
       query->RegisterNamespace("samlp", "urn:oasis:names:tc:SAML:2.0:protocol");
 
       // Require assertions and authnrequests to be signed. FIXME: what more stuff do we want signed?
+      OBJECT ARRAY assertions := query->ExecuteQuery("//saml:Assertion")->GetCurrentElements();
       OBJECT ARRAY signednodes :=
-          query->ExecuteQuery("//saml:Assertion")->GetCurrentElements() CONCAT
+          assertions CONCAT
           query->ExecuteQuery("//samlp:AuthnRequest")->GetCurrentElements();
+
+      /* We only use assertions that are direct children of the response. Refuse assertions anywhere else (eg. in
+         <samlp:StatusDetail> or a <ds:Object>), these are used to hide a genuine signed assertion next to a forged one.
+         The <saml:Advice> of such an assertion may contain assertions (eg. from an IdP further up a chain) */
+      FOREVERY(OBJECT assertion FROM assertions)
+        IF(NOT IsAcceptedAssertionLocation(assertion, xmldoc->documentelement))
+          THROW NEW Exception("SAML assertions are only accepted as direct children of the response");
 
       // Fallback to the whole document
       signednodes := signednodes ?? [ OBJECT(xmldoc->documentelement) ];

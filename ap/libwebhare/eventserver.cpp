@@ -75,10 +75,10 @@ EventServer::EventServer(WebServer::Server &_webserver, std::string const &_even
 class EventServer::MessageCompareId
 {
     public:
-        inline bool operator()(EventServer::Message const *lhs, EventServer::Message const *rhs) { return lhs->id < rhs->id; }
+        inline bool operator()(EventServer::MessagePtr const &lhs, EventServer::MessagePtr const &rhs) const { return lhs->id < rhs->id; }
 };
 
-void EventServer::GatherMessages(LockedData::WriteRef &lock, std::vector< std::pair< std::string, uint64_t > > const &groupids, Blex::DateTime const &now, std::vector< Message const * > *messages)
+void EventServer::GatherMessages(LockedData::WriteRef &lock, std::vector< std::pair< std::string, uint64_t > > const &groupids, Blex::DateTime const &now, std::vector< MessagePtr > *messages)
 {
         for (std::vector< std::pair< std::string, uint64_t > >::const_iterator it = groupids.begin(), end = groupids.end(); it != end; ++it)
         {
@@ -86,7 +86,7 @@ void EventServer::GatherMessages(LockedData::WriteRef &lock, std::vector< std::p
                 if (git == lock->groups.end())
                     continue;
 
-                std::map< uint64_t, Message >::iterator mit = git->second.messages.upper_bound(it->second), mend = git->second.messages.end();
+                std::map< uint64_t, MessagePtr >::iterator mit = git->second.messages.upper_bound(it->second), mend = git->second.messages.end();
 
 //                Blex::ErrStream() << "Looking at group " << it->first << ", last id: " << it->second;
 //                if (mit != mend)
@@ -94,14 +94,14 @@ void EventServer::GatherMessages(LockedData::WriteRef &lock, std::vector< std::p
 
                 while (mit != mend)
                 {
-                        if (mit->second.expires < now)
+                        if (mit->second->expires < now)
                         {
-                                lock->expiries.erase(std::make_pair(mit->second.expires, std::make_pair(it->first, mit->first)));
+                                lock->expiries.erase(std::make_pair(mit->second->expires, std::make_pair(it->first, mit->first)));
                                 git->second.messages.erase(mit++);
                         }
                         else
                         {
-                              messages->push_back(&mit->second);
+                              messages->push_back(mit->second);
                               ++mit;
                         }
                 }
@@ -119,7 +119,7 @@ void EventServer::GatherMessages(LockedData::WriteRef &lock, std::vector< std::p
 bool EventServer::RegisterConnection(WebServer::Connection *conn, std::vector< std::pair< std::string, uint64_t > > const &groupids, Blex::DateTime const &now, bool registeraslistener, bool iseventsource)
 {
         //DEBUGPRINT("Register " << conn);
-        std::vector< Message const * > messages;
+        std::vector< MessagePtr > messages;
         uint64_t lastid = 0;
 
         {
@@ -269,11 +269,11 @@ void EventServer::HandleBroadcast(std::string const &event, uint8_t const *hsvmd
         }
 }
 
-void EventServer::SendMessages(WebServer::Connection *conn, std::vector< Message const * > const &messages, uint64_t sentid, uint64_t lastid, bool async_close, bool iseventsource)
+void EventServer::SendMessages(WebServer::Connection *conn, std::vector< MessagePtr > const &messages, uint64_t sentid, uint64_t lastid, bool async_close, bool iseventsource)
 {
         DEBUGONLY(
             std::stringstream str;
-            for (std::vector< Message const * >::const_iterator it = messages.begin(); it != messages.end(); ++it)
+            for (std::vector< MessagePtr >::const_iterator it = messages.begin(); it != messages.end(); ++it)
               str << "," << (*it)->id;
 
             //DEBUGPRINT("Sending to conn " << conn << " " << messages.size() << " messages" << str.str());
@@ -296,7 +296,7 @@ void EventServer::SendMessages(WebServer::Connection *conn, std::vector< Message
 
         conn->GetAsyncInterface()->StoreData(msg.c_str(), msg.size());
 
-        for (std::vector< Message const * >::const_iterator it = messages.begin(); it != messages.end(); ++it)
+        for (std::vector< MessagePtr >::const_iterator it = messages.begin(); it != messages.end(); ++it)
         {
                 bool is_first = it == messages.begin();
 
@@ -344,10 +344,6 @@ void EventServer::SendMessages(WebServer::Connection *conn, std::vector< Message
 
 void EventServer::DistributeMessage(Message &message, std::string const &groupid, std::string const &encoded_data, Blex::DateTime const &now)
 {
-        // Prepare array of message to send (ptr, so filling of messages later on is ok)
-        std::vector< Message const * > messages;
-        messages.push_back(&message);
-
         // Reserve needed room
         message.encoded_data.reserve(
               encoded_data.size() +
@@ -370,11 +366,11 @@ void EventServer::DistributeMessage(Message &message, std::string const &groupid
                 //DEBUGPRINT("** Got tag '" << message.tag << "', removing messages with same tag in this group");
 
                 // Remove all messages with the same tag
-                for (std::map< uint64_t, Message >::iterator it = group.messages.begin(); it != group.messages.end();)
+                for (std::map< uint64_t, MessagePtr >::iterator it = group.messages.begin(); it != group.messages.end();)
                 {
-                        if (it->second.tag == message.tag)
+                        if (it->second->tag == message.tag)
                         {
-                                lock->expiries.erase(std::make_pair(it->second.expires, std::make_pair(groupid, it->first)));
+                                lock->expiries.erase(std::make_pair(it->second->expires, std::make_pair(groupid, it->first)));
                                 group.messages.erase(it++);
                         }
                         else
@@ -400,7 +396,10 @@ void EventServer::DistributeMessage(Message &message, std::string const &groupid
         message.encoded_data += "\",\"msg\":\"" + encoded_data;
         message.encoded_data += "\"}";
 
-        group.messages.insert(std::make_pair(message.id, message));
+        std::vector< MessagePtr > messages;
+        messages.push_back(std::make_shared< Message const >(message));
+
+        group.messages.insert(std::make_pair(message.id, messages.front()));
         lock->expiries.insert(std::make_pair(message.expires, std::make_pair(groupid, message.id)));
 
         // Remove all expired messages
@@ -468,7 +467,7 @@ void EventServer::HandleTimeout(WebServer::Connection *webcon)
                     return;
         }
 
-        std::vector< Message const * > messages;
+        std::vector< MessagePtr > messages;
         SendMessages(webcon, messages, 0, 0, false, iseventsource);
 
         webcon->AsyncResponseDone();

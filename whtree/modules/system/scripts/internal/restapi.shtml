@@ -9,5 +9,9 @@ LOADLIB "mod::system/lib/internal/webserver/auth.whlib";
 
 RECORD apirule := (SELECT * FROM GetWebHareAccessRules() WHERE data.apispec != "")[END-1];
 STRING requesturl := GetRequestURL();
-STRING relurl := Substring(DecodeURL(UnpackURL(requesturl).urlpath), Length(apirule.data.path)-1);
+//Remove the query before decoding the path. RunRestCall would consider an escaped '?' to be the start of the query, and could
+//run another endpoint than the one the webserver checked access for
+STRING relurl := Substring(DecodeURL(Tokenize(UnpackURL(requesturl).urlpath, "?")[0]), Length(apirule.data.path)-1);
+IF(SearchSubstring(relurl, "?") >= 0)
+  AbortWithHTTPError(400, "The path may not contain a '?'");
 RunRestCall(apirule.data.apispec, relurl, requesturl);

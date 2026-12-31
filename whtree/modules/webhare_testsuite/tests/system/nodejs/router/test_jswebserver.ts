@@ -2,6 +2,7 @@ import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import * as whfs from "@webhare/whfs";
 import * as webserver from "@mod-platform/js/webserver/webserver";
 import * as undici from "undici";
+import type { WebRequest } from "@webhare/router";
 
 interface GetRequestDataResponse {
   method: string;
@@ -83,4 +84,33 @@ async function testOurWebserver() {
   ws.close();
 }
 
-test.runTests([testOurWebserver]);
+async function testOriginOnOwnPort() {
+  //On a port without virtual hosting the request URL has the hostname from the base URL, but we should also accept the one the visitor used as origin
+  const { config, port_http } = await test.createTestWebserverConfig();
+  config.ports = [{ ...config.ports[0], virtualhost: false }];
+  config.hosts = [{ ...config.hosts[0], baseurl: `http://127.0.0.1:${port_http}/`, port: config.ports[0].id }];
+
+  const requests = new Array<WebRequest>;
+  const ws = new webserver.WebServer("webhare_testsuite:testwebserver_ownport", { forceConfig: config, logger: { logRequest: req => void requests.push(req) } });
+  ws.unref();
+  await test.wait(() => [...ws.ports].every(_ => _.server.listening));
+
+  for (const [origin, expect] of [
+    [`http://localhost:${port_http}`, `http://localhost:${port_http}/page`],
+    [`http://127.0.0.1:${port_http}`, `http://127.0.0.1:${port_http}/page`],
+    ["https://www.example.org", null]
+  ] as const) {
+    const response = await undici.request(`http://127.0.0.1:${port_http}/.webhare_testsuite/tests/js/?type=debug`, { headers: { host: `localhost:${port_http}`, origin } });
+    await response.body.dump();
+    const req = requests.pop();
+    test.assert(req);
+    test.eq(`http://127.0.0.1:${port_http}/.webhare_testsuite/tests/js/?type=debug`, req.url);
+    test.eq(expect, req.getOriginURL("/page"), `Origin: ${origin}`);
+  }
+  ws.close();
+}
+
+test.runTests([
+  testOurWebserver,
+  testOriginOnOwnPort
+]);

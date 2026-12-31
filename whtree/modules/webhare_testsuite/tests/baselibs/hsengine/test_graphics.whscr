@@ -4,6 +4,7 @@ LOADLIB "wh::internal/hsselftests.whlib";
 LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::internal/graphics.whlib";
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::float.whlib";
 LOADLIB "wh::graphics/canvas.whlib";
 LOADLIB "wh::graphics/filters.whlib";
 
@@ -390,6 +391,42 @@ MACRO RotateTest()
   CloseTest("TestGraphics: RotateTest");
 }
 
+BLOB FUNCTION ConvertImage(BLOB image, STRING format, RECORD options) {
+  RETURN CallJS("mod::webhare_testsuite/tests/jssdk/services/data/convert-image.ts#convertImage", image, format, options);
+}
+
+MACRO ResizeOrientationTest() {
+  OpenTest("TestGraphics: ResizeOrientationTest");
+
+  BLOB landscape := OpenTestFile("exif/landscape_1.jpg"); //600x450
+  FOREVERY(STRING format FROM [ "jpeg", "png", "tiff" ])
+    FOR(INTEGER orientation := 1; orientation <= 8; orientation := orientation + 1) {
+      BLOB image := ConvertImage(landscape, format, CELL[ orientation ]);
+      BLOB upright := ConvertImage(image, "png", [ autoorient := TRUE ]);
+      FOREVERY(RECORD method FROM [ [ method := "fit", setwidth := 100, setheight := 100 ]
+                                  , [ method := "none" ] //the output has the same size as the input, but still needs to be rotated
+                                  ]) {
+        OBJECT expect := CreateResizedCanvasFromBlob(upright, method);
+        OBJECT resized := CreateResizedCanvasFromBlob(image, method);
+        TestEq(expect->width, resized->width, `${format} with orientation ${orientation}, ${method.method}`);
+        TestEq(expect->height, resized->height, `${format} with orientation ${orientation}, ${method.method}`);
+        FLOAT mse := expect->CompareWithCanvas(resized);
+        TestEq(TRUE, mse < 100, `${format} with orientation ${orientation}, ${method.method}: MSE = ${FormatFloat(mse, 2)}`);
+      }
+    }
+
+  //Scanned before ScanBlob applied the orientation: keep the proportions of the unrotated image
+  FOREVERY(STRING format FROM [ "png", "tiff" ]) {
+    BLOB image := ConvertImage(landscape, format, [ orientation := 6 ]);
+    RECORD resized := GfxResizeWrappedImageWithMethod(CELL[ ...ScanBlob(image), width := 600, height := 450, data := image ], [ method := "fit", setwidth := 100, setheight := 100, format := "image/png" ]);
+    TestEqMembers([ width := 100, height := 75 ], resized, "*");
+    IF(format = "png")
+      TestEq(TRUE, CreateResizedCanvasFromBlob(landscape, [ method := "fit", setwidth := 100, setheight := 100 ])->CompareWithCanvas(CreateCanvasFromBlob(resized.data)) < 100);
+  }
+
+  CloseTest("TestGraphics: ResizeOrientationTest");
+}
+
 MACRO ColorDetectTest()
 {
   OpenTest("ColorDetectTest");
@@ -429,5 +466,6 @@ IF(NOT IsWASM())
   NoForceTest();
   DuplicateTest();
   ColorDetectTest();
+  ResizeOrientationTest();
 }
 RotateTest();

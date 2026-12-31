@@ -4,7 +4,7 @@
    RFC 8707)
 
    Tools are added to MCP servers by mcpTools in any module's moduledefinition.yml, instructions for its clients by
-   mcpInstructions */
+   mcpInstructions and skills by mcpSkills (offered as resources, prompts, the Skills extension and a tool, see skills.ts) */
 
 import { createJSONResponse, createWebResponse, HTTPErrorCode, HTTPSuccessCode, type WebHareRouter, type WebRequest, type WebResponse } from "@webhare/router";
 import { backendConfig } from "@webhare/services";
@@ -15,6 +15,7 @@ import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import { getMCPIssuer, getOpenIDIssuer } from "../auth/openid";
 import { getMCPServerForPath, getMCPServerURL, getMCPServerWRDSchema } from "./servers";
 import { callTool, describeTool, getMCPServerInstructions, getTools, JSONRPCErrors, prepareToolCall } from "./tools";
+import { getSkillEntry, getSkillPrompt, listSkillEntries, listSkillPrompts, listSkillResources, readSkillResource, skillsExtensionName } from "./skills";
 
 /** Protocol versions we support, latest first */
 const supportedProtocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26"];
@@ -119,10 +120,15 @@ async function handleMCPRequest(context: MCPContext, message: JSONRPCMessage): P
     case "initialize": {
       const requestedVersion = message.params?.protocolVersion;
       const instructions = getMCPServerInstructions(getExtractedConfig("mcp").instructions ?? [], context.server.server);
+      const hasSkills = listSkillPrompts(context.server.server).length > 0; //only skills with a valid SKILL.md
       return jsonRPCResult(message.id, {
         protocolVersion: typeof requestedVersion === "string" && supportedProtocolVersions.includes(requestedVersion) ? requestedVersion : supportedProtocolVersions[0],
         capabilities: {
-          tools: {}
+          tools: {},
+          /* Skills are offered as resources and prompts. The Skills extension is meant to be declared in server/discover
+             (protocol 2026-07-28), which we don't support yet. Until then we declare it here, clients that don't know it
+             ignore it */
+          ...hasSkills ? { resources: {}, prompts: {}, extensions: { [skillsExtensionName]: {} } } : {}
         },
         serverInfo: {
           name: context.server.server,
@@ -147,6 +153,34 @@ async function handleMCPRequest(context: MCPContext, message: JSONRPCMessage): P
         user: context.user,
         scopes: context.scopes
       }));
+    }
+    /* Skills. These methods are also answered (with empty lists) for servers without skills, which don't declare the
+       capabilities, so clients won't call them anyway */
+    case "resources/list":
+      return jsonRPCResult(message.id, { resources: await listSkillResources(context.server.server) });
+    case "resources/templates/list":
+      return jsonRPCResult(message.id, { resourceTemplates: [] });
+    case "resources/read": {
+      const contents = await readSkillResource(context.server.server, message.params?.uri);
+      if (!contents) //the MCP spec uses -32002 for resources that don't exist
+        return jsonRPCError(message.id, JSONRPCErrors.ResourceNotFound, `Resource not found: ${String(message.params?.uri)}`);
+      return jsonRPCResult(message.id, { contents: [contents] });
+    }
+    case "prompts/list":
+      return jsonRPCResult(message.id, { prompts: listSkillPrompts(context.server.server) });
+    case "prompts/get": {
+      const prompt = await getSkillPrompt(context.server.server, message.params?.name);
+      if (!prompt)
+        return jsonRPCError(message.id, JSONRPCErrors.InvalidParams, `Unknown prompt: ${String(message.params?.name)}`);
+      return jsonRPCResult(message.id, prompt);
+    }
+    case "skills/list":
+      return jsonRPCResult(message.id, { resultType: "complete", skills: await listSkillEntries(context.server.server) });
+    case "skills/get": {
+      const skill = await getSkillEntry(context.server.server, message.params?.uri);
+      if (!skill)
+        return jsonRPCError(message.id, JSONRPCErrors.InvalidParams, `Unknown skill: ${String(message.params?.uri)}`);
+      return jsonRPCResult(message.id, { resultType: "complete", skill });
     }
     default:
       return jsonRPCError(message.id, JSONRPCErrors.MethodNotFound, `Method not found: ${message.method}`, HTTPErrorCode.NotFound);

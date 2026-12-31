@@ -1,5 +1,6 @@
 <?wh
 LOADLIB "wh::adhoccache.whlib";
+LOADLIB "wh::internet/tcpip.whlib";
 LOADLIB "wh::internet/urls.whlib";
 LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/database.whlib";
@@ -143,6 +144,77 @@ PUBLIC RECORD ARRAY FUNCTION EnrichWithListenHosts(RECORD ARRAY hosts, BOOLEAN m
 PUBLIC RECORD FUNCTION GetHostedSites()
 {
   RETURN GetAdhocCached( [ type := "hostedsites" ], PTR GetCacheableHostedSites);
+}
+
+BOOLEAN FUNCTION HasWildcard(STRING hostname) {
+  RETURN SearchSubstring(hostname, "*") != -1 OR SearchSubstring(hostname, "?") != -1;
+}
+
+/** @short Get the origin (scheme, host and port) of a URL. Unlike UnpackURL(url).origin this keeps the brackets around IPv6 addresses
+    @param url Absolute URL
+    @return Origin, without a slash at the end */
+PUBLIC STRING FUNCTION GetURLOrigin(STRING url) {
+  RECORD unp := UnpackURL(url);
+  IF(unp.host NOT LIKE "*:*")
+    RETURN unp.origin;
+  RETURN `${unp.scheme}://[${unp.host}]${unp.port = (unp.scheme = "https" ? 443 : 80) ? "" : `:${unp.port}`}`;
+}
+
+/** @short Get the origin of a webserver, using a hostname that's configured in full
+    @long Uses the base URL, but if that has a wildcard hostname (eg `*.example.com`) its hostname is replaced by that of an alias without wildcards.
+          Prefers an alias that matches the wildcard, then one that contains a dot, and ignores aliases that are an IP address: these may not be reachable or covered by the certificate
+    @param host Host as returned in the hosts of %GetHostedSites
+    @return Origin, without a slash at the end. Empty if the webserver has no usable hostname without wildcards */
+PUBLIC STRING FUNCTION GetExplicitWebserverOrigin(RECORD host) {
+  RECORD unp := UnpackURL(host.baseurl);
+  IF(NOT HasWildcard(unp.host))
+    RETURN GetURLOrigin(host.baseurl);
+  IF(host.port != whwebserverconfig_virtualportid) //aliases don't apply to webservers with their own port
+    RETURN "";
+
+  RECORD ARRAY candidates := ToRecordArray(host.listenhosts, "listenhost");
+  STRING alias := SELECT AS STRING listenhost
+                    FROM candidates
+                   WHERE NOT HasWildcard(listenhost)
+                         AND NOT IsValidIPAddress(listenhost)
+                ORDER BY ToUppercase(listenhost) LIKE ToUppercase(unp.host) ? 0 : 1
+                       , listenhost LIKE "*.*" ? 0 : 1 //names such as 'localhost' may only work internally
+                       , #candidates; //listenhosts is already sorted by preference
+  RETURN alias = "" ? "" : GetURLOrigin(`${unp.scheme}://${ToLowercase(alias)}:${unp.port}/`);
+}
+
+/** @short Check whether a URL points to a hostname explicitly configured for one of our webservers
+    @long Only matches hostnames and aliases that are configured in full. Unlike %LookupWebserver, hostnames that are only covered by a wildcard alias
+          are not accepted: anyone may be able to register or point a hostname that matches a wildcard. A http: URL isn't accepted for webservers
+          that have a https: base URL
+    @param hostinginfo Hosting information as returned by %GetHostedSites
+    @param url URL to check
+    @return True if the hostname and port of the URL are explicitly configured */
+PUBLIC BOOLEAN FUNCTION IsExplicitlyHostedURL(RECORD hostinginfo, STRING url) {
+  RECORD unp := UnpackURL(url);
+  STRING hostname := ToUppercase(unp.host);
+  IF(unp.scheme NOT IN ["http","https"] OR hostname = "" OR HasWildcard(hostname))
+    RETURN FALSE;
+  IF(hostname LIKE "*::*") //match how EnrichWithListenHosts lists the IPv6 address of a base URL
+    hostname := `[${hostname}]`;
+
+  BOOLEAN isdefaultport := unp.port = (unp.scheme = "https" ? 443 : 80); //UnpackURL doesn't set isdefaultport for IPv6 addresses
+  //Ports with a negative id are for internal use, eg. the trusted ports
+  BOOLEAN isvirtualport := isdefaultport OR RecordExists(SELECT FROM hostinginfo.ports WHERE id > 0 AND virtualhost AND ports.port = unp.port AND ports.port NOT IN [80, 443]);
+  FOREVERY(RECORD host FROM hostinginfo.hosts) {
+    RECORD unpbase := UnpackURL(host.baseurl);
+    IF(unpbase.scheme = "https" AND unp.scheme != "https")
+      CONTINUE;
+
+    IF(host.port != whwebserverconfig_virtualportid) { //listens on its own port, listenhosts includes any non-default port (and for IPv6 addresses, the default port too)
+      IF(`${hostname}:${unp.port}` IN host.listenhosts OR (isdefaultport AND hostname IN host.listenhosts))
+        RETURN TRUE;
+    } ELSE IF((hostname IN host.listenhosts OR ToUppercase(unp.host) IN host.listenhosts) //IPv6 addresses are listed without brackets if they're an alias
+              AND (isvirtualport OR unpbase.port = unp.port)) {
+      RETURN TRUE;
+    }
+  }
+  RETURN FALSE;
 }
 
 PUBLIC RECORD FUNCTION LookupWebserver(RECORD hostinginfo, STRING findhostname, INTEGER findport)

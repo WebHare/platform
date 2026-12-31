@@ -36,6 +36,8 @@
   <test script="test_utf8.ts" />
   <test script="test_finmath.ts" />
   <test script="test_hsmarshalling.whscr" />
+  <test name="test_hsmarshalling_malformed-native" script="test_hsmarshalling_malformed.whscr" engine="native" />
+  <test name="test_hsmarshalling_malformed-wasm" script="test_hsmarshalling_malformed.whscr" engine="wasm" />
   <test name="test_harescript_calls-native" script="test_harescript_calls.whscr" engine="native" />
   <test name="test_harescript_calls-wasm" script="test_harescript_calls.whscr" engine="wasm" />
   <test name="test_calljs_jswork-native" script="test_calljs_jswork.whscr" engine="native" />

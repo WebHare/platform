@@ -224,6 +224,10 @@ int UTF8Main(std::vector<std::string> const &args)
                                 scriptname = Blex::MergePath(Blex::GetCurrentDir(),scriptname);
                                 org_scriptname = scriptname;
                         }
+                        else //the compile server refuses requests with '..' in the path. MergePath already removed those
+                        {
+                                scriptname = Blex::CollapsePathString(scriptname, false);
+                        }
 
                         scriptname = "direct::" + scriptname;
                 }

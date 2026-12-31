@@ -1,6 +1,7 @@
 ﻿<?wh
 
 LOADLIB "wh::devsupport.whlib";
+LOADLIB "wh::internet/urls.whlib";
 LOADLIB "wh::javascript.whlib";
 LOADLIB "mod::system/lib/internal/harescript/preload.whlib";
 LOADLIB "mod::system/lib/internal/whcore_interface.whlib";
@@ -121,6 +122,26 @@ PUBLIC STRING FUNCTION PrettyIPMask(STRING standardmask, BOOLEAN use_cidr_notati
 PUBLIC INTEGER FUNCTION GetCurrentWHFSScriptId()
 {
   RETURN __currentwhfsscriptid;
+}
+
+/** @short Get the path of a request URL the way the webserver matches it to access rules
+    @long The webserver matches access rules against the decoded path with '.' and '..' segments and double slashes removed, but
+          GetRequestURL returns the URL as received. Code that takes a decision based on the path should use this function, so it
+          can't be tricked into looking at another path than the access rules did.
+    @param url Absolute URL, as returned by GetRequestURL
+    @return The decoded path, starting with a slash. Empty if the path isn't canonical: the access rules then matched a different path */
+PUBLIC STRING FUNCTION GetCanonicalRequestPath(STRING url) {
+  STRING path := UnpackURL(url).urlpath;
+  //A '#' isn't special in a request: the webserver considers it a part of the path
+  IF(SearchSubstring(path, "?") >= 0)
+    path := Left(path, SearchSubstring(path, "?"));
+
+  path := "/" || DecodeURL(path);
+  STRING ARRAY segments := Tokenize(path, "/");
+  IF(SearchSubstring(path, "\\") >= 0 OR SearchSubstring(path, "//") >= 0 OR "." IN segments OR ".." IN segments)
+    RETURN "";
+
+  RETURN path;
 }
 
 PUBLIC MACRO MockSHTMLContext(RECORD contextinfo) {

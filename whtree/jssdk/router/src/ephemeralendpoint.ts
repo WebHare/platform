@@ -1,7 +1,7 @@
 import bridge, { type IPCLinkType } from "@mod-system/js/internal/whmanager/bridge";
 import { backendConfig, WebHareBlob } from "@webhare/services";
 import { generateRandomId } from "@webhare/std";
-import { createWebRequestFromTransferData, type HTTPMethod, type WebRequest } from "./request";
+import { checkHostedOrigin, createWebRequestFromTransferData, type HTTPMethod, type WebRequest } from "./request";
 import { createWebResponseFromTransferData, createWebResponse, HTTPErrorCode, type WebResponse } from "./response";
 
 type EphemeralEndpointLink = IPCLinkType<{
@@ -57,7 +57,8 @@ export async function createEphemeralEndpoint(callback: (request: WebRequest) =>
           clientIp: data.clientip,
           baseURL: data.baseurl,
           localPath: data.localpath,
-          body: data.body ? await data.body.arrayBuffer() : null
+          body: data.body ? await data.body.arrayBuffer() : null,
+          hasHostedOrigin: await checkHostedOrigin(new Headers(data.headers), data.url)
         });
         const { value: response } = await (await callback(request)).encodeForTransfer();
         link.send({

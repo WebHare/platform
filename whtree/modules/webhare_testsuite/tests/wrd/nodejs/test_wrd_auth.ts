@@ -259,7 +259,13 @@ async function mockAuthorizeFlow<T extends SchemaTypeDefinition>(provider: Ident
 
   //We now have an url with wrdauth_logincontrol, decrypt it:
   const decryptLoginControl = decryptForThisServer("wrd:authplugin.logincontroltoken", starturl.searchParams.get("wrdauth_logincontrol")!);
-  const endFlow = await returnAuthorizeFlow(provider, new IncomingWebRequest(new URL(decryptLoginControl.returnto, loginUrl).toString()), user, (await test.getTestSiteJS()).id, customizer);
+  const returnURL = new URL(decryptLoginControl.returnto, loginUrl);
+  const tok = returnURL.searchParams.get("tok")!;
+  const tokparams = { code: tok, client_id: clientId, client_secret: clientSecret, grant_type: "authorization_code", redirect_uri: cbUrl, code_verifier };
+  //The user hasn't returned yet, so there's no code and 'tok' can't be used as one
+  await test.throws(/Incorrect scope/, retrieveTokens(provider, new URLSearchParams(tokparams), new Headers, { customizer, issuer: testIssuer }));
+
+  const endFlow = await returnAuthorizeFlow(provider, new IncomingWebRequest(returnURL.toString()), user, (await test.getTestSiteJS()).id, customizer);
 
   test.eq(HTTPSuccessCode.SeeOther, endFlow.status);
   const redirectedTo = endFlow.headers.get("location");
@@ -268,6 +274,18 @@ async function mockAuthorizeFlow<T extends SchemaTypeDefinition>(provider: Ident
 
   //Returned to callback, retrieve JWT
   test.eq(state, new URL(redirectedTo).searchParams.get("state"));
+
+  /* Whoever started the flow knows the 'tok' in the return URL, but may have sent that URL to someone else. So it must not be
+     (or give access to) the code, nor work a second time */
+  test.assert(tok && tok !== new URL(redirectedTo).searchParams.get("code"), "The code must differ from the 'tok' in the return URL");
+  test.eq({ error: /Invalid or expired/ }, await retrieveTokens(provider, new URLSearchParams(tokparams), new Headers, { customizer, issuer: testIssuer }));
+  test.eq(400, (await returnAuthorizeFlow(provider, new IncomingWebRequest(returnURL.toString()), user, (await test.getTestSiteJS()).id, customizer)).status);
+
+  //A code can't be used as 'tok' either
+  const codeAsTokURL = new URL(returnURL);
+  codeAsTokURL.searchParams.set("tok", new URL(redirectedTo).searchParams.get("code")!);
+  await test.throws(/Incorrect scope/, returnAuthorizeFlow(provider, new IncomingWebRequest(codeAsTokURL.toString()), user, (await test.getTestSiteJS()).id, customizer));
+
   const formparams = {
     code: new URL(redirectedTo).searchParams.get("code")!,
     client_id: clientId,

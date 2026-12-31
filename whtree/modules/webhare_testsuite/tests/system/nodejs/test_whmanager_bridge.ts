@@ -3,6 +3,7 @@ import * as test from "@webhare/test";
 import { WebHareBlob } from "@webhare/services";
 import bridge, { type IPCMarshallableRecord } from "@mod-system/js/internal/whmanager/bridge";
 import type { IPCEndPoint } from "@mod-system/js/internal/whmanager/ipc";
+import { WHMRequestOpcode, type WHMRequest } from "@mod-system/js/internal/whmanager/whmanager_rpcdefs";
 
 class FIFO<T> {
   queue: T[] = [];
@@ -134,4 +135,34 @@ async function testBridge() {
   bridge.log("system:debug", { text: "js bridge final message" });
 }
 
-test.runTests([testBridge]);
+async function testFenceEventsConnectionLoss() {
+  await bridge.fenceEvents();
+
+  // Drop the whmanager connection right after sending the fence request, so its result never arrives
+  const { conn } = (globalThis as any).whDebug.mainBridge;
+  const originalSend = conn.send;
+  let dropped = false;
+  conn.send = function (data: WHMRequest) {
+    originalSend.call(this, data);
+    if (!dropped && data.opcode === WHMRequestOpcode.FenceEvents) {
+      dropped = true;
+      this.socket.destroy();
+    }
+  };
+
+  try {
+    await test.wait(bridge.fenceEvents(), { timeout: 15000, annotation: "fenceEvents must not wait for a result that will never arrive" });
+    test.assert(dropped);
+  } finally {
+    conn.send = originalSend;
+  }
+
+  // Fencing works again after the reconnect (it waits for the connection)
+  await bridge.fenceEvents();
+  test.assert((await bridge.getPortList()).length > 0);
+}
+
+test.runTests([
+  testBridge,
+  testFenceEventsConnectionLoss,
+]);

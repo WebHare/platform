@@ -36,7 +36,6 @@ class BmpDecoder {
   maskRed = 0;
   maskGreen = 0;
   maskBlue = 0;
-  mask0 = 0;
 
   constructor(buffer: Buffer, is_with_alpha?: boolean, maxPixels?: number) {
     this.pos = 0;
@@ -78,6 +77,13 @@ class BmpDecoder {
     if (this.bitPP === 16 && this.is_with_alpha) {
       this.bitPP = 15;
     }
+    if (this.compress === 3) { //BI_BITFIELDS: the masks follow the first 40 bytes of the header, V4 and V5 headers include them
+      this.maskRed = this.buffer.readUInt32LE(54);
+      this.maskGreen = this.buffer.readUInt32LE(58);
+      this.maskBlue = this.buffer.readUInt32LE(62);
+    }
+    //V4 and V5 headers are longer than the 40 bytes we've read. The palette follows the header
+    this.pos = 14 + Math.max(this.headerSize, this.compress === 3 ? 52 : 40);
     if (this.bitPP < 15) {
       const len = this.colors === 0 ? 1 << this.bitPP : this.colors;
       this.palette = new Array(len);
@@ -98,7 +104,8 @@ class BmpDecoder {
       this.height *= -1;
       this.bottom_up = false;
     }
-
+    if (this.offset >= 54 && this.offset < this.buffer.length) //otherwise assume that the pixels directly follow the header and palette
+      this.pos = this.offset;
 
     //Check the dimensions from the header before allocating the decoded image, so a small file can't make us allocate gigabytes
     if (!this.width || !this.height)
@@ -387,23 +394,11 @@ class BmpDecoder {
 
   bit16() {
     const dif_w = (this.width % 2) * 2;
-    //default xrgb555
-    this.maskRed = 0x7C00;
-    this.maskGreen = 0x3E0;
-    this.maskBlue = 0x1F;
-    this.mask0 = 0;
-
-    if (this.compress === 3) {
-      this.maskRed = this.buffer.readUInt32LE(this.pos);
-      this.pos += 4;
-      this.maskGreen = this.buffer.readUInt32LE(this.pos);
-      this.pos += 4;
-      this.maskBlue = this.buffer.readUInt32LE(this.pos);
-      this.pos += 4;
-      this.mask0 = this.buffer.readUInt32LE(this.pos);
-      this.pos += 4;
+    if (this.compress !== 3) { //default xrgb555
+      this.maskRed = 0x7C00;
+      this.maskGreen = 0x3E0;
+      this.maskBlue = 0x1F;
     }
-
 
     const ns = [0, 0, 0];
     for (let i = 0; i < 16; i++) {
@@ -462,27 +457,20 @@ class BmpDecoder {
   bit32() {
     //BI_BITFIELDS
     if (this.compress === 3) {
-      this.maskRed = this.buffer.readUInt32LE(this.pos);
-      this.pos += 4;
-      this.maskGreen = this.buffer.readUInt32LE(this.pos);
-      this.pos += 4;
-      this.maskBlue = this.buffer.readUInt32LE(this.pos);
-      this.pos += 4;
-      this.mask0 = this.buffer.readUInt32LE(this.pos);
-      this.pos += 4;
+      const getChannel = (pixel: number, mask: number) => {
+        const shift = 31 - Math.clz32(mask & -mask); //position of the lowest bit in the mask
+        return mask ? Math.round(((pixel & mask) >>> shift) * 255 / (mask >>> shift)) : 0;
+      };
       for (let y = this.height - 1; y >= 0; y--) {
         const line = this.bottom_up ? y : this.height - 1 - y;
         for (let x = 0; x < this.width; x++) {
-          //Little Endian rgba
-          const alpha = this.buffer.readUInt8(this.pos++);
-          const blue = this.buffer.readUInt8(this.pos++);
-          const green = this.buffer.readUInt8(this.pos++);
-          const red = this.buffer.readUInt8(this.pos++);
+          const pixel = this.buffer.readUInt32LE(this.pos);
+          this.pos += 4;
           const location = line * this.width * 4 + x * 4;
-          this.data[location] = alpha;
-          this.data[location + 1] = blue;
-          this.data[location + 2] = green;
-          this.data[location + 3] = red;
+          this.data[location] = 0;
+          this.data[location + 1] = getChannel(pixel, this.maskBlue);
+          this.data[location + 2] = getChannel(pixel, this.maskGreen);
+          this.data[location + 3] = getChannel(pixel, this.maskRed);
         }
       }
 

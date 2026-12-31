@@ -23,7 +23,7 @@ import { listAllModuleWRDDefs } from "@mod-system/js/internal/generation/gen_wrd
 import { listAllModuleOpenAPIDefs } from "@mod-system/js/internal/generation/gen_openapi";
 import { backendConfig, broadcast, importJSFunction } from "@webhare/services";
 import { appliesToModule, type GenerateContext, getGeneratedFilePath, type FileToUpdate, type GeneratorType } from "./shared";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { deleteRecursive, storeDiskFile } from "@webhare/system-tools/src/fs";
 import { whconstant_builtinmodules } from "../webhareconstants";
 import { listAllExtracts } from "./gen_extracts";
@@ -104,6 +104,8 @@ async function generateFiles(filelist: FileToUpdate[], context: GenerateContext,
       const storeFile = file.path.endsWith(".json") ? writeCacheableJSONConfig : storeDiskFile;
       updated = !(await storeFile(file.path, content, { overwrite: true, mkdir: true, onlyIfChanged: true })).skipped;
     }
+    if (updated && file.type === "extracts") //tell the processes that cache this extract (eg HareScript's __GetExtractedConfig) which one to reload
+      broadcast(`platform:config.extracts.${basename(file.path, ".json")}`);
     if (updated && options?.verbose)
       console.log(`Updated ${file.path}`);
     if (!updated && options?.showUnchanged)

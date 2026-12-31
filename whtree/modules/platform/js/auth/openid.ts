@@ -9,7 +9,7 @@ import { getSchemaSettings, wrd, type WRDSchema, type WRDSchemaLike, type WRDSch
 import { listSites, openFileOrFolder, openFolder } from "@webhare/whfs";
 import { resolveLoginPageURL } from "@webhare/auth/src/support";
 import { decompressUUID, hashClientSecret, IdentityProvider, listTokens, type AuthTokenOptions } from "@webhare/auth/src/identity";
-import { closeServerSession, createServerSession, encryptForThisServer, getServerSession, importJSObject, logDebug, updateServerSession } from "@webhare/services";
+import { closeServerSession, createServerSession, encryptForThisServer, getServerSession, importJSObject, logDebug } from "@webhare/services";
 import { registerOAuthApplication } from "@webhare/auth/src/oauth2";
 import type { AuthCustomizer, JWTPayload } from "@webhare/auth/src/customizer";
 import { getCookieBasedUser } from "@webhare/auth/src/authfrontend";
@@ -28,20 +28,23 @@ type OIDCCallerInfo = {
   cbURL: string;
 };
 
+type OIDCAuthorizeSession = OIDCCallerInfo & {
+  clientid: number;
+  scopes: string[];
+  nonce: string | null;
+  code_challenge: string | null;
+  code_challenge_method: CodeChallengeMethod | null;
+  prompt: OAuth2PromptFlag;
+  /** Resource (RFC 8707) the client requested a token for, null if none */
+  resource?: string | null;
+};
+
 declare module "@webhare/services" {
   interface SessionScopes {
-    "wrd:openid.idpstate": OIDCCallerInfo & {
-      clientid: number;
-      scopes: string[];
-      nonce: string | null;
-      code_challenge: string | null;
-      code_challenge_method: CodeChallengeMethod | null;
-      prompt: OAuth2PromptFlag;
-      /** Resource (RFC 8707) the client requested a token for, null if none */
-      resource?: string | null;
-      /** User id to set */
-      user?: number;
-    };
+    /** Login in progress. The id of this session is the 'tok' in the return URL */
+    "wrd:openid.idpstate": OIDCAuthorizeSession;
+    /** Completed login. The id of this session is the authorization code */
+    "wrd:openid.idpfinish": OIDCAuthorizeSession & { user: number };
   }
   interface ServerEncryptionScopes {
     "wrd:authplugin.logincontroltoken": {
@@ -484,12 +487,16 @@ export async function returnAuthorizeFlow<T extends SchemaTypeDefinition>(provid
     }
   }
 
-  //Update session with user info
-  await runInWork(async () => {
-    await updateServerSession("wrd:openid.idpstate", sessionid, { ...returnInfo, user });
+  /* Move the session, with the user info, to a new id and scope: the new id is the authorization code. The original id was in
+     the URL of our login page, so whoever started the flow knows it. If it became the code, they could send the return URL to
+     a logged in user and then use the code themselves to log in as that user */
+  const code = await runInWork(async () => {
+    await closeServerSession(sessionid);
+    const newSessionId = await createServerSession("wrd:openid.idpfinish", { ...returnInfo, user }, { expires: "PT10M" }); //the maximum RFC 6749 section 4.1.2 recommends
     const application = await provider.wrdschema.getFields("wrdauthApplication", returnInfo.clientid, ["dynamicStatus"]);
     if (application.dynamicStatus === "created")
       await provider.wrdschema.update("wrdauthApplication", returnInfo.clientid, { dynamicStatus: "active" });
+    return newSessionId;
   });
 
   if (returnInfo.response_mode === "form_post") {
@@ -498,7 +505,7 @@ export async function returnAuthorizeFlow<T extends SchemaTypeDefinition>(provid
       form: {
         action: finalRedirectURI.toString(),
         vars: [
-          { name: "code", value: sessionid },
+          { name: "code", value: code },
           ...returnInfo.state ? [{ name: "state", value: returnInfo.state }] : []
         ]
       }
@@ -506,13 +513,13 @@ export async function returnAuthorizeFlow<T extends SchemaTypeDefinition>(provid
   }
 
   if (returnInfo.response_mode === "fragment") {
-    finalRedirectURI.hash = `code=${encodeURIComponent(sessionid)}`;
+    finalRedirectURI.hash = `code=${encodeURIComponent(code)}`;
     if (returnInfo.state !== null)
       finalRedirectURI.hash += `&state=${encodeURIComponent(returnInfo.state)}`;
   } else {  // default to query
     if (returnInfo.state !== null)
       finalRedirectURI.searchParams.set("state", returnInfo.state);
-    finalRedirectURI.searchParams.set("code", sessionid);
+    finalRedirectURI.searchParams.set("code", code);
   }
   return createRedirectResponse(finalRedirectURI.toString());
 }
@@ -583,8 +590,8 @@ export async function retrieveTokens<T extends SchemaTypeDefinition>(provider: I
     return { error: "Missing code" };
 
   //The code is the session id
-  const returnInfo = await getServerSession("wrd:openid.idpstate", sessionid);
-  if (!returnInfo || !returnInfo?.user || returnInfo.clientid !== client[0].wrdId)
+  const returnInfo = await getServerSession("wrd:openid.idpfinish", sessionid);
+  if (!returnInfo || returnInfo.clientid !== client[0].wrdId)
     return { error: "Invalid or expired code" };
 
   if (returnInfo.code_challenge && returnInfo.code_challenge_method) {

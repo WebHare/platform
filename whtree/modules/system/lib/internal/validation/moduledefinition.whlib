@@ -4,6 +4,7 @@ LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::files.whlib";
 LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::util/localization.whlib";
+LOADLIB "wh::xml/xsd.whlib";
 
 LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/resources.whlib";
@@ -195,6 +196,9 @@ PUBLIC STATIC OBJECTTYPE ModuleDefinitionValidator EXTEND ModuleDefParser
           ELSE
             this->AddError(webservice, `Cannot find '${lib}'`);
         }
+
+        IF(RecordExists(ParseChecks(this->modulename, webservice, TRUE).accesscheck) AND NOT ParseXSBoolean(webservice->GetAttribute("requirewhaccount")))
+          this->AddWarning(webservice, `Webservice '${webservice->GetAttribute("name")}' has an <accesscheck> but no requirewhaccount="true", so it refuses everyone who isn't already logged in by another access rule`);
       }
 
     FOREVERY(OBJECT webservice FROM this->xml->ListElements(whconstant_xmlns_moduledef, "ephemeraltask") CONCAT this->xml->ListElements(whconstant_xmlns_moduledef, "managedtask"))

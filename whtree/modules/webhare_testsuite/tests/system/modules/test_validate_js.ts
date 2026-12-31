@@ -395,6 +395,55 @@ mcpServers:
     ], res.messages);
   }
 
+  { //skills need a folder with a SKILL.md whose frontmatter has the skill's name and a description
+    const res = await runJSBasedValidator(WebHareBlob.from(`
+mcpServers:
+  testserver:
+    wrdSchema: testschema
+mcpSkills:
+  test-skill:
+    addToServers: [testserver]
+    path: data/mcp-skills/test-skill
+  renamed:
+    addToServers: [testserver]
+    path: data/mcp-skills/test-skill/
+  no-description:
+    addToServers: [testserver]
+    path: tests/system/modules/data/skills/no-description/
+  no-frontmatter:
+    addToServers: [testserver]
+    path: tests/system/modules/data/skills/no-frontmatter/
+  no-skillmd:
+    addToServers: [undeclared]
+    path: tests/system/modules/data/skills/no-skillmd/
+  missing:
+    addToServers: [testserver]
+    path: data/mcp-skills/no-such-skill/
+  Bad_Name:
+    addToServers: [testserver]
+    path: data/mcp-skills/test-skill/
+  outside:
+    addToServers: [testserver]
+    path: ../webhare_testsuite_other/
+  absolute:
+    addToServers: [testserver]
+    path: mod::platform/
+`), "mod::webhare_testsuite/moduledefinition.yml");
+
+    test.eqPartial([
+      { message: /must NOT have additional properties/, type: "error" }, //from the JSON schema, for Bad_Name
+      { line: 11, col: 11, message: `MCP skill 'renamed': the name in the frontmatter of SKILL.md must be 'renamed', not "test-skill"`, type: "error" },
+      { line: 14, col: 11, message: /^MCP skill 'no-description': the frontmatter of SKILL.md needs a description/, type: "error" },
+      { line: 17, col: 11, message: /^MCP skill 'no-frontmatter': SKILL.md must start with YAML frontmatter/, type: "error" },
+      { line: 19, col: 20, message: "MCP server 'undeclared' is not declared in mcpServers", type: "error" },
+      { line: 20, col: 11, message: /^MCP skill 'no-skillmd': folder '.*no-skillmd\/' has no SKILL.md$/, type: "error" },
+      { line: 23, col: 11, message: /^MCP skill 'missing': folder '.*no-such-skill\/' doesn't exist$/, type: "error" },
+      { line: 26, col: 11, message: `MCP skill 'Bad_Name': the name in the frontmatter of SKILL.md must be 'Bad_Name', not "test-skill"`, type: "error" },
+      { line: 29, col: 11, message: "MCP skill 'outside': path '../webhare_testsuite_other/' is outside the module", type: "error" },
+      { line: 32, col: 11, message: "MCP skill 'absolute': path 'mod::platform/' is outside the module", type: "error" }
+    ], res.messages);
+  }
+
   { //a server's users come from either wrdSchema or the primary user management schema, not both
     const res = await runJSBasedValidator(WebHareBlob.from(`
 mcpServers:

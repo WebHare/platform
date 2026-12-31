@@ -21,6 +21,7 @@ LOADLIB "mod::system/lib/internal/typecoder.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/logging.whlib";
 LOADLIB "mod::system/lib/internal/dbschema.whlib";
+LOADLIB "mod::system/lib/internal/webserver/confighelpers.whlib";
 LOADLIB "mod::system/lib/internal/webserver/support.whlib" EXPORT NotAShtmlContextException, GetClientRemoteIp;
 LOADLIB "mod::system/lib/internal/whcore_interface.whlib";
 LOADLIB "mod::system/lib/internal/cluster/secrets.whlib";
@@ -148,22 +149,48 @@ PUBLIC STRING FUNCTION GetWebHeader(STRING name) {
   RETURN __WHS_GetWebHeader(name);
 }
 
+/** Check whether a URL has the hostname of the current request. The visitor picks this hostname, so it's not necessarily one of ours.
+    @param url Absolute URL
+    @return TRUE if the hostname matches. The scheme and port aren't compared, a proxy may have changed those */
+PUBLIC BOOLEAN FUNCTION __IsHostOfCurrentRequest(STRING url) {
+  //On a port without virtual hosting GetRequestURL has the hostname from the webserver's base URL, and only GetClientRequestURL has the one the visitor used
+  RETURN ToUppercase(UnpackURL(url).host) IN [ ToUppercase(UnpackURL(GetRequestURL()).host), ToUppercase(UnpackURL(GetClientRequestURL()).host) ];
+}
+
+BOOLEAN FUNCTION IsAcceptableOrigin(STRING origin) {
+  RECORD unp := UnpackURL(origin);
+  IF(unp.host = "" OR unp.scheme NOT IN ["http","https"])
+    RETURN FALSE;
+  IF(__IsHostOfCurrentRequest(origin))
+    RETURN TRUE;
+
+  //Not all callers have opened a transaction yet, and we need one if the hosted sites aren't cached
+  OBJECT temptrans := HavePrimaryTransaction() ? DEFAULT OBJECT : OpenPrimary();
+  TRY {
+    RETURN IsExplicitlyHostedURL(GetHostedSites(), origin);
+  } FINALLY {
+    IF(ObjectExists(temptrans))
+      temptrans->Close();
+  }
+}
+
 /** @short Get request's origin URL
-    @long Determine the full origin URL based on the hostname from Origin and Referer header if available, and on requesturl otherwise
+    @long Determine the full origin URL based on the hostname from the Origin or Referer header if available, and on requesturl otherwise.
+          The headers are only used if they refer to the host of the current request or to a hostname explicitly configured for one of our webservers
+          (hostnames that only match a wildcard alias are ignored).
+          Don't use this to check where a request came from: for an unknown origin it returns the URL of the request itself. Check the Origin header instead
     @param path Local path as specified by app, may be a full url, start with slash, or be empty
     @return The origin URL (never ends with a slash, eg https://beta.webhare.net)
 */
 PUBLIC STRING FUNCTION GetWebOriginURL(STRING path)
 {
-  STRING origin := GetWebHeader("Origin");
-  IF(origin = "")
-  {
-    STRING referrer := GetWebHeader("Referer");
-    IF(referrer != "")
-      origin := UnpackURL(referrer).origin;
-  }
-  IF(origin="")
-    origin := UnpackURL(GetRequestURL()).origin;
+  STRING requesturl := GetRequestURL();
+  STRING origin := GetWebHeader("Origin") ?? GetWebHeader("Referer");
+
+  //Clients can send any Origin or Referer and callers use our result to build links, so only accept hosts we know
+  IF(origin = "" OR NOT IsAbsoluteURL(origin, FALSE) OR NOT IsAcceptableOrigin(origin)) //IsAbsoluteURL: Origin can be 'null'
+    origin := requesturl;
+  origin := GetURLOrigin(origin);
 
   IF(IsAbsoluteURL(path, FALSE))
     path := UnpackURL(path).urlpath;

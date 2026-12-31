@@ -1,7 +1,7 @@
 import { getExtractedConfig } from "@mod-system/js/internal/configuration";
 import { type StackTrace, parseTrace } from "@webhare/js-api-tools";
 import { debugFlags } from "@webhare/env";
-import { getOriginURL, type RPCFilter, type RPCAPI, type RPCContext, type WebRequest, type WebResponse } from "@webhare/router";
+import type { RPCFilter, RPCAPI, RPCContext, WebRequest, WebResponse } from "@webhare/router";
 import { createRPCResponse, HTTPErrorCode, HTTPSuccessCode, RPCError } from "@webhare/router/src/response";
 import { importJSExport, importJSFunction } from "@webhare/services/src/resourcetools";
 import { parseTyped } from "@webhare/std";
@@ -75,7 +75,7 @@ async function runCall(req: WebRequest, matchservice: TypedServiceDescriptor, me
     const context: RPCContext = {
       request: req,
       method,
-      getOriginURL: () => getOriginURL(req, new URL(req.url).searchParams.get("pathname") ?? "/") || null,
+      getOriginURL: () => req.getOriginURL(new URL(req.url).searchParams.get("pathname") ?? "/"),
       getRequestUser: async (wrdSchema: AnyWRDSchema) => (await getRequestUser(req, new URL(req.url).searchParams.get("pathname") ?? "/", wrdSchema))?.user || null,
       responseHeaders
     };

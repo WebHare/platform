@@ -593,7 +593,7 @@ PUBLIC OBJECT FUNCTION *SyncFromExternalSchema(OBJECT wrdschema, OBJECT remotepe
     IF (peer_supports_isync)
     {
       IF (NOT ObjectExists(remotepeer))
-        sourceentities := RPC_ListTypeEntities(remoteschemaname, targettype.tag).entities;
+        sourceentities := ListSyncTypeEntities(remoteschemaname, targettype.tag).entities;
       ELSE
         sourceentities := remotepeer->InvokeWRDSyncService("ListTypeEntities", remoteschemaname, targettype.tag).entities;
     }
@@ -606,7 +606,7 @@ PUBLIC OBJECT FUNCTION *SyncFromExternalSchema(OBJECT wrdschema, OBJECT remotepe
           ];
 
       IF (NOT ObjectExists(remotepeer))
-        sourceentities := RPC_RunWRDQuery(remoteschemaname, targettype.tag, query).data;
+        sourceentities := RunSyncWRDQuery(remoteschemaname, targettype.tag, query).data;
       ELSE
         sourceentities := remotepeer->InvokeWRDSyncService("RunWRDQuery", remoteschemaname, targettype.tag, query).data;
 
@@ -734,7 +734,7 @@ PUBLIC OBJECT FUNCTION *SyncFromExternalSchema(OBJECT wrdschema, OBJECT remotepe
 
       RECORD res;
       IF (NOT ObjectExists(remotepeer))
-        res := RPC_RunWRDQuery(remoteschemaname, dotype.tag, query, syncopts);
+        res := RunSyncWRDQuery(remoteschemaname, dotype.tag, query, syncopts);
       ELSE
         res := remotepeer->InvokeWRDSyncService("RunWRDQuery", remoteschemaname, dotype.tag, query, syncopts);
 
