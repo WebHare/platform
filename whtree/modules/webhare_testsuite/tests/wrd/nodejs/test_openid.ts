@@ -10,7 +10,7 @@ import { fetchUserInfo, randomNonce, randomPKCECodeVerifier } from 'openid-clien
 import type { Puppeteer } from "@webhare/deps";
 import { registerRelyingParty, initializeIssuer, type WRDAuthLoginSettings } from "@webhare/auth";
 import { createCodeVerifier, IdentityProvider } from "@webhare/auth/src/identity";
-import { broadcast, toResourcePath } from "@webhare/services";
+import { broadcast, getServerSession, toResourcePath } from "@webhare/services";
 import { AuthenticationSettings, createSchema, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { defaultWRDAuthLoginSettings } from "@webhare/auth/src/support";
 import { handleOAuth2AuthorizeLanding, OAuth2Client } from "@webhare/auth/src/oauth2-client";
@@ -238,8 +238,50 @@ async function verifyRoutes_TSClient() {
     const { wrdGuid: sysopguid } = await oidcAuthSchema.getFields("wrdPerson", test.getUser("sysop").wrdId, ["wrdGuid"]);
     test.eq(sysopguid, landing.idPayload?.sub);
     test.eq("sysop@beta.webhare.net", landing.idPayload?.email);
+
+    /* Whoever started the flow knows the state, but may have sent the authorize link to someone else. So the state must not
+       give access to the result */
+    const state = new URL(authorize.url).searchParams.get("state");
+    test.assert(state);
+    test.assert(state !== oauth2session, "The landing must use a new session id");
+    test.eq(null, await handleOAuth2AuthorizeLanding(clientScope, state));
+
+    //The id of a completed authorization isn't a state: it can't be used to extend the lifetime of the tokens or to overwrite the result
+    for (const extraParams of [{}, { error: "access_denied" }]) {
+      const replayURL = new URL(new URL(authorize.url).searchParams.get("redirect_uri")!);
+      for (const [key, value] of Object.entries({ state: oauth2session, ...extraParams }))
+        replayURL.searchParams.set(key, value);
+      test.eq(400, (await fetch(replayURL, { redirect: "manual" })).status);
+    }
+    test.eq(landing.tokens, (await handleOAuth2AuthorizeLanding(clientScope, oauth2session))?.tokens);
   }
 
+
+  { //STORY: Failed authorizations are also only returned under a new session id
+    const authorize = await client.createAuthorizeLink(callbackUrl, { codeVerifier: createCodeVerifier(), responseMode: "query" });
+    test.assert(authorize.type === "redirect");
+    const authorizeParams = new URL(authorize.url).searchParams;
+    const state = authorizeParams.get("state")!;
+    const errorLanding = new URL(authorizeParams.get("redirect_uri")!);
+    errorLanding.searchParams.set("state", state);
+    errorLanding.searchParams.set("error", "access_denied");
+
+    const oauth2session = new URL((await fetch(errorLanding, { redirect: "manual" })).headers.get("location")!).searchParams.get("oauth2session");
+    test.assert(oauth2session && oauth2session !== state);
+    const landing = await handleOAuth2AuthorizeLanding(clientScope, oauth2session);
+    test.assert(landing && !landing.tokens);
+    test.eq(null, await handleOAuth2AuthorizeLanding(clientScope, state));
+  }
+
+  { //STORY: Login requests store the return URL the way it's parsed, so HareScript can't see another host in it
+    const loginClient = new OAuth2Client({ metadataUrl, additionalScopes: [], extraParams: [], clientScope, clientId, clientSecret, clientWrdId });
+    const login = await loginClient.createLoginRequest("https://attacker.example.net\\@www.example.com/portal/");
+    test.assert(login.type === "redirect");
+    const session = await getServerSession("system:oauth2", new URL(login.url).searchParams.get("state")!);
+    test.eq("https://attacker.example.net/.wrd/endpoints/oidc.shtml", session?.finalreturnurl);
+    test.eq("https://attacker.example.net/@www.example.com/portal/", (session?.user_data as { redirect: string }).redirect);
+    test.eq("https://attacker.example.net", (await loadlib("wh::internet/urls.whlib").UnpackURL((session?.user_data as { redirect: string }).redirect)).origin);
+  }
 
   { //STORY: Authorize flow with response_mode form_post
     const authorize = await client.createAuthorizeLink(callbackUrl, { addScopes: ["openid"], codeVerifier: createCodeVerifier(), responseMode: "form_post", userData: { testData: 47 } });
@@ -356,6 +398,42 @@ async function consentToTestfwScope(page: Puppeteer.Page) {
   ]);
 }
 
+async function verifyLoginReturnURL() {
+  const testsite = await test.getTestSiteJS();
+  const oidcLandingURL = new URL("/.wrd/endpoints/oidc.shtml", testsite.webRoot);
+
+  { //STORY: the caller of the startLogin RPC can't choose the host to return to
+    const response = await fetch(new URL("/wh_services/wrd/auth", testsite.webRoot), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: 1, method: "startLogin", params: ["oidc", "TESTFW_OIDC_SP", `https://attacker.example.net${new URL(testsite.webRoot).pathname}portal1-oidc/`, {}] })
+    });
+    const { result } = await response.json() as { result: { url: string } };
+    const session = await getServerSession("system:oauth2", new URL(result.url).searchParams.get("state")!);
+    test.eq(oidcLandingURL.toString(), session?.finalreturnurl);
+    test.eq(testsite.webRoot + "portal1-oidc/", (session?.user_data as { redirect: string }).redirect);
+  }
+
+  //STORY: the landing page only accepts logins that return to its own host, and to a page that uses the provider's schema
+  const schemaSP = wrd<WRDSchemaLike["wrd:testschema"]>("webhare_testsuite:oidc-sp");
+  const provider = await schemaSP.find("wrdauthServer", { wrdTag: "TESTFW_OIDC_SP" });
+  const client = new OAuth2Client({ metadataUrl: testsite.webRoot + ".well-known/openid-configuration", additionalScopes: [], extraParams: [], clientScope: "platform:openidlogin", clientId, clientSecret });
+  for (const redirect of [ //verifyAsOpenIDSP tests a login that's accepted
+    testsite.webRoot.replace(new URL(testsite.webRoot).hostname, "attacker.example.net") + "portal1-oidc/",
+    testsite.webRoot + "portal1/" //uses webhare_testsuite:testschema
+  ]) {
+    //Return to callbackUrl instead of the landing page, so we can open that one ourselves
+    const authorize = await client.createAuthorizeLink(callbackUrl, { addScopes: ["openid", "email"], codeVerifier: createCodeVerifier(), userData: { redirect, provider } });
+    test.assert(authorize.type === "redirect");
+    const { finalurl } = await runAuthorizeFlow(authorize.url);
+
+    const landingURL = new URL(oidcLandingURL);
+    landingURL.searchParams.set("oauth2session", new URL(finalurl).searchParams.get("oauth2session")!);
+    const landing = await fetch(landingURL, { redirect: "manual" });
+    test.eq(403, landing.status, `Login returning to '${redirect}' should be refused`);
+  }
+}
+
 async function verifyAsOpenIDSP() {
   const starttest = new Date();
   const testsite = await test.getTestSiteJS();
@@ -392,6 +470,20 @@ async function verifyAsOpenIDSP() {
     const usernameNode = await page.waitForSelector("#dashboard-user-name");
     test.eq(/portal1-oidc\/$/, page.url(), "We should be on the OIDC protected portal (and especially NOT on /portal1/ or it forgot to redirect us back");
     test.eq("Sysop McTestsuite (OIDC)", await page.evaluate(el => el?.textContent, usernameNode), "If (OIDC) is missing we're on the wrong portal!");
+  }
+
+  { //the login can't be redeemed again by someone else, not with the state (known to whoever started the login) nor with the URL the user landed on
+    const landingUrl = recorder.urls.find(_ => _.pathname === "/.wrd/endpoints/oidc.shtml");
+    test.assert(landingUrl);
+    const state = authrequest.searchParams.get("state");
+    test.assert(state);
+    for (const oauth2session of [state, landingUrl.searchParams.get("oauth2session")!]) {
+      const replayUrl = new URL(landingUrl);
+      replayUrl.searchParams.set("oauth2session", oauth2session);
+      const replay = await fetch(replayUrl, { redirect: "manual" });
+      test.eq(410, replay.status);
+      test.eq([], replay.headers.getSetCookie().filter(_ => _.includes("webharelogin")));
+    }
   }
 
   //verify user's lastlogin was updated
@@ -596,6 +688,7 @@ test.runTests([
   verifyRoutes_HSClient,
   verifyRoutes_TSClient,
   verifyOpenIDClient,
+  verifyLoginReturnURL,
   verifyAsOpenIDSP,
   verifyCustomOpenIDFlow,
   testUserAutoCreation,

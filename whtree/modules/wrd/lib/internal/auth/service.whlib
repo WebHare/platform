@@ -108,6 +108,7 @@ PUBLIC RECORD FUNCTION RPC_GetAfterLoginSubmitInstruction(STRING url, STRING log
 
 PUBLIC RECORD FUNCTION RPC_StartLogin(STRING type, STRING tag, STRING url, RECORD options)
 {
+  url := GetWebOriginURL(url); //return to the origin of the request, like the other RPCs. the plugin lookup ignores the host in the URL
   OBJECT wrdauthplugin := GetWRDAuthPlugin(url, [ clientwebserver := GetClientWebserver() ] );
   // Remove wrdauth_returned variable from url we return to, it isn't reset in the return path
   STRING redirectto := DeleteVariableFromURL(url, "wrdauth_returned");
