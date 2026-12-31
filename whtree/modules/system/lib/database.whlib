@@ -20,6 +20,7 @@ LOADLIB "wh::internal/wasm.whlib";
 
 LOADLIB "mod::system/lib/internal/dbase/base.whlib" EXPORT WebhareDBException;
 LOADLIB "mod::system/lib/internal/dbase/postgresql-blobhandling.whlib";
+LOADLIB "mod::system/lib/internal/cluster/logwriter.whlib";
 LOADLIB "mod::system/lib/internal/whcore_interface.whlib";
 
 /** System database schema
@@ -466,16 +467,28 @@ PUBLIC VARIANT FUNCTION RunInSeparatePrimary(FUNCTION PTR func, RECORD options D
       mytrans->CommitWork();
     RETURN res;
   }
-  FINALLY
+  FINALLY(OBJECT callbackerror)
   {
-    IF(ObjectExists(mytrans))
-      mytrans->Close();
+    TRY
+    {
+      //Always close the primary we opened, even if the callback switched to another one. With openprimary := FALSE, close the one opened by the callback
+      OBJECT toclose := ObjectExists(mytrans) ? GetTransactionObjectByIdInternal(mytrans->id) : GetPrimaryWebhareTransactionObject();
+      IF(ObjectExists(toclose) AND (NOT ObjectExists(savetrans) OR toclose->id != savetrans->id)) //the callback may have closed it already, or switched back to the caller's primary
+        toclose->Close();
+    }
+    CATCH(OBJECT closeerror)
+    {
+      IF(NOT ObjectExists(callbackerror))
+        THROW;
+      LogNoticeException("script-error", "", closeerror, DEFAULT RECORD); //don't hide the error thrown by the callback
+    }
+    FINALLY //Close() rethrows exceptions from rollback handlers, but the caller must always get its primary (or lack of one) back
+    {
+      IF(IsWASM())
+        EM_Syscall("stopSeparatePrimary"); //syncs up TS
 
-    IF(IsWASM())
-      EM_Syscall("stopSeparatePrimary"); //syncs up TS
-
-    IF(ObjectExists(savetrans))
-      SetPrimaryWebhareTransaction(savetrans->id);
+      SetPrimaryWebhareTransaction(ObjectExists(savetrans) ? savetrans->id : 0);
+    }
   }
 }
 
