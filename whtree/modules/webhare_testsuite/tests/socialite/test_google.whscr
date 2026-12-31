@@ -13,7 +13,7 @@ OBJECT FUNCTION MakeGeoCoder(RECORD options DEFAULTSTO DEFAULT RECORD)
 MACRO TestGeoCoder()
 {
   IF(GetTestSecret("GOOGLE_APIKEY") = "")
-    THROW NEW Exception("TestGeoCoder requires the TESTSECRET_GOOGLE_APIKEY envvar to set ");
+    THROW NEW Exception("TestGeoCoder requires the TESTSECRET_GOOGLE_APIKEY envvar (Q secrets/load-into-webhare google)");
 
   testfw->BeginWork();
   testfw->CleanupWRDSchema(OpenWRDSchema("system:config"), [ [ type := "API_SECRET", tagmasks := [ "TESTFW_*" ] ]]);
@@ -31,6 +31,7 @@ MACRO TestGeoCoder()
 
   OBJECT geocoder := MakeGeoCoder([ requesturl := "https://backend.testframework.beta.webhare.net/" ]);
   TestEq(GetTestSecret("GOOGLE_APIKEY"), geocoder->apikey);
+  /* IP errors? Check the IP address restrictions of this API key in the Google Cloud console (APIs & Services > Credentials) */
   OBJECT pos := geocoder->GetLatLng("Enschede, nederland");
   TestEqFloat(pos->lat, 52.2215372, 0.0001);
   TestEqFloat(pos->lng, 6.89366190, 0.0001);
@@ -46,7 +47,7 @@ MACRO TestGeoCoder()
 
   geocoder := MakeGeoCoder([ apikey := "xx" ]);
   TestEq("xx", geocoder->apikey);
-  TestThrowsLIKE("GetLatLng failed: REQUEST_DENIED:*", PTR geocoder->GetLatLng("ASDLHKJAGHJKADKAGH"));//invalid api key should throw!
+  TestThrowsLIKE("GetLatLng failed: *API key is invalid*", PTR geocoder->GetLatLng("ASDLHKJAGHJKADKAGH"));//invalid api key should throw!
 }
 
 RunTestframework([ PTR TestgeoCoder
