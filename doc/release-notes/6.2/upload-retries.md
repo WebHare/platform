@@ -9,7 +9,7 @@ responses). Code calling `upload()` in the browser should catch this error and t
 
 ### `@webhare/upload` retries failed chunks and can resume uploads
 `MultiFileUploader` and `SingleFileUploader` now retry a chunk that fails because of a network error or an HTTP 408,
-429 or 5xx response, up to 5 attempts with an increasing delay. Configure this with the new `retry` option of
+429 or 5xx (except 507) response, up to 5 attempts with an increasing delay. Configure this with the new `retry` option of
 `upload()`, and use `onRetry` to tell the user a retry is coming. When the upload still fails, `upload()` throws an
 `UploadError` with the HTTP `status` (0 for a network error), and `retryable` set if the failure was temporary.
 Calling `upload()` again with the same instructions resumes the upload: chunks the server already accepted aren't sent

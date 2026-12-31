@@ -31,7 +31,7 @@ import { omit } from '@webhare/std';
 
 export { FormBase, verifyAddress, ImgEditElement, FileEditElement, JSFormElement, getFormHandler, getFormData };
 export type { FormSubmitResult } from "@mod-publisher/js/forms/formbase";
-export { buildRPCFormSubmission as buildFormSubmission, submitRPCForm as submitForm } from "@mod-publisher/js/forms/rpc";
+export { buildRPCFormSubmission as buildFormSubmission, submitRPCForm as submitForm, FormUploadError } from "@mod-publisher/js/forms/rpc";
 export type { RPCFormSubmission as FormSubmission } from "./types";
 export type { AddressValidationResult, AddressChecks, FormFileValue, FormAnalyticsEvent };
 export { DateField, TimeField } from "@mod-publisher/js/forms/fields/datetime";

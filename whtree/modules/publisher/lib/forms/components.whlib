@@ -615,6 +615,23 @@ PUBLIC OBJECTTYPE FormFieldBase
     IF(NOT this->hidetitle)
       Print(`<div>${this->htmltitle}</div>`);
   }
+  /** Request permission to upload files for this field. Anyone can call this through the form's RequestUpload RPC, so a
+      field that accepts uploaded files must check the manifest against what it accepts, eg. the number of files and their size
+      @param manifest Manifest of the upload, from the \@webhare/upload uploader
+      @return Upload instructions for the uploader, in snake case. To refuse the upload and tell the visitor why, return
+        a record with a `refused` cell instead: 'disk-space', 'upload-too-large' (for the disk space the server has left) or
+        'file-too-large' (with the limit in MB in `maxfilesize`). Any other code shows a general message
+      @cell(string) return.refused Why the upload is refused
+      @cell(integer) return.maxfilesize Maximum size of a file in MB, if `refused` is 'file-too-large' */
+  PUBLIC RECORD FUNCTION RequestFileUpload(RECORD manifest) {
+    THROW NEW Exception(`Field '${this->name}' doesn't accept uploaded files`);
+  }
+  /** Get the problem the last %UpdateFromJS found in the data it received. An array field reuses its subfields for every row
+      and doesn't validate them, so it asks for this after every update
+      @return Error message, or an empty string if there was no problem */
+  PUBLIC STRING FUNCTION __GetUpdateError() {
+    RETURN "";
+  }
   PUBLIC MACRO UpdateFromJS(VARIANT jsdata)
   {
 

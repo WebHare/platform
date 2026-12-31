@@ -59,6 +59,8 @@ export interface EditorBaseOptions {
   onRenderEmbeddedObjects?: RenderEmbeddedObjectsCallback;
   /** Stores added images on the server. If not set, images can't be added: the image button is disabled and pasted images are removed */
   onUploadImage?: UploadImageCallback;
+  /** Maximum size in bytes of an image selected with the image button. Defaults to pastedImageMaxSize. The server that stores the image enforces its own limit */
+  maxImageSize?: number;
 }
 
 /// Describes an inline element to wrap the selection in, or to remove from it
@@ -2695,9 +2697,10 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     if (!toUpload)
       return;
 
-    if (toUpload.size > pastedImageMaxSize) { //the server would refuse it
+    const maxImageSize = this.options.maxImageSize ?? pastedImageMaxSize;
+    if (toUpload.size > maxImageSize) { //the server would refuse it
       // eslint-disable-next-line no-alert -- the RTE has no non-blocking dialog for this (yet)
-      alert(getTid("tollium:components.rte.imagetoolarge", pastedImageMaxSize / 1024 / 1024));
+      alert(getTid("tollium:components.rte.imagetoolarge", Math.floor(maxImageSize / 1024 / 1024)));
       return;
     }
 

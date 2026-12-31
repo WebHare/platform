@@ -8,6 +8,7 @@ import type { UploadInstructions, UploadManifest } from "@webhare/upload";
 import * as fs from "node:fs/promises";
 import { openAsBlob } from "node:fs";
 import { prepareAnyForDatabase, readAnyFromDatabase } from "@webhare/whdb/src/formats";
+import { getUploadRefusal, UploadRefusedError } from "./uploadlimits.ts";
 
 const DefaultChunkSize = 5 * 1024 * 1024;
 const DefaultUploadExpiry = "P1D";
@@ -121,6 +122,9 @@ export interface UploadSessionOptions {
   baseUrl?: string;
   /** Simulate failing chunk uploads. For testing how clients deal with upload errors */
   debugFailures?: UploadDebugFailure[];
+  /** Accept the upload even if the server is low on disk space. Only for uploads by users who are trusted to manage the
+      server, eg. to install the module that fixes the disk space problem */
+  ignoreDiskLimits?: boolean;
 }
 
 /** Create an upload session
@@ -130,10 +134,32 @@ export interface UploadSessionOptions {
  * @param options.expires - Upload session expiry
  * @param options.baseURL - Base URL for the upload URL. If not set, the upload URL will be relative
  * @param options.debugFailures - Simulate failing chunk uploads, for testing
+ * @param options.ignoreDiskLimits - Accept the upload even if the server is low on disk space
+ * @throws UploadRefusedError if the server doesn't have enough disk space left to accept these files
 */
-export async function createUploadSession(manifest: UploadManifest, { chunkSize = DefaultChunkSize, expires = DefaultUploadExpiry, baseURL, baseUrl, debugFailures }: UploadSessionOptions = {}): Promise<UploadInstructions> {
+export async function createUploadSession(manifest: UploadManifest, { chunkSize = DefaultChunkSize, expires = DefaultUploadExpiry, baseURL, baseUrl, debugFailures, ignoreDiskLimits }: UploadSessionOptions = {}): Promise<UploadInstructions> {
   baseURL ||= baseUrl;
+
+  //The manifest usually comes straight from a browser. Only keep what we understand: the upload endpoint trusts the sizes
+  if (!Array.isArray(manifest?.files))
+    throw new Error(`Invalid upload manifest`);
+  manifest = {
+    files: manifest.files.map((file, idx) => {
+      if (typeof file?.name !== "string" || typeof file.type !== "string" || !Number.isSafeInteger(file.size) || file.size < 0)
+        throw new Error(`Invalid file #${idx} in upload manifest`);
+      return { name: file.name, size: file.size, type: file.type };
+    })
+  };
+
+  if (!ignoreDiskLimits) {
+    const refusal = await getUploadRefusal(manifest.files.reduce((total, file) => total + file.size, 0));
+    if (refusal)
+      throw new UploadRefusedError(refusal);
+  }
+
   const sessionData: SessionScopes["platform:uploadsession"] = { manifest, chunkSize };
+  if (ignoreDiskLimits)
+    sessionData.ignoreDiskLimits = true;
   if (debugFailures?.length)
     sessionData.debugFailures = debugFailures.map(rule => {
       const status = rule.status ?? 503;

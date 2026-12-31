@@ -19,8 +19,9 @@ LOADLIB "mod::publisher/lib/internal/rtd/service.whlib";
 /// Image types we accept, the same as pastedImageTypes in the editor. No SVG, as it can contain scripts
 CONSTANT STRING ARRAY acceptedimagetypes := [ "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif" ];
 
-/// Maximum size of an image, the same as pastedImageMaxSize in the editor
-CONSTANT INTEGER64 maximagesize := 20 * 1024 * 1024;
+/// Default maximum size of an image, the same as pastedImageMaxSize in the editor
+PUBLIC CONSTANT INTEGER defaultmaximagesizemb := 20;
+CONSTANT INTEGER64 maximagesize := defaultmaximagesizemb * 1024 * 1024;
 
 /** Get the file name to keep for an uploaded or pasted image. Such names are whatever the file was called on the uploader's
     computer, and end up in the URL of the image, so we store a slug
@@ -45,8 +46,10 @@ STRING FUNCTION GetFileNameForUploadedImage(STRING filename) {
     have checked that the editor accepts images. These checks only spare the visitor a pointless upload: other upload
     sessions can be created without them, so GetUploadedRTDImageURL checks the uploaded data again
     @param manifest Manifest of the upload, from the \@webhare/upload uploader. Must contain exactly one image
+    @cell(integer64) options.maxsize Maximum size of the image in bytes. Defaults to 20 MB
     @return Upload instructions for the uploader */
-PUBLIC RECORD FUNCTION RequestRTDImageUpload(RECORD manifest) {
+PUBLIC RECORD FUNCTION RequestRTDImageUpload(RECORD manifest, RECORD options DEFAULTSTO DEFAULT RECORD) {
+  options := ValidateOptions([ maxsize := maximagesize ], options);
   //An INTEGER size, not INTEGER64: that would reach the upload session as a bigint, which it can't store
   manifest := EnforceStructure([ files := [[ name := "", size := 0, type := "" ]] ], manifest, [ removeunexpected := TRUE ]);
   IF(Length(manifest.files) != 1)
@@ -55,8 +58,8 @@ PUBLIC RECORD FUNCTION RequestRTDImageUpload(RECORD manifest) {
   RECORD file := manifest.files[0];
   IF(file.type NOT IN acceptedimagetypes)
     THROW NEW Exception(`Unsupported image type '${file.type}'`);
-  IF(file.size <= 0 OR file.size > maximagesize)
-    THROW NEW Exception(`Invalid image size ${file.size}, at most ${maximagesize} bytes are allowed`);
+  IF(file.size <= 0 OR file.size > options.maxsize)
+    THROW NEW Exception(`Invalid image size ${file.size}, at most ${options.maxsize} bytes are allowed`);
 
   RETURN CallJS("./imageupload.ts#createRTDImageUploadSession", manifest);
 }
@@ -65,11 +68,13 @@ PUBLIC RECORD FUNCTION RequestRTDImageUpload(RECORD manifest) {
     so a token can only be traded in once
     @param token Token of the uploaded file, from the uploader. Can come from any upload session, so we check the data itself
     @param filename Name of the image on the uploader's computer. Empty for a pasted image, which has no real name
+    @cell(integer64) options.maxsize Maximum size of the image in bytes. Defaults to 20 MB
     @return Image cache URL of the image */
-PUBLIC STRING FUNCTION GetUploadedRTDImageURL(STRING token, STRING filename) {
+PUBLIC STRING FUNCTION GetUploadedRTDImageURL(STRING token, STRING filename, RECORD options DEFAULTSTO DEFAULT RECORD) {
+  options := ValidateOptions([ maxsize := maximagesize ], options);
   RECORD uploaded := GetUploadedFile(token);
-  IF(Length64(uploaded.data) > maximagesize)
-    THROW NEW Exception(`The image is too large, at most ${maximagesize} bytes are allowed`);
+  IF(Length64(uploaded.data) > options.maxsize)
+    THROW NEW Exception(`The image is too large, at most ${options.maxsize} bytes are allowed`);
 
   /* Scan it like Tollium's other uploads (DoAntiVirusCheck), with the same audit events so an admin can find a refused
      image, but without their supervisor override: a form has no one to ask */

@@ -1,6 +1,7 @@
 <?wh
 
 LOADLIB "wh::ipc.whlib";
+LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::os.whlib";
 LOADLIB "wh::util/algorithms.whlib";
 
@@ -23,6 +24,8 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
   RECORD ARRAY save_servertype_options;
   STRING ARRAY builtinroles;
   STRING ARRAY storedroles;
+  /// Default disk space limits for uploads, by the name of their registry key
+  RECORD uploadlimitdefaults;
 
   MACRO Init()
   {
@@ -61,6 +64,7 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
     ^security->ReadFromRegistry();
     ^wrdglobalconfig->ReadFromRegistry();
     ^tasks->ReadFromRegistry();
+    ^formsettings->ReadFromRegistry();
     ^smtp->ReadFromRegistry();
     ^geonames->ReadFromRegistry();
     ^geoip2->ReadFromRegistry();
@@ -70,14 +74,73 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
     STRING docroot := ReadRegistryKey("system.services.webhare.docroot");
     ^embeddeddocs->value := docroot != "";
     ^docroot->value := docroot ?? "https://docs.webhare.dev/embedded-documentation/";
+
+    this->uploadlimitdefaults := CallJS("@webhare/services/src/uploadlimits.ts#getDefaultUploadLimitsByKey");
+    FOREVERY(RECORD limitfield FROM this->GetUploadLimitFields()) {
+      INTEGER stored := ReadRegistryKey("platform.uploads." || limitfield.regkey);
+      limitfield.comp->value := stored >= 0 ? ToString(stored) : "";
+      limitfield.comp->placeholder := ToString(GetCell(this->uploadlimitdefaults, limitfield.regkey));
+    }
+  }
+
+  /** The fields for the disk space limits for uploads. An empty field selects the default, which is stored as -1
+      @return The fields
+      @cell(string) return.regkey Name of the registry key in platform.uploads
+      @cell(object) return.comp The field
+      @cell(integer) return.highest Highest acceptable value */
+  RECORD ARRAY FUNCTION GetUploadLimitFields() {
+    RETURN [ [ regkey := "warnfreepercent", comp := ^uploadwarnfreepercent, highest := 100 ]
+           , [ regkey := "warnfreegb",      comp := ^uploadwarnfreegb,      highest := 1000000 ]
+           , [ regkey := "reservepercent",  comp := ^uploadreservepercent,  highest := 100 ]
+           , [ regkey := "reservegb",       comp := ^uploadreservegb,       highest := 1000000 ]
+           ];
+  }
+
+  /** Validate the disk space limits for uploads
+      @param work Work to add errors to
+      @return The values to store
+      @cell(string) return.regkey Name of the registry key in platform.uploads
+      @cell(integer) return.setting Value to store, -1 to select the default */
+  RECORD ARRAY FUNCTION ParseUploadLimits(OBJECT work) {
+    RECORD ARRAY tostore;
+    RECORD effective;
+    FOREVERY(RECORD limitfield FROM this->GetUploadLimitFields()) {
+      STRING entered := TrimWhitespace(limitfield.comp->value);
+      INTEGER parsed := entered = "" ? -1 : ToInteger(entered, -2);
+      IF(entered != "" AND (parsed < 0 OR parsed > limitfield.highest OR ToString(parsed) != entered)) {
+        work->AddErrorFor(limitfield.comp, this->GetTid(".uploadinvalidlimit", ToString(limitfield.highest)));
+        parsed := -1;
+      }
+      INSERT CELL[ limitfield.regkey, setting := parsed ] INTO tostore AT END;
+      effective := CellInsert(effective, limitfield.regkey, parsed >= 0 ? parsed : GetCell(this->uploadlimitdefaults, limitfield.regkey));
+    }
+
+    /* A reserve above the warning level would refuse all uploads before the warning. We compare the percentages and the GBs
+       separately, as the size of the disk decides which one applies. Someone who switches off (part of) the warning level
+       with a 0 accepts that uploads may be refused without a warning */
+    IF(NOT work->HasFailed()) {
+      IF(effective.warnfreepercent > 0 AND effective.reservepercent > effective.warnfreepercent)
+        work->AddErrorFor(^uploadreservepercent, this->GetTid(".uploadreserveabovewarning"));
+      IF(effective.warnfreegb > 0 AND effective.reservegb > effective.warnfreegb)
+        work->AddErrorFor(^uploadreservegb, this->GetTid(".uploadreserveabovewarning"));
+    }
+    RETURN tostore;
   }
 
   BOOLEAN FUNCTION Submit()
   {
     OBJECT work := this->BeginWork();
+    RECORD ARRAY uploadlimits := this->ParseUploadLimits(work);
+    IF(^formmaxfilesize->value < 1)
+      work->AddErrorFor(^formmaxfilesize, this->GetTid(".uploadforminvalid"));
+    IF(^formdefaultmaxfilesize->value < 1 OR ^formdefaultmaxfilesize->value > ^formmaxfilesize->value)
+      work->AddErrorFor(^formdefaultmaxfilesize, this->GetTid(".uploadforminvalid"));
 
     IF (work->HasFailed())
       RETURN work->Finish();
+
+    FOREVERY(RECORD tostore FROM uploadlimits)
+      WriteRegistryKey("platform.uploads." || tostore.regkey, tostore.setting);
 
     IF(^servertype->enabled)
       WriteRegistryKey("system.global.servertype",^servertype->value);
@@ -135,6 +198,7 @@ PUBLIC STATIC OBJECTTYPE Settings EXTEND TolliumScreenBase
     ^security->WriteToRegistry();
     ^wrdglobalconfig->WriteToRegistry();
     ^tasks->WriteToRegistry();
+    ^formsettings->WriteToRegistry();
     ^smtp->WriteToRegistry();
     ^geonames->WriteToRegistry();
     ^geoip2->WriteToRegistry();

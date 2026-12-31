@@ -1775,6 +1775,18 @@ PUBLIC MACRO Testinvoke_SnoozeRateLimits()
   SnoozeRateLimits();
 }
 
+/** Set the limits on uploads. The processes that apply them cache them, so it takes a moment before they do
+    @cell(integer) limits.reservegb GBs of disk space that uploads must leave free. Defaults to -1, the server's default
+    @cell(integer) limits.maxfilesize Maximum size in MB of a file in a form. Defaults to the server's default */
+PUBLIC MACRO Testinvoke_SetUploadLimits(RECORD limits) {
+  limits := ValidateOptions([ reservegb := -1, maxfilesize := 1000 ], limits);
+  OBJECT trans := OpenPrimary();
+  trans->BeginWork();
+  WriteRegistryKey("platform.uploads.reservegb", limits.reservegb);
+  WriteRegistryKey("publisher.forms.maxfilesize", limits.maxfilesize);
+  trans->CommitWork();
+}
+
 PUBLIC RECORD FUNCTION Testinvoke_SetupABTest()
 {
   RunTestframework([ PTR SetupTestWhitelists ]);

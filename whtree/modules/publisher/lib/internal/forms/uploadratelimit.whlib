@@ -1,0 +1,41 @@
+<?wh
+/** Limits how often a visitor can request permission to upload a file to a form. Every RPC that opens an upload session for
+    a visitor must check this limit */
+
+LOADLIB "wh::adhoccache.whlib";
+LOADLIB "wh::datetime.whlib";
+
+LOADLIB "mod::system/lib/cache.whlib";
+LOADLIB "mod::system/lib/configure.whlib";
+LOADLIB "mod::system/lib/logging.whlib";
+LOADLIB "mod::system/lib/services.whlib";
+LOADLIB "mod::system/lib/webserver.whlib";
+LOADLIB "mod::system/lib/remoting/server.whlib";
+
+
+RECORD FUNCTION GetCacheableUploadRateLimit() {
+  STRING ARRAY registrykeys := [ "publisher.forms.ipuploads_maxhits", "publisher.forms.ipuploads_timeperiod", "publisher.forms.disableratelimits" ];
+  RETURN [ ttl := 15 * 60 * 1000
+         , value := [ maxhits := ReadRegistryKey(registrykeys[0])
+                    , timeperiod := ReadRegistryKey(registrykeys[1])
+                    , disableratelimits := ReadRegistryKey(registrykeys[2])
+                    ]
+         , eventmasks := GetRegistryKeyEventMasks(registrykeys)
+         ];
+}
+
+/** Limit the number of upload requests per IP address (or IPv6 /64). Every request can open an upload session for the
+    largest files a field accepts, so without a limit a visitor can quickly claim the disk space that is left for uploads.
+    Throws if the visitor has to wait
+    @param url URL of the form, for the log */
+PUBLIC MACRO CheckFormUploadRateLimit(STRING url) {
+  RECORD config := GetAdhocCached([ type := "formuploadratelimit" ], PTR GetCacheableUploadRateLimit);
+  IF(config.disableratelimits != DEFAULT DATETIME AND config.disableratelimits > GetCurrentDatetime())
+    RETURN; //snoozed, eg. by tests
+
+  RECORD limitresult := CheckIPRateLimit([ type := "publisher:formuploadsperip" ], config.maxhits, [ timeperiod := config.timeperiod * 1000 ]);
+  IF(NOT limitresult.accepted) {
+    LogInfo("publisher:forms", `Form upload limit hit for IP ${GetClientRemoteIP()}, throttling`, CELL[ url ]);
+    THROW NEW RPCTooManyRequestsException((limitresult.backoff + 999) / 1000);
+  }
+}

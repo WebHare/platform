@@ -87,6 +87,19 @@
     </xs:complexType>
   </xs:element>
 
+  <xs:element name="composedupload">
+    <xs:complexType>
+      <xs:annotation>
+        <xs:appinfo>
+          <fai:formcomponent fieldobject="mod::webhare_testsuite/tests/publisher/forms/lib/testformcomponents.whlib#ComposedUploadField"
+                             linecomponent="true"
+                             title="Composed upload" />
+        </xs:appinfo>
+      </xs:annotation>
+      <xs:attributeGroup ref="forms:BaseAttributes" />
+    </xs:complexType>
+  </xs:element>
+
   <xs:element name="matchattributes">
     <xs:complexType>
       <xs:annotation>

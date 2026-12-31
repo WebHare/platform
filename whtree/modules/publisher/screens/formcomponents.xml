@@ -140,6 +140,19 @@
   <tabsextension name="formrtd" gid=".rtd" implementation="lib" lib="webtools/formcomponents/rtd.whlib">
     <insert position="advanced" where="after">
       <select name="rtdtype" type="pulldown" required="true" />
+      <line>
+        <textedit name="maxfilesize" width="8x" emptyvalue="0" valuetype="integer" />
+        <text title="" value="MB" />
+      </line>
+    </insert>
+  </tabsextension>
+
+  <tabsextension name="formupload" gid=".upload" implementation="lib" lib="webtools/formcomponents/upload.whlib">
+    <insert position="validation" where="after">
+      <line>
+        <textedit name="maxfilesize" width="8x" emptyvalue="0" valuetype="integer" />
+        <text title="" value="MB" />
+      </line>
     </insert>
   </tabsextension>
 

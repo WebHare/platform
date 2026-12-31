@@ -41,7 +41,8 @@ The FormHandler/RPCFormBase offer the following api:
 
 - onSubmitSuccess() - override this with your on-submit-success handling. An alternative to submit().then(myonsuccess). Receives the data that the promise would have resolved with
 
-- onSubmitFailed(errors, result) - any errors triggered by `work->AddError` will be added as the first parameter of the function
+- onSubmitFailed(errors, result) - any errors triggered by `work->AddError` will be added as the first parameter of the function.
+  Also invoked if a file in the form could not be uploaded
 
 ## Custom validations
 ```javascript
