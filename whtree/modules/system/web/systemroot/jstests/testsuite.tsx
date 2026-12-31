@@ -174,6 +174,8 @@ class TestFramework {
 
   private exposed = new Map<string, unknown>();
   activeasyncerr?: Error | null;
+  /// Step the current callbacks belong to, null if no test function is running
+  callbacksstep: TestStep | null = null;
   testlisturl?: URL;
   haveerror?: boolean;
   currentwaitstack?: Error | null;
@@ -841,10 +843,14 @@ class TestFramework {
     }
   }
 
-  _checkClientAsync<T>(promise: Promise<T>): Promise<T> {
-    this._checkClientAsyncFunc();
-    this.activeasyncerr = new Error("This async function was not used with await!");
-    return promise.finally(() => this.activeasyncerr = null);
+  _checkClientAsync<T>(func: () => Promise<T>): Promise<T> {
+    this._checkClientAsyncFunc(); //check before invoking func, or nobody would handle its errors
+    const asyncerr = new Error("This async function was not used with await!");
+    this.activeasyncerr = asyncerr;
+    return (async () => func())().finally(() => { //async wrapper: also clean up if func throws synchronously
+      if (this.activeasyncerr === asyncerr) //may belong to a newer step if our own step timed out
+        this.activeasyncerr = null;
+    });
   }
 
   async _setFrame(name: string, action: "add" | "update" | "delete" | "select", { width }: { width?: number; select?: boolean } = {}) {
@@ -898,16 +904,18 @@ class TestFramework {
   }
 
   setCallbacks(step: TestStep | null) {
+    this.callbacksstep = step;
     if (!this.setcallbacksfunc)
       return;
-    if (step)
+    if (step) {
+      this.activeasyncerr = null; //a previous step that timed out may have left a pending wait
       this.setcallbacksfunc(
         {
-          executeWait: item => this._checkClientAsync(this.executeWait(step, item, this.getFrameRecord().currentsignals)),
+          executeWait: item => this._checkClientAsync(() => this.executeWait(step, item, this.getFrameRecord().currentsignals)),
           subtest: name => this._setSubName(step, name),
-          setFrame: (name, type, options) => this._checkClientAsync(this._setFrame(name, type, options))
+          setFrame: (name, type, options) => this._checkClientAsync(() => this._setFrame(name, type, options))
         });
-    else {
+    } else {
       this._checkClientAsyncFunc();
       this.setcallbacksfunc(
         {
@@ -936,7 +944,10 @@ class TestFramework {
     // Resolve deferred with the returnvalue of the test function. If a promise was returned, deferred will be fulfulled
     // with the result of the promise
     Promise.resolve(returnvalue)
-      .finally(() => this.setCallbacks(null))
+      .finally(() => {
+        if (this.callbacksstep === step) //if we timed out, the next step may already have installed its callbacks
+          this.setCallbacks(null);
+      })
       .then(() => deferred.resolve(), deferred.reject);
 
     // Also schedule a timeout
@@ -1016,7 +1027,7 @@ class TestFramework {
     // Number: just wait for so many milliseconds
     if (typeof item === "number") {
       setTimeout(deferred.resolve, item);
-      void deferred.promise.then(() => this.currentwaitstack = null);
+      deferred.promise.then(() => this.currentwaitstack = null, () => { }); //errors are reported through the returned promise
       return deferred.promise.finally(this.executeWaitFinish.bind(this));
     }
 
@@ -1028,7 +1039,7 @@ class TestFramework {
             throw new Error("'ui' wait requested but it was never busy since the test started, busycount = " + dombusy.getUIBusyCounter());
 
           void dombusy.waitUIFree().then(() => deferred.resolve());
-          void deferred.promise.then(() => this.currentwaitstack = null);
+          deferred.promise.then(() => this.currentwaitstack = null, () => { }); //errors are reported through the returned promise
           this.timedReject(deferred, "Timeout when waiting for UI", this.waittimeout);
         } break;
 
