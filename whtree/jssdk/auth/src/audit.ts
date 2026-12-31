@@ -4,7 +4,7 @@ import { lookupCountryInfo } from "@webhare/geoip";
 import { broadcastOnCommit, db, onFinishWork, type Insertable, type Selectable } from "@webhare/whdb/src/impl";
 import { describeEntity, WRDSchema, type WRDSchemaType } from "@webhare/wrd";
 import { getAuthSettings } from "./support";
-import { convertFlexibleInstantToDate, omit, stringify, type FlexibleInstant } from "@webhare/std";
+import { convertFlexibleInstantToDate, getUTF8Length, limitUTF8Length, omit, stringify, type FlexibleInstant } from "@webhare/std";
 import { log } from "@webhare/services";
 import type { AuthEventData } from "@webhare/auth";
 import type { AuthAuditContext } from "./audit-context";
@@ -102,6 +102,31 @@ export async function getAuditEvents<S extends SchemaTypeDefinition, Type extend
   return (await Promise.all(rows.map(eventRecord => unmapAuthEvent<Type>(eventRecord)))).sort((a, b) => a.creationDate.epochMilliseconds - b.creationDate.epochMilliseconds);
 }
 
+/** Maximum length in characters of the login columns in wrd.auditevents */
+const maxAuditLoginLength = 128;
+
+/** Maximum size in bytes of wrd.auditevents.data */
+const maxAuditDataBytes = 4096;
+
+/** Shorten a login name (which can be any text, eg. as typed by a user or sent by an OpenID provider) if it wouldn't fit */
+function limitAuditLogin(login: string): string {
+  return login.length > maxAuditLoginLength ? limitUTF8Length(login, maxAuditLoginLength - 1) + "…" : login;
+}
+
+/** Encode event data for storage. Shortens the 'error' (which can be any text, eg. from a customizer) if the data wouldn't fit */
+function encodeAuditData(data: object): string {
+  let encoded = stringify(data, { typed: true });
+  if (!("error" in data) || typeof data.error !== "string")
+    return encoded;
+
+  //How much room a character needs depends on its escaping, so shorten the error in steps until the encoded data fits
+  let maxErrorBytes = maxAuditDataBytes;
+  while (getUTF8Length(encoded) > maxAuditDataBytes && maxErrorBytes > 0) {
+    maxErrorBytes = Math.floor(maxErrorBytes * 0.9);
+    encoded = stringify({ ...data, error: limitUTF8Length(data.error, maxErrorBytes) + "…" }, { typed: true });
+  }
+  return encoded;
+}
 
 /** Logs an audit event
     @param wrdSchema - Target schema
@@ -128,11 +153,11 @@ export async function writeAuthAuditEvent<S extends SchemaTypeDefinition, Type e
     type: event.type,
     impersonated: event.impersonatedBy ? true : false,
     impersonator_entity: event.impersonatedBy || null,
-    impersonator_login: impersonatedBy?.login || "",
+    impersonator_login: limitAuditLogin(impersonatedBy?.login || ""),
     byentity: event.actionBy || null,
-    bylogin: actionBy?.login || "",
-    login: event.entityLogin || accountInfo?.login || "",
-    data: "data" in event && event.data ? stringify(event.data, { typed: true }) : ""
+    bylogin: limitAuditLogin(actionBy?.login || ""),
+    login: limitAuditLogin(event.entityLogin || accountInfo?.login || ""),
+    data: "data" in event && event.data ? encodeAuditData(event.data) : ""
   };
 
   const inserted = await db<PlatformDB>().insertInto("wrd.auditevents").values(toInsert).returning("id").execute();

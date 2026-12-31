@@ -1,8 +1,8 @@
 /* HareScript auth entry points */
 
-import { type AuthCustomizer, type AuthAuditContext, type LoginDeniedInfo, type JWTPayload, writeAuthAuditEvent, createOAuth2Client, type OAuth2AuthorizeRequestOptions, handleOAuth2AuthorizeLanding, createFirstPartyToken } from "@webhare/auth";
+import { type AuthCustomizer, type AuthAuditContext, type LoginDeniedInfo, createOAuth2Client, type OAuth2AuthorizeRequestOptions, handleOAuth2AuthorizeLanding, createFirstPartyToken } from "@webhare/auth";
 import { buildPublicAuthData, IdentityProvider, prepareLogin, verifyAllowedToLogin, wrapAuthCookiesIntoForm } from "@webhare/auth/src/identity";
-import { getAuthSettings, prepAuth, type WRDAuthPluginSettings_Request } from "@webhare/auth/src/support";
+import { prepAuth, type WRDAuthPluginSettings_Request } from "@webhare/auth/src/support";
 import { defaultDateTime, toCamelCase, type ToSnakeCase } from "@webhare/hscompat";
 import { importJSObject } from "@webhare/services";
 import { wrd, WRDSchema, type AnyWRDSchema, type AuthenticationSettings, type WRDSchemaLike } from "@webhare/wrd";
@@ -11,11 +11,9 @@ import { parseUserAgent } from "@webhare/dompack/src/browser";
 import { verifyPasswordCompliance } from "@webhare/auth/src/passwords";
 import { getCompleteAccountNavigation } from "@webhare/auth/src/shared";
 import type { NavigateInstruction } from "@webhare/env";
-import jwt from "jsonwebtoken";
 import { tagToJS } from "@webhare/wrd/src/wrdsupport";
 import { parseTyped, toSnakeCase } from "@webhare/std";
 import type { PublicAuthData } from "@webhare/frontend/src/auth";
-import { runInWork } from "@webhare/whdb";
 import { createPasswordResetLink, UserManagementError } from "@webhare/auth/src/users";
 
 export type HSHeaders = Array<{ field: string; value: string; always_add: boolean }>;
@@ -218,72 +216,6 @@ export async function verifyPasswordComplianceForHS(targetUrl: WRDAuthPluginSett
   const setAuthCookies = await prepareLogin(prep, userId);
   //successful login
   return { navigateTo: wrapAuthCookiesIntoForm(returnto, setAuthCookies) };
-}
-
-/** HS Callback into the customizer infrastructure that expects validation to already be done */
-export async function lookupOIDCUser(targetUrl: WRDAuthPluginSettings_HS, tokens: { id_token: string; access_token?: string }, loginfield: string, client: number, finalUrl: string): Promise<number | NavigateInstruction | LoginDeniedInfo> {
-  loginfield ||= 'sub'; //fallback
-
-  const jwtPayload = jwt.decode(tokens.id_token, { complete: true })?.payload as JWTPayload;
-  const userfield = jwtPayload[loginfield || 'sub'] ? String(jwtPayload[loginfield || 'sub']) : '';
-  const impSettings = importWRDAuthSettings(targetUrl);
-  const customizer = impSettings.customizer ? await importJSObject(impSettings.customizer) as AuthCustomizer : undefined;
-  const wrdSchema = new WRDSchema(impSettings.wrdSchema!);
-
-  if (customizer?.processOpenIdAuth) {
-    const result = await customizer.processOpenIdAuth({
-      wrdSchema: wrdSchema,
-      provider: client,
-      jwtPayload,
-      finalURL: finalUrl,
-      get finalUrl() { return this.finalURL; },
-      set finalUrl(value: string) { this.finalURL = value; },
-      accessToken: tokens.access_token || null,
-    });
-    if (typeof result === "number")
-      return result; //FIXME ensure succesful login is audited. oidc.shtml LoginById probably does this
-    if (result !== null) { //LoginDeniedInfo or NavigateInstruction
-      if ("code" in result) { //LoginDeniedInfo
-        await runInWork(() => writeAuthAuditEvent(wrdSchema, {
-          type: "platform:login-failed",
-          entity: null,
-          entityLogin: userfield,
-          //TODO ...request.tokenOptions?.authAuditContext,
-          data: { code: result.code, client },
-        }));
-      }
-      return result;
-    }
-
-    result satisfies null; //type check, must be null here. and null means 'run normal lookup procedure'
-  }
-
-  if (!userfield) {
-    await runInWork(() => writeAuthAuditEvent(wrdSchema, {
-      type: "platform:login-failed",
-      entity: null,
-      entityLogin: userfield,
-      //TODO ...request.tokenOptions?.authAuditContext,
-      data: { code: "internal-error", client, error: `OIDC id_token missing expected login field '${loginfield}'` },
-    }));
-  }
-
-  const idp = new IdentityProvider(wrdSchema);
-  const authsettings = await getAuthSettings(wrdSchema);
-  if (!authsettings)
-    return 0;
-
-  const user = await idp.lookupUser(authsettings, userfield, customizer) || 0;
-  if (!user) //log it TODO Add more details once we integrate oidc.shtml into TS. eg payload info, client info
-    await runInWork(() => writeAuthAuditEvent(wrdSchema, {
-      type: "platform:login-failed",
-      entity: null,
-      entityLogin: userfield,
-      //TODO ...request.tokenOptions?.authAuditContext,
-      data: { code: "unknown-account", client },
-    }));
-
-  return user;
 }
 
 /* prepareLoginCookies is how HareScript invokes the second half of the WRDAuth Login process (either username/password or LoginById)

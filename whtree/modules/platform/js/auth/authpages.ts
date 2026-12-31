@@ -1,4 +1,5 @@
 import { doLoginHeaders, doLogout } from "@mod-platform/js/auth/authservice";
+import { handleOpenIDLoginLanding } from "@mod-platform/js/auth/openid-login";
 import { handleOAuth2AuthorizeLanding } from "@webhare/auth/src/oauth2-client";
 import { parseUserAgent } from "@webhare/dompack/src/browser";
 import { createRedirectResponse, createWebResponse, HTTPErrorCode, HTTPSuccessCode, type WebHareRouter, type WebRequest, type WebResponse } from "@webhare/router";
@@ -54,6 +55,9 @@ export async function authRouter(req: WebRequest): Promise<WebResponse> {
     await doLogout(origurl, null, req.headers.get("cookie"), responseHeaders, { clientIp: req.clientIp, browserTriplet });
     return createRedirectResponse(origurl, HTTPSuccessCode.Found, { headers: responseHeaders });
   }
+
+  if (url.pathname === "/.wh/auth/oidc")
+    return await handleOpenIDLoginLanding(req);
 
   if (url.pathname === "/.wh/auth/debuglogin") {
     const debuginfo = decryptForThisServer("platform:debuglogin", url.searchParams.get("debug") || "");

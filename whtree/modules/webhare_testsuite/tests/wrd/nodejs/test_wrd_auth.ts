@@ -1082,6 +1082,32 @@ async function testAuditLog() {
   ], lines);
   test.assert(lines[0].auditEventId);
   test.eq(lines[0].auditEventId, lines[1].auditEventId, "The retract event should have the same authEventId as the original event");
+
+  //An error that doesn't fit in the database is shortened. Use characters that need more room when encoded
+  const longError = `start ${'"é\n'.repeat(3000)}`;
+  await whdb.runInWork(() => writeAuthAuditEvent(oidcAuthSchema, {
+    type: "platform:login-failed",
+    entity: null,
+    data: { code: "internal-error", error: longError, client: 42 }
+  }));
+  const event = await test.getLastAuthAuditEvent(oidcAuthSchema, { type: "platform:login-failed" });
+  test.eqPartial({ code: "internal-error", error: /^start "é\n.*…$/s, client: 42 }, event.data);
+  test.assert(longError.startsWith(event.data.error!.slice(0, -1)), "Only the end of the error should be removed");
+  test.assert(event.data.error!.length > 1000, "Most of the available room should be used");
+
+  //A login name that doesn't fit is shortened too, but one that just fits is kept
+  for (const [login, expected] of [
+    ["x".repeat(255), "x".repeat(127) + "…"],
+    ["é".repeat(128), "é".repeat(128)]
+  ]) {
+    await whdb.runInWork(() => writeAuthAuditEvent(oidcAuthSchema, {
+      type: "platform:login-failed",
+      entity: null,
+      entityLogin: login,
+      data: { code: "unknown-account" }
+    }));
+    test.eq(expected, (await test.getLastAuthAuditEvent(oidcAuthSchema, { type: "platform:login-failed" })).entityLogin);
+  }
 }
 
 test.runTests([

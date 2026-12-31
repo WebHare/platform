@@ -242,7 +242,7 @@ export function createRedirectResponse(location: string | URL | NavigateInstruct
     if (!resp.headers.get("location"))
       resp.headers.set("location", location.url);
     if (!resp.headers.get("content-type"))
-      resp.headers.set("content-type", "text/html");
+      resp.headers.set("content-type", "text/html;charset=utf-8");
     return resp;
   }
 
@@ -276,7 +276,7 @@ export function createRedirectResponse(location: string | URL | NavigateInstruct
     status: status || HTTPSuccessCode.Ok
   });
 
-  resp.headers.set("content-type", "text/html");
+  resp.headers.set("content-type", "text/html;charset=utf-8");
   if (!resp.headers.get("content-security-policy"))
     resp.headers.set("content-security-policy", `default-src 'unsafe-inline' 'nonce-${nonce}'`); //nonce- causes modern browsers to ignore unsafe-inline
 

@@ -56,6 +56,8 @@ export interface AuthTokenOptions {
   persistent?: boolean;
   /** Requesting a cookie for a third party login */
   thirdParty?: boolean;
+  /** External identity provider (wrdauthServer) that authenticated the user, recorded in the audit event */
+  loginProvider?: number;
   /** Skip writing an audit event. This should only be used if an event was written at a higher level. We may consider removing this flag once all old wrdauth events are replaced by platform events */
   skipAuditEvent?: boolean;
   /** Explicitly indicate that this is an impersonation, don't auditlog/update lastlogin as if it were real */
@@ -613,6 +615,7 @@ export class IdentityProvider<SchemaType extends SchemaTypeDefinition> {
             tokenId: insertres[0].id,
             ...(scopes.length ? { scopes } : null),
             ...(resource ? { resource } : null),
+            ...(options?.loginProvider ? { client: options.loginProvider } : null),
           }
         });
       }
