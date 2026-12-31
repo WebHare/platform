@@ -3,6 +3,7 @@ import { generatorTypes, type GeneratorType } from '@mod-system/js/internal/gene
 import { loadlib } from '@webhare/harescript';
 import { beginWork, commitWork } from '@webhare/whdb';
 import { backendConfig, broadcast, lockMutex, logDebug, openBackendService } from "@webhare/services";
+import { fenceEvents } from "@webhare/services/src/backendevents";
 import { scheduleTimedTask } from "@webhare/tasks";
 import { updateWebHareConfigFile } from '@mod-system/js/internal/generation/gen_config';
 import { updateConsilioCatalogs } from './consilio';
@@ -145,7 +146,12 @@ export async function executeApply(options: ApplyConfigurationOptions & { offlin
       if (verbose)
         console.time(timer);
 
-      await updateGeneratedFiles([...togenerate], { verbose: verbose, nodb: options.nodb, dryRun: false, modules: options.modules, showUnchanged: options.showUnchanged, generateContext });
+      try {
+        await updateGeneratedFiles([...togenerate], { verbose: verbose, nodb: options.nodb, dryRun: false, modules: options.modules, showUnchanged: options.showUnchanged, generateContext });
+      } finally {
+        if (!options.offline) //ensure the HareScript code we invoke below, and our caller (once it fences too), won't use outdated cached extracts
+          await fenceEvents();
+      }
 
       if (verbose)
         console.timeEnd(timer);

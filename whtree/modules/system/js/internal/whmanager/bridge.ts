@@ -936,6 +936,10 @@ class MainBridge extends EventSource<BridgeEvents> {
     }
     this.unregisterportrequests.forEach((port) => port.close());
     this.unregisterportrequests.clear();
+    //The results of pending fences won't arrive anymore. Answer them, just like we do for fences requested when not connected
+    for (const { localBridge, requestid } of this.fenceeventsrequests.values())
+      this.postLocalBridgeMessage(localBridge, { type: ToLocalBridgeMessageType.FenceEventsResult, requestid });
+    this.fenceeventsrequests.clear();
   }
 
   gotRef() {
