@@ -33,8 +33,7 @@ async function profilerMain() {
 
   // Invoke business logic under measurement here...
   process.argv.splice(1, 1); //remove us from the argument list
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  require(process.argv[1]);
+  await import(process.argv[1]);
 }
 
 void profilerMain();

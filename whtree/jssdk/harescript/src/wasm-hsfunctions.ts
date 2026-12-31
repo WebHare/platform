@@ -33,13 +33,13 @@ import { getConnection, type WHDBConnectionImpl } from "@webhare/whdb/src/impl";
 import { getTypedArray, HareScriptType, setHareScriptType } from "@webhare/hscompat/src/hson";
 import type { HSVMObjectWrapper } from "./wasm-proxies";
 import { getCodeContext } from "@webhare/services/src/codecontexts";
-import { lockMutex } from "./syscalls";
+import * as syscalls from "./syscalls";
 import { WHManagerConnection, WHMProcessType, WHMRequestOpcode, WHMResponseOpcode } from "@mod-system/js/internal/whmanager/whmanager_conn";
 import { getScriptName } from "@webhare/system-tools";
 import { regexExec, regexReplace } from "./wasm-regex";
 
 type SysCallsModule = { [key: string]: (vm: HareScriptVM, data: unknown) => unknown };
-let syscalls: SysCallsModule | null = null;
+const syscallFunctions = syscalls as unknown as SysCallsModule;
 
 /** Builds a function that returns (or creates when not present yet) a class instance associated with a HareScriptVM */
 function contextGetterFactory<T extends new () => { close?: () => void }>(name: string, obj: T): (vm: HareScriptVM) => InstanceType<T> {
@@ -570,13 +570,11 @@ export function registerBaseFunctions(wasmmodule: WASMModule) {
     const func = var_func.getString();
     const data = var_data.getJSValue();
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    syscalls ||= require("./syscalls");
-    if (!syscalls![func]) {
+    if (!syscallFunctions[func]) {
       id_set.setJSValue({ result: "unknown" });
       return;
     }
-    let value = syscalls![func](vm, data);
+    let value = syscallFunctions[func](vm, data);
     if (value === undefined)
       value = false;
     if (isPromise(value)) { //looks like a promise
@@ -596,15 +594,13 @@ export function registerBaseFunctions(wasmmodule: WASMModule) {
     const func = var_func.getString();
     const data = var_data.getJSValue();
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    syscalls ||= require("./syscalls");
-    if (!syscalls![func]) {
+    if (!syscallFunctions[func]) {
       id_set.setJSValue({ result: "unknown" });
       return;
     }
     vm.inSyncSyscall = true;
     try {
-      let value = syscalls![func](vm, data);
+      let value = syscallFunctions[func](vm, data);
 
       if (isPromise(value))  //looks like a promise
         value = await value;
@@ -1625,7 +1621,7 @@ export function registerBaseFunctions(wasmmodule: WASMModule) {
   wasmmodule.registerAsyncExternalFunction("__PGSQL_TRYLOCKMUTEX::B:ISD", async (vm, id_set, transaction, mutexname, timeout) => {
     id_set.setBoolean(await vm.wasmmodule.runInPgTransactionContext(transaction.getInteger(), async (conn) => {
       const work = (conn as WHDBConnectionImpl)["checkState"](true);
-      const lockResult = await lockMutex(vm, { mutexname: mutexname.getString(), wait_until: timeout.getDateTime() });
+      const lockResult = await syscalls.lockMutex(vm, { mutexname: mutexname.getString(), wait_until: timeout.getDateTime() });
       const mutex = lockResult.mutex ? vm.mutexes[lockResult.mutex - 1] : null;
       if (!mutex)
         return false;

@@ -1447,8 +1447,7 @@ class MainBridge extends EventSource<BridgeEvents> {
       } break;
       case ToMainBridgeMessageType.ConnectToLocalService: {
         // need to do place the local services instantiator in a delay-loaded import because of circular import problems
-        // eslint-disable-next-line @typescript-eslint/no-require-imports -- TODO - our require plugin doesn't support await import yet
-        const caller = require(module.path + "/localservices.ts");
+        const caller = await import(module.path + "/localservices.ts") as typeof import("./localservices");
         const error = await caller.openLocalServiceForBridge(message.factory, message.port);
         this.postLocalBridgeMessage(localBridge, {
           type: ToLocalBridgeMessageType.ConnectToLocalServiceResult,

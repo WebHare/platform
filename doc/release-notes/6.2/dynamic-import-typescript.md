@@ -30,6 +30,16 @@ What may need a change:
   longer exists.
 - For a package that has both an `import` and a `require` entry in its `exports`, `import()` now loads the `require`
   (CommonJS) version, the same one a static `import` gets.
+- `importJSFunction`, `importJSObject` and HareScript's `ImportJS()` load libraries the same way. A CommonJS or JSON
+  library now also has a `default` export (its `module.exports`), which `ImportJS()` shows as a `default` member (callable
+  if `module.exports` is a function). `importJSObject` without a `#name`, for a library that has no default export, now
+  returns a new object on every call. If a CommonJS library has its own `default` member and doesn't set `__esModule`,
+  `default` is now the whole `module.exports` instead of that member.
+- `ImportJS()` only sees the members a CommonJS library has when it's loaded, not ones it adds later or makes up with a
+  `Proxy`. If `module.exports` is a class instance, reading a getter that uses a private field (`#name`) fails. Call such
+  a library through a small TypeScript library of your own that exports the functions you need.
+- A CommonJS library whose `module.exports` is a promise can no longer be loaded with `import()`, `importJSFunction`,
+  `importJSObject` or `ImportJS()`.
 
 As a side effect, a static `import` or a `require()` of an ES module package that only has an `import` entry in its
 `exports` now works too.

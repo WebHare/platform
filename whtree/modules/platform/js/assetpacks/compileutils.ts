@@ -1,8 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-//import * as Module from 'module'; //FIXME this breaks resetResolveCache
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const Module = require('module');
+import Module from "node:module"; //not 'import * as Module': that gives us a copy, and resetResolveCache needs to modify the real one
 import * as services from "@webhare/services";
 
 //TODO merge with the compiletask.ts getPossibleNodeModulePaths instead of relying on require.resolve and Module._pathCache
@@ -40,5 +38,5 @@ export function resolveWebHareAssetPath(startingpoint: string, inpath: string) {
 
 /** Resets the path resolve cache, so changes in directory structure won't have effect */
 export function resetResolveCache() {
-  Module._pathCache = Object.create(null);
+  (Module as typeof Module & { _pathCache: Record<string, string> })._pathCache = Object.create(null);
 }
