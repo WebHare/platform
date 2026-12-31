@@ -97,7 +97,7 @@ button.icon .button__img
 
 button
 {
-  border:1px solid #b3b3b3;
+  border:1px solid var(--tollium-border-color);
   color: #000000;
   background-image: linear-gradient(to top, #EBEBEB 0%, #FFFFFF 83%);
 

@@ -221,16 +221,16 @@ div.wh-ui-listview .listheader > span:before
 
 div.wh-ui-listview .listheader
 {
-  border-color:#b3b3b3;
+  border-color:var(--tollium-border-color);
 }
 div.wh-ui-listview .listheader > span
 {
-  border-color:#b3b3b3;
+  border-color:var(--tollium-border-color);
 }
 
 div.wh-ui-listview .listbodyholder
 {
-  border-color:#b3b3b3;
+  border-color:var(--tollium-border-color);
 }
 
 

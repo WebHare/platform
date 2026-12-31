@@ -9,7 +9,7 @@ textarea
   position: relative;
   vertical-align: top;
 
-  border: 1px solid #b3b3b3;
+  border: 1px solid var(--tollium-border-color);
   border-radius: 2px;
   background: $control-background-color;
   padding: 3px 5px;
