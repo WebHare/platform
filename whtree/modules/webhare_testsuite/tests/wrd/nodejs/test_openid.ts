@@ -646,6 +646,12 @@ async function verifyCustomOpenIDFlow() {
   await page.goto(portal1LoginRequest);
 
   await test.wait(() => page.url().endsWith("/redirected-away"));
+
+  //Test an account that can't be found
+  await runInWork(() => oidcAuthSchema.update("wrdPerson", test.getUser("marge").wrdId, { wrdLastName: "UNKNOWNME" }));
+  await page.goto(portal1LoginRequest);
+  test.eq(/The account '.+' is unknown/, await (await (await page.waitForSelector("div.wh-wrdauth-extloginfailure"))?.getProperty("textContent"))?.jsonValue());
+
   await context.close();
 }
 

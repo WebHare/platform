@@ -28,6 +28,9 @@ export class OIDCTestCustomizer implements AuthCustomizer {
     if (params.jwtPayload.testfw_lastname === "REDIRECTME")
       return { type: "redirect", url: backendConfig.backendURL + "/redirected-away" };
 
+    if (params.jwtPayload.testfw_lastname === "UNKNOWNME")
+      return null; //fall back to the normal lookup, which won't find this user
+
     const schemaSP = wrd<WRDSchemaLike["wrd:testschema"]>("webhare_testsuite:oidc-sp");
     const matchUser = await schemaSP.search("wrdPerson", "wrdContactEmail", params.jwtPayload.testfw_email);
     if (matchUser) {

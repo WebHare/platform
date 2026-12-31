@@ -29,7 +29,7 @@ PUBLIC OBJECT FUNCTION GetWRDAuthPlugin(STRING url, RECORD options DEFAULTSTO DE
   RETURN wrdauthplugin;
 }
 
-/** Base class for WRDuth support objects
+/** Base class for WRDAuth support objects. These can only customize the SAML configuration, use an AuthCustomizer (`customizer`) for anything else
 */
 PUBLIC STATIC OBJECTTYPE WRDAuthSupportBase <
   OBJECT plugin;
@@ -38,63 +38,6 @@ PUBLIC STATIC OBJECTTYPE WRDAuthSupportBase <
   {
     this->plugin := plugin;
   }
-
-  /** @short Lookup an OIDC login */
-  PUBLIC RECORD FUNCTION LookupOIDCLogin(RECORD payload, RECORD context)
-  {
-    RECORD trylogin := this->GetOIDCLoginName(CELL[wrd_id := context.oidc_client, wrd_tag := context.oidc_tag, context.loginfield ], payload);
-    IF(NOT RecordExists(trylogin))
-    {
-      LogDebug("wrd:auth-oidc-lookupfailure", CELL[ payload, context, error := "Configuration issue, unable to figure out login field to check" ]);
-      RETURN DEFAULT RECORD;
-    }
-
-    INTEGER userid := this->LookupLogin(trylogin.value);
-    LogDebug("wrd:auth-oidc-lookupresult", CELL[ payload, context, userid, trylogin.field, trylogin.value ]);
-    RETURN CELL [ userid, trylogin.field, trylogin.value ];
-  }
-
-  /** @short Lookup a login */
-  PUBLIC INTEGER FUNCTION LookupLogin(STRING loginname)
-  {
-    RETURN this->plugin->accounttype->Search(this->plugin->wrdschema->accountlogintag, TrimWhitespace(loginname), [ matchcase := FALSE ]);
-  }
-  /** @short Login
-      @return A record
-      @cell return.success True if the login was successful
-      @cell return.code Error code ("", "UNKNOWNLOGIN", "INCORRECTPASSWORD")
-  */
-  PUBLIC RECORD FUNCTION Login(STRING login, STRING password, RECORD options)
-  {
-    RETURN this->plugin->__GetWRDAuth()->Login(login, password, options);
-  }
-
-  /** @short Extract the login name from an OIDC payload
-      @param providerinfo Provider information
-      @cell(integer) providerinfo.wrd_id ID
-      @cell(string) providerinfo.wrd_tag Tag
-      @cell(string) providerinfo.loginfield Login field to use
-      @param payload OIDC payload describing the user*/
-  RECORD FUNCTION GetOIDCLoginName(RECORD providerinfo, RECORD payload)
-  {
-    IF(providerinfo.loginfield != "")
-    {
-      IF(CellExists(payload, providerinfo.loginfield) AND TYPEID(GetCell(payload, providerinfo.loginfield)) = TYPEID(STRING))
-        RETURN CELL [ field := providerinfo.loginfield, value := GetCell(payload, providerinfo.loginfield) ];
-      RETURN DEFAULT RECORD;
-    }
-
-    //Fallback configuration.
-    IF(CellExists(payload, 'email') AND CellExists(payload, 'email_verified') AND payload.email_verified)
-      RETURN [ field := "email", value := payload.email ];
-    ELSE IF(CellExists(payload, 'employeeid')) //FIXME remove this exception (currently used for UT/Azure) and explicitly configure the provider to look in the employeeid claim
-      RETURN [ field := "employeeid", value := payload.employeeid ];
-    ELSE
-      RETURN [ field := "sub", value := payload.sub ];
-
-    RETURN DEFAULT RECORD;
-  }
-
 
   PUBLIC OBJECT FUNCTION GetSAMLSPConfig(OBJECT plugin, STRING sp_tag, RECORD configdata)
   {

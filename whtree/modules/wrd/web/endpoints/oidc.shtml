@@ -85,25 +85,7 @@ MACRO RunOpenIDAuth() {
   IF(targetplugin->wrdschema->id != clientinfo.wrdschema) //a provider may only be used to log in to its own schema
     AbortWithHTTPError(403);
 
-  INTEGER userid;
   VARIANT lookupresult := CallJS("@mod-platform/js/auth/harescript.ts#lookupOIDCUser", targetplugin->__WRDAuthPluginSettings_HS(), decodedinfo.tokens, spinfo.login_field, decodedinfo.userdata.provider, decodedinfo.userdata.redirect);
-  IF(TYPEID(lookupresult) = TYPEID(INTEGER))
-    userid := lookupresult;;
-
-  IF(TYPEID(lookupresult) = TYPEID(RECORD) AND NOT RecordExists(lookupresult)) {  //'null' then we fall back to a wrdauthsupport plugin
-    RECORD provider := [ oidc_client := spinfo.wrd_id, oidc_tag := spinfo.wrd_tag, loginfield := spinfo.login_field ];
-    RECORD result := targetplugin->GetSupportObject()->LookupOIDCLogin(payload, provider);
-    IF(NOT RecordExists(result) OR (CellExists(result,'userid') AND result.userid = 0)) {
-      RECORD logininfo := GetOIDCLoginName(provider, payload);
-      AbortLogin(decodedinfo.userdata.redirect, CELL[ reason := "unknown-login", loginname := CellExists(logininfo, 'value') ? logininfo.value : "" ]);
-    }
-    //TODO support 'navigateto'
-    IF(NOT CellExists(result,'userid'))
-      THROW NEW Exception("LookupOIDCLogin did not return a userid");
-
-    userid := result.userid;
-  }
-
   IF(TYPEID(lookupresult) = TYPEID(RECORD) AND CellExists(lookupresult,"error")) {
     //Then it's a LoginDenied structure
     AbortLogin(decodedinfo.userdata.redirect, CELL[ reason := lookupresult.code ]);
@@ -111,6 +93,12 @@ MACRO RunOpenIDAuth() {
 
   IF(TYPEID(lookupresult) = TYPEID(RECORD)) //NavigateInstruction
     ExecuteSubmitInstruction(lookupresult);
+
+  INTEGER userid := lookupresult;
+  IF(userid = 0) {
+    RECORD logininfo := GetOIDCLoginName([ loginfield := spinfo.login_field ], payload);
+    AbortLogin(decodedinfo.userdata.redirect, CELL[ reason := "unknown-login", loginname := CellExists(logininfo, 'value') ? logininfo.value : "" ]);
+  }
 
   //user is recognized. log him in
   RECORD loginres :=  targetplugin->LoginById(userid, FALSE, [ auditmessage := CELL[ oidcclient := spinfo.wrd_id

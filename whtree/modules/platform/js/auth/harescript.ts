@@ -221,7 +221,7 @@ export async function verifyPasswordComplianceForHS(targetUrl: WRDAuthPluginSett
 }
 
 /** HS Callback into the customizer infrastructure that expects validation to already be done */
-export async function lookupOIDCUser(targetUrl: WRDAuthPluginSettings_HS, tokens: { id_token: string; access_token?: string }, loginfield: string, client: number, finalUrl: string): Promise<number | null | NavigateInstruction | LoginDeniedInfo> {
+export async function lookupOIDCUser(targetUrl: WRDAuthPluginSettings_HS, tokens: { id_token: string; access_token?: string }, loginfield: string, client: number, finalUrl: string): Promise<number | NavigateInstruction | LoginDeniedInfo> {
   loginfield ||= 'sub'; //fallback
 
   const jwtPayload = jwt.decode(tokens.id_token, { complete: true })?.payload as JWTPayload;
