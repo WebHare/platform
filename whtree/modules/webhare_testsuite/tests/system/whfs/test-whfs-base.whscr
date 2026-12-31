@@ -719,6 +719,14 @@ MACRO InsertPropertiesTest()
   expect_files[0].title := "Kastjes en muren 2";
   got_files := SELECT name, title FROM system.fs_objects WHERE parent = testsite->id ORDER BY name;
   TestEq(expect_files, got_files);
+
+  // Only PDFs get a title from their data, HTML files don't
+  testfw->BeginWork();
+  OBJECT htmlfile := testsite->CreateFile([ name := "withtitle.html", data := StringToBlob("<html><head><title>HTML title</title></head></html>") ]);
+  TestEq("", htmlfile->title);
+  testfw->CommitWork();
+  testfw->FlushTasks([ "platform:analyzefiles" ]);
+  TestEq("", OpenWHFSObject(htmlfile->id)->title);
 }
 
 MACRO ExtendedZipTest()
