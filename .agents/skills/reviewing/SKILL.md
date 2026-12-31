@@ -73,6 +73,17 @@ Limits to state in the review:
 Never change these checkouts. Many of them are customer modules: in anything posted on GitHub, describe what you found
 without naming the customer, module, site or path.
 
+## Lint the change
+
+If the change is checked out in the WebHare running on your machine, or in a devkit container, run
+`wh devkit:lintchanged --since <base>` there, eg. `--since origin/main`. It lints every file the branch changed,
+including uncommitted changes, but not new files that git doesn't track yet.
+
+It also runs the TypeScript type check. That can't be limited to the changed files, so it may report type errors in other
+files: check whether the change caused them. Apart from that type check, files the branch didn't change aren't checked. If
+the change removes, renames or alters something HareScript, screens or siteprofiles use, also run `wh checkmodule` on the
+modules that use it.
+
 ## Scope of the change
 
 - A commit or PR does one thing. Report changes that have nothing to do with its subject, especially when they come

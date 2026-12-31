@@ -13,18 +13,28 @@ LOADLIB "mod::devkit/lib/internal/deploy/git.whlib";
 
 RECORD args := ParseArguments(GetConsoleArguments(),
     [ [ name := "onlystaged", type := "switch" ]
+    , [ name := "since", type := "stringopt" ]
     , [ name := "debug", type := "switch" ]
     , [ name := "file", type := "param" ]
     ]);
 
 MACRO ShowSyntax()
 {
-  TerminateScriptWithError(`Syntax: wh devkit:lintchanged [ --onlystaged ] [ file ]
+  TerminateScriptWithError(`Syntax: wh devkit:lintchanged [ --onlystaged ] [ --since <ref> ] [ file ]
+
+Checks the files with staged or unstaged changes in the module containing 'file' (default: the current directory)
+
+--onlystaged   Ignore unstaged changes
+--since <ref>  Also check the files changed by the commits since the current branch split off from <ref>, eg. origin/main
 `);
 }
 
 IF (IsDefaultValue(args))
   ShowSyntax();
+
+// ParseArguments returns an empty string for both a missing and an empty --since. Refuse an empty one (eg. an unset shell variable), as we would skip the committed changes
+IF (args.since = "" AND RecordExists(SELECT FROM ToRecordArray(GetConsoleArguments(), "arg") WHERE arg IN [ "--since", "--since=" ]))
+  TerminateScriptWithError(`Option --since requires a commit or ref`);
 
 IF (GetEnvironmentVariable("WEBHAREDEV_SKIP_LINTCHANGED") != "")
 {
@@ -86,6 +96,24 @@ RECORD FUNCTION GetGitChangedFiles(STRING rootpath, STRING ARRAY extraargs) {
   RETURN res;
 }
 
+/* Get the 'git diff' arguments to compare with the point where the current branch split off from args.since, so changes made
+   on that ref since then aren't listed. Without --since, we compare with HEAD or the index */
+STRING ARRAY FUNCTION GetSinceArgs(STRING rootpath) {
+  IF (args.since = "")
+    RETURN STRING[];
+
+  RECORD res := ExecuteGitCommand([ "rev-parse", "--verify", "--quiet", "--end-of-options", args.since || "^{commit}" ], [ workingdir := rootpath ]);
+  IF (res.exitcode != 0)
+    TerminateScriptWithError(`No such commit '${args.since}' in ${rootpath}`);
+
+  // Not using 'git diff --merge-base', as that fails if there are multiple merge bases. 'git merge-base' picks one of them
+  RECORD baseres := ExecuteGitCommand([ "merge-base", TrimWhitespace(res.output), "HEAD" ], [ workingdir := rootpath ]);
+  IF (baseres.exitcode != 0)
+    TerminateScriptWithError(`Could not find a common ancestor of '${args.since}' and the current branch in ${rootpath}`);
+
+  RETURN [ TrimWhitespace(baseres.output), "--" ];
+}
+
 // When checking platform, also check webhare_testsuite and devkit, as wh checkmodule doesn't check when checking platform.
 STRING ARRAY allmodules := [ argmodule ];
 IF ("platform" IN allmodules) {
@@ -107,13 +135,15 @@ FOREVERY (STRING checkmodule FROM allmodules)
 
   rootpath := FindGitRoot(rootpath);
 
+  STRING ARRAY sinceargs := GetSinceArgs(rootpath);
+
   // Unstaged changes
   RECORD res := args.onlystaged
       ? [ output := "" ]
-      : GetGitChangedFiles(rootpath, STRING[]);
+      : GetGitChangedFiles(rootpath, sinceargs);
 
   // Staged changes
-  RECORD stagedres := GetGitChangedFiles(rootpath, [ "--staged" ]);
+  RECORD stagedres := GetGitChangedFiles(rootpath, [ "--staged", ...sinceargs ]);
 
   STRING ARRAY changed := GetSortedSet(ArrayDelete(Tokenize(res.output || stagedres.output, "\n"), [ "" ]));
 
