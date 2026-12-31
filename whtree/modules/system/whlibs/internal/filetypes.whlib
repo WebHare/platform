@@ -3,6 +3,9 @@ LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::internal/interface.whlib";
 LOADLIB "wh::internal/graphics-tags.whlib";
 
+/// Images of this size (in bytes) and above are not analyzed. Keep in sync with MaxImageScanSize in @webhare/services' descriptor.ts
+CONSTANT INTEGER max_image_scan_size := 50 * 1024 * 1024;
+
 PUBLIC CONSTANT RECORD basescannedblob :=
   [ mimetype := "application/octet-stream"
   , width := 0
@@ -53,30 +56,108 @@ STRING FUNCTION ReadFromTIFF(INTEGER filehandle, INTEGER start, INTEGER length)
   RETURN ReadFrom(filehandle, length);
 }
 
-RECORD FUNCTION MakeAnalyzedImage(BLOB imgdata)
-{
+/** Analyze an image using sharp
+    @return Image properties, or a default record if the image can't be read (eg. corrupt or too large to scan)
+    @cell(string) return.mediatype Media type
+    @cell(integer) return.width Width (after applying any rotation)
+    @cell(integer) return.height Height (after applying any rotation)
+    @cell(string) return.dominantcolor Dominant color, empty if not requested or if the image is too expensive to decode
+*/
+RECORD FUNCTION AnalyzeImage(BLOB imgdata, BOOLEAN getdominantcolor) {
+  IF(Length64(imgdata) >= max_image_scan_size) //analyzeImage would refuse it, but native HareScript would first have to send it
+    RETURN DEFAULT RECORD;
+
   //TODO use coreservices, not the nodeservices invokeservice, so early startup code is safe
-  RECORD analyzeresult := CallJS("@webhare/services/src/descriptor.ts#analyzeImage", imgdata);
-  //analyzeImage returns an empty object if it can't read the image (eg. corrupt or too large to scan)
-  IF(NOT CellExists(analyzeresult, "mediatype") OR analyzeresult.mediatype NOT LIKE "image/*")
+  RECORD result := CallJS("@webhare/services/src/descriptor.ts#analyzeImage", imgdata, getdominantcolor);
+  IF(NOT CellExists(result, "mediatype")) //analyzeImage returns an empty object if it can't read the image
+    RETURN DEFAULT RECORD;
+
+  //deal with potential nulls
+  RETURN EnforceStructure([ mediatype := "", width := 0, height := 0, dominantcolor := "" ], CELL[ result.mediatype, result.width, result.height, result.dominantcolor ]);
+}
+
+/** Get the dominant color of an image. Throws if JavaScript can't be called (eg. the CallJS service isn't available)
+    @return The color as `#RRGGBB`, 'transparent', or empty if the image can't be read or is too expensive to decode */
+PUBLIC STRING FUNCTION __GetDominantColor(BLOB imgdata) {
+  RECORD result := AnalyzeImage(imgdata, TRUE);
+  RETURN RecordExists(result) ? result.dominantcolor : "";
+}
+
+RECORD FUNCTION MakeAnalyzedImage(BLOB imgdata, BOOLEAN getdominantcolor)
+{
+  RECORD analyzeresult := AnalyzeImage(imgdata, getdominantcolor);
+  IF(NOT RecordExists(analyzeresult) AND getdominantcolor) //a damaged image may still have a readable header
+    analyzeresult := AnalyzeImage(imgdata, FALSE);
+  IF(NOT RecordExists(analyzeresult) OR analyzeresult.mediatype NOT LIKE "image/*")
     RETURN DEFAULT RECORD;
 
   RETURN CELL [ ...MakeFile(analyzeresult.mediatype)
-              , imginfo := CELL[ height := INTEGER(analyzeresult.height)
-                               , width := INTEGER(analyzeresult.width)
+              , imginfo := CELL[ analyzeresult.height
+                               , analyzeresult.width
                                , bpp := 24 //FIXME detect too ? are we axtually using this?
                                , rotation := 0
                                , mirrored := FALSE
                                , refpoint := DEFAULT RECORD
+                               , analyzeresult.dominantcolor //only set by us, so ScanBlob doesn't have to analyze the image again
                                ]
               ];
+}
+
+/// Get the EXIF orientation (1-8) from the tags of an image, 1 (upright) if not set or invalid
+INTEGER FUNCTION GetOrientationFromTags(RECORD ARRAY tags) {
+  INTEGER orientation := SELECT AS INTEGER singlevalue FROM tags WHERE tag = 274;
+  RETURN orientation >= 1 AND orientation <= 8 ? orientation : 1;
+}
+
+INTEGER FUNCTION GetPNGOrientation(INTEGER filehandle, INTEGER filelen) {
+  //Look for EXIF data in the chunks before the image data. A chunk is a length, type, data and a 4 byte CRC
+  INTEGER filepos := 8;
+  FOR(INTEGER numchunks := 0; numchunks < 1000 AND filepos < filelen; numchunks := numchunks + 1) { //real images only have a few, don't spend time on crafted ones
+    SetFilePointer(filehandle, filepos);
+    RECORD chunk := DecodePacket("len:P,type:a4", ReadFrom(filehandle, 8));
+    IF(NOT RecordExists(chunk) OR chunk.type = "IDAT" OR chunk.len < 0 OR chunk.len > filelen - filepos)
+      BREAK;
+    IF(chunk.type = "eXIf") {
+      //The orientation is near the start of the data. Limit what we read, as a chunk can be as large as the file
+      STRING exifdata := ReadFrom(filehandle, chunk.len > 65536 ? 65536 : chunk.len);
+      RETURN GetOrientationFromTags(__ReadFirstImageTags(PTR ReadEXIFData(exifdata, #1, #2)));
+    }
+    filepos := filepos + 12 + chunk.len;
+  }
+  RETURN 1;
+}
+
+/** Get the EXIF orientation of a PNG or TIFF image
+    @param image Image data
+    @param mimetype Type of the image
+    @return Orientation (1-8), 1 (upright) if not set or if the image has another type */
+PUBLIC INTEGER FUNCTION __GetPNGOrTIFFOrientation(BLOB image, STRING mimetype) {
+  IF(mimetype NOT IN ["image/png", "image/tiff"])
+    RETURN 1;
+
+  INTEGER filehandle := OpenBlobAsFile(image);
+  TRY {
+    IF(mimetype = "image/png")
+      RETURN GetPNGOrientation(filehandle, Length(image));
+    RETURN GetOrientationFromTags(__ReadFirstImageTags(PTR ReadFromTIFF(filehandle, #1, #2)));
+  } FINALLY {
+    __HS_CloseFile(filehandle);
+  }
+}
+
+/// Swap width and height if the orientation tells to rotate the image by 90 or 270 degrees
+RECORD FUNCTION ApplyOrientation(RECORD imginfo, INTEGER orientation)
+{
+  IF(orientation >= 5)
+    RETURN CELL[ ...imginfo, width := imginfo.height, height := imginfo.width ];
+  RETURN imginfo;
 }
 
 RECORD FUNCTION MakeTIFFFile(STRING header, INTEGER filehandle)
 {
   RECORD filedata := MakeFile("image/tiff");
 
-  RECORD ARRAY tiff_fields := __ParseTIFFTags(PTR ReadFromTIFF(filehandle, #1, #2));
+  RECORD ARRAY tiff_fields := __ReadFirstImageTags(PTR ReadFromTIFF(filehandle, #1, #2));
   filedata.imginfo := [ height := SELECT AS INTEGER singlevalue FROM tiff_fields WHERE tag = 257 AND TypeId(singlevalue)=TypeId(INTEGER)
                       , width := SELECT AS INTEGER singlevalue FROM tiff_fields WHERE tag = 256 AND TypeId(singlevalue)=TypeId(INTEGER)
                       , bpp := SELECT AS INTEGER singlevalue FROM tiff_fields WHERE tag = 258 AND TypeId(singlevalue)=TypeId(INTEGER)
@@ -84,6 +165,7 @@ RECORD FUNCTION MakeTIFFFile(STRING header, INTEGER filehandle)
                       , mirrored := FALSE
                       , refpoint := DEFAULT RECORD
                       ];
+  filedata.imginfo := ApplyOrientation(filedata.imginfo, GetOrientationFromTags(tiff_fields));
 
   RETURN filedata;
 }
@@ -110,7 +192,7 @@ RECORD FUNCTION MakeGIFFile(STRING header)
   INSERT CELL rotation := 0, mirrored := FALSE, refpoint := DEFAULT RECORD INTO filedata.imginfo;
   RETURN filedata;
 }
-RECORD FUNCTION MakePNGFile(STRING header)
+RECORD FUNCTION MakePNGFile(STRING header, INTEGER filehandle, INTEGER filelen)
 {
   RECORD filedata := MakeFile("image/png");
   RECORD pngheader := DecodePacket(":@16,width:P,height:P,bitdepth:C,color:C", header);
@@ -124,6 +206,8 @@ RECORD FUNCTION MakePNGFile(STRING header)
                       , mirrored := FALSE
                       , refpoint := DEFAULT RECORD
                       ];
+
+  filedata.imginfo := ApplyOrientation(filedata.imginfo, GetPNGOrientation(filehandle, filelen));
 
   RETURN filedata;
 }
@@ -169,8 +253,8 @@ RECORD FUNCTION MakeJPEGFile(STRING header, INTEGER filehandle, INTEGER filelen)
     {
       SetFilePointer(filehandle, filepos+10);
       STRING exifdata := ReadFrom(filehandle, segmentinfo.len-8);
-      RECORD ARRAY tags := __ParseTIFFTags(PTR ReadEXIFData(exifdata, #1, #2));
-      RECORD orientation := SELECT * FROM tags WHERE tag=274 AND type=3;
+      RECORD ARRAY tags := __ReadFirstImageTags(PTR ReadEXIFData(exifdata, #1, #2));
+      RECORD orientation := SELECT * FROM tags WHERE tag=274;
 
       IF(RecordExists(orientation) AND orientation.singlevalue >= 1 AND orientation.singlevalue <= 8)
       {
@@ -386,7 +470,7 @@ RECORD FUNCTION GuessFileTypeByName(STRING filename, STRING header, STRING ext)
   RETURN DEFAULT RECORD;
 }
 
-PUBLIC RECORD FUNCTION __DetectFileType(BLOB filedata, STRING filename)
+PUBLIC RECORD FUNCTION __DetectFileType(BLOB filedata, STRING filename, BOOLEAN getdominantcolor)
 {
   IF(Length(filedata) = 0) //nothing to detect
     RETURN MakeFile("application/octet-stream");
@@ -413,13 +497,13 @@ PUBLIC RECORD FUNCTION __DetectFileType(BLOB filedata, STRING filename)
     ELSE IF(Left(fileheader,3) = "\xFF\xD8\xFF")
       filetype := MakeJPEGFile(fileheader, filehandle, Length(filedata));
     ELSE IF(fileheader LIKE "\x89PNG\r\n\x1a\n*")
-      filetype := MakePNGFile(fileheader);
+      filetype := MakePNGFile(fileheader, filehandle, Length(filedata));
     ELSE IF(fileheader LIKE "BM????\0\0\0\0*")
       filetype := MakeBitmapFile(fileheader);
     ELSE IF(Left(fileheader,4)="II*\0" OR Left(fileheader,4)="MM\0*")
       filetype := MakeTiffFile(fileheader, filehandle);
     ELSE IF(Left(fileheader,12) LIKE "RIFF????WEBP")
-      filetype := MakeAnalyzedImage(filedata);
+      filetype := MakeAnalyzedImage(filedata, getdominantcolor);
     //Audio
     ELSE IF(Left(fileheader,6)="\x23\x21\x41\x4D\x52\x0A")
       filetype := MakeFile("audio/amr");
@@ -431,13 +515,13 @@ PUBLIC RECORD FUNCTION __DetectFileType(BLOB filedata, STRING filename)
           )
     {
       IF(Left(fileheader,12) LIKE "????ftypavif") //Not guaranteed? but a good heuristic..
-        filetype := MakeAnalyzedImage(filedata);
+        filetype := MakeAnalyzedImage(filedata, getdominantcolor);
       // since mp4 is derived from the Quicktime mov format,
       // the only easy way to keep them apart from eachother is looking at the file extension
       ELSE IF (ext = ".mov")
         RETURN MakeFile("video/quicktime");
       ELSE IF (ext = ".avif") //first heuristic failed...
-        filetype :=  MakeAnalyzedImage(filedata); //cannot RETURN, we need to connect with the octet-stream fallback if MakeAnalyzedImage fails
+        filetype :=  MakeAnalyzedImage(filedata, getdominantcolor); //cannot RETURN, we need to connect with the octet-stream fallback if MakeAnalyzedImage fails
       ELSE
         RETURN MakeFile("video/mp4");
     }

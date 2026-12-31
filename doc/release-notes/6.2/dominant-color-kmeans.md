@@ -16,5 +16,5 @@ eg. `#020000` and `#EAECEF`. Images that are (nearly) completely transparent now
 HareScript. Before, only completely transparent black images got `transparent`.
 
 Newly scanned images may get a different dominant color than before. Images that are already stored keep their scan
-data. If a test compares dominant colors, update its expected values. The colors can still differ slightly from native
-HareScript (eg. `#F0F1EB` instead of `#EFF0EB`), because libvips shrinks images a bit differently.
+data. If a test compares dominant colors, update its expected values. The colors can differ slightly from the ones native
+HareScript used to find (eg. `#F0F1EB` instead of `#EFF0EB`), because libvips shrinks images a bit differently.
