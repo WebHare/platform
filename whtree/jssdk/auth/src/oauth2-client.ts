@@ -419,6 +419,10 @@ export async function handleOAuth2LandingPage(req: WebRequest): Promise<WebRespo
   const sessdata = await getServerSession("system:oauth2", state);
   if (!sessdata)
     return createError("Session has expired");
+  /* A session with a result is an oauth2session we handed out below, not a state. Accepting it would allow extending the
+     lifetime of its tokens or overwriting its result. HareScript starts with tokeninfo set to null, so test for truthiness */
+  if (sessdata.tokeninfo || sessdata.error)
+    return createError("This authorization has already been completed");
 
   if (error || error_description) {
     logNotice("error", "Error from oauth2 redirect", { data: { error, error_description } });

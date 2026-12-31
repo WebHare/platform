@@ -249,6 +249,15 @@ async function verifyRoutes_TSClient() {
     test.assert(state);
     test.assert(state !== oauth2session, "The landing must use a new session id");
     test.eq(null, await handleOAuth2AuthorizeLanding(clientScope, state));
+
+    //The id of a completed authorization isn't a state: it can't be used to extend the lifetime of the tokens or to overwrite the result
+    for (const extraParams of [{}, { error: "access_denied" }]) {
+      const replayURL = new URL(new URL(authorize.url).searchParams.get("redirect_uri")!);
+      for (const [key, value] of Object.entries({ state: oauth2session, ...extraParams }))
+        replayURL.searchParams.set(key, value);
+      test.eq(400, (await fetch(replayURL, { redirect: "manual" })).status);
+    }
+    test.eq(landing.tokens, (await handleOAuth2AuthorizeLanding(clientScope, oauth2session))?.tokens);
   }
 
 
@@ -264,6 +273,10 @@ async function verifyRoutes_TSClient() {
     const oauth2session = new URL((await fetch(errorLanding, { redirect: "manual" })).headers.get("location")!).searchParams.get("oauth2session");
     test.assert(oauth2session && oauth2session !== state);
     test.eqPartial({ error: { error: "access_denied" } }, await handleOAuth2AuthorizeLanding(clientScope, oauth2session));
+
+    //A failed authorization is completed too
+    errorLanding.searchParams.set("state", oauth2session);
+    test.eq(400, (await fetch(errorLanding, { redirect: "manual" })).status);
     test.eq(null, await handleOAuth2AuthorizeLanding(clientScope, state));
   }
 
