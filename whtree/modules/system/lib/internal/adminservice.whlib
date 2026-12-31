@@ -8,11 +8,11 @@ LOADLIB "wh::util/algorithms.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/configure.whlib";
-LOADLIB "mod::system/lib/logging.whlib";
 LOADLIB "mod::system/lib/userrights.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
 LOADLIB "mod::system/lib/remoting/remotable.whlib";
 LOADLIB "mod::system/lib/internal/moduleimexport.whlib";
+LOADLIB "mod::system/lib/internal/moduleupload.whlib";
 LOADLIB "mod::system/lib/internal/whcore_interface.whlib";
 LOADLIB "mod::system/lib/internal/whconfig.whlib";
 LOADLIB "mod::tollium/lib/internal/screenparser.whlib";
@@ -92,48 +92,7 @@ PUBLIC RECORD FUNCTION RPC_UploadModule(STRING modulename, BLOB moduledata)
   IF(NOT GetEffectiveUser()->HasRight("system:sysop"))
     THROW NEW Exception("Only sysops may upload modules");
 
-  RECORD moduleinfo := SELECT * FROM GetInstalledModulesOverview(FALSE) WHERE ToUppercase(name)=ToUppercase(modulename);
-  IF(RecordExists(moduleinfo) AND NOT moduleinfo.isinstalled)
-  {
-    RETURN
-        [ success :=  FALSE
-        , uploaded := FALSE
-        , code :=     "ERRORS"
-        , errors :=   [ "Module '" || modulename || "' is not an installed module, and cannot be replaced" ]
-        , warnings := DEFAULT STRING ARRAY
-        ];
-  }
-
-  OBJECT trans := GetPrimaryWebhareTransactionObject();
-//  trans->BeginWork();
-  RECORD result := ImportModule(moduledata);
-
-  //IF (LENGTH(result.errors) != 0)
-  //  trans->RollbackWork();
-  //ELSE
-  //  trans->CommitWork();
-
-  LogAuditEvent(
-      "system:modules", CELL
-      [ action :=       "install"
-      , module :=       result.name
-      , version :=      result.fullversion
-      , result.path
-      , result.manifestdata
-      , result.orgmanifestdata
-      ]);
-
-  RETURN
-      [ success :=      LENGTH(result.errors) = 0
-      , code :=         LENGTH(result.errors) = 0
-                            ? LENGTH(result.warnings) = 0
-                                  ? ""
-                                  : "WARNINGS"
-                            : "ERRORS"
-      , errors :=       result.errors
-      , warnings :=     result.warnings
-      , uploaded :=     TRUE
-      ];
+  RETURN InstallModuleArchive(modulename, moduledata);
 }
 
 
