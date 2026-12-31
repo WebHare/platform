@@ -73,7 +73,7 @@ class WRDAuthPluginAPI {
 }
 
 export function hookComposer(init: PagePluginInit, response: PagePluginRequest) {
-  const plugindata = getWRDPlugindata(init.settings);
+  const plugindata = getWRDPlugindata(init.settings, response.targetSite.name);
   response.setFrontendData("wrd:auth", { cookiename: plugindata.cookieName });
   response.addPlugin("platform:wrdauth", new WRDAuthPluginAPI(response));
 }
