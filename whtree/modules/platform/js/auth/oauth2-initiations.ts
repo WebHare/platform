@@ -46,7 +46,7 @@ export async function listOAuth2Initiations(): Promise<OAuth2Initiation[]> {
   const sessions = await db<PlatformDB>().selectFrom("system.sessions").select(["data", "datablob", "sessionid", "created"]).where("scope", "=", "system:oauth2").execute();
   const withData = await Promise.all(sessions.map(async s => ({ ...s, data: await readAnyFromDatabase(s.data, s.datablob) as SessionScopes["system:oauth2"] | null })));
   return withData.map(s => ({
-    created: s.created,
+    created: s.data?.requeststart ?? s.created, //the landing page moves the data to a new session, so s.created may be the time of landing
     sessionId: s.sessionid,
     status: s.data?.error ? "failed" as const : s.data?.tokeninfo ? "completed" as const : "pending" as const,
     error: s.data?.error || null,
@@ -73,6 +73,24 @@ export async function getOAuth2InitiationsForDashboard() {
     remoteUser: s.remoteUser,
     localUser: s.localUser
   }));
+}
+
+/** Claim the result of an OpenID Connect login, so it can be used to log in only once. Must be invoked inside work.
+ * @param oauth2Session - The oauth2session the landing received
+ * @returns False if the session doesn't exist (anymore), isn't for a login or was already used to log in
+ */
+export async function claimOAuth2Login(oauth2Session: string): Promise<boolean> {
+  //Lock the session, so of two simultaneous requests only one can claim it
+  await db<PlatformDB>().selectFrom("system.sessions").select("id").where("sessionid", "=", oauth2Session).forUpdate().execute();
+
+  const sessdata = await getServerSession("system:oauth2", oauth2Session);
+  if (sessdata?.client_scope !== "platform:openidlogin" || sessdata.redeemed)
+    return false;
+
+  //Keep the session itself, listOAuth2Initiations still needs it
+  if (sessdata.tokeninfo)
+    await updateServerSession("system:oauth2", oauth2Session, { ...sessdata, redeemed: true });
+  return true;
 }
 
 /** Record the local user an OAuth2 authorization was successfully completed for, so it can be shown when listing initiations.

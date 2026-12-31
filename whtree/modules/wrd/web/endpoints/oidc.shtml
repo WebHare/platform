@@ -48,14 +48,25 @@ MACRO AbortLogin(STRING redirecturl, RECORD data) {
 }
 
 MACRO RunOpenIDAuth() {
-  //FIXME replay protections. we currently just keep accepting the URL
+  STRING oauth2session := GetWebVariable("oauth2session");
+  //The result of a login can only be used once, so the URL can't be replayed
+  IF(NOT CallJS([ runinseparatework := TRUE ], "@mod-platform/js/auth/oauth2-initiations.ts#claimOAuth2Login", oauth2session))
+    AbortWithHTTPError(410);
 
   //TODO can't 'why' be combined into the oauth2session we're creating anyway during oidc ?
-  RECORD decodedinfo := HandleOAuth2AuthorizeRequestLanding("platform:openidlogin", GetWebVariable("oauth2session"));
-  RECORD clientinfo := DescribeWRDEntity(decodedinfo.userdata.provider);
-  OBJECT wrdschema := OpenWRDSchemaById(clientinfo.wrdschema);
+  RECORD decodedinfo := HandleOAuth2AuthorizeRequestLanding("platform:openidlogin", oauth2session);
   IF(NOT RecordExists(decodedinfo)) //we lost the session
     AbortWithHTTPError(410);
+
+  /* We always land on the host we'll return to. If this is another host, someone else is using a session id that was sent there.
+     GetWRDAuthPlugin below wouldn't notice: on ports without virtual hosting it accepts any host. That's also why we need the
+     host the client used: GetRequestURL has the host of the base URL there.
+     This doesn't stop a client that sends a fake Host header, only refusing unknown hosts when the login starts would */
+  IF(ToUppercase(UnpackURL(decodedinfo.userdata.redirect).host) != ToUppercase(UnpackURL(GetClientRequestURL()).host))
+    AbortWithHTTPError(403);
+
+  RECORD clientinfo := DescribeWRDEntity(decodedinfo.userdata.provider);
+  OBJECT wrdschema := OpenWRDSchemaById(clientinfo.wrdschema);
   IF(NOT CellExists(decodedinfo,'tokens')) //eg a 'none' prompt that failed to find a session simply redirects back to us
     Redirect(decodedinfo.userdata.redirect);
 
@@ -71,6 +82,8 @@ MACRO RunOpenIDAuth() {
   OBJECT targetplugin := GetWRDAuthPlugin(decodedinfo.userdata.redirect);
   IF(NOT ObjectExists(targetplugin))
     THROW NEW Exception(`No authplugin found for target ` || decodedinfo.userdata.redirect);
+  IF(targetplugin->wrdschema->id != clientinfo.wrdschema) //a provider may only be used to log in to its own schema
+    AbortWithHTTPError(403);
 
   INTEGER userid;
   VARIANT lookupresult := CallJS("@mod-platform/js/auth/harescript.ts#lookupOIDCUser", targetplugin->__WRDAuthPluginSettings_HS(), decodedinfo.tokens, spinfo.login_field, decodedinfo.userdata.provider, decodedinfo.userdata.redirect);
@@ -108,7 +121,7 @@ MACRO RunOpenIDAuth() {
                                                                     ]);
   IF(loginres.success) {
     //Record who logged in, for wh auth list-oauth2-initiations and the dashboard
-    CallJS([ runinseparatework := TRUE ], "@mod-platform/js/auth/oauth2-initiations.ts#setOAuth2InitiationLocalUser", GetWebVariable("oauth2session"), wrdschema->tag, userid);
+    CallJS([ runinseparatework := TRUE ], "@mod-platform/js/auth/oauth2-initiations.ts#setOAuth2InitiationLocalUser", oauth2session, wrdschema->tag, userid);
     Redirect(decodedinfo.userdata.redirect);
   }
   ELSE
