@@ -19,6 +19,13 @@ function addUnderscoreToFilename(url: string) {
   return parts.join('/');
 }
 
+/** Resolve a stylesheet. Ignores other files: a package path without extension may resolve to a JavaScript file, and we should then
+    still try the other names for the stylesheet */
+function resolveStylesheet(startingpoint: string, url: string): string | null {
+  const target = compileutils.resolveWebHareAssetPath(startingpoint, url);
+  return target && /\.(scss|sass|css)$/.test(target) ? target : null;
+}
+
 //Maximum number of deprecation warnings to show per build and per type
 const maxSeparateDeprecationWarnings = 5;
 
@@ -92,12 +99,12 @@ const SassImporter: sass.Importer = {
     } else {
       const startingpoint = context.containingUrl?.pathname;
       if (startingpoint) {
-        target = compileutils.resolveWebHareAssetPath(startingpoint, url)
-          || compileutils.resolveWebHareAssetPath(startingpoint, url + ".scss")
-          || compileutils.resolveWebHareAssetPath(startingpoint, url + ".sass")
-          || compileutils.resolveWebHareAssetPath(startingpoint, addUnderscoreToFilename(url))
-          || compileutils.resolveWebHareAssetPath(startingpoint, addUnderscoreToFilename(url + ".scss"))
-          || compileutils.resolveWebHareAssetPath(startingpoint, addUnderscoreToFilename(url + ".sass"));
+        target = resolveStylesheet(startingpoint, url)
+          || resolveStylesheet(startingpoint, url + ".scss")
+          || resolveStylesheet(startingpoint, url + ".sass")
+          || resolveStylesheet(startingpoint, addUnderscoreToFilename(url))
+          || resolveStylesheet(startingpoint, addUnderscoreToFilename(url + ".scss"))
+          || resolveStylesheet(startingpoint, addUnderscoreToFilename(url + ".sass"));
       }
     }
 

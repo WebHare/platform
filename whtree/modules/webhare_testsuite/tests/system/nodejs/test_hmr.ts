@@ -1,6 +1,11 @@
 import { map } from "./hmrlibs/keeper";
 import * as test from "@webhare/test-backend";
 import * as fs from "fs";
+import { createRequire } from "node:module";
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import bridge from "@mod-system/js/internal/whmanager/bridge";
 import { toFSPath, backendConfig, importJSFunction } from "@webhare/services";
 import { addResourceChangeListener, activateHMR } from "@webhare/services/src/hmr";
@@ -8,6 +13,47 @@ import { storeDiskFile } from "@webhare/system-tools";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 
 type HMRTestFunction = () => number;
+
+async function testDynamicImport() {
+  // import() must be handled by our TypeScript loader, not by Node's ESM loader (which can't run enums and gives a second instance)
+  const path_enumlib = require.resolve("./hmrlibs/enumlib.ts");
+  const imported = await import("./hmrlibs/enumlib.ts");
+  test.eq("red", imported.Color.Red);
+  test.assert(require.cache[path_enumlib], "import() should load through require() so HMR can see the library");
+  test.assert(module.children.some(child => child.id === path_enumlib), "the imported library should be registered as our dependency");
+
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- we're testing that require and import give the same instance
+  test.assert(imported.instance === require("./hmrlibs/enumlib.ts").instance, "import() and require() should give the same instance");
+
+  // A .js path is retried as .ts, and a non-literal path works too
+  const importedAsJS = await import(path_enumlib.replace(/\.ts$/, ".js")) as typeof imported;
+  test.assert(imported.instance === importedAsJS.instance);
+
+  // A file: URL is accepted like import() does
+  const importedAsURL = await import(pathToFileURL(path_enumlib).href) as typeof imported;
+  test.assert(imported.instance === importedAsURL.instance);
+
+  /* An ES module package whose "exports" only offers "import" can't be found by a plain require(). Build our own package to
+     test this, as we can't access the platform's npm packages from this module */
+  const tempdir = await mkdtemp(join(tmpdir(), "test-hmr-dynamicimport-"));
+  const packagedir = join(tempdir, "node_modules/importonly");
+  await mkdir(packagedir, { recursive: true });
+  await writeFile(join(packagedir, "package.json"), JSON.stringify({ name: "importonly", type: "module", exports: { ".": { import: "./index.js" } }, imports: { "#internal": { import: "./index.js" } } }));
+  await writeFile(join(packagedir, "index.js"), `export const answer = 42;\n`);
+
+  /* Look the package up from the temporary directory. We don't import() it from a TypeScript file in there: that file
+     would be added to the TypeScript compile cache, and CI refuses cache entries for files outside the installation */
+  const packagepath = require.resolve("importonly", { paths: [tempdir] });
+  test.eq(await realpath(join(packagedir, "index.js")), packagepath);
+  test.eq(42, (await import(packagepath) as { answer: number }).answer);
+
+  // The same goes for a '#name' that only has an "import" entry in the package's "imports"
+  test.eq(packagepath, createRequire(packagepath).resolve("#internal"));
+
+  // Failures are reported as a rejection, not thrown by the import() call itself
+  const failed = import(path_enumlib + ".doesnotexist");
+  await test.throws(/Cannot find module/, failed);
+}
 
 async function testFileEdits() {
 
@@ -24,8 +70,7 @@ async function testFileEdits() {
   const path_resource = require.resolve("./hmrlibs/resource.txt");
   const path_resource2 = require.resolve("./hmrlibs/resource2.txt");
 
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- TODO - our require plugin doesn't support await import yet
-  const { dynimport } = require(path_root);
+  const { dynimport } = await import(path_root) as typeof import("./hmrlibs/root");
 
   await dynimport(path_dyn1);
 
@@ -204,6 +249,7 @@ export function func3() { return Number(file.trim()); }
 
 test.runTests([
   test.reset,
+  testDynamicImport,
   testFileEdits,
   testModuleReplacement
 ]);
