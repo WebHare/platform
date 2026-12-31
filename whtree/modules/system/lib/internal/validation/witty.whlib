@@ -16,6 +16,15 @@ RECORD FUNCTION GetCacheableComponentsList(STRING resourceref)
          ];
 }
 
+/** Verify a component reference that's expanded to a full path before it's embedded (eg. a widget's wittycomponent)
+    @param basepath Resource the reference is relative to
+    @param componentref Component reference
+    @return Error message, empty if the component exists and can be embedded
+*/
+PUBLIC STRING FUNCTION VerifyExpandedWittyComponent(STRING basepath, STRING componentref) {
+  RETURN __GetWittyEmbedPathError(MakeAbsoluteResourcePath(basepath, componentref)) ?? VerifyWittyComponentExistence(basepath, componentref);
+}
+
 PUBLIC STRING FUNCTION VerifyWittyComponentExistence(STRING basepath, STRING componentref)
 {
   INTEGER lastcolon := SearchLastSubstring(componentref, '#');
@@ -133,7 +142,7 @@ PUBLIC RECORD FUNCTION RunWittyValidator(BLOB doc_blob, STRING resourcename, REC
     }
     ELSE
     {
-      STRING message := VerifyWittyComponentExistence(resourcename, embed.data);
+      STRING message := __GetWittyEmbedPathError(embed.data) ?? VerifyWittyComponentExistence(resourcename, embed.data);
       IF(message != "")
         INSERT CELL [ resourcename, embed.line, embed.col, message ] INTO errors AT END;
     }
