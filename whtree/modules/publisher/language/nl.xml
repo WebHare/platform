@@ -1960,7 +1960,7 @@
         <text tid="synctype">Synchronisatietype</text>
         <text tid="synctype-foldersync">Maak missende mappen aan die wel op de bron bestaan</text>
         <text tid="synctype-fullsync">Vervang de inhoud door de data van de bron</text>
-        <text tid="verifydisconnectsyncedfolder">Weet u zeker dat u de synchronisatie van deze map met server '<param p="1"/>' wil verwijderen ?</text>
+        <text tid="verifydisconnectsyncedfolder">Weet u zeker dat u de synchronisatie van deze map met server '<param p="1"/>' wil verwijderen?</text>
         <textgroup gid="bgtask">   <!-- tolliumapps.filemanager.syncedfolders.bgtask -->
           <text tid="applyingmodifications">Wijzigingen toepassen</text>
           <text tid="calculatingmodifications">Wijzigingen berekenen</text>
@@ -2154,8 +2154,8 @@
         <text tid="willdeleteresults"><param p="1"/> resultaten zullen worden verwijderd door de beperking van de bewaartermijn.<br/><br/>Weet u zeker dat u door wil gaan?</text>
       </textgroup>
       <textgroup gid="results">   <!-- tolliumapps.formedit.results -->
-        <text tid="confirmdeleteresult">Weet u zeker dat u het geselecteerde resultaat wil verwijderen ?</text>
-        <text tid="confirmdeleteresults">Weet u zeker dat u <param p="1"/> geselecteerde resultaten wil verwijderen ?</text>
+        <text tid="confirmdeleteresult">Weet u zeker dat u het geselecteerde resultaat wil verwijderen?</text>
+        <text tid="confirmdeleteresults">Weet u zeker dat u <param p="1"/> geselecteerde resultaten wil verwijderen?</text>
         <text tid="confirmrerunhandler">Weet u zeker dat u de afhandeling '<param p="1"/>' opnieuw wil uitvoeren voor <ifparam p="2" value="1">dit resultaat<else/>deze <param p="2"/> resultaten</ifparam>?</text>
         <text tid="exportresultsformigration">Exporteren voor migratie</text>
         <text tid="exportresultswithattachments">Exporteren met uploads</text>
@@ -2181,7 +2181,7 @@
         <text tid="when">Wanneer</text>
         <textgroup gid="confirmdeleteall">   <!-- tolliumapps.formedit.results.confirmdeleteall -->
           <text tid="confirmdeleteall">Alle resultaten verwijderen</text>
-          <text tid="confirmdeleteallresults">Weet u zeker dat u ALLE resultaten wil verwijderen ?</text>
+          <text tid="confirmdeleteallresults">Weet u zeker dat u ALLE resultaten wil verwijderen?</text>
           <text tid="yesdeleteall">Ja, verwijder alle resultaten</text>
         </textgroup>
       </textgroup>
@@ -2429,7 +2429,7 @@
     </textgroup>
     <textgroup gid="tagmanager">   <!-- tolliumapps.tagmanager -->
       <text tid="alreadyexists">Er bestaat al een tag genaamd '<param p="1"/>'</text>
-      <text tid="suredelete">Weet u zeker dat u tag '<param p="1"/>' wil verwijderen ?</text>
+      <text tid="suredelete">Weet u zeker dat u tag '<param p="1"/>' wil verwijderen?</text>
       <text tid="tag">Tag</text>
       <text tid="tagedit">Wijzig tag</text>
       <text tid="tagmanager">Tag beheer</text>
