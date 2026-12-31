@@ -468,14 +468,19 @@ PUBLIC VARIANT FUNCTION RunInSeparatePrimary(FUNCTION PTR func, RECORD options D
   }
   FINALLY
   {
-    IF(ObjectExists(mytrans))
-      mytrans->Close();
+    TRY
+    {
+      IF(HavePrimaryTransaction()) //also closes a primary opened by the callback (openprimary := FALSE)
+        GetPrimary()->Close();
+    }
+    FINALLY //Close() rethrows exceptions from rollback handlers, but the caller must always get its primary back
+    {
+      IF(IsWASM())
+        EM_Syscall("stopSeparatePrimary"); //syncs up TS
 
-    IF(IsWASM())
-      EM_Syscall("stopSeparatePrimary"); //syncs up TS
-
-    IF(ObjectExists(savetrans))
-      SetPrimaryWebhareTransaction(savetrans->id);
+      IF(ObjectExists(savetrans))
+        SetPrimaryWebhareTransaction(savetrans->id);
+    }
   }
 }
 

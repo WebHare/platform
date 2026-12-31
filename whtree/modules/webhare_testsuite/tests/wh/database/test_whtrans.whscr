@@ -1,5 +1,6 @@
 ﻿<?wh
 
+LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::dbase/dynquery.whlib";
 LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::dbase/postgresql.whlib";
@@ -191,9 +192,109 @@ MACRO TestPid() {
   trans2->Close();
 }
 
+INTEGER ARRAY separatepids;
+
+/** Callback for RunInSeparatePrimary, records the connection it used in separatepids */
+MACRO UseSeparatePrimary(RECORD options) {
+  options := ValidateOptions([ openprimary := FALSE, mutex := "", fail := FALSE ], options);
+  IF(options.openprimary) {
+    TestEQ(FALSE, HavePrimaryTransaction());
+    OpenPrimary();
+  }
+
+  INTEGER pid := GetPrimary()->__ExecSQL("SELECT pg_backend_pid() AS pid")[0].pid;
+  INSERT pid INTO separatepids AT END;
+
+  GetPrimary()->BeginWork([ mutex := options.mutex ]);
+  IF(options.fail)
+    THROW NEW Exception("Failing with open work");
+  GetPrimary()->CommitWork();
+}
+
+MACRO TestNoPrimaryOpened() {
+  TestEQ(FALSE, HavePrimaryTransaction());
+}
+
+OBJECT failedseparatetrans;
+
+MACRO FailOnRollback(BOOLEAN iscommit) {
+  IF(NOT iscommit)
+    THROW NEW Exception("Failing rollback handler");
+}
+
+/** Callback for RunInSeparatePrimary, throws with open work and a rollback handler that throws too */
+MACRO FailWithFailingRollback(BOOLEAN opentrans) {
+  failedseparatetrans := opentrans ? OpenPrimary() : GetPrimary();
+  failedseparatetrans->BeginWork();
+  failedseparatetrans->RegisterCommitHandler("", PTR FailOnRollback);
+  THROW NEW Exception("Failing with open work");
+}
+
+MACRO TestRunInSeparatePrimary() {
+  // Without an outer primary: a primary opened by the callback may not stay behind
+  RunInSeparatePrimary(PTR UseSeparatePrimary([ openprimary := TRUE ]), [ openprimary := FALSE ]);
+  TestEQ(FALSE, HavePrimaryTransaction());
+
+  OBJECT trans := OpenPrimary();
+  INTEGER outerpid := trans->__ExecSQL("SELECT pg_backend_pid() AS pid")[0].pid;
+  trans->BeginWork();
+
+  // RunInSeparatePrimary opens the primary
+  RunInSeparatePrimary(PTR UseSeparatePrimary(DEFAULT RECORD));
+  TestEQ(trans->id, GetPrimary()->id);
+
+  // The callback opens the primary
+  RunInSeparatePrimary(PTR UseSeparatePrimary([ openprimary := TRUE ]), [ openprimary := FALSE ]);
+  TestEQ(trans->id, GetPrimary()->id);
+
+  // The callback doesn't open anything
+  RunInSeparatePrimary(PTR TestNoPrimaryOpened, [ openprimary := FALSE ]);
+  TestEQ(trans->id, GetPrimary()->id);
+
+  // The callback throws with open work
+  FOREVERY(BOOLEAN openprimary FROM [ TRUE, FALSE ]) {
+    TestThrowsLike("Failing with open work", PTR RunInSeparatePrimary(PTR UseSeparatePrimary(CELL[ openprimary := NOT openprimary, mutex := "webhare_testsuite:separateprimary", fail := TRUE ]), CELL[ openprimary ]));
+    TestEQ(trans->id, GetPrimary()->id);
+
+    OBJECT lock := OpenLockManager()->TryLockMutex("webhare_testsuite:separateprimary", AddTimeToDate(5000, GetCurrentDatetime()));
+    TestEQ(TRUE, ObjectExists(lock), "The mutex should be released with the separate primary");
+    lock->Close();
+  }
+
+  // Closing the separate primary throws: the outer primary must still be restored
+  FOREVERY(BOOLEAN openprimary FROM [ TRUE, FALSE ]) {
+    TestThrowsLike("Failing rollback handler", PTR RunInSeparatePrimary(PTR FailWithFailingRollback(NOT openprimary), CELL[ openprimary ]));
+    TestEQ(TRUE, HavePrimaryTransaction());
+    TestEQ(trans->id, GetPrimary()->id);
+    failedseparatetrans->Close(); //the failed Close() didn't get to closing the connection
+    TestEQ(trans->id, GetPrimary()->id);
+  }
+
+  // None of this affected the outer work
+  TestEQ(TRUE, trans->IsWorkOpen());
+  trans->CommitWork();
+  TestEQ(outerpid, trans->__ExecSQL("SELECT pg_backend_pid() AS pid")[0].pid);
+
+  // All separate connections must be closed. PostgreSQL may need a moment to clean up its backends. Don't poll inside work, that would see a cached pg_stat_activity
+  TestEQ(5, Length(separatepids));
+  TestEQ(FALSE, outerpid IN separatepids);
+  RECORD ARRAY leaked;
+  DATETIME deadline := AddTimeToDate(10000, GetCurrentDatetime());
+  WHILE(TRUE) {
+    leaked := trans->__ExecSQL("SELECT pid, state, query FROM pg_stat_activity WHERE pid = ANY($1) ORDER BY pid", [ args := VARIANT[ separatepids ] ]);
+    IF(Length(leaked) = 0 OR GetCurrentDatetime() >= deadline)
+      BREAK;
+    Sleep(50);
+  }
+  TestEQ(RECORD[], leaked, "RunInSeparatePrimary leaked connections");
+
+  trans->Close();
+}
+
 RunTestFramework([ PTR Cleanup
                  , PTR TestPrimary
                  , PTR TestWorkLocks
                  , PTR TestCommitErrors
                  , PTR TestPid
+                 , PTR TestRunInSeparatePrimary
                  ], [ usedatabase := FALSE ]);
