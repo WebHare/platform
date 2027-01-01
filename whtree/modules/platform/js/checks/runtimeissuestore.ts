@@ -97,3 +97,32 @@ export async function closeExpiredRuntimeIssues(): Promise<void> {
       broadcastOnCommit("platform:runtimeissueclosed");
   }, storeLock);
 }
+
+/** Dismiss a runtime issue: close it until it's reported again. Requires open work
+    @param issueId - Issue to dismiss. Throws if the issue is managed by a check, as that would immediately reopen it
+    @param options - comment: Comment to add to the history. whUser: User dismissing the issue, as returned by GetUserDataForLogging
+    @returns False if the issue was already closed
+*/
+export async function dismissIssue(issueId: number, options?: { comment?: string; whUser?: object | null }): Promise<boolean> {
+  const configSchema = getConfigSchema();
+  const issue = await configSchema.getFields("serverCheck", issueId, ["checkTask", "wrdClosed"], { historyMode: "all", allowMissing: true });
+  if (!issue)
+    throw new Error(`No such issue #${issueId}`);
+  if (issue.checkTask)
+    throw new Error(`Issue #${issueId} is managed by check '${issue.checkTask}' and can't be dismissed`);
+  if (issue.wrdClosed)
+    return false;
+
+  const now = getStorableNow();
+  await configSchema.update("serverCheck", issueId, { wrdClosed: now, snoozedUntil: null });
+  await configSchema.insert("serverCheckHistory", {
+    wrdLeftEntity: issueId,
+    event: "dismiss",
+    comment: options?.comment ?? "",
+    whUser: options?.whUser ?? null,
+    wrdCreated: now
+  });
+
+  broadcastOnCommit("platform:runtimeissueclosed");
+  return true;
+}
