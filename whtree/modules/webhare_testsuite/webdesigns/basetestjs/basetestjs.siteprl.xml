@@ -60,6 +60,25 @@
     <gtm account="GTM-TN7QQM" integration="assetpack" launch="pagerender" />
   </apply>
 
+  <!-- SAML endpoints. basetest.siteprl.xml has similar rules -->
+  <apply>
+    <to type="all" pathmask="/test-saml/portal-idp-formlogin/*" />
+    <wrdauth xmlns="http://www.webhare.net/xmlns/wrd"
+             wrdschema="webhare_testsuite:saml-idp-formlogin"
+             cookiename="webharelogin-testsuite-saml-idp-js"
+             customizer=""
+             loginpage="currentsite::/test-saml/portal-idp-formlogin/" />
+  </apply>
+
+  <apply>
+    <to type="all" pathmask="/test-saml/portal-sp/*" />
+    <wrdauth xmlns="http://www.webhare.net/xmlns/wrd"
+             wrdschema="webhare_testsuite:saml-sp"
+             cookiename="webharelogin-testsuite-saml-sp-js"
+             customizer=""
+             loginpage="currentsite::/test-saml/portal-sp/" />
+  </apply>
+
   <apply>
     <to type="file"  pathmask="/testpages/formtest"/>
     <sitelanguage lang="nl" />

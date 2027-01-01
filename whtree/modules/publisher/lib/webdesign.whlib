@@ -1339,6 +1339,10 @@ PUBLIC STATIC OBJECTTYPE WebDesignBase EXTEND WebContext <
       RETURN;
     }
 
+    //Without this check we'd send the page without its design. Don't check __config.js: that's also set when wrapHSWebdesign renders a TS page in a HS webdesign
+    IF(this->__config.objectname = "" AND IsWasm())
+      THROW NEW Exception("RunPage and RunPageWithContents of a webdesign are not supported in a startMacro or page object in sites with a TypeScript webdesign. Use a page object deriving from DynamicPageBase and invoke its RunPage instead");
+
     IF(ObjectExists(this->pagewitty))
       this->__RunWithContents(contents, PTR this->RunPageWitty);
   }

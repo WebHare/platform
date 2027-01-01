@@ -5,11 +5,13 @@ LOADLIB "wh::internal/wasm.whlib";
 LOADLIB "wh::internet/urls.whlib";
 
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
+LOADLIB "mod::publisher/lib/internal/siteprofiles/reader.whlib";
 LOADLIB "mod::publisher/lib/internal/webdesign/webpagebase.whlib";
 LOADLIB "mod::publisher/lib/internal/webdesign/webcontext.whlib";
 
 LOADLIB "mod::system/lib/cache.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
+LOADLIB "mod::system/lib/internal/harescript/preload.whlib";
 LOADLIB "mod::system/lib/internal/webserver/support.whlib";
 LOADLIB "mod::system/lib/webserver.whlib";
 LOADLIB "mod::system/lib/webserver/whdebug.whlib";
@@ -137,18 +139,24 @@ PUBLIC RECORD FUNCTION RunInstantiatedDynHSPage(OBJECT webdesign, OBJECT pageobj
   RETURN RunAndCaptureHSBody(webdesign, PTR webdesign->CallWithScope(renderfunc));
 }
 
-PUBLIC RECORD FUNCTION RunDynamicHarescriptPage(RECORD webclientinfo, RECORD how, INTEGER targetid, INTEGER contentid) {
-  MockUsingClientInfo(webclientinfo);
+/* Run a startMacro. These generate the complete response themselves, so (as in HS designs) their output isn't wrapped in the
+   site's webdesign. Must match @webhare/router/src/hswebdesigndriver.ts#RunPageResultFile */
+RECORD FUNCTION RunStartMacro(STRING startmacro, INTEGER targetid) {
+  STRING objurlpath := UnpackURL(GetApplyTesterForObject(targetid)->__Deprecated_GetObjInfo().obj.url).urlpath;
+  __pageinfo := CELL[
+    ...__SplitBaseAndSubUrl(GetClientRequestURL(), objurlpath),
+    pagefolder := GetDirectoryFromPath(Tokenize(startmacro,'#')[0])
+    ];
 
+  BLOB sendfile := CaptureOutput(MakeFunctionPtr(startmacro));
+  RETURN CELL[ sendfile ];
+}
+
+RECORD FUNCTION RunDynamicPageObject(RECORD how, INTEGER targetid, INTEGER contentid) {
   OBJECT webdesign := GetWebDesign(targetid, CELL[ contentobject := contentid != targetid ? OpenWHFSObject(contentid) : DEFAULT OBJECT]);
 
   RECORD dynamicexecution := CellExists(how, 'dynamicexecution') ? how.dynamicexecution : DEFAULT RECORD;
   RECORD pagerouter := CellExists(how, 'pagerouter') ? how.pagerouter : DEFAULT RECORD;
-
-  IF(RecordExists(dynamicexecution)) {
-    IF(dynamicexecution.startmacro != "")
-      ABORT('implement startmacro ' || dynamicexecution.startmacro); //is this still used and relevant for new TS designs?
-  }
 
   STRING objurlpath := UnpackURL(webdesign->targetapplytester->__Deprecated_GetObjInfo().obj.url).urlpath;
   __pageinfo := CELL[
@@ -156,7 +164,6 @@ PUBLIC RECORD FUNCTION RunDynamicHarescriptPage(RECORD webclientinfo, RECORD how
     webdesign
     ];
 
-  //NOTE: Any use of SendWebFile (and Redirect) by the code below will trigger a terminateHSVM EM_Syscall - which will abort the VM and be handled directly in hswebdesigndriver.ts
   OBJECT pageobject;
   IF(RecordExists(dynamicexecution)) {
     IF(dynamicexecution.routerfunction != "")
@@ -188,8 +195,21 @@ PUBLIC RECORD FUNCTION RunDynamicHarescriptPage(RECORD webclientinfo, RECORD how
     }
   }
 
-  RECORD result := RunInstantiatedDynHSPage(webdesign, pageobject);;
-  result.headers := sendhttpheaders;
+  RETURN RunInstantiatedDynHSPage(webdesign, pageobject);
+}
+
+PUBLIC RECORD FUNCTION RunDynamicHarescriptPage(RECORD webclientinfo, RECORD how, INTEGER targetid, INTEGER contentid) {
+  MockUsingClientInfo(webclientinfo);
+  __currentwhfsscriptid := targetid;
+
+  //NOTE: Any use of SendWebFile (and Redirect) by the code below will trigger a terminateHSVM EM_Syscall - which will abort the VM and be handled directly in hswebdesigndriver.ts
+  RECORD result;
+  IF(CellExists(how, 'dynamicexecution') AND how.dynamicexecution.routerfunction = "" AND how.dynamicexecution.startmacro != "") //precedence: routerfunction, startmacro, webpageobjectname
+    result := RunStartMacro(how.dynamicexecution.startmacro, targetid);
+  ELSE
+    result := RunDynamicPageObject(how, targetid, contentid);
+
+  result := CELL[ ...result, headers := sendhttpheaders ];
   sendhttpheaders := RECORD[];
   HandleEndOfMockedRequest();
   RETURN result;

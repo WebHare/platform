@@ -304,6 +304,65 @@ async function testDynamicPage() {
   }
 }
 
+/** startMacro pages generate the whole response themselves. Verify they work the same in a HS and a TS webdesign */
+async function testDynamicStartMacro() {
+  for (const tmp of [await test.getTestSiteHSTemp(), await test.getTestSiteJSTemp()]) {
+    await beginWork();
+    const page = await tmp.createFile("startmacro", { type: "webhare_testsuite:base_test.startmacro_page", publish: true });
+    await commitWork();
+    await test.waitForPublishCompletion(tmp.id);
+    const link = page.link;
+    test.assert(link);
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Printed output and headers are returned, without the webdesign around it
+    const getResult = await fetch(link + "?echo=get");
+    test.eq(200, getResult.status, link);
+    test.eq("application/json", getResult.headers.get("content-type"));
+    test.eq("1", getResult.headers.get("x-wts-startmacro"));
+    test.eq({ absolutebaseurl: link, subpath: "", append: "?echo=get", method: "GET", echo: "get", scriptid: page.id }, await getResult.json());
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Subpaths and POST variables reach the macro
+    const postResult = await fetch(link + "!/sub/path", { method: "POST", body: new URLSearchParams({ echo: "post" }) });
+    test.eq({ absolutebaseurl: link, subpath: "!/sub/path", append: "", method: "POST", echo: "post", scriptid: page.id }, await postResult.json());
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: The macro controls the status code and can discard or replace its output
+    const teapotResult = await fetch(link + "!/teapot");
+    test.eq(418, teapotResult.status);
+    test.eq("I'm a teapot", await teapotResult.text());
+
+    test.eq("After reset", await (await fetch(link + "!/reset")).text());
+
+    const fileResult = await fetch(link + "!/sendwebfile");
+    test.eq("text/plain", fileResult.headers.get("content-type"));
+    test.eq("A web file", await fileResult.text());
+
+    const redirectResult = await fetch(link + "!/redirect", { redirect: "manual" });
+    test.eq(303, redirectResult.status);
+    test.eq(link + "?redirected=1", redirectResult.headers.get("location"));
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: The macro can run a page that does use the webdesign
+    for (const reset of ["", "1"]) {
+      const pageText: string = await (await fetch(link + "!/page?reset=" + reset)).text();
+      test.eq(/Page run by a startMacro/, pageText);
+      test.assert(!pageText.includes("Should be discarded"));
+      if (!reset) //resetting a page in a HS webdesign also discards the start of the page
+        test.eq(2, pageText.split("<html").length, "Expect the webdesign around the page exactly once");
+    }
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Running the webdesign itself isn't supported in a TS webdesign. Expect an error, not a page without its design
+    const isTSDesign = tmp.id === (await test.getTestSiteJSTemp()).id;
+    const webdesignResult = await fetch(link + "!/webdesign");
+    const webdesignText = await webdesignResult.text();
+    test.eq(isTSDesign ? 500 : 200, webdesignResult.status);
+    test.eq(!isTSDesign, webdesignText.includes("Contents run by a startMacro"));
+  }
+}
+
 function testIsMinified(text: string) {
   return text.match(/<meta charset="?utf-8"?><title>/);
 }
@@ -761,6 +820,7 @@ test.runTests([
   testRenderRTDType,
   testPaths,
   testDynamicPage,
+  testDynamicStartMacro,
   testPageResponseApplies,
   testPageResponseMarkdown,
   testPageResponsePlainPages,

@@ -1,7 +1,13 @@
 ﻿<?wh
 
+LOADLIB "wh::files.whlib";
+
 LOADLIB "mod::system/lib/database.whlib";
+LOADLIB "mod::system/lib/webserver.whlib";
 LOADLIB "mod::system/lib/internal/webserver/support.whlib";
+
+LOADLIB "mod::publisher/lib/siteprofiles.whlib";
+LOADLIB "mod::publisher/lib/webdesign.whlib";
 
 PUBLIC MACRO FileEntry()
 {
@@ -25,4 +31,52 @@ PUBLIC MACRO FolderEntry()
   IF (NOT ObjectExists(trans)) ABORT("No transaction");
   IF (NOT trans->HasWorkSupport()) ABORT("No auto-transaction");
   PRINT("dynfolder:" || GetCurrentWHFSScriptId() || "\n");
+}
+
+OBJECTTYPE StartMacroPage EXTEND DynamicPageBase <
+  UPDATE PUBLIC MACRO RunBody(OBJECT webdesign) {
+    IF(GetWebVariable("reset") = "1") {
+      Print("Should be discarded");
+      ResetWebResponse();
+    }
+    Print(`<p id="startmacropage">Page run by a startMacro</p>`);
+  }
+>;
+
+PUBLIC MACRO StartMacroTestPage() {
+  RECORD pageparams := GetDynamicPageParameters();
+  SWITCH(pageparams.subpath) {
+    CASE "!/redirect" {
+      Redirect(pageparams.absolutebaseurl || "?redirected=1");
+    }
+    CASE "!/sendwebfile" {
+      Print("Should be discarded");
+      AddHTTPHeader("Content-Type", "text/plain", FALSE);
+      SendWebFile(StringToBlob("A web file"));
+    }
+    CASE "!/reset" {
+      Print("Should be discarded");
+      ResetWebResponse();
+      Print("After reset");
+    }
+    CASE "!/webdesign" {
+      GetWebDesign(GetCurrentWHFSScriptId())->RunPageWithContents(PTR Print(`<p>Contents run by a startMacro</p>`));
+    }
+    CASE "!/page" {
+      NEW StartMacroPage->RunPage();
+    }
+    CASE "!/teapot" {
+      AddHTTPHeader("Status", "418", FALSE);
+      Print("I'm a teapot");
+    }
+    DEFAULT {
+      AddHTTPHeader("Content-Type", "application/json", FALSE);
+      AddHTTPHeader("X-Wts-Startmacro", "1", FALSE);
+      Print(EncodeJSON(CELL[ ...pageparams
+                           , method := GetRequestMethod()
+                           , echo := GetWebVariable("echo")
+                           , scriptid := GetCurrentWHFSScriptId()
+                           ]));
+    }
+  }
 }

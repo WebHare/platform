@@ -28,6 +28,14 @@ types:
     dynamicExecution:
       onRenderContent: mod::webhare_testsuite/webdesigns/basetestjs/pages/jsrendered.ts#renderDynamicPage
 
+  base_test.startmacro_page:
+    metaType: page
+    workflow: false
+    title: WTS HS startMacro page
+    useWebDesign: false
+    dynamicExecution:
+      startMacro: mod::webhare_testsuite/lib/publisher/dynamicexecute.whlib#StartMacroTestPage
+
   base_test.metadata:
     metaType: page
     workflow: false
