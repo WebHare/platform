@@ -55,7 +55,8 @@ async function cleanup() {
     for (const row of [
       ...await listIssues(),
       ...await listPlatformIssues("platform:runtimeissues.overflow"),
-      ...await listPlatformIssues("platform:crypto.legacydecrypt")
+      ...await listPlatformIssues("platform:crypto.legacydecrypt"),
+      ...await listPlatformIssues("platform:captcha.configuration")
     ])
       await wrd("system:config").delete("serverCheck", row.wrdId);
   });
@@ -258,6 +259,33 @@ async function testLegacyDecrypt() {
   test.eq(90 * day, issues[0].expires!.epochMilliseconds - issues[0].lastSeen!.epochMilliseconds);
 }
 
+async function testCaptchaErrors() {
+  const type = "platform:captcha.configuration";
+  const friendly = loadlib("mod::platform/lib/captcha/friendly-captcha.whlib");
+  const google = loadlib("mod::platform/lib/captcha/google-recaptcha.whlib");
+  const friendlyProvider = { name: "friendly-captcha", apikey: "webhare_testsuite:friendly", privatekey: "secret" };
+  const googleProvider = { name: "google-recaptcha", apikey: "webhare_testsuite:google", privatekey: "secret" };
+
+  //Errors caused by visitors, and responses we don't understand
+  await friendly.__CheckFriendlyCaptchaError(friendlyProvider, { success: false, error: { error_code: "response_duplicate", detail: "Used" } });
+  for (const response of [null, "Bad gateway", 502, [], [{}, {}]])
+    await friendly.__CheckFriendlyCaptchaError(friendlyProvider, response);
+  await google.__CheckGoogleReCaptchaError(googleProvider, { success: false, "error-codes": ["timeout-or-duplicate"] });
+  await google.__CheckGoogleReCaptchaError(googleProvider, { success: false });
+  await flushReports();
+  test.eq([], await listPlatformIssues(type));
+
+  //Errors caused by our configuration
+  await friendly.__CheckFriendlyCaptchaError(friendlyProvider, { success: false, error: { error_code: "auth_invalid", detail: "Bad key" } });
+  await google.__CheckGoogleReCaptchaError(googleProvider, { success: false, "error-codes": ["invalid-input-response", "invalid-input-secret"] });
+  await flushReports();
+  const issues = await listPlatformIssues(type);
+  test.eqPartial([
+    { metadata: { provider: "friendly-captcha", siteKey: "webhare_testsuite:friendly" }, messageText: /'auth_invalid'/ },
+    { metadata: { provider: "google-recaptcha", siteKey: "webhare_testsuite:google" }, messageText: /'invalid-input-secret'/ },
+  ], issues);
+}
+
 test.runTests([
   cleanup,
   testReporting,
@@ -266,5 +294,6 @@ test.runTests([
   testExpiry,
   testMessages,
   testTypeLimit,
-  testLegacyDecrypt
+  testLegacyDecrypt,
+  testCaptchaErrors
 ]);
