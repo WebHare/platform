@@ -664,7 +664,8 @@ STATIC OBJECTTYPE RichDocumentParserObject //EXTEND CustomParserObject
         INSERT [ node := col ] INTO this->__table.cols AT END;
     }
 
-    FOREVERY(OBJECT tr FROM tbody->GetElementsByTagName("tr")->GetCurrentElements())
+    //Only look at direct children, tables nested in our cells have their own rows
+    FOREVERY(OBJECT tr FROM tbody->GetChildElementsByTagName("tr")->GetCurrentElements())
     {
       RECORD row := [ cells := DEFAULT RECORD ARRAY ];
       FOREVERY(OBJECT cellnode FROM tr->GetChildElementsByTagname("*")->GetCurrentElements())

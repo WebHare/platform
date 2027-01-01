@@ -367,6 +367,44 @@ async function testHSReaderTables() {
   await verifySimpleRoundTrip(await buildRTD(docBeagleTables.data));
 }
 
+async function testNestedTables() {
+  const innerTable: RTDBlock = {
+    tag: "table",
+    caption: "Inner caption",
+    colGroups: [{ cols: [{ width: 30 }, { width: 40 }] }],
+    rowGroups: [
+      {
+        rows: [
+          { cells: [{ cellItems: [{ tag: "p", items: [{ text: "Inner R1C1" }] }] }, { cellItems: [{ tag: "p", items: [{ text: "Inner R1C2" }] }] }] },
+          { cells: [{ cellItems: [{ tag: "p", items: [{ text: "Inner R2C1" }] }] }, { cellItems: [{ tag: "p", items: [{ text: "Inner R2C2" }] }] }] }
+        ]
+      }
+    ]
+  };
+  const outerRows = [
+    { cells: [{ cellItems: [innerTable] }] },
+    { cells: [{ cellItems: [{ tag: "p" as const, items: [{ text: "Outer R2" }] }] }] }
+  ];
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The rows and caption of a nested table aren't added to the table around it
+  await verifyRoundTrip(await buildRTD([{ tag: "table", colGroups: [{ cols: [{ width: 100 }] }], rowGroups: [{ rows: outerRows }] }]));
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The same goes for stored HTML where the outer table has no colgroup or tbody
+  const innerHTML = '<table class="table"><caption>Inner caption</caption><colgroup><col style="width: 30px;"/><col style="width: 40px;"/></colgroup><tbody>'
+    + '<tr><td><p class="normal">Inner R1C1</p></td><td><p class="normal">Inner R1C2</p></td></tr>'
+    + '<tr><td><p class="normal">Inner R2C1</p></td><td><p class="normal">Inner R2C2</p></td></tr></tbody></table>';
+  const rowsHTML = `<tr><td>${innerHTML}</td></tr><tr><td><p class="normal">Outer R2</p></td></tr>`;
+  for (const tableContent of [`<tbody>${rowsHTML}</tbody>`, rowsHTML, `<thead>${rowsHTML}</thead>`]) {
+    const doc = await buildRTDFromHareScriptRTD({
+      htmltext: WebHareBlob.from(`<html><body><table class="table">${tableContent}</table></body></html>`),
+      instances: [], embedded: [], links: []
+    });
+    test.eq([{ tag: "table", colGroups: [{ cols: [] }], rowGroups: [{ rows: outerRows }] }], doc.blocks);
+  }
+}
+
 async function testBuilder() {
   // eslint-disable-next-line no-constant-condition -- TS API type tests
   if (false) {
@@ -1710,6 +1748,7 @@ test.runTests(
     testReader,
     testHSReader,
     testHSReaderTables,
+    testNestedTables,
     testBuilder,
     testBuildWHFSInstance,
     testBuildingRTDsWithInstances,
