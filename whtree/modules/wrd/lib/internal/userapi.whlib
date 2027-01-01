@@ -43,6 +43,19 @@ OBJECTTYPE LocalWork
 OBJECT FUNCTION StartLocalWork(OBJECT trans) { RETURN NEW LocalWork(trans); }
 
 
+//Scopes that give access to everything the user has access to
+CONSTANT STRING ARRAY sysoptokenscopes := [ "system:sysop", "platform:sysop" ];
+
+/** Check whether an access token has an accepted scope. The sysop scopes are always accepted
+    @param tokenscopes Scopes of the token
+    @param extrascopes Other scopes to accept, eg. 'platform:wrd.export' */
+PUBLIC BOOLEAN FUNCTION HasAcceptedTokenScope(STRING ARRAY tokenscopes, STRING ARRAY extrascopes) {
+  FOREVERY(STRING scope FROM tokenscopes)
+    IF(scope IN sysoptokenscopes OR scope IN extrascopes)
+      RETURN TRUE;
+  RETURN FALSE;
+}
+
 STRING FUNCTION GetPasswordFromAuthField(VARIANT data)
 {
   IF (TypeID(data) = TypeID(STRING))
@@ -882,15 +895,29 @@ STATIC OBJECTTYPE WHUserApi <
     RETURN result;
   }
 
-  PUBLIC RECORD FUNCTION TryOAuthLogin(STRING access_token) { //This is currently only used for WebHare peering, so enforce sysop scope check
+  /** Get the scopes of an access token
+      @param access_token Token to look up
+      @return DEFAULT RECORD if the token isn't valid
+      @cell(string array) return.scopes Scopes of the token. May be empty */
+  PUBLIC RECORD FUNCTION GetAccessTokenScopes(STRING access_token) {
+    RECORD result := CallJS("mod::platform/js/auth/harescript.ts#verifyAPIAccessToken", this->wrdschema->tag, access_token);
+    RETURN CellExists(result, "error") ? DEFAULT RECORD : CELL[ result.scopes ];
+  }
+
+  /** Verify an access token. Tokens with a sysop scope are always accepted
+      @param access_token Token to verify
+      @param extrascopes Other scopes to accept, eg. 'platform:wrd.export'. Only pass the scopes that the service being accessed is meant for
+      @return Result
+      @cell(boolean) return.success Whether the token is valid and has an accepted scope */
+  PUBLIC RECORD FUNCTION TryOAuthLogin(STRING access_token, STRING ARRAY extrascopes DEFAULTSTO STRING[]) {
     IF (access_token = "")
       RETURN [ success := FALSE, errormessage := "Access token is empty" ];
 
     RECORD result := CallJS("mod::platform/js/auth/harescript.ts#verifyAPIAccessToken", this->wrdschema->tag, access_token);
     IF(CellExists(result,"error"))
       RETURN [ success := FALSE, errormessage := result.error ];
-    IF("platform:wrd.export" NOT IN result.scopes AND "system:sysop" NOT IN result.scopes AND "platform:sysop" NOT IN result.scopes)
-      RETURN [ success := FALSE, errormessage := `Access token does not have a scope accepted by the whremoting admin service` ];
+    IF(NOT HasAcceptedTokenScope(result.scopes, extrascopes))
+      RETURN [ success := FALSE, errormessage := `Access token does not have any of the accepted scopes: ${Detokenize(sysoptokenscopes CONCAT extrascopes, ", ")}` ];
 
     /* result should be snakecased VerifyAccessTokenResult
         // wrdId of the found subject

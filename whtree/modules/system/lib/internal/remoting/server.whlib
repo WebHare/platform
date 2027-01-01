@@ -64,7 +64,7 @@ MACRO VerifyServiceAccess(RECORD servicedef) {
     AbortWithHTTPError(401);
   }
 
-  IF(NOT DoAccessCheckFor(accesscheck, GetEffectiveUser()))
+  IF(NOT VerifyAccessTokenScopes(servicedef.extratokenscopes) OR NOT DoAccessCheckFor(accesscheck, GetEffectiveUser()))
     AbortWithHTTPError(403);
 }
 

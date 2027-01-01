@@ -13,7 +13,7 @@ For HareScript JSON/RPC servicess, a module should declare
 Transport must be set to `jsonrpc`: JSON/RPC v1.0. The `whremoting` transport has been deprecated
 
 For HareScript services, you can set `requirewhaccount="true"` to require users of the RPC to have a WebHare account. Callers must
-send an access token (`Authorization: Bearer <token>`) with the `system:sysop`, `platform:sysop` or `platform:wrd.export`
+send an access token (`Authorization: Bearer <token>`) with the `system:sysop` or `platform:sysop`
 scope: a username and password (Basic authentication) are not accepted. `<accesscheck/>` can then be used to further
 require a specific permission. HareScript services also support setting a prefix (eg `RPC_`) helps prevent accidentally exporting callable services.
 Access checks aren't available for JavaScript services (yet).

@@ -12,7 +12,12 @@ LOADLIB "mod::system/lib/webserver/errors.whlib";
 
 LOADLIB "mod::wrd/lib/api.whlib";
 LOADLIB "mod::wrd/lib/auth.whlib";
+LOADLIB "mod::wrd/lib/internal/userapi.whlib";
 
+
+//Access tokens used to log in to the current request. Kept, because their sessions may expire during a long websocket connection
+BOOLEAN gotactivetokens;
+RECORD ARRAY activetokens;
 
 PUBLIC OBJECT FUNCTION GetCurrentUserAPI()
 {
@@ -27,21 +32,55 @@ PUBLIC OBJECT FUNCTION GetCurrentUserAPI()
   RETURN GetWRDAuthUserAPI(wrdschema);
 }
 
-PUBLIC BOOLEAN FUNCTION TryOauthLogin()
+/// Get the id of the session the webserver looks for when it receives this access token
+STRING FUNCTION GetAccessTokenSessionId(STRING access_token) {
+  RETURN EncodeUFS(GetHashForString(access_token, "SHA-256"));
+}
+
+STRING FUNCTION GetBearerToken() {
+  STRING authheader := GetWebHeader("Authorization");
+  RETURN ToUppercase(authheader) LIKE "BEARER *" ? TrimWhitespace(SubString(authheader, 7)) : "";
+}
+
+/** Check the scopes of the access tokens that were used to log in to the current request
+    @param extrascopes Scopes to accept in addition to the sysop scopes
+    @return FALSE if the request has a valid access token without an accepted scope */
+PUBLIC BOOLEAN FUNCTION VerifyAccessTokenScopes(STRING ARRAY extrascopes) {
+  IF(NOT gotactivetokens) {
+    //TryOauthLogin and the webserver disagree on which token to prefer if a request has two, so get both
+    FOREVERY(STRING access_token FROM [ GetBearerToken(), GetWebVariable("access_token") ]) {
+      IF(access_token = "")
+        CONTINUE;
+
+      //The session may already be gone, even if it was used to log in to this request. In that case we need to look up the token
+      RECORD sessdata := __WHS_GetWebSessionData(GetAccessTokenSessionId(access_token), "system:oauth2");
+      RECORD token := RecordExists(sessdata) ? [ scopes := STRING ARRAY(sessdata.scope) ] : GetCurrentUserAPI()->GetAccessTokenScopes(access_token);
+      IF(RecordExists(token))
+        INSERT token INTO activetokens AT END;
+    }
+    gotactivetokens := TRUE;
+  }
+
+  FOREVERY(RECORD token FROM activetokens)
+    IF(NOT HasAcceptedTokenScope(token.scopes, extrascopes))
+      RETURN FALSE;
+  RETURN TRUE;
+}
+
+/** Try to log in with an access token
+    @param extrascopes Scopes to accept in addition to the sysop scopes
+    @return TRUE if the token was handled, FALSE if there is no (acceptable) token */
+PUBLIC BOOLEAN FUNCTION TryOauthLogin(STRING ARRAY extrascopes DEFAULTSTO STRING[])
 {
   STRING access_token := GetWebVariable("access_token");
   IF (access_token = "")
-  {
-    access_token := GetWebHeader("Authorization");
-    IF (ToUppercase(access_token) NOT LIKE "BEARER *")
-      RETURN FALSE;
-
-    access_token := TrimWhitespace(SubString(access_token, 7));
-  }
+    access_token := GetBearerToken();
+  IF (access_token = "")
+    RETURN FALSE;
 
   OBJECT userapi := GetCurrentUserAPI();
   GetPrimary()->BeginWork();
-  RECORD result := userapi->TryOAuthLogin(access_token);
+  RECORD result := userapi->TryOAuthLogin(access_token, extrascopes);
   IF(NOT result.success)
   {
     GetPrimary()->RollbackWork();
@@ -51,8 +90,7 @@ PUBLIC BOOLEAN FUNCTION TryOauthLogin()
 
   IF (RecordExists(result))
   {
-    STRING hash := GetHashForString(access_token, "SHA-256");
-    STRING sessionid := EncodeUFS(hash);
+    STRING sessionid := GetAccessTokenSessionId(access_token);
 
     RECORD rule := GetCurrentWebhareAccessRule();
     IF (RecordExists(rule.data.checkandvm) AND RecordExists(rule.data.checkandvm.accesscheck))
@@ -86,7 +124,8 @@ PUBLIC BOOLEAN FUNCTION TryOauthLogin()
     @param realm Realm to report if we need to send a 401 */
 PUBLIC MACRO TryUserLogin(STRING realm)
 {
-  IF (TryOauthLogin())
+  RECORD ruledata := GetCurrentWebhareAccessRule().data.ruledata;
+  IF (TryOauthLogin(CellExists(ruledata, "extratokenscopes") ? ruledata.extratokenscopes : STRING[]))
     RETURN;
 
   AddHTTPHeader("Status", "401", TRUE);

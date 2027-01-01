@@ -55,7 +55,7 @@ runCli({
           description: "Always request a new token, passing this OAuth2 prompt to the remote (eg 'login' to force logging in again)"
         },
         scopes: {
-          description: "Comma or space separated scopes to request (default: platform:sysop). Requests a new token if the current one lacks any of them"
+          description: "Comma or space separated scopes to request (default: platform:sysop). Requests a new token if the current one lacks any of them. A current token with sysop access covers platform:wrd.export and keeps its sysop access when renewed: add --prompt consent to request exactly these scopes"
         }
       },
       async main({ args, opts }) {

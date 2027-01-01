@@ -2,11 +2,15 @@
 
 LOADLIB "wh::datetime.whlib";
 LOADLIB "wh::files.whlib";
+LOADLIB "wh::javascript.whlib";
 LOADLIB "wh::money.whlib";
+LOADLIB "wh::internet/webbrowser.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
+LOADLIB "mod::system/lib/userrights.whlib";
 LOADLIB "mod::system/lib/internal/webharepeers/remoteserverapi.whlib";
+LOADLIB "mod::system/lib/remoting/client.whlib";
 
 LOADLIB "mod::webhare_testsuite/lib/internal/wrdtesthelpers.whlib";
 
@@ -379,11 +383,72 @@ MACRO TestSyncServiceRights() {
   TestEq(TRUE, LENGTH(syncpeer->InvokeWRDSyncService("ListTypeEntities", schematag, "WRD_PERSON").entities) > 0);
 }
 
+/// WRD sync needs the admin service to get the version of the server, but its tokens shouldn't give access to anything else there
+MACRO TestSyncTokenOnAdminService() {
+  OBJECT userapi := GetWRDAuthUserAPI(testfw->wrdschema);
+  INTEGER sysopid := testfw->GetUserObject("sysop")->entityid;
+  STRING baseurl := testfw->GetLocalhostWebinterface().baseurl;
+
+  FOREVERY(STRING path FROM [ "wh_services/system/admin/", "wh_services.whsock/system/admin/" ]) {
+    IF(IsWASM() AND path LIKE "*.whsock/*")
+      CONTINUE; //WASM: no support for whsock remoting
+
+    STRING serviceurl := baseurl || path;
+    OBJECT browser := NEW WebBrowser;
+    browser->SetAuthorization(baseurl, "Bearer " || userapi->GenerateOAuthAccessToken(sysopid, [ "platform:wrd.export" ], "CI test_sync").token);
+
+    TestEq(TRUE, InvokeRemoteFunctionWithBrowser(browser, serviceurl || "Connect").issysop);
+    TestThrowsLike("*Only sysops may list modules*", PTR InvokeRemoteFunctionWithBrowser(browser, serviceurl || "ListInstalledModules"));
+    TestThrowsLike("*Only sysops may upload modules*", PTR InvokeRemoteFunctionWithBrowser(browser, serviceurl || "UploadModule", "webhare_testsuite_nosuchmodule", DEFAULT BLOB));
+    TestThrowsLike("*Only sysops may view module differences*", PTR InvokeRemoteFunctionWithBrowser(browser, serviceurl || "GetModuleChangedFiles", "webhare_testsuite"));
+    TestThrowsLike("*Only sysops may download folders*", PTR InvokeRemoteFunctionWithBrowser(browser, serviceurl || "OpenSyncFolder", "/webhare-tests/", DEFAULT RECORD));
+    browser->Close();
+
+    browser := NEW WebBrowser;
+    browser->SetAuthorization(baseurl, "Bearer " || userapi->GenerateOAuthAccessToken(sysopid, [ "platform:sysop" ], "CI test_sync").token);
+    InvokeRemoteFunctionWithBrowser(browser, serviceurl || "ListInstalledModules"); //shouldn't throw
+    browser->Close();
+  }
+}
+
+/// A stored token should only be used if it has the scope we need
+MACRO TestStoredTokenScopes() {
+  OBJECT sysop := testfw->GetUserObject("sysop");
+  STRING baseurl := testfw->GetLocalhostWebinterface().baseurl;
+  //Servers verify the tokens of their peers in their primary schema, so we need a user there to get a token
+  INTEGER remoteuser := CallJS([ camelcase := TRUE ], "@webhare/auth/src/testusers.ts#createTestUser", CELL[]).wrd_id;
+  OBJECT remoteuserapi := GetPrimaryWebhareUserApi();
+
+  testfw->BeginWork();
+  OBJECT peerserver := testfw->wrdschema->^whuser_peerserver->CreateEntity([ wrd_leftentity := sysop->entityid, serverurl := baseurl ]);
+  testfw->CommitWork();
+
+  FOREVERY(RECORD test FROM [ [ scopes := [ "platform:wrd.export" ],                   sysopstatus := "insufficientscopes" ]
+                            , [ scopes := [ "platform:wrd.export", "wrd:read" ],       sysopstatus := "insufficientscopes" ]
+                            , [ scopes := [ "platform:wrd.export", "platform:sysop" ], sysopstatus := "ok" ]
+                            , [ scopes := [ "platform:sysop" ],                        sysopstatus := "ok" ]
+                            , [ scopes := [ "system:sysop" ],                          sysopstatus := "ok" ]
+                            ]) {
+    STRING scopelist := Detokenize(test.scopes, " ");
+    RECORD token := remoteuserapi->GenerateOAuthAccessToken(remoteuser, test.scopes, "CI test_sync");
+    testfw->BeginWork();
+    peerserver->UpdateEntity([ current_token := [ token := token.token, expires := token.expires, scopes := test.scopes ] ]);
+    testfw->CommitWork();
+
+    TestEq(test.sysopstatus, OpenUserWebHarePeer(sysop, baseurl).status, `No scopes specified, with '${scopelist}'`);
+    TestEq(test.sysopstatus, OpenUserWebHarePeer(sysop, baseurl, [ scopes := [ "platform:sysop" ] ]).status, `Sysop access needed, with '${scopelist}'`);
+    TestEq("ok", OpenUserWebHarePeer(sysop, baseurl, [ scopes := [ "platform:wrd.export" ] ]).status, `Export access needed, with '${scopelist}'`);
+    TestEq("ok", OpenUserWebHarePeer(sysop, baseurl, [ scopes := [ "wrd:read" ] ]).status, `Unknown scopes are left to the server, with '${scopelist}'`);
+  }
+}
+
 RunTestframework(
     [ PTR CreateWRDTestSchema
     , PTR PrepareSchemaContent
     , PTR TestSync
     , PTR TestSyncServiceRights
+    , PTR TestSyncTokenOnAdminService
+    , PTR TestStoredTokenScopes
     , PTR TestRenamedTypeBreaks
     , PTR TestCopyTo
     , PTR TestLocalBlobUsage

@@ -12,10 +12,19 @@ LOADLIB "mod::system/lib/internal/moduleimexport.whlib";
 LOADLIB "mod::system/lib/internal/moduleupload.whlib";
 LOADLIB "mod::system/lib/internal/whcore_interface.whlib";
 LOADLIB "mod::system/lib/internal/whconfig.whlib";
+LOADLIB "mod::system/lib/internal/webserver/auth.whlib";
 
 LOADLIB "mod::publisher/lib/internal/blit/support.whlib";
 LOADLIB "mod::publisher/lib/internal/blit/whfsintegration.whlib";
 
+/** Verify that the caller is a sysop and didn't log in with a token limited to other services. This service accepts tokens that are limited
+    to WRD exports as WRD sync needs RPC_Connect, so all other functions have to refuse them */
+MACRO VerifySysopAccess(STRING errormessage) {
+  IF(NOT VerifyAccessTokenScopes(STRING[]) OR NOT GetEffectiveUser()->HasRight("system:sysop"))
+    THROW NEW Exception(errormessage);
+}
+
+///Get information about this server. Also used by WRD sync, so this is available to tokens that are limited to WRD exports
 PUBLIC RECORD FUNCTION RPC_Connect()
 {
   RECORD versioninfo := GetWebhareVersionInfo();
@@ -44,8 +53,7 @@ PUBLIC RECORD FUNCTION RPC_Connect()
 */
 PUBLIC RECORD ARRAY FUNCTION RPC_ListInstalledModules()
 {
-  IF(NOT GetEffectiveUser()->HasRight("system:sysop"))
-    THROW NEW Exception("Only sysops may list modules");
+  VerifySysopAccess("Only sysops may list modules");
 
   RECORD ARRAY installed := SELECT * FROM GetInstalledModulesOverview(FALSE) WHERE isinstalled;
 
@@ -72,8 +80,7 @@ PUBLIC RECORD ARRAY FUNCTION RPC_ListInstalledModules()
 */
 PUBLIC RECORD FUNCTION RPC_UploadModule(STRING modulename, BLOB moduledata)
 {
-  IF(NOT GetEffectiveUser()->HasRight("system:sysop"))
-    THROW NEW Exception("Only sysops may upload modules");
+  VerifySysopAccess("Only sysops may upload modules");
 
   RETURN InstallModuleArchive(modulename, moduledata);
 }
@@ -94,8 +101,7 @@ PUBLIC RECORD FUNCTION RPC_UploadModule(STRING modulename, BLOB moduledata)
 */
 PUBLIC RECORD FUNCTION RPC_GetModuleChangedFiles(STRING modulename)
 {
-  IF(NOT GetEffectiveUser()->HasRight("system:sysop"))
-    THROW NEW Exception("Only sysops may view module differences");
+  VerifySysopAccess("Only sysops may view module differences");
 
   RECORD moduleinfo := SELECT * FROM GetInstalledModulesOverview(FALSE) WHERE ToUppercase(name)=ToUppercase(modulename);
   IF (NOT RecordExists(moduleinfo) OR NOT moduleinfo.isinstalled)
@@ -127,8 +133,7 @@ PUBLIC RECORD FUNCTION RPC_GetModuleChangedFiles(STRING modulename)
 
 PUBLIC RECORD FUNCTION RPC_OpenSyncFolder(STRING path, RECORD options)
 {
-  IF (NOT GetEffectiveUser()->HasRight("system:sysop"))
-    THROW NEW Exception("Only sysops may download folders");
+  VerifySysopAccess("Only sysops may download folders");
 
   OBJECT root := OpenWHFSObjectByPath(path);
   IF (NOT ObjectExists(root) OR NOT root->isfolder)

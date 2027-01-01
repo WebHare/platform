@@ -10,6 +10,7 @@ LOADLIB "mod::system/lib/virtualfs/api.whlib";
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
 LOADLIB "mod::publisher/lib/testframework.whlib";
+LOADLIB "mod::wrd/lib/auth.whlib";
 
 STRING tempwebdavfolder := "beta-datafolder-test";
 STRING webdavtestbase := "/data/" || tempwebdavfolder || "/";
@@ -619,6 +620,28 @@ MACRO TestMargeThroughWebdav()
   testfw->CommitWork();
 }
 
+MACRO TestTokensThroughWebdav() {
+  testfw->RefreshWebserverConfig();
+
+  STRING webdavroot := testfw->GetTestSite()->webroot || "webdav/";
+  OBJECT userapi := GetWRDAuthUserAPI(testfw->wrdschema);
+  INTEGER sysopid := testfw->GetUserObject("sysop")->entityid;
+
+  FOREVERY(STRING scope FROM [ "system:sysop", "platform:sysop" ]) {
+    OBJECT webdavserver := NEW WebdavConnection(webdavroot);
+    webdavserver->webbrowser->SetAuthorization(webdavroot, "Bearer " || userapi->GenerateOAuthAccessToken(sysopid, [ scope ], "CI test_virtualfs").token);
+    TestEq(TRUE, RecordExists(webdavserver->ListDirectory("/")), `A token with scope '${scope}' should be accepted`);
+  }
+
+  //A token that's only meant for WRD sync is valid, but shouldn't give access to files. Not even for a sysop
+  STRING exporttoken := userapi->GenerateOAuthAccessToken(sysopid, [ "platform:wrd.export" ], "CI test_virtualfs").token;
+  TestEq(TRUE, userapi->TryOAuthLogin(exporttoken, [ "platform:wrd.export" ]).success);
+
+  OBJECT webdavserver := NEW WebdavConnection(webdavroot);
+  webdavserver->webbrowser->SetAuthorization(webdavroot, "Bearer " || exporttoken);
+  TestThrowsLike("*401*", PTR webdavserver->ListDirectory("/"));
+}
+
 MACRO TestBlockedAccessThroughWebdav()
 {
   //__webbrowser_debugall := TRUE;
@@ -660,6 +683,7 @@ Runtestframework( [ PTR PrepareTestModuleWebDesignWebsite("webhare_testsuite:bas
                   , PTR TestHomerThroughWebdav
                   , PTR TestMargeThroughWebdav
                   , PTR TestBlockedAccessThroughWebdav
+                  , PTR TestTokensThroughWebdav
                   ], [ testusers := [[ login := "sysop", grantrights := ["system:sysop"] ]
                                     ,[ login := "homer", grantrights := ["system:webdav"] ]
                                     ,[ login := "marge", grantrights := ["system:webdav"] ]

@@ -465,8 +465,10 @@ STATIC OBJECTTYPE WebConfigBuilder <
           RECORD webservicerule := this->GetBaseRule("/wh_services/" || mod.name || "/" || def.name, webservice_priority, filename || ":" || node->linenum);
           webservicerule.matchtype := 0; //exact
 
-          IF (def.require_whauth)
+          IF (def.require_whauth) {
             webservicerule.extauthscript := "mod::system/scripts/internal/auth/rpc.whscr";
+            webservicerule.ruledata := CELL[ def.extratokenscopes ]; //used by TryUserLogin
+          }
           webservicerule.limitservers := allhosts;
           webservicerule.checkandvm := def.checkandvm;
 

@@ -10,6 +10,7 @@ import { deleteDynamicClientRegistration, getDynamicClientRegistration } from "@
 import { cleanupDynamicClients } from "@webhare/auth/src/maintenance";
 import { createOpenAPIClient } from "@webhare/openapi-client";
 import { broadcast, toResourcePath } from "@webhare/services";
+import { updateURL } from "@webhare/std";
 import { runInWork } from "@webhare/whdb";
 import { updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
 
@@ -379,6 +380,35 @@ async function testPeerServerToken() {
     test.assert(token.expires.getTime() > Date.now() + apiTokenDuration - 60_000 && token.expires.getTime() <= Date.now() + apiTokenDuration, `Expected the configured apiTokenDuration, got expiry ${token.expires.toISOString()}`);
     test.eqPartial({ status: "ok", token: { peerId: token.peerId, token: token.token } }, await getPeerServerToken(testsite.webRoot, { userSchema, userEntity }));
     test.eqPartial({ status: "error", error: "insufficientScopes" }, await getPeerServerToken(testsite.webRoot, { userSchema, userEntity, scopes: ["platform:other"], interactive: false }));
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: WRD sync can use a sysop token, and doesn't replace it with a token that's limited to exports
+    const exportScopes = ["platform:wrd.export"];
+    test.eqPartial({ status: "ok", token: { token: token.token } }, await getPeerServerToken(testsite.webRoot, { userSchema, userEntity, scopes: exportScopes }));
+
+    const getRequestedScopes = async (options: { prompt?: "consent"; ignoreStoredToken?: boolean }) => {
+      const request = await getPeerServerToken(testsite.webRoot, { userSchema, userEntity, scopes: exportScopes, ...options });
+      test.assert(request.status === "interactionRequired");
+      const requestParams = new URL(request.requestUrl).searchParams;
+      //Deny the request, as the remote would, so it doesn't stay open
+      await fetch(updateURL(requestParams.get("redirect_uri")!, { error: "access_denied", state: requestParams.get("state")! }));
+      test.eqPartial({ status: "error", error: "authorizationFailed" }, await request.tokenPromise);
+      return requestParams.get("scope")?.split(" ").filter(scope => scope.startsWith("platform:")).sort();
+    };
+    const setStoredToken = (changes: { expires?: Date; scopes?: string[] }) => runInWork(() => userSchema.update("whuserPeerserver", token.peerId, {
+      currentToken: { token: token.token, expires: token.expires, scopes: token.scopes, ...changes }
+    }));
+
+    test.eq(["platform:sysop", "platform:wrd.export"], await getRequestedScopes({ ignoreStoredToken: true }), "Ignores the usable token, but keeps its access");
+    test.eq(["platform:wrd.export"], await getRequestedScopes({ prompt: "consent" }), "An explicit prompt only requests the specified scopes");
+
+    await setStoredToken({ expires: new Date(Date.now() - 1000) });
+    test.eq(["platform:sysop", "platform:wrd.export"], await getRequestedScopes({}), "Renewing an expired sysop token should keep sysop access");
+    await setStoredToken({ expires: new Date(Date.now() - 1000), scopes: exportScopes });
+    test.eq(["platform:wrd.export"], await getRequestedScopes({}), "Renewing an export token shouldn't request sysop access");
+    await setStoredToken({ scopes: exportScopes });
+    test.eqPartial({ status: "error", error: "insufficientScopes" }, await getPeerServerToken(testsite.webRoot, { userSchema, userEntity, interactive: false }));
+    await setStoredToken({});
 
     ////////////////////////////////////////////////////////////////
     // STORY: prompt=consent (as used by the HareScript peer dialog) skips the stored token and asks for approval again, even though we're logged in and approved before
