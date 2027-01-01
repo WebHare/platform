@@ -1656,10 +1656,12 @@ IF(options.multisite) {
   }
   testfw->CommitWork();
 
-  RETURN BuildWebtoolForm( [ wrdprefill := TRUE
-                           , infolder := "testpages"
-                           , filename := "wrdauthtest-form"
-                           ]);
+  RETURN CELL[ ...BuildWebtoolForm( [ wrdprefill := TRUE
+                                    , infolder := "testpages"
+                                    , filename := "wrdauthtest-form"
+                                    ])
+             , pietjeid := pietje->id
+             ];
 }
 
 PUBLIC MACRO TestInvoke_staticprotectedresetsession()
