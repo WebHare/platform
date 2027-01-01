@@ -42,6 +42,11 @@ async function testActions() {
   const statusbar = dompack.qR<ImgTransformElement>(getActiveTab(), ".statusbar");
   test.eqPartial({ imgSize: { height: 600, width: 450 } }, JSON.parse(statusbar.textContent || 'null'));
   test.assert(test.canClick(qSAImgEdit(".wh-toolbar-button").find(_ => _.textContent?.includes("Crop"))!));
+  test.click(qSAImgEdit(".wh-toolbar-button").find(_ => _.textContent?.includes("Crop"))!);
+  test.eq(4, qSAImgEdit(".wh-cropbox-dragger").length);
+  test.click(qSAImgEdit(".wh-toolbar-button").find(_ => _.textContent?.includes("Cancel"))!);
+  test.eq(0, qSAImgEdit(".wh-cropbox-dragger").length, "The crop handles should disappear when leaving the crop tool");
+
   test.click(qSAImgEdit(".wh-toolbar-button").find(_ => _.textContent?.includes("Rotate"))!);
   test.click(qSAImgEdit(".wh-toolbar-button").find(_ => _.textContent?.includes("Rotate 90° Right"))!);
   test.click(qSAImgEdit(".wh-toolbar-button").find(_ => _.textContent?.includes("Apply"))!);

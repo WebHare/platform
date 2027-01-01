@@ -585,6 +585,8 @@ class PhotoCrop extends SurfaceTool {
   stop() {
     this.surface.showPreviewCanvas();
     this.cropBox!.remove();
+    for (const dragger of this.draggers) //they're not inside the cropBox
+      dragger.remove();
     this.refreshSurface();
   }
 
