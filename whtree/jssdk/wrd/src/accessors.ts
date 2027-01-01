@@ -452,7 +452,7 @@ class WRDDBBaseStringValue extends WRDAttributeValueBase<string, string, string,
   }
 
   validateInput(value: string, checker: ValueQueryChecker, attrPath: string): string {
-    if (this.attr.required && !value && !checker.importMode)
+    if (this.attr.required && !value && !checker.importMode && (!checker.temp || attrPath))
       throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
     if (value.length > 256)
       throw new Error(`Value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag} is too long (${value.length} characters, maximum is 256)`);
@@ -2363,7 +2363,7 @@ class WRDDBInteger64Value extends WRDAttributeValueBase<bigint | number | string
   validateInput(value: bigint | number, checker: ValueQueryChecker, attrPath: string) {
     if (typeof value === "number")
       value = BigInt(value);
-    if (this.attr.required && !value && !checker.importMode)
+    if (this.attr.required && !value && !checker.importMode && (!checker.temp || attrPath))
       throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
     if (value >= 2n ** 63n)
       throw new Error(`Integer64 out of range for ${checker.typeTag}.${attrPath}${this.attr.tag}: ${value} > 2^63-1`);
@@ -2452,7 +2452,7 @@ class WRDDBMoneyValue extends WRDAttributeValueBase<Money | string, Money, Money
   }
 
   validateInput(value: Money, checker: ValueQueryChecker, attrPath: string) {
-    if (this.attr.required && (!value || !Money.cmp(value, "0")) && !checker.importMode)
+    if (this.attr.required && (!value || !Money.cmp(value, "0")) && !checker.importMode && (!checker.temp || attrPath))
       throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
     return value;
   }
@@ -2546,7 +2546,7 @@ class WRDDBAddressValue<Required extends boolean> extends WRDAttributeUncomparab
 
   validateInput(value: AddressValue | NullIfNotRequired<Required>, checker: ValueQueryChecker, attrPath: string): AddressValue | NullIfNotRequired<Required> {
     if (!value) {
-      if (this.attr.required && !checker.importMode)
+      if (this.attr.required && !checker.importMode && (!checker.temp || attrPath))
         throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
       return value;
     }
