@@ -98,6 +98,18 @@ export abstract class WRDAttributeValueBase<In, Default, Out extends Default, Ex
    */
   abstract isSet(value: Default): boolean;
 
+  /** Throws if a required attribute is set to its default value. Import mode allows this, and so does inserting a temporary
+   * entity (but not updating one) for its root attributes
+   * @param isDefault - Whether the value is the default value. Pass a function if determining this could fail for an invalid
+   *   value, it's only invoked if the value is required
+   * @param checker - Checker for the current insert or update
+   * @param attrPath - Path of the array element containing this attribute, empty for root attributes
+   */
+  protected checkRequired(isDefault: boolean | (() => boolean), checker: ValueQueryChecker, attrPath: string): void {
+    if (this.attr.required && (typeof isDefault === "function" ? isDefault() : isDefault) && !checker.importMode && (!checker.temp || attrPath))
+      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+  }
+
   /** Checks if a filter (condition + value) is allowed for this attribute. Throws if not.
    * @param condition - Condition type
    * @param value - Condition value
