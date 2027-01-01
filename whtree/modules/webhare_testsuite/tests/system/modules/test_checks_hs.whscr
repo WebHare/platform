@@ -125,6 +125,7 @@ MACRO TestSnooze() {
     GetPrimary()->BeginWork();
     TestThrowsLike("*js := TRUE*", PTR SnoozeIssue(ids[0], until));
     TestThrowsLike("*js := TRUE*", PTR UnsnoozeIssue(ids[1]));
+    TestThrowsLike("*js := TRUE*", PTR DismissIssue(ids[1]));
     GetPrimary()->RollbackWork();
   }
 }
