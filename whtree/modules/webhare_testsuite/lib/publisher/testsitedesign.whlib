@@ -218,6 +218,12 @@ PUBLIC OBJECTTYPE TestPageListProvider EXTEND PagelistProviderBase
   }
 >;
 
+MACRO PrintAndResetResponse() {
+  Print("Should be discarded");
+  ResetWebResponse();
+  Print("<p>After reset</p>");
+}
+
 PUBLIC OBJECT FUNCTION TestRouter(OBJECT webdesign) {
   SWITCH(GetWebVariable("test")) {
     CASE "sendwebfile" {
@@ -225,6 +231,9 @@ PUBLIC OBJECT FUNCTION TestRouter(OBJECT webdesign) {
       UpdateWebCookie("cookie1","eins");
       UpdateWebCookie("cookie2","zwei");
       SendWebFile(StringToBlob("A web file -\0- with a null"));
+    }
+    CASE "reset" {
+      RETURN NEW SimpleWebPage(PTR PrintAndResetResponse);
     }
   }
   RETURN NEW SimpleWebPage(PTR Print(`<p>Unknown test: ${EncodeHTML(GetWebVariable("test"))}</p>`));

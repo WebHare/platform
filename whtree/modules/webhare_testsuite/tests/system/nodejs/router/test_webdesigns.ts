@@ -287,6 +287,13 @@ async function testDynamicPage() {
     test.eq([/^cookie1=eins/, /^cookie2=zwei/], fetchResult.headers.getSetCookie());
   }
 
+  { //Verify ResetWebResponse only discards what the page itself printed so far
+    const finalurl = (await getTestSiteJS()).webRoot + "testpages/dynrouter/?test=reset";
+    const text = await (await fetch(finalurl)).text();
+    test.eq(/Basetest title.*After reset/s, text, finalurl);
+    test.assert(!text.includes("Should be discarded"));
+  }
+
   { //Verify HS RunPageWithContents in a TS design
     const testurl = backendConfig.backendURL + "tollium_todd.res/webhare_testsuite/tests/webdesign.shtml?type=RunPageWithContents";
     const fetchResult = await fetch(testurl);

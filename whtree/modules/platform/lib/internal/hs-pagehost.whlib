@@ -91,6 +91,8 @@ MACRO MySendWebFile(BLOB data) {
   EM_Syscall("terminateHSVM", CELL[data, sendhttpheaders]);
 }
 
+/* ResetWebResponse can't be used inside GetPrintedAsBlob: this redirects the output to the new stream instead of to the blob, and
+   GetPrintedAsBlob then restores the output to the stream closed here */
 MACRO MyResetResponse() {
   IF(capturing_stream != 0) {
     MakeBlobFromStream(capturing_stream); //and discard it
@@ -99,24 +101,26 @@ MACRO MyResetResponse() {
   }
 }
 
-PUBLIC RECORD FUNCTION RunAndCaptureHSBody(OBJECT webdesign, MACRO PTR renderfunc) {
-  INTEGER capture := CreateStream();
-  INTEGER saveredirect := RedirectOutputTo(capture);
+/* Like GetPrintedAsBlob, but shares the stream through capturing_stream: ResetWebResponse has to replace it */
+BLOB FUNCTION CaptureOutput(MACRO PTR renderfunc) {
+  INTEGER savecapturing := capturing_stream;
+  capturing_stream := CreateStream();
+  INTEGER saveredirect := RedirectOutputTo(capturing_stream);
+  BLOB content;
 
   TRY {
     renderfunc();
-
-    BLOB content := MakeBlobFromStream(capture);
-    RedirectOutputTo(saveredirect);
-    capture := 0;
-
-    RETURN EncodeWebdesignResponse(webdesign, content, RECORD[]);
   } FINALLY {
-    IF(capture != 0) {
-      RedirectOutputTo(saveredirect);
-      MakeBlobFromStream(capture); //and discard it
-    }
+    RedirectOutputTo(saveredirect);
+    content := MakeBlobFromStream(capturing_stream); //MyResetResponse may have replaced the stream we created
+    capturing_stream := savecapturing;
   }
+  RETURN content;
+}
+
+PUBLIC RECORD FUNCTION RunAndCaptureHSBody(OBJECT webdesign, MACRO PTR renderfunc) {
+  BLOB content := CaptureOutput(renderfunc);
+  RETURN EncodeWebdesignResponse(webdesign, content, RECORD[]);
 }
 
 PUBLIC RECORD FUNCTION RunInstantiatedDynHSPage(OBJECT webdesign, OBJECT pageobject) {
