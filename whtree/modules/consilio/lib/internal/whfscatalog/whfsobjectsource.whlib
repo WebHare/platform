@@ -306,9 +306,17 @@ PUBLIC OBJECTTYPE WHFSObjectContentSource EXTEND CustomContentBase
       WHILE (parent > 0)
       {
         INSERT ToString(parent) INTO whfstree AT 0;
-        parent := SELECT AS INTEGER COLUMN parent
-                    FROM system.fs_objects
-                   WHERE id = VAR parent;
+        RECORD parentrec := SELECT COLUMN parent
+                              FROM system.fs_objects
+                             WHERE id = VAR parent;
+        IF(NOT RecordExists(parentrec)) {
+          /* The object or one of its parents was deleted after we opened it. Don't index it with an incomplete whfstree:
+             ReindexWHFSChanges finds the contents of a deleted folder by whfstree, so it would never be removed */
+          RETURN [ status := "result"
+                 , objects := RECORD[]
+                 ];
+        }
+        parent := parentrec.parent;
       }
 
       RECORD basefields :=
