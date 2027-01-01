@@ -11,11 +11,12 @@ import { resolveLoginPageURL } from "@webhare/auth/src/support";
 import { decompressUUID, hashClientSecret, IdentityProvider, listTokens, type AuthTokenOptions } from "@webhare/auth/src/identity";
 import { closeServerSession, createServerSession, encryptForThisServer, getServerSession, importJSObject, logDebug } from "@webhare/services";
 import { registerOAuthApplication } from "@webhare/auth/src/oauth2";
+import { createCodeChallenge } from "@webhare/auth/src/pkce";
 import type { AuthCustomizer, JWTPayload } from "@webhare/auth/src/customizer";
 import { getCookieBasedUser } from "@webhare/auth/src/authfrontend";
 import { runInWork } from "@webhare/whdb";
 import type { AnySchemaType, SchemaTypeDefinition } from "@webhare/wrd/src/types";
-import type { OAuth2EndpointErrorCodes, OIDCEndpointErrorCodes, ResponseModesScopes, ResponseType, TokenEndpointAuthMethodsSupported } from "@webhare/auth/src/types";
+import type { CodeChallengeMethod, OAuth2EndpointErrorCodes, OIDCEndpointErrorCodes, ResponseModesScopes, ResponseType, TokenEndpointAuthMethodsSupported } from "@webhare/auth/src/types";
 import type { OAuth2PromptFlag } from "@webhare/auth/src/oauth2-client";
 import { litty } from "@webhare/litty";
 import { permissionRequestPage } from "./authpages.litty";
@@ -59,7 +60,7 @@ declare module "@webhare/services" {
   }
 }
 
-const validCodeChallengeMethods = ["plain", "S256"] as const;
+const validCodeChallengeMethods: CodeChallengeMethod[] = ["plain", "S256"];
 /** Client authentication methods supported by our token endpoint */
 const supportedTokenEndpointAuthMethods: TokenEndpointAuthMethodsSupported[] = ["client_secret_basic", "client_secret_post"];
 /** Client authentication methods we accept in a dynamic registration request. We don't support public clients ("none") yet, but
@@ -76,8 +77,6 @@ const supportedAccessScopes = {
   "platform:wrd.export": "Allows exporting WRD data",
   "testfw": "Testframework scope"
 };
-
-export type CodeChallengeMethod = typeof validCodeChallengeMethods[number];
 
 type TokenResponse = {
   access_token: string;
@@ -213,20 +212,6 @@ export function getMCPIssuer(schema: string, issuer: string): string {
 export function getMCPAuthServerMetadataURL(mcpIssuer: string): string {
   const url = new URL(mcpIssuer);
   return url.origin + "/.well-known/oauth-authorization-server" + url.pathname;
-}
-
-export function createCodeChallenge(verifier: string, method: CodeChallengeMethod) {
-  switch (method) {
-    case "plain":
-      return verifier;
-    case "S256": {
-      const hash = crypto.createHash("sha256");
-      hash.update(verifier);
-      return hash.digest("base64url");
-    }
-    default:
-      throw new Error(`Invalid code challenge method '${method}', allowed are 'plain' or 'S256`);
-  }
 }
 
 function verifyCodeChallenge(verifier: string, challenge: string, method: CodeChallengeMethod) {

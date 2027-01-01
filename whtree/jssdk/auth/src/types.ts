@@ -28,7 +28,7 @@ export type GrantTypesSupported =
   | "client_credentials"
   | "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
-type CodeChallengeMethodsSupported = "S256" | "plain";
+export type CodeChallengeMethod = "S256" | "plain";
 
 export type TokenEndpointAuthMethodsSupported =
   | "client_secret_basic"
@@ -197,7 +197,7 @@ export type OpenIdConfiguration = {
   response_types_supported: ResponseTypesScopes[];
   response_modes_supported?: ResponseModesScopes[];
   grant_types_supported?: GrantTypesSupported[];
-  code_challenge_methods_supported?: CodeChallengeMethodsSupported[];
+  code_challenge_methods_supported?: CodeChallengeMethod[];
   token_endpoint_auth_methods_supported?: TokenEndpointAuthMethodsSupported[];
   token_endpoint_auth_signing_alg_values_supported?: TokenEndpointAuthSigningAlgValuesSupported[];
   request_object_signing_alg_values_supported?: RequestObjectSigningAlgValuesSupported[];
