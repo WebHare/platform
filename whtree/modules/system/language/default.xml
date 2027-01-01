@@ -1531,12 +1531,15 @@
         <text tid="confirm-unsnooze">Are you sure you want to remove the selected snoozes?</text>
         <text tid="datetime">Date &amp; time</text>
         <text tid="details">Details</text>
+        <text tid="dismiss">Dismiss</text>
+        <text tid="dismiss-explanation">The issue will reappear if it's reported again.</text>
         <text tid="editcustomcheckmessages">Manual check messages</text>
         <text tid="event">Event</text>
         <text tid="general">General</text>
         <text tid="gototask">Go to</text>
         <text tid="history">History</text>
         <text tid="intervalchecks-scheduled">The interval checks have been scheduled</text>
+        <text tid="last_seen">Last seen</text>
         <text tid="lastsnoozedby">Snoozed by</text>
         <text tid="lastsnoozemessage">Snooze message</text>
         <text tid="message">Error message</text>

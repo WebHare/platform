@@ -1341,12 +1341,15 @@
         <text tid="confirm-unsnooze">Weet je zeker dat je de geselecteerde snoozes wil verwijderen?</text>
         <text tid="datetime">Datum &amp; tijd</text>
         <text tid="details">Details</text>
+        <text tid="dismiss">Verwerpen</text>
+        <text tid="dismiss-explanation">Het probleem komt terug zodra het opnieuw gemeld wordt.</text>
         <text tid="editcustomcheckmessages">Handmatige berichten</text>
         <text tid="event">Gebeurtenis</text>
         <text tid="general">Algemeen</text>
         <text tid="gototask">Ga naar</text>
         <text tid="history">Geschiedenis</text>
         <text tid="intervalchecks-scheduled">De intervalchecks zijn ingepland</text>
+        <text tid="last_seen">Laatst gezien</text>
         <text tid="lastsnoozedby">Gesnoozed door</text>
         <text tid="lastsnoozemessage">Snooze reden</text>
         <text tid="message">Foutmelding</text>

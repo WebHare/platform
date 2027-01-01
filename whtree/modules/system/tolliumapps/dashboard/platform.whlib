@@ -128,6 +128,7 @@ PUBLIC STATIC OBJECTTYPE PlatformPanel EXTEND DashboardPanelBase <
               , canjumpto :=    RecordExists(jump_to)
               , cansnooze :=    is_manageable AND NOT snoozed
               , canunsnooze :=  is_manageable AND snoozed
+              , candismiss :=   is_manageable AND stopped = DEFAULT DATETIME AND CellExists(row, "CHECK_TASK") AND row.check_task = "" //only runtime issues, a check would just reopen it
               , canrecheck :=   is_manageable AND CellExists(row, "CHECK_TASK") AND row.check_task != ""
               , rowicon :=      rowicon
            FROM GetCurrentCheckIssues( [ withhistory := ^withhistory->value ]) AS row;
@@ -173,6 +174,11 @@ PUBLIC STATIC OBJECTTYPE PlatformPanel EXTEND DashboardPanelBase <
       UnsnoozeIssue(id);
 
     work->Finish();
+  }
+
+  MACRO DoDismiss()
+  {
+    this->RunScreen("#dismiss", [ todismiss := ^results->selection ]);
   }
 
   MACRO DoRecheck()
@@ -258,6 +264,29 @@ PUBLIC STATIC OBJECTTYPE Snooze EXTEND DashboardPanelBase
   }
 >;
 
+PUBLIC STATIC OBJECTTYPE Dismiss EXTEND TolliumScreenBase
+<
+  RECORD ARRAY items;
+
+  MACRO Init(RECORD data)
+  {
+    this->items := data.todismiss;
+    ^messagetidatsnooze->value := Length(this->items) = 1 ? this->items[0].message_text : this->GetTid(".multiplemessages");
+  }
+
+  BOOLEAN FUNCTION Submit()
+  {
+    OBJECT work := this->BeginWork([ js := TRUE ]);
+    IF (work->HasFailed()) //database is read-only
+      RETURN work->Finish();
+
+    FOREVERY (RECORD rec FROM this->items)
+      DismissIssue(rec.rowkey, [ comment := ^comment->value, whuser := this->contexts->user->GetUserDataForLogging() ]);
+
+    RETURN work->Finish();
+  }
+>;
+
 PUBLIC STATIC OBJECTTYPE Details EXTEND TolliumScreenBase
 <
   MACRO NEW()
@@ -274,10 +303,11 @@ PUBLIC STATIC OBJECTTYPE Details EXTEND TolliumScreenBase
         ]);
     ^history->rows := SELECT rowkey := wrd_id
                            , event := GetTid("system:tolliumapps.dashboard.platform.eventtypes." || event)
-                           , message := event="snooze" ? comment : message_text
+                           , message := event IN ["snooze","dismiss"] ? comment : message_text
                            , wh_user := CellExists(wh_user,"login") ? wh_user.login : ""
                            , when := wrd_creationdate
                         FROM history;
+    ^entity->^last_seen->visible := ^entity->^last_seen->value != DEFAULT DATETIME;
     ^entity->^wrd_limitdate->visible := ^entity->^wrd_limitdate->value != MAX_DATETIME;
 
     IF(this->contexts->user->ShowDeveloperOptions())

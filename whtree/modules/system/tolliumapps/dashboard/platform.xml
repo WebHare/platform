@@ -11,6 +11,9 @@
       <action name="snooze" ellipsis="true">
         <enableon source="results" min="1" checkflags="cansnooze" onexecute="dosnooze" />
       </action>
+      <action name="dismiss" ellipsis="true">
+        <enableon source="results" min="1" checkflags="candismiss" onexecute="dodismiss" />
+      </action>
       <action name="details">
         <enableon source="results" min="1" max="1" onexecute="dodetails" />
       </action>
@@ -29,6 +32,7 @@
         <item action="details" />
         <item action="snooze" />
         <item action="unsnooze" />
+        <item action="dismiss" />
         <item action="recheck" />
         <divider />
         <item action="gototask" disablemode="hidden" />
@@ -43,7 +47,7 @@
                 borders="none"
                 defaultbutton="detailsbutton"
                 emptytid=".noerrors"
-                flags="canjumpto cansnooze canunsnooze canrecheck"
+                flags="canjumpto cansnooze canunsnooze candismiss canrecheck"
                 icons="tollium:status/warning tollium:status/schedule tollium:status/error"
                 ongetrows="ongeterrors"
                 openaction="details"
@@ -53,6 +57,7 @@
                 selectmode="multiple"
                 sortcolumn="message">
             <column name="since" type="datetime" width="18x" storeutc="true" />
+            <column name="last_seen" type="datetime" width="18x" storeutc="true" />
             <column name="stopped" type="datetime" width="18x" storeutc="true" />
             <column name="message" type="text" width="2pr" sortkeyname="sortmessage" />
             <column name="snoozed_until" type="datetime" width="18x" storeutc="true" />
@@ -66,6 +71,7 @@
           <spacer height="1gr" />
           <button width="1pr" action="snooze" />
           <button width="1pr" action="unsnooze" />
+          <button width="1pr" action="dismiss" />
           <spacer height="1gr" />
           <button width="1pr" action="runintervalchecks" />
           <button width="1pr" action="editcustomcheckmessages" />
@@ -91,6 +97,14 @@
     </body>
   </screen>
 
+  <screen name="dismiss" width="100x" footerbuttons="ok cancel">
+    <body>
+      <text name="messagetidatsnooze" width="1pr" wordwrap="true" />
+      <text title="" width="1pr" valuetid=".dismiss-explanation" wordwrap="true" />
+      <textarea name="comment" width="1pr" height="4x" />
+    </body>
+  </screen>
+
   <screen name="details" allowresize="true" footerbuttons="close">
     <compositions>
       <wrd:entity name="entity" wrdtype="server_check" />
@@ -105,6 +119,7 @@
                 readonly="true"
                 storeutc="true"
                 tid=".stopped" />
+      <datetime composition="entity" cellname="last_seen" type="datetime" readonly="true" storeutc="true" />
       <text composition="entity" cellname="message_text" width="1pr" minwidth="40x" tid=".message" wordwrap="true" />
       <datetime composition="entity" cellname="snoozed_until" type="datetime" readonly="true" storeutc="true" />
       <text name="lastsnoozedby" />
