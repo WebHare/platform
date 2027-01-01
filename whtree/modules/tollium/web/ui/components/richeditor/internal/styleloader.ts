@@ -1,4 +1,5 @@
 import * as dompack from "@webhare/dompack";
+import { waitForLinkNode } from "@webhare/dompack/src/preload";
 import { debugFlags } from "@webhare/env";
 
 export type CSSRef =
@@ -10,20 +11,13 @@ export type CSSRef =
 interface TrackedCSSRefs extends CSSRef {
   rtes: CSSRefRequester[];
   node: HTMLLinkElement | HTMLStyleElement;
-  promise: Promise<void> | null;
+  promise: Promise<HTMLLinkElement> | null;
 }
 
 const addedcss: TrackedCSSRefs[] = [];
 
 export interface CSSRefRequester {
   addcss: CSSRef[];
-}
-
-function promiseNewLinkNode(element: HTMLLinkElement) {
-  return new Promise<void>((resolve, reject) => {
-    element.onload = () => resolve();
-    element.onerror = reject;
-  });
 }
 
 function findCSSRule(addcss: CSSRef) {
@@ -55,7 +49,7 @@ export function register(rte: CSSRefRequester) {
           rel: "stylesheet",
           dataset: { whRtdTempstyle: "" }
         }) as HTMLLinkElement;
-        promise = promiseNewLinkNode(node);
+        promise = waitForLinkNode(node);
         promise.catch(() => null); // ignore rejections that aren't handled
         document.body.appendChild(node);
       } else {

@@ -34,6 +34,17 @@ export function loadScript(scriptsrc: string, options?: { module?: boolean; doc?
   });
 }
 
+/** Wait for a link node to load. Not part of the public API
+ * @param element - A link node that hasn't been added to the DOM yet
+ * @returns A promise resolving to the link node once it has loaded
+ */
+export function waitForLinkNode(element: HTMLLinkElement): Promise<HTMLLinkElement> {
+  return new Promise((resolve, reject) => {
+    element.onload = () => resolve(element);
+    element.onerror = reject;
+  });
+}
+
 /** Load a CSS file and add it to the DOM
  * @param src - The CSS source URL
  * @returns A promise resolving to the link node
@@ -45,10 +56,7 @@ export function loadCSS(src: string, options?: { doc?: Document }): Promise<HTML
   element.rel = 'stylesheet';
   element.href = src;
 
-  const retval = new Promise<HTMLLinkElement>((resolve, reject) => {
-    element.onload = () => resolve(element);
-    element.onerror = reject;
-  });
+  const retval = waitForLinkNode(element);
 
   doc.querySelector('head,body')?.appendChild(element);
   return retval;
