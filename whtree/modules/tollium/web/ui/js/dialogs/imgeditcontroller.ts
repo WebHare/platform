@@ -10,7 +10,7 @@ import { ImageEditor, resizeMethodApplied, type ImageEditorOptions, type RefPoin
 
 import "../../common.lang.json";
 import "../../components/imageeditor/imageeditor.lang.json";
-import type { ImageSurfaceSettings } from "../../components/imageeditor/surface";
+import type { ImageSurfaceSettings } from "@webhare/imgtransform/src/surface";
 import type { ToolbarPanel } from '../../components/toolbar/toolbars';
 import type { UIBusyLock } from '@webhare/dompack';
 import { checkeredBackground } from "../support";
