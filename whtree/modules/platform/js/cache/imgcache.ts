@@ -374,6 +374,8 @@ async function getCachableMimeType(extension: string): Promise<{ value: string; 
 
 let mimeTypeCache: LocalCache<string> | undefined;
 
+/* Not the same as getMimeTypeForExtension in @webhare/services, which only knows a fixed list of types. We need the types
+   configured in the database, as HareScript uses these too when it generates links to the image cache */
 async function getMimeTypeForExtension(extension: string): Promise<string> {
   mimeTypeCache ??= new LocalCache<string>({ masks: ["system:mimetypes"] });
   return await mimeTypeCache.get(extension, () => getCachableMimeType(extension));

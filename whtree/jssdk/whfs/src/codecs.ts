@@ -102,6 +102,10 @@ function assertValidDate(value: unknown): asserts value is Date {
     throw new Error(`Date out of range. The year must be between 1 and 9999, got '${value}'`);
 }
 
+/* WRD (jssdk/wrd/src/accessors.ts) has functions with the same names, but another storage format: fs_settings has a column
+   for the source file (fs_object), while WRD adds a WHFS: prefix to the metadata and stores the source file in a separate
+   link table. HareScript reads and writes both formats too, so they can't be unified. The part that is the same, the
+   metadata itself, is already shared (addMissingScanData and decodeScanData) */
 async function encodeResourceDescriptor(value: ResourceDescriptor | ExportedResource, opts?: { contentId?: string }): Promise<EncoderBaseReturnValue> {
   const v = value as ResourceDescriptor;
   if (v.resource.size)

@@ -147,7 +147,9 @@ function isHTMLUnrepresentableChar(curch: number) {
     || (curch >= 128 && curch <= 159);
 }
 
-// Entity encoder that mimics the way RTD's are returned by the editor
+/* Entity encoder that mimics the way RTD's are returned by the editor. Don't replace this with encodeString from
+   @webhare/std: the result is stored, and any difference with how the editor and HareScript encode a document would make
+   it look modified when it isn't */
 function encodeEntities(str: string, mode: "attribute" | "xhtml") {
   /* differences from @webhare/std version:
      - <br/> instead of <br> for xml encoding
@@ -505,6 +507,12 @@ export async function exportAsHareScriptRTD(rtd: RichTextDocument): Promise<Hare
  * @param options - Options
  * @param options.recurse - If true, recursively encode embedded widgets. This is usually needed when sending the data off to a HareScript API, but our encoders (WHFS/WRD) will recurse by themselves
 */
+/* This walks through the blocks and inline items much like renderRTD in @webhare/services does, but they can't share
+   code. We write the storage format, which has to stay readable for HareScript, older versions and the editor: widgets
+   and images are references (data-instanceid and cid:), internal links are x-richdoclink: urls, blocks keep their own
+   tag and class, and empty paragraphs get a 'bogus' br. renderRTD writes HTML for visitors: widgets are rendered, images
+   are resized, links are resolved, and the RTD type decides on tags, classes and allowed styles. Nearly every step
+   differs, so a change to the public HTML must not end up in stored documents through shared code */
 export async function exportRTDAsCompoundDocument(rtd: RichTextDocument, { recurse } = { recurse: true }): Promise<CompoundDocument> {
   const instancemapping = rtd["__instanceIds"];
   const imagemapping = rtd["__imageIds"];

@@ -73,6 +73,8 @@ export async function getIdToGuidMap(ids: Array<number | null>): Promise<Map<num
     .execute()).map(row => [row.id, encodeWRDGuid(row.guid)]));
 }
 
+/* Can't be shared with the resource descriptor functions in jssdk/whfs/src/codecs.ts: WRD stores the source file differently.
+   See the comment there */
 function decodeResourceDescriptor(val: EntitySettingsRec, links: EntitySettingsWHFSLinkRec[], cc: number): ResourceDescriptor {
   return decodeStoredResourceDescriptor(val, links, cc, false).descriptor;
 }

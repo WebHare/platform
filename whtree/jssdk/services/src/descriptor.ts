@@ -360,6 +360,9 @@ function getExtensionForMediaType(mediaType: string): string | null {
     @param ext - Extension including initial dot
     @returns Mime type or null
 */
+/* The image cache (mod::platform/js/cache/imgcache.ts) has its own version, which looks up the configured types in the
+   system.mimetypes table and falls back to application/octet-stream. We can't use that one: this function must be the
+   inverse of getExtensionForMediaType, return null for an unknown extension, and not need the database */
 function getMimeTypeForExtension(ext: string): string | null {
   for (const [mime, ext2] of Object.entries(mimeToExt)) {
     if (ext2 === ext)

@@ -21,6 +21,9 @@ const listTags: readonly string[] = rtdListTypes;
 /** The text styles (eg 'b', 'a-href', 'img') a block style allows, and the tags to render bold and italic with. Null if all text styles are allowed */
 type TextStyleFilter = { allowed: string[]; tagB: string; tagI: string } | null;
 
+/** Render a rich text document to HTML for visitors */
+/* exportRTDAsCompoundDocument in @webhare/hscompat walks through the same blocks, but generates the storage format. See
+   the comment there for why they can't share code */
 export async function renderRTD(partRequest: PagePartRequest, rtd: RichTextDocument, options?: RTDRenderingOptions): Promise<Litty> {
   /** Get the tag, class and allowed text styles to render a paragraph or list with */
   function getBlockRendering<Tag extends keyof typeof rtdBlockDefaultClass>(tag: Tag, className: string | undefined): { tag: string; className: string; textStyles: TextStyleFilter } {
