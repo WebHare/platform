@@ -108,3 +108,11 @@ export async function describeGitRepo(dir: string) {
     return { status: "error" };
   }
 }
+
+/** Get the first line of a commit message, shortened for logging */
+export function shortLogMessage(text: string) {
+  text = text.split('\n')[0];
+  if (text.length > 50)
+    text = text.slice(0, 50) + '…';
+  return text;
+}
