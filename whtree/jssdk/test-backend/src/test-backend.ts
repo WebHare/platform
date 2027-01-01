@@ -177,15 +177,21 @@ export async function waitForEventCompletions(deadline: WaitPeriod) {
     throw new Error("system:eventcompletion isn't completing");
 }
 
+/** Wait for output analyzer scans to finish. Does not wait for the retry of a failed scan
+    @param folders Ids of the folders whose scans to wait for
+    @param deadline Error out when the wait hasn't completed after this time
+*/
 export async function waitForOutputAnalyzer(folders: number[], deadline: Temporal.Instant) {
   const service = await openBackendService("publisher:outputanalyzer");
   try {
-    const scheduled = await service.testFoldersScheduled(folders);
-    if (!scheduled.length)
-      return;
-    if (Date.now() > deadline.epochMilliseconds)
-      throw new Error(`Timeout waiting for output analyzer to finish processing folders ${folders.join(", ")}, still scheduled: ${scheduled.join(", ")}`);
-    await test.sleep(10);
+    for (; ;) {
+      const scheduled = await service.testFoldersScheduled(folders);
+      if (!scheduled.length)
+        return;
+      if (Date.now() > deadline.epochMilliseconds)
+        throw new Error(`Timeout waiting for output analyzer to finish processing folders ${folders.join(", ")}, still scheduled: ${scheduled.join(", ")}`);
+      await test.sleep(10);
+    }
   } finally {
     service.close();
   }

@@ -5,7 +5,7 @@
   <test script="test_whfs_republish.ts" />
   <test script="test_whfs_types.ts" />
   <test script="test_whfs_harescript.ts" />
-  <test script="test_whfs_events.ts" flaky="true" />
+  <test script="test_whfs_events.ts" />
   <test script="test_whfs_imexport.ts" />
   <test script="test_whfs_archiving.ts" />
   <test script="test_whfs_analyze.ts" />

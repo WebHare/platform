@@ -220,6 +220,9 @@ MACRO TestEvents() {
       ]
     ], 2);
 
+  // The recursive scan of movetarget schedules the scan of testfolder, so wait for both or that scan may run during a later step
+  WaitForOutputAnalyzer(INTEGER[ movetarget->id, testfolder->id ], AddTimeToDate(60000, GetCurrentDatetime()));
+
   testfw->BeginWork();
   OBJECT subfile := testfolder->CreateFile([
     name := "published.txt",
