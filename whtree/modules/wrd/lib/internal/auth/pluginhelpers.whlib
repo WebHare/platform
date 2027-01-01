@@ -5,6 +5,7 @@ LOADLIB "wh::crypto.whlib";
 LOADLIB "wh::datetime.whlib";
 
 LOADLIB "mod::system/lib/services.whlib";
+LOADLIB "mod::system/lib/internal/cluster/secrets.whlib";
 
 LOADLIB "mod::wrd/lib/api.whlib";
 LOADLIB "mod::wrd/lib/internal/auth/support.whlib";
@@ -113,7 +114,11 @@ PUBLIC RECORD FUNCTION DecryptForWRDSchema(RECORD wrdauthconfig, STRING scope, S
 PUBLIC RECORD FUNCTION DecryptWRDAuthData(RECORD wrdauthconfig, STRING encrypteddata, STRING type)
 {
   STRING data := DecryptSignedData(encrypteddata, "SHA-1,BLOWFISH+CBC,8", wrdauthconfig.domainsecret || type);
-  RETURN data != "" ? DecodeHSON(data) : DEFAULT RECORD;
+  IF(data = "")
+    RETURN DEFAULT RECORD;
+
+  ReportLegacyDecrypt("wrd:authplugin.verificationlink");
+  RETURN DecodeHSON(data);
 }
 
 PUBLIC DATETIME FUNCTION CalculateWRDSessionExpiry(RECORD wrdauthconfig, DATETIME now, INTEGER64 expirytime)
