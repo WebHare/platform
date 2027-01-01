@@ -124,6 +124,8 @@ class WHFSFinishHandler extends HSVMMarshallableOpaqueObject implements FinishHa
   private _toReindex = new Map<number, {
     isFolder: boolean;
     isDelete: boolean;
+    /// Set to false to reindex only a folder itself and not its contents
+    recursive?: false;
     events: WHFSObjectEventType[];
   }>();
 
@@ -324,10 +326,10 @@ class WHFSFinishHandler extends HSVMMarshallableOpaqueObject implements FinishHa
     }
 
     if (this._toReindex.size || this._reindexes.size) {
-      const additional = this._reindexes.values().filter(id => this._toReindex.has(id)).toArray();
+      const additional = this._reindexes.values().filter(id => !this._toReindex.has(id)).toArray();
       const recs = await db<PlatformDB>().selectFrom("system.fs_objects").select(["id", "isfolder"]).where("id", "=", sql<number>`any(${additional})`).execute();
       for (const rec of recs)
-        this._toReindex.set(rec.id, { isFolder: rec.isfolder, isDelete: false, events: ["update"] });
+        this._toReindex.set(rec.id, { isFolder: rec.isfolder, isDelete: false, recursive: false, events: ["update"] });
 
       const eventId = `${bridge.getGroupId()}.${crypto.randomUUID()}`;
       if (this._indexPromise) {

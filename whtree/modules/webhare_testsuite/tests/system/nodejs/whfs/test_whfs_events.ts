@@ -313,10 +313,35 @@ async function testFinishHandler() {
     const p = whfsFinishHandler().waitForChangesIndexed();
     await whdb.commitWork();
 
-    await test.wait(() => p, { annotation: "Waiting for changes to be indexed" });
+    test.eqPartial({ deleted: [], updated: [testFile.id] }, await test.wait(() => p, { annotation: "Waiting for changes to be indexed" }));
+
+    // An explicit reindex should not undo the removal of a file recycled in the same work
+    await whdb.beginWork();
+    whfsFinishHandler().triggerReindexOnCommit(testFile.id);
+    await testFile.recycle();
+    const recyclePromise = whfsFinishHandler().waitForChangesIndexed();
+    await whdb.commitWork();
+
+    test.eqPartial({ deleted: [testFile.id], updated: [] }, await test.wait(() => recyclePromise, { annotation: "Waiting for recycled file to be removed from the index" }));
+  }
+
+  // STORY: triggerReindexOnCommit on a folder should not reindex its contents
+  {
+    await whdb.beginWork();
+    const testFolder = await rootFolder.createFolder("testfolder");
+    const testFile = await testFolder.createFile("testfile.txt");
+    const createPromise = whfsFinishHandler().waitForChangesIndexed();
+    await whdb.commitWork();
+    test.eqPartial({ deleted: [], updated: [testFolder.id, testFile.id].sort((a, b) => a - b) }, await test.wait(() => createPromise, { annotation: "Waiting for new folder and file to be indexed" }));
 
     await whdb.beginWork();
-    await testFile.recycle();
+    whfsFinishHandler().triggerReindexOnCommit(testFolder.id);
+    const reindexPromise = whfsFinishHandler().waitForChangesIndexed();
+    await whdb.commitWork();
+    test.eqPartial({ deleted: [], updated: [testFolder.id] }, await test.wait(() => reindexPromise, { annotation: "Waiting for folder to be reindexed" }));
+
+    await whdb.beginWork();
+    await testFolder.recycle();
     await whdb.commitWork();
   }
 
