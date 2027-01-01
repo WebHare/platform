@@ -16,6 +16,8 @@ For HareScript services, you can set `requirewhaccount="true"` to require users 
 to further require a specific permission. HareScript services also support setting a prefix (eg `RPC_`) helps prevent accidentally exporting callable services.
 Access checks aren't available for JavaScript services (yet).
 
+If users of such a service log in with an access token, that token needs the `system:sysop` or `platform:sysop` scope.
+
 For more information, please see https://www.webhare.dev/manuals/typescript/jsonrpc/
 
 ## Invoking a HareScript JSON/RPC service from JavaScript

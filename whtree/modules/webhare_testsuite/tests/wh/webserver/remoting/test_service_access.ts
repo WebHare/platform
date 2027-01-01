@@ -3,6 +3,7 @@
 import * as test from "@webhare/test-backend";
 import * as http from "node:http";
 import { type HSVMObject, loadlib } from "@webhare/harescript";
+import { createAPIToken } from "@mod-platform/js/auth/harescript";
 import { installTestModule } from "@mod-webhare_testsuite/js/config/testhelpers";
 
 const tempModule = "webhare_testsuite_temp";
@@ -12,10 +13,12 @@ const jsService = `${tempModule}/jsauth`;
 const checkOnlyService = `${tempModule}/checkonly`;
 
 const users: Record<string, { login: string; password: string }> = {};
+/** Access tokens of the sysop user, by scope */
+const tokens: Record<string, string> = {};
 let port = 0;
 
 /** Send a request without any normalization of the path (fetch and URL would remove the '..' parts) */
-async function rawRequest(path: string, method: string, { user, headers, websocket }: { user?: string; headers?: Record<string, string>; websocket?: boolean } = {}) {
+async function rawRequest(path: string, method: string, { user, token, headers, websocket }: { user?: string; token?: string; headers?: Record<string, string>; websocket?: boolean } = {}) {
   const auth = user ? `${users[user].login}:${users[user].password}` : undefined;
   return await new Promise<{ status: number; body: string }>((resolve, reject) => {
     const req = http.request({
@@ -24,6 +27,7 @@ async function rawRequest(path: string, method: string, { user, headers, websock
         ...websocket
           ? { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==" }
           : { "Content-Type": "application/json" },
+        ...token ? { Authorization: `Bearer ${token}` } : {},
         ...headers
       }
     }, res => {
@@ -50,6 +54,11 @@ async function setup() {
   }) as HSVMObject;
   for (const name of ["sysop", "lowpriv"])
     users[name] = { login: await testfw.GetUserLogin(name) as string, password: await testfw.GetUserPassword(name) as string };
+  const sysopId = await (await testfw.GetUserObject("sysop") as HSVMObject).$get("entityid") as number;
+  const wrdSchemaTag = await (await testfw.GetWRDSchema() as HSVMObject).$get("tag") as string;
+  for (const scope of ["system:sysop", "platform:sysop", "platform:wrd.export"])
+    tokens[scope] = (await createAPIToken(wrdSchemaTag, sysopId, "CI test_service_access", [scope], 1)).token;
+  tokens.unscoped = (await createAPIToken(wrdSchemaTag, sysopId, "CI test_service_access", [], 1)).token;
   port = (await testfw.GetLocalhostWebinterface() as { portnumber: number }).portnumber;
 
   await installTestModule(tempModule, {
@@ -179,6 +188,43 @@ async function testWebsockets() {
       test.assert([400, 401, 403, 404].includes((await rawRequest(path, "", { websocket: true, user })).status), path);
 }
 
+/** Most services only check the rights of the user, so they should refuse tokens that weren't meant for them. Even those of a sysop */
+async function testTokenScopes() {
+  async function getStatus(service: string, token: string, { viaUrl = false } = {}) {
+    const method = service === jsService ? "hello" : "logintest";
+    const result = await rawRequest(`/wh_services/${service}${viaUrl ? `?access_token=${encodeURIComponent(token)}` : ""}`, method, viaUrl ? {} : { token });
+    //wrd/sync doesn't support JSON-RPC, but only says so after accepting the login
+    return result.body.includes("transport jsonrpc is not accepted") ? 200 : result.status;
+  }
+
+  //Log in to WRD sync first: the webserver remembers that login and shouldn't reuse it for other services
+  const exportToken = tokens["platform:wrd.export"];
+  for (let i = 0; i < 2; ++i)
+    test.eq(200, await getStatus("wrd/sync", exportToken), "WRD sync should accept export tokens");
+
+  for (const service of [testService, jsService])
+    for (const viaUrl of [false, true]) {
+      test.eq(401, await getStatus(service, exportToken, { viaUrl }), service);
+      test.eq(401, await getStatus(service, tokens.unscoped, { viaUrl }), service);
+    }
+  test.eq(401, await getStatus("wrd/sync", tokens.unscoped));
+
+  for (const scope of ["system:sysop", "platform:sysop"])
+    for (const service of [testService, jsService, "wrd/sync"])
+      for (const viaUrl of [false, true])
+        test.eq(200, await getStatus(service, tokens[scope], { viaUrl }), `${service} with scope '${scope}'`);
+
+  const wsUrl = `/wh_services.whsock/${testService}/logintest.whsock`;
+  test.eq(401, (await rawRequest(wsUrl, "", { websocket: true, token: exportToken })).status);
+  test.eq(101, (await rawRequest(wsUrl, "", { websocket: true, token: tokens["platform:sysop"] })).status);
+
+  for (const service of [testService, jsService])
+    for (const path of getConfusingPaths(service)) {
+      const result = await rawRequest(path, service === jsService ? "hello" : "logintest", { token: exportToken });
+      test.assert([400, 401, 403, 404].includes(result.status), `Got status ${result.status} for '${path}'`);
+    }
+}
+
 test.runTests([
   setup,
   testNormalAccess,
@@ -187,4 +233,5 @@ test.runTests([
   testAmbiguousPaths,
   testCheckWithoutAccount,
   testWebsockets,
+  testTokenScopes,
 ]);

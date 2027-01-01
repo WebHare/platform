@@ -11,6 +11,8 @@ LOADLIB "mod::system/lib/configure.whlib";
 LOADLIB "mod::system/lib/logging.whlib";
 LOADLIB "mod::system/lib/remoting/client.whlib";
 
+LOADLIB "mod::wrd/lib/internal/userapi.whlib";
+
 
 PUBLIC RECORD FUNCTION GetWebHareConnectability(STRING url, STRING currenttoken)
 {
@@ -134,6 +136,15 @@ PUBLIC OBJECT FUNCTION OpenMarshalledWebHarePeer(RECORD marshallinfo)
                                     );
 }
 
+/** Check if a stored token may be good enough for the scopes we need. No scopes means we need sysop access
+    Only refuses tokens we know to be too limited and leaves the rest to the server, as older servers use other scopes (eg. 'webhare') */
+BOOLEAN FUNCTION HasNeededScope(RECORD token, STRING ARRAY scopes) {
+  IF(Length(scopes) > 0 AND NOT HasAcceptedTokenScope(scopes, STRING[]))
+    RETURN TRUE; //we don't need sysop access
+
+  RETURN NOT CellExists(token, "scopes") OR Length(token.scopes) != 1 OR token.scopes[0] != "platform:wrd.export";
+}
+
 PUBLIC OBJECT FUNCTION OpenWebHarePeer(OBJECT screen, STRING url, RECORD options DEFAULTSTO DEFAULT RECORD)
 {
   options := ValidateOptions([ scopes := STRING[]
@@ -155,7 +166,7 @@ PUBLIC OBJECT FUNCTION OpenWebHarePeer(OBJECT screen, STRING url, RECORD options
     IF(RecordExists(peer) AND RecordExists(peer.current_token))
       connectinfo := GetWebHareConnectability(url, peer.current_token.token);
 
-    IF(NOT RecordExists(connectinfo) OR NOT connectinfo.isloggedin OR connectinfo.expires < options.validuntil)
+    IF(NOT RecordExists(connectinfo) OR NOT connectinfo.isloggedin OR connectinfo.expires < options.validuntil OR NOT HasNeededScope(peer.current_token, options.scopes))
     {
       IF(screen->contexts->screen->RunScreen("mod::system/tolliumapps/commondialogs/webharepeers.xml#reauthserver",
                                               [ url := url,
@@ -165,7 +176,6 @@ PUBLIC OBJECT FUNCTION OpenWebHarePeer(OBJECT screen, STRING url, RECORD options
 
       CONTINUE; //retry peer selection
     }
-    //FIXME check our scopes are in that list
     RETURN NEW RemoteWebHareConnection(url, "", "bearer:" || peer.current_token.token);
   }
 }
@@ -221,7 +231,7 @@ PUBLIC RECORD ARRAY FUNCTION GetUserPeerList(OBJECT user)
     @cell options.scopes Required scopes
     @cell options.validuntil Required token validity until
     @return Connection result
-    @cell return.status "ok"/"neverconnected"/"cannotconnect"/"notloggedin"/"notenoughvalidity"
+    @cell return.status "ok"/"neverconnected"/"cannotconnect"/"notloggedin"/"notenoughvalidity"/"insufficientscopes"
     @cell(object #RemoteWebHareConnection) return.peer Peer
 */
 PUBLIC RECORD FUNCTION OpenUserWebHarePeer(OBJECT user, STRING url, RECORD options DEFAULTSTO DEFAULT RECORD)
@@ -253,8 +263,9 @@ PUBLIC RECORD FUNCTION OpenUserWebHarePeer(OBJECT user, STRING url, RECORD optio
     RETURN [ status := "notloggedin", peer := DEFAULT OBJECT ];
   IF (connectinfo.expires < options.validuntil)
     RETURN [ status := "notenoughvalidity", peer := DEFAULT OBJECT ];
+  IF (NOT HasNeededScope(peer.current_token, options.scopes))
+    RETURN [ status := "insufficientscopes", peer := DEFAULT OBJECT ];
 
-  //FIXME check our scopes are in that list
   RETURN
       [ status :=   "ok"
       , peer :=     NEW RemoteWebHareConnection(url, "", "bearer:" || peer.current_token.token)
