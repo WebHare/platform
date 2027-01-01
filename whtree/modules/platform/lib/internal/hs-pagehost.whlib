@@ -53,20 +53,19 @@ RECORD FUNCTION EncodeWebdesignResponse(OBJECT webdesign, BLOB content, RECORD A
   ];
 }
 
-PUBLIC RECORD FUNCTION RunStaticHarescriptPage(STRING hspageobjecttype, INTEGER targetid, INTEGER contentid) {
-  OBJECT webdesign := GetWebDesign(targetid, CELL[ contentobject := contentid != targetid ? OpenWHFSObject(contentid) : DEFAULT OBJECT]);
-
-  capturing_stream := CreateStream();
-  RedirectOutputTo(capturing_stream);
-  __pageinfo := CELL[...__pageinfo, pagefolder := GetDirectoryFromPath(Tokenize(hspageobjecttype,'#')[0])];
-
+MACRO RunStaticPageObject(STRING hspageobjecttype, OBJECT webdesign) {
   OBJECT pageobject := MakeObject(hspageobjecttype, webdesign->contentobject);
   pageobject->PrepareForPageConfig(webdesign);
   pageobject->PrepareForRendering(webdesign);
   webdesign->CallWithScope(PTR pageobject->RunBody(webdesign));
+}
 
-  RedirectOutputTo(0);
-  RETURN EncodeWebdesignResponse(webdesign, MakeBlobFromStream(capturing_stream), RECORD[]);
+PUBLIC RECORD FUNCTION RunStaticHarescriptPage(STRING hspageobjecttype, INTEGER targetid, INTEGER contentid) {
+  OBJECT webdesign := GetWebDesign(targetid, CELL[ contentobject := contentid != targetid ? OpenWHFSObject(contentid) : DEFAULT OBJECT]);
+
+  __pageinfo := CELL[...__pageinfo, pagefolder := GetDirectoryFromPath(Tokenize(hspageobjecttype,'#')[0])];
+
+  RETURN RunAndCaptureHSBody(webdesign, PTR RunStaticPageObject(hspageobjecttype, webdesign));
 }
 
 MACRO MockUsingClientInfo(RECORD clientinfo) {
@@ -93,6 +92,11 @@ MACRO MockUsingClientInfo(RECORD clientinfo) {
 }
 
 MACRO MySendWebFile(BLOB data) {
+  IF(Length(data) = 0 AND capturing_stream != 0) { //as in the webserver, an empty file sends what was already printed. AbortWithHTTPError relies on this
+    RedirectOutputTo(0);
+    data := MakeBlobFromStream(capturing_stream);
+    capturing_stream := 0;
+  }
   EM_Syscall("terminateHSVM", CELL[data, sendhttpheaders]);
 }
 
@@ -106,7 +110,8 @@ MACRO MyResetResponse() {
   }
 }
 
-/* Like GetPrintedAsBlob, but shares the stream through capturing_stream: ResetWebResponse has to replace it */
+/* Like GetPrintedAsBlob, but shares the stream through capturing_stream: ResetWebResponse has to replace it
+   and an empty SendWebFile has to send what was printed so far */
 BLOB FUNCTION CaptureOutput(MACRO PTR renderfunc) {
   INTEGER savecapturing := capturing_stream;
   capturing_stream := CreateStream();

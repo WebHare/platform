@@ -65,6 +65,16 @@ PUBLIC MACRO StartMacroTestPage() {
     CASE "!/page" {
       NEW StartMacroPage->RunPage();
     }
+    CASE "!/nocontent" {
+      AddHTTPHeader("Status", "204", FALSE);
+    }
+    CASE "!/notmodified" {
+      AbortWithHTTPError(304);
+    }
+    CASE "!/forbidden" {
+      Print("Not ");
+      AbortWithHTTPError(403, "Forbidden", [ htmlbody := "allowed" ]);
+    }
     CASE "!/request" {
       Print(EncodeJSON([ body := BlobToString(GetRequestBody())
                        , vars := (SELECT name, value, ispost, data := BlobToString(data) FROM GetAllWebVariables() ORDER BY name)

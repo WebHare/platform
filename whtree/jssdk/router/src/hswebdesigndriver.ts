@@ -1,5 +1,5 @@
 import { littyToString, rawLitty, type Litty } from "@webhare/litty";
-import { type WebResponse, createWebResponse } from "./response";
+import { type WebResponse, createWebResponse, nullBodyStatuses } from "./response";
 import type { ContentPageRequest, CPageRequest, PageBuildRequest } from "./siterequest";
 import { loadlib, type HSVMObject } from "@webhare/harescript";
 import { appendToArray, generateRandomId, parseTyped, toCamelCase, toCLocaleLowercase } from "@webhare/std";
@@ -175,7 +175,7 @@ export async function runHareScriptPage(contReq: ContentPageRequest, how:
     setupRequestFromResult(contReq, result);
     response = await contReq.buildWebPage(rawLitty(result.content)); //FIXME statuscode
   } else {
-    response = createWebResponse(result.sendfile, { status: statusCode });
+    response = createWebResponse(nullBodyStatuses.includes(statusCode) ? undefined : result.sendfile, { status: statusCode });
   }
 
   for (const header of result.headers)

@@ -235,6 +235,9 @@ PUBLIC OBJECT FUNCTION TestRouter(OBJECT webdesign) {
     CASE "reset" {
       RETURN NEW SimpleWebPage(PTR PrintAndResetResponse);
     }
+    CASE "redirect" {
+      Redirect("https://www.example.net/redirected");
+    }
   }
   RETURN NEW SimpleWebPage(PTR Print(`<p>Unknown test: ${EncodeHTML(GetWebVariable("test"))}</p>`));
 }

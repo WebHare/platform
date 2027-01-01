@@ -4,6 +4,8 @@ import { createContentPageRequest, type WebResponse } from "@webhare/router";
 import { coreWebHareRouter } from "@webhare/router/src/corerouter";
 import { captureJSPage } from "@mod-publisher/js/internal/capturejsdesign";
 import { IncomingWebRequest } from "@webhare/router/src/request";
+import { renderContentPage } from "@webhare/router/src/siterequest";
+import { CodeContext } from "@webhare/services/src/codecontexts";
 import { getTidLanguage } from "@webhare/gettid";
 import { parseDocAsXML } from "@mod-system/js/internal/generation/xmlhelpers";
 import { litty, littyToString } from "@webhare/litty";
@@ -294,6 +296,18 @@ async function testDynamicPage() {
     test.assert(!text.includes("Should be discarded"));
   }
 
+  { //Verify a router can redirect after a static HS page was rendered in the same code context (and so in the same HSVM)
+    const staticPage = await whfs.openFile("site::webhare_testsuite.testsitejs/testpages/staticpage.html");
+    const routerPage = await whfs.openFileOrFolder("site::webhare_testsuite.testsitejs/testpages/dynrouter");
+    await using context = new CodeContext("static page and redirect");
+    await context.run(async () => {
+      test.eq(/HTML CODE/, await (await renderContentPage(staticPage)).text());
+      const redirect = await renderContentPage(routerPage, { url: routerPage.link + "?test=redirect" });
+      test.eq(303, redirect.status);
+      test.eq("https://www.example.net/redirected", redirect.headers.get("location"));
+    });
+  }
+
   { //Verify HS RunPageWithContents in a TS design
     const testurl = backendConfig.backendURL + "tollium_todd.res/webhare_testsuite/tests/webdesign.shtml?type=RunPageWithContents";
     const fetchResult = await fetch(testurl);
@@ -342,6 +356,13 @@ async function testDynamicStartMacro() {
     const redirectResult = await fetch(link + "!/redirect", { redirect: "manual" });
     test.eq(303, redirectResult.status);
     test.eq(link + "?redirected=1", redirectResult.headers.get("location"));
+
+    test.eq(204, (await fetch(link + "!/nocontent")).status);
+    test.eq(304, (await fetch(link + "!/notmodified")).status);
+
+    const forbiddenResult = await fetch(link + "!/forbidden");
+    test.eq(403, forbiddenResult.status);
+    test.eq("Not allowed", await forbiddenResult.text());
 
     ////////////////////////////////////////////////////////////////
     // STORY: The macro can read all variables and the raw request body

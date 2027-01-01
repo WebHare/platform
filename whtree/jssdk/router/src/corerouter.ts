@@ -12,6 +12,7 @@ import { newWebRequestFromInfo } from "./request";
 import { isLitty, litty, littyToString } from "@webhare/litty";
 import { getTid } from "@webhare/gettid";
 import { runHareScriptPage, type HareScripErrorInfo } from "./hswebdesigndriver";
+import { nullBodyStatuses } from "./response";
 import { whfsType } from "@webhare/whfs";
 import { Timings, asServerTimingHeader } from "@mod-platform/js/logging/timings";
 import { getCodeContext } from "@webhare/services/src/codecontexts";
@@ -83,10 +84,7 @@ async function routeThroughHSWebserver(port: WebServerPort, request: WebRequest,
           newheaders.append(header, val);
     }
 
-  //A null body status is a status that is 101, 103, 204, 205, or 304.
-  //We may not send a body with those
-  const nullStatuses = [101, 103, 204, 205, 304];
-  return createWebResponse(nullStatuses.includes(result.statusCode) ? undefined : body, { status: result.statusCode, headers: newheaders });
+  return createWebResponse(nullBodyStatuses.includes(result.statusCode) ? undefined : body, { status: result.statusCode, headers: newheaders });
 }
 
 /* TODO Unsure if this should be a public API of @webhare/router or whether it should be part of the router at all. We risk
