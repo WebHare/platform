@@ -54,7 +54,8 @@ async function cleanup() {
   await runInWork(async () => {
     for (const row of [
       ...await listIssues(),
-      ...await listPlatformIssues("platform:runtimeissues.overflow")
+      ...await listPlatformIssues("platform:runtimeissues.overflow"),
+      ...await listPlatformIssues("platform:crypto.legacydecrypt")
     ])
       await wrd("system:config").delete("serverCheck", row.wrdId);
   });
@@ -239,6 +240,24 @@ async function testTypeLimit() {
   test.eq(1, (await listIssues(_ => _ === type)).filter(issue => issue.messageText === "Changed").length);
 }
 
+async function testLegacyDecrypt() {
+  const services = loadlib("mod::system/lib/services.whlib");
+  const algorithm = "SHA-1,BLOWFISH+CBC,8";
+  const scope = "webhare_testsuite:legacydecrypt";
+
+  //Invalid data and data using the current algorithm shouldn't be reported
+  test.eq("", await services.DecryptForThisServer(scope, "invalid", { fallback: "" }));
+  test.eq("modern", await services.DecryptForThisServer(scope, await services.EncryptForThisServer(scope, "modern")));
+  await flushReports();
+  test.eq([], await listPlatformIssues("platform:crypto.legacydecrypt"));
+
+  test.eq("legacy", await services.DecryptForThisServer(scope, await services.EncryptForThisServer(scope, "legacy", { algorithm })));
+  await flushReports();
+  const issues = await listPlatformIssues("platform:crypto.legacydecrypt");
+  test.eqPartial([{ metadata: { scope }, wrdClosed: null }], issues);
+  test.eq(90 * day, issues[0].expires!.epochMilliseconds - issues[0].lastSeen!.epochMilliseconds);
+}
+
 test.runTests([
   cleanup,
   testReporting,
@@ -246,5 +265,6 @@ test.runTests([
   testDismiss,
   testExpiry,
   testMessages,
-  testTypeLimit
+  testTypeLimit,
+  testLegacyDecrypt
 ]);
