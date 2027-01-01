@@ -614,29 +614,31 @@ export async function exportRTDAsCompoundDocument(rtd: RichTextDocument, { recur
     let htmlText = `<table class="${className ? encodeEntities(className, "attribute") + " " : ""}wh-rtd__table">`;
     if (table.caption)
       htmlText += `<caption class="wh-rtd__tablecaption">${encodeEntities(table.caption, 'xhtml')}</caption>`;
-    for (const colGroup of table.colGroups) {
+    if (table.colGroups.length) {
+      //Readers of this format (the importer above, HareScript, the editor) only support one <colgroup>, so merge them to keep all widths
+      //In HTML a <colgroup> without <col>s still covers one column, so it needs a <col> to keep the widths after it in place
+      const cols = table.colGroups.length === 1 ? table.colGroups[0].cols : table.colGroups.flatMap(({ cols: groupCols }) => groupCols.length ? groupCols : [{ width: 0 }]);
       htmlText += `<colgroup class="wh-tableeditor-colgroup">`;
-      for (const col of colGroup.cols) {
+      for (const col of cols)
         htmlText += `<col${col.width ? ` style="width: ${col.width}px;"` : ""}/>`;
-      }
       htmlText += `</colgroup>`;
-      htmlText += `<tbody>`;
-      for (const rowGroup of table.rowGroups) {
-        for (const row of rowGroup.rows) {
-          htmlText += `<tr>`;
-          for (const cell of row.cells) {
-            const tagName = cell.scope === "col" ? "th" : "td";
-            htmlText += `<${tagName} class="${cell.className ? encodeEntities(cell.className, "attribute") + " " : ""}wh-rtd__tablecell"`;
-            if (cell.scope)
-              htmlText += ` scope="${cell.scope}"`;
-            if (cell.colSpan && cell.colSpan > 1)
-              htmlText += ` colspan="${cell.colSpan}"`;
-            if (cell.rowSpan && cell.rowSpan > 1)
-              htmlText += ` rowspan="${cell.rowSpan}"`;
-            htmlText += `>${await buildBlocks(cell.cellItems)}</${tagName}>`;
-          }
-          htmlText += `</tr>`;
+    }
+    htmlText += `<tbody>`;
+    for (const rowGroup of table.rowGroups) {
+      for (const row of rowGroup.rows) {
+        htmlText += `<tr>`;
+        for (const cell of row.cells) {
+          const tagName = cell.scope === "col" ? "th" : "td";
+          htmlText += `<${tagName} class="${cell.className ? encodeEntities(cell.className, "attribute") + " " : ""}wh-rtd__tablecell"`;
+          if (cell.scope)
+            htmlText += ` scope="${cell.scope}"`;
+          if (cell.colSpan && cell.colSpan > 1)
+            htmlText += ` colspan="${cell.colSpan}"`;
+          if (cell.rowSpan && cell.rowSpan > 1)
+            htmlText += ` rowspan="${cell.rowSpan}"`;
+          htmlText += `>${await buildBlocks(cell.cellItems)}</${tagName}>`;
         }
+        htmlText += `</tr>`;
       }
     }
     htmlText += `</tbody></table>`;
