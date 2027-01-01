@@ -2411,16 +2411,7 @@ class WRDDBMoneyValue extends WRDAttributeValueBase<Money | string, Money, Money
   matchesValue(value: Money, cv: WRDDBMoneyConditions): boolean {
     if (cv.condition === "in" || cv.condition === "mentionsany")
       return cv.value.some(v => Money.cmp(value, v) === 0);
-    const cmpres = Money.cmp(value, cv.value);
-    switch (cv.condition) {
-      case "=": return cmpres === 0;
-      case "mentions": return cmpres === 0;
-      case ">=": return cmpres >= 0;
-      case "<=": return cmpres <= 0;
-      case "<": return cmpres < 0;
-      case ">": return cmpres > 0;
-      case "!=": return cmpres !== 0;
-    }
+    return cmp(Money.cmp(value, cv.value), cv.condition === "mentions" ? "=" : cv.condition, 0); //Money.cmp also accepts strings
   }
 
   addToQuery<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, cv: WRDDBMoneyConditions): AddToQueryResponse<O> {
