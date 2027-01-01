@@ -78,7 +78,7 @@ function createSelectMap<S extends SchemaTypeDefinition, T extends keyof S & str
     }
     accessors.push({ field, accessor: getAccessor(type, attrrec, parentAttrMap) as AnyWRDAccessor });
   }
-  accessors.sort((a, b) => cmp(a.accessor.attr.id, b.accessor.attr.id) ?? cmp(a.field, b.field));
+  accessors.sort((a, b) => cmp(a.accessor.attr.id, b.accessor.attr.id) || cmp(a.field, b.field));
   const accpos = new Map(accessors.map((a, idx) => [a.field, idx]));
   addAccessorPositions(map, accpos);
   return { accessors, map };
