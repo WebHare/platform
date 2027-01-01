@@ -12,7 +12,7 @@ PUBLIC RECORD FUNCTION VerifyGoogleReCaptchaResponse(RECORD provider, STRING res
 
   OBJECT browser := NEW WebBrowser;
   IF(NOT browser->PostWebPage("https://www.google.com/recaptcha/api/siteverify", postvars, "")) {
-    LogError("socialite:recaptcha", "Unexpected response from siteverify", [ error := "UNEXPECTED-SITEVERIFY-RESPONSE", secret := provider.privatekey, response := response, status := browser->GetHTTPStatus() ]);
+    LogError("socialite:recaptcha", "Unexpected response from siteverify", [ error := "UNEXPECTED-SITEVERIFY-RESPONSE", response := response, status := browser->GetHTTPStatus() ]);
     THROW NEW Exception("Unexpected response from siteverify");
   }
 
