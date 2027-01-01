@@ -35,7 +35,8 @@ export function elements<T extends xmldom.Element | Element>(collection: xmldom.
   return items;
 }
 
-function parseXSList(input: string | null): string[] {
+/** Split a whitespace separated list, eg. an xs:list or a class attribute */
+export function parseXSList(input: string | null): string[] {
   if (!input)
     return [];
 
