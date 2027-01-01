@@ -1,0 +1,78 @@
+<?wh
+/* Reporting runtime issues. mod::system/lib/services.whlib depends on this library, so keep its dependencies minimal: it
+   can't load WRD or checks.whlib.
+
+   The TypeScript implementation is in @webhare/services/src/runtimeissues.ts. Keep the limits in sync */
+
+LOADLIB "wh::adhoccache.whlib";
+LOADLIB "wh::ipc.whlib";
+
+LOADLIB "mod::system/lib/logging.whlib";
+LOADLIB "mod::system/lib/internal/ratelimit.whlib";
+
+/* These limits apply to all VMs in this process together, as they're stored in the adhoc cache */
+
+/// Send the same issue at most once per this interval
+CONSTANT INTEGER repeatinterval := 10 * 60 * 1000;
+/// Send at most this many reports per minute, for all issues together
+CONSTANT INTEGER maxperminute := 60;
+
+BOOLEAN FUNCTION MaySend(RECORD issue) {
+  RECORD cachekey := CELL[ kind := "platform:runtimeissue", issue.type, issue.metadata ];
+  IF(RecordExists(LookupAdhocCached(cachekey)))
+    RETURN FALSE; //repeats don't count towards the shared limit
+  IF(NOT __CheckRateLimit([ type := "platform:runtimeissues" ], maxperminute, 60 * 1000).accepted)
+    RETURN FALSE; //not remembered, so it can still be sent in the next minute
+
+  //When an issue is dismissed or expires, the next report must go through immediately so it's reopened
+  StoreAdhocCached(cachekey, [ ttl := repeatinterval, value := TRUE, eventmasks := [ "platform:runtimeissueclosed" ] ]);
+  RETURN TRUE;
+}
+
+/** @short Report a problem discovered at runtime
+    @long For problems that periodic checks can't find. The issue is shown in the dashboard and by `wh check` until it's dismissed
+          or hasn't been seen for a while.
+
+          Returns immediately, never throws and ignores any open work: the report survives a rollback. It's cheap enough to call
+          every time the problem occurs, repeated reports are dropped.
+
+          The type and metadata identify the issue: never put anything in there that's unique to a request or can be chosen by a
+          visitor, such as URLs, IP addresses or timestamps.
+    @param issue Issue to report
+    @cell(string) issue.type Issue type, a module scoped name
+    @cell(record) issue.metadata Identifies this issue, together with the type
+    @cell(string) issue.message_text Message text
+    @cell(record) issue.message_tid Translatable message (tid, params), instead of message_text
+    @cell(boolean) issue.is_critical Is this a critical issue?
+    @cell(record) issue.jump_to Jump instruction to an application which can provide more information
+    @cell(string array) issue.scopes Special scopes (gdpr, policy)
+    @cell(integer) issue.expire_after_days Close the issue if it hasn't been seen for this many days. Defaults to 30
+    @topic modules/services
+    @public
+    @loadlib mod::system/lib/checks.whlib
+*/
+PUBLIC MACRO ReportRuntimeIssue(RECORD issue) {
+  TRY {
+    issue := ValidateOptions(
+        [ type := ""
+        , metadata := DEFAULT RECORD
+        , message_text := ""
+        , message_tid := DEFAULT RECORD
+        , is_critical := FALSE
+        , jump_to := DEFAULT RECORD
+        , scopes := STRING[]
+        , expire_after_days := 0
+        ], issue, [ required := [ "type" ] ]);
+
+    IF(NOT MaySend(issue))
+      RETURN;
+
+    //Checked after the limits, so this error is limited too
+    IF(issue.type NOT LIKE "?*:?*" OR (issue.message_text = "" AND NOT RecordExists(issue.message_tid)))
+      THROW NEW Exception(`Runtime issue '${issue.type}' needs a module scoped type and a message`);
+
+    BroadcastEvent("platform:runtimeissue", issue);
+  } CATCH(OBJECT e) {
+    LogHarescriptException(e);
+  }
+}

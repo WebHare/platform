@@ -7,6 +7,7 @@ LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/logging.whlib";
 LOADLIB "mod::system/lib/internal/dbschema.whlib";
 LOADLIB "mod::system/lib/internal/whconfig.whlib";
+LOADLIB "mod::system/lib/internal/checks/runtimeissues.whlib" EXPORT ReportRuntimeIssue;
 
 LOADLIB "mod::wrd/lib/api.whlib";
 
