@@ -1,74 +1,24 @@
-/* @recommendedimport: import * as browser from 'dompack/extra/browser';
+import { getBrowser } from "@webhare/dompack/src/browser";
 
-   Identify devices for the purpose of analytics/tracing
-   NOT a library for feature detection!
+export { parseUserAgent, type UserAgentInfo } from "@webhare/dompack/src/browser";
 
-   Based on Mootools.Browser
-*/
-/* eslint no-useless-escape: off */
-
-type Platform = "windows" | "ios" | "webos" | "android" | "linux" | "mac" | "other";
-
-export type UserAgentInfo =
-  {
-    name: string;
-    version: number;
-    platform: Platform;
-    device: "desktop" | "mobile" | "tablet" | "";
-  };
-
-export function parseUserAgent(ua: string): UserAgentInfo {
-  ua = ua.toLowerCase();
-
-  // chrome is included in the edge UA, so need to check for edge first, before checking if it's chrome.
-  // safari is included in the miuibrowser UA, so need to check for miuibrowser first, before checking if it's safari.
-  let UA: RegExpMatchArray | null = ua.match(/(edge|miuibrowser)[\s\/:]([\w\d\.]+)/);
-  if (!UA)
-    UA = ua.match(/(opera|ie|firefox|chrome|trident|crios|version)[\s\/:]([\w\d\.]+)?.*?(safari|(?:rv[\s\/:]|version[\s\/:])([\w\d\.]+)|$)/);
-  if (!UA) { //try ios 11.4.1
-    UA = ua.match(/; cpu os ([\d]+)/);
-    if (UA)
-      UA = ['', 'safari', UA[1]];
-  }
-  if (!UA)
-    UA = ['', 'unknown', "0"];
-
-  if (UA[1] === 'trident') {
-    UA[1] = 'ie';
-    if (UA[4]) UA[2] = UA[4];
-  } else if (UA[1] === 'crios') {
-    UA[1] = 'chrome';
-  }
-
-  let platform = ua.match(/ip(?:ad|od|hone)/) ? 'ios' : (ua.match(/(?:webos|android)/) || ua.match(/mac|win|linux/) || ['other'])[0];
-  if (platform === 'win') platform = 'windows';
-
-  const ret: UserAgentInfo =
-  {
-    name: (UA[1] === 'version') ? UA[3] : UA[1],
-    version: parseInt((UA[1] === 'opera' && UA[4]) ? UA[4] : UA[2]),
-    platform: platform as Platform,
-    device: ua.match(/ipad/) ? 'tablet' : ['ios', 'webos', 'android'].includes(platform) ? 'mobile' : ['mac', 'windows', 'linux'].includes(platform) ? 'desktop' : ''
-  };
-
-  return ret;
-}
-
-//module.exports =
-const browser = parseUserAgent(globalThis.navigator?.userAgent || "");
-
+/** @deprecated Use getBrowser().name from \@webhare/dompack */
 export function getName() {
-  return browser.name;
+  return getBrowser().name;
 }
+/** @deprecated Use getBrowser().version from \@webhare/dompack */
 export function getVersion() {
-  return browser.version;
+  return getBrowser().version;
 }
+/** @deprecated Use getBrowser().platform from \@webhare/dompack */
 export function getPlatform() {
-  return browser.platform;
+  return getBrowser().platform;
 }
+/** @deprecated Use getBrowser().device from \@webhare/dompack */
 export function getDevice() {
-  return browser.device;
+  return getBrowser().device;
 }
+/** @deprecated Use getBrowser().triplet from \@webhare/dompack */
 export function getTriplet() {
-  return browser.platform + '-' + browser.name + '-' + browser.version;
+  return getBrowser().triplet;
 }
