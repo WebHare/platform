@@ -64,24 +64,25 @@ type RunPageResult = RunPageResultCommon & (RunPageResultContent | RunPageResult
 async function getVariables(webRequest: WebRequest) {
   const vars: Array<{
     name: string;
+    /** Empty for files, hs-pagehost.whlib fills it */
     value: string;
+    data: WebHareBlob;
+    filename: string;
     ispost: boolean;
   }> = [];
 
   const url = new URL(webRequest.url);
   for (const [key, value] of url.searchParams.entries())
-    vars.push({ name: key, value, ispost: false });
+    vars.push({ name: key, value, data: WebHareBlob.from(value), filename: "", ispost: false });
 
   const ctype = webRequest.headers.get("content-type");
   if (ctype?.includes("application/x-www-form-urlencoded") || ctype?.includes("multipart/form-data")) {
     const formdata = await webRequest.formData();
     for (const [key, value] of formdata.entries()) {
-      if (typeof value === "string") {
-        vars.push({ name: key, value, ispost: true });
-      } else {
-        //FIXME files
-        // vars.push({ name: key, value: "" });
-      }
+      if (typeof value === "string")
+        vars.push({ name: key, value, data: WebHareBlob.from(value), filename: "", ispost: true });
+      else
+        vars.push({ name: key, value: "", data: await WebHareBlob.fromBlob(value), filename: value.name, ispost: true });
     }
   }
   return vars;

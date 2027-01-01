@@ -1,5 +1,6 @@
 ﻿<?wh
 
+LOADLIB "wh::crypto.whlib";
 LOADLIB "wh::files.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
@@ -79,6 +80,14 @@ PUBLIC MACRO StartMacroTestPage() {
       Print(EncodeJSON([ body := BlobToString(GetRequestBody())
                        , vars := (SELECT name, value, ispost, data := BlobToString(data) FROM GetAllWebVariables() ORDER BY name)
                        , length := GetWebVariableLength("b")
+                       ]));
+    }
+    CASE "!/upload" {
+      Print(EncodeJSON([ vars := (SELECT name, value := Left(value, 10), valuelength := Length(value), filename, ispost, hash := EncodeBase16(GetHashForBlob(data, "SHA-256")) FROM GetAllWebVariables() ORDER BY name)
+                       , value := GetWebVariable("text")
+                       , filename := GetWebVariableFilename("text")
+                       , content := BlobToString(GetWebBlobVariable("text"))
+                       , length := GetWebVariableLength("big")
                        ]));
     }
     CASE "!/teapot" {

@@ -376,6 +376,32 @@ async function testJSBackedURLs() {
   }, await fetchresult.json());
 }
 
+async function testFormData() {
+  async function parse(body: BodyInit, headers?: Record<string, string>) {
+    const req = new Request("https://www.example.net/", { method: "POST", body, headers });
+    return await new IncomingWebRequest(req.url, { method: "POST", headers: req.headers, body: await req.arrayBuffer() }).formData();
+  }
+
+  //All files must be there as soon as formData() returns, in the original order
+  const tosubmit = new FormData;
+  tosubmit.append("nofile", new File([], "")); //this is what browsers send if no file is selected
+  tosubmit.append("files", new File([Buffer.alloc(1_000_000, "x")], "1.txt"));
+  tosubmit.append("field", "value");
+  tosubmit.append("files", new File(["second"], "2.txt"));
+  const result = await parse(tosubmit);
+  test.eq(
+    [["nofile", "", 0], ["files", "1.txt", 1_000_000], ["field", "value"], ["files", "2.txt", 6]],
+    [...result.entries()].map(([name, value]) => typeof value === "string" ? [name, value] : [name, value.name, value.size]));
+
+  //Large text fields must not be truncated
+  const largefield = new FormData;
+  largefield.append("large", "x".repeat(3_000_000));
+  test.eq(3_000_000, ((await parse(largefield)).get("large") as string).length);
+
+  //Broken requests should be reported to the caller
+  await test.throws(/Unexpected end of multipart data/, parse('--B\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\n\r\nabc', { "content-type": "multipart/form-data; boundary=B" }));
+}
+
 async function testNonVhost() {
   //Test with non-vhosted IP addresses. These require different URL calculations
   const directLocalhost = await test.createWebServer({ hostname: "localhost" });
@@ -426,6 +452,7 @@ async function testRequestSeparation() {
 test.runTests([
   testRouterAPIs,
   testWebRequest,
+  testFormData,
   testWebResponse,
   testEphemeralEndpoints,
   testHSWebserver,

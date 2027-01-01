@@ -17,6 +17,7 @@ import { getTestSiteJS } from "@mod-webhare_testsuite/js/wts-backend.ts";
 import { openSite } from "@webhare/whfs";
 import { beginWork, commitWork, runInWork } from "@webhare/whdb";
 import { getAssetBase } from "@webhare/env";
+import { createHash } from "node:crypto";
 
 async function verifyMarkdownResponse(markdowndoc: whfs.WHFSObject, response: WebResponse) {
   const doc = parseDocAsXML(await response.text(), "text/html", { rewriteHTML: true });
@@ -375,6 +376,29 @@ async function testDynamicStartMacro() {
 
     const bodyResult = await fetch(link + "!/request", { method: "POST", body: "<x>\u20AC</x>", headers: { "content-type": "text/xml" } });
     test.eq({ body: "<x>\u20AC</x>", vars: [], length: 0 }, await bodyResult.json());
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: The macro receives uploaded files
+    const bigFile = Buffer.alloc(200_000, "0123456789");
+    const upload = new FormData;
+    upload.append("big", new File([bigFile], "big.bin"));
+    upload.append("empty", new File([], "")); //this is what browsers send if no file is selected
+    upload.append("field", "a field");
+    upload.append("text", new File(["text \u20AC"], "t\u00E9st.txt", { type: "text/plain" }));
+    const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex").toUpperCase();
+    const uploadResult = await fetch(link + "!/upload", { method: "POST", body: upload });
+    test.eq({
+      vars: [
+        { name: "big", value: "0123456789", valuelength: 4096, filename: "big.bin", ispost: true, hash: hash(bigFile) },
+        { name: "empty", value: "", valuelength: 0, filename: "", ispost: true, hash: hash("") },
+        { name: "field", value: "a field", valuelength: 7, filename: "", ispost: true, hash: hash("a field") },
+        { name: "text", value: "text \u20AC", valuelength: 8, filename: "t\u00E9st.txt", ispost: true, hash: hash("text \u20AC") }
+      ],
+      value: "text \u20AC",
+      filename: "t\u00E9st.txt",
+      content: "text \u20AC",
+      length: 200_000
+    }, await uploadResult.json());
 
     ////////////////////////////////////////////////////////////////
     // STORY: The macro can run a page that does use the webdesign

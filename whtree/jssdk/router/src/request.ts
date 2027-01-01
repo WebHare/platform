@@ -250,24 +250,33 @@ export class IncomingWebRequest implements WebRequest {
 
     if (ctype?.includes("multipart/form-data"))
       return new Promise<FormData>((resolve, reject) => {
-        const busboy = new Busboy({ headers: { "content-type": this.headers.get("content-type") || '' } });
-        const formData = new FormData();
-        busboy.on("field", (fieldname, val) => {
-          formData.append(fieldname, val);
+        const busboy = new Busboy({
+          headers: { "content-type": this.headers.get("content-type") || '' },
+          limits: { fieldSize: Infinity } //by default fields are silently truncated at 1 MiB
         });
-        busboy.on("file", (fieldname, file, filename, encoding, mimetype): void =>
-          void (async function () {
+        const entries: Array<Promise<{ name: string; value: string | File }>> = []; //in the order of the request body
+        busboy.on("field", (name, value) => {
+          entries.push(Promise.resolve({ name, value }));
+        });
+        busboy.on("file", (name, file, filename, encoding, mimetype) => {
+          const entry = (async () => {
             const chunks: Uint8Array<ArrayBuffer>[] = [];
             for await (const chunk of file)
               chunks.push(chunk);
-            formData.append(fieldname, new File(chunks, filename, { type: mimetype }));
-          })());
-        busboy.on("finish", () => {
-          resolve(formData);
+            return { name, value: new File(chunks, filename || "", { type: mimetype }) }; //filename is undefined if no file was selected
+          })();
+          entry.catch(reject); //'finish' may never follow if reading a file fails
+          entries.push(entry);
         });
-        busboy.on("error", (err: string) => {
-          throw new Error(err);
+        busboy.on("finish", () => { //we may still be reading the files at this point
+          Promise.all(entries).then(list => {
+            const formData = new FormData();
+            for (const { name, value } of list)
+              formData.append(name, value);
+            resolve(formData);
+          }).catch(reject);
         });
+        busboy.on("error", reject);
         busboy.end(this.__body ? Buffer.from(this.__body) : undefined);
       });
 

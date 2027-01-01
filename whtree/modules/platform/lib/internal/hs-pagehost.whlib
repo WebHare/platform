@@ -69,8 +69,10 @@ PUBLIC RECORD FUNCTION RunStaticHarescriptPage(STRING hspageobjecttype, INTEGER 
 }
 
 MACRO MockUsingClientInfo(RECORD clientinfo) {
+  //as in the webserver, the value of an uploaded file is the start of its contents
+  RECORD ARRAY webvars := SELECT name, value := value ?? BlobToString(data, 4096), data, filename, ispost FROM clientinfo.vars;
   MockSHTMLContext( CELL[
-    variables := clientinfo.vars,
+    variables := webvars,
     headers := clientinfo.headers,
     requesturl := clientinfo.url,
     requestmethod := clientinfo.method,
@@ -86,7 +88,7 @@ MACRO MockUsingClientInfo(RECORD clientinfo) {
     sendwebfile := PTR MySendWebFile,
     clientinfo.requestbody
   ]);
-  webvarcache := SELECT name, value, data := StringToBlob(value), filename := "", ispost FROM clientinfo.vars;
+  webvarcache := webvars;
   downloaded_webvarcache := TRUE;
   ProcessMockedWHDebugVariables();
 }
