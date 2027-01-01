@@ -32,6 +32,7 @@ INTEGER ARRAY FUNCTION GetIndexedWHFSObjectsForFolder(INTEGER folderid)
     @cell(integer) to_reindex.id WHFS object id
     @cell(boolean) to_reindex.isfolder Set this flag to indicate the object is a folder
     @cell(boolean) to_reindex.isdelete Set this flag to indicate the object is deleted or recycled
+    @cell(boolean) to_reindex.recursive Set to FALSE to reindex only a folder itself and not its contents (optional, defaults to TRUE)
     @cell(boolean) options.refresh Refresh the indices after updating (defaults to TRUE)
 */
 PUBLIC MACRO ReindexWHFSChanges(RECORD ARRAY to_reindex, RECORD options DEFAULTSTO DEFAULT RECORD)
@@ -53,7 +54,7 @@ PUBLIC MACRO ReindexWHFSChanges(RECORD ARRAY to_reindex, RECORD options DEFAULTS
   INTEGER ARRAY to_update, to_delete;
   FOREVERY (RECORD obj FROM to_reindex)
   {
-    IF (obj.isfolder AND options.recursive)
+    IF (obj.isfolder AND options.recursive AND (NOT CellExists(obj, "recursive") OR obj.recursive))
     {
       // This will re-index the folder object contents recursively
       FOREVERY (INTEGER subobjid FROM GetIndexedWHFSObjectsForFolder(obj.id))
