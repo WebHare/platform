@@ -3,12 +3,15 @@
 import { getTid } from "@webhare/gettid";
 import { defaultDateTime } from "@webhare/hscompat";
 import type { CheckResult } from "@webhare/services";
-import { convertFlexibleInstantToDate, isDate, stdTypeOf, stringify, type FlexibleInstant } from "@webhare/std";
+import { convertFlexibleInstantToDate, getUTF8Length, isDate, limitUTF8Length, stdTypeOf, stringify, type FlexibleInstant } from "@webhare/std";
 import { runInWork } from "@webhare/whdb";
 import { wrd } from "@webhare/wrd";
 
+/** Maximum length (bytes) of a WRD free attribute */
+const maxMessageLength = 4096;
+
 /** An issue with all its properties set, as we store it */
-type NormalizedIssue = {
+export type NormalizedIssue = {
   type: string;
   metadata: object | null;
   messageText: string;
@@ -18,24 +21,35 @@ type NormalizedIssue = {
   scopes: NonNullable<CheckResult["scopes"]>;
 };
 
-type StoredIssue = Awaited<ReturnType<typeof listStoredIssues>>[number];
+export type StoredIssue = Awaited<ReturnType<typeof listStoredIssues>>[number];
 
-function getConfigSchema() {
+export function getConfigSchema() {
   return wrd("system:config");
 }
 
 /** Get the current time in the precision the database stores */
-function getStorableNow() {
+export function getStorableNow() {
   return Temporal.Instant.fromEpochMilliseconds(Date.now());
 }
 
-async function listStoredIssues(task: string) {
-  const issues = await getConfigSchema().query("serverCheck")
+/** List the issues of a task, including closed ones
+    @param task - Task managing the issues, empty for runtime issues
+    @param type - Only list issues of this type
+*/
+export async function listStoredIssues(task: string, type?: string) {
+  let query = getConfigSchema().query("serverCheck")
     .select(["wrdId", "type", "metadata", "messageText", "messageTid", "wrdClosed", "isCritical", "jumpTo"])
     .where("checkTask", "=", task)
-    .historyMode("all")
-    .execute();
+    .historyMode("all");
+  if (type !== undefined)
+    query = query.where("type", "=", type);
+
+  const issues = await query.execute();
   return issues.map(issue => ({ ...issue, metadata: normalizeJSON(issue.metadata), jumpTo: normalizeJSON(issue.jumpTo) }));
+}
+
+function limitMessage(text: string): string {
+  return getUTF8Length(text) > maxMessageLength ? limitUTF8Length(text, maxMessageLength - getUTF8Length("…")) + "…" : text;
 }
 
 /** Convert values in issue metadata to what we'd get for issues stored by HareScript, so both have the same identity
@@ -57,14 +71,14 @@ function normalizeJSON<T>(value: T): T {
   return normalize(value) as T;
 }
 
-function normalizeIssue(issue: CheckResult): NormalizedIssue {
+export function normalizeIssue(issue: CheckResult): NormalizedIssue {
   //HareScript always sets both messageText and messageTid
   const messageTid = "messageTid" in issue && issue.messageTid ? { tid: issue.messageTid.tid, params: issue.messageTid.params ?? [] } : null;
   const messageText = "messageText" in issue && issue.messageText || (messageTid ? getTid(messageTid.tid, messageTid.params, { langCode: "en" }) : "");
   return {
     type: issue.type,
     metadata: normalizeJSON(issue.metadata ?? null),
-    messageText,
+    messageText: limitMessage(messageText),
     messageTid,
     isCritical: issue.isCritical ?? false,
     jumpTo: normalizeJSON(issue.jumpTo ?? null),
@@ -78,17 +92,19 @@ function isSameJSON(lhs: object | null, rhs: object | null): boolean {
 }
 
 /** Get a key identifying an issue: its type and metadata */
-function getIssueKey(issue: Pick<NormalizedIssue, "type" | "metadata">): string {
+export function getIssueKey(issue: Pick<NormalizedIssue, "type" | "metadata">): string {
   return stringify({ type: issue.type, metadata: issue.metadata }, { stable: true, typed: true });
 }
 
 /** Create, update or reopen an issue. Does nothing if it's already open and didn't change. Requires open work
     @param current - The stored version of this issue, if any
     @param issue - Issue to store
-    @param task - Task managing the issue
+    @param task - Task managing the issue, empty for runtime issues
     @param now - Current time
+    @param extraFields - Additional fields to store if the issue is created, updated or reopened
+    @returns True if anything was stored
 */
-async function storeIssue(current: StoredIssue | undefined, issue: NormalizedIssue, task: string, now: Temporal.Instant): Promise<void> {
+export async function storeIssue(current: StoredIssue | undefined, issue: NormalizedIssue, task: string, now: Temporal.Instant, extraFields?: { lastSeen: Temporal.Instant; expires: Temporal.Instant }): Promise<boolean> {
   const isOpen = Boolean(current && !current.wrdClosed);
 
   //We assume something like scopes won't change without the message changing
@@ -97,10 +113,10 @@ async function storeIssue(current: StoredIssue | undefined, issue: NormalizedIss
     && isSameJSON(current.messageTid, issue.messageTid)
     && isSameJSON(current.jumpTo, issue.jumpTo)
     && current.isCritical === issue.isCritical)
-    return;
+    return false;
 
   const configSchema = getConfigSchema();
-  const fields = { ...issue, checkTask: task, wrdClosed: null };
+  const fields = { ...issue, ...extraFields, checkTask: task, wrdClosed: null };
 
   let issueId = current?.wrdId;
   if (issueId)
@@ -115,10 +131,11 @@ async function storeIssue(current: StoredIssue | undefined, issue: NormalizedIss
     messageTid: issue.messageTid,
     wrdCreated: now
   });
+  return true;
 }
 
 /** Close an issue because it's no longer seen. Requires open work */
-async function stopIssue(issueId: number, now: Temporal.Instant): Promise<void> {
+export async function stopIssue(issueId: number, now: Temporal.Instant): Promise<void> {
   const configSchema = getConfigSchema();
   await configSchema.update("serverCheck", issueId, { wrdClosed: now });
   await configSchema.insert("serverCheckHistory", { wrdLeftEntity: issueId, event: "stop", wrdCreated: now });
@@ -129,6 +146,9 @@ async function stopIssue(issueId: number, now: Temporal.Instant): Promise<void> 
     @param issues - All current issues. If an issue (type and metadata) is listed more than once, only the first one is used
 */
 export async function updateCheckStatus(task: string, issues: CheckResult[]): Promise<void> {
+  if (!task) //an empty task identifies runtime issues
+    throw new Error("UpdateCheckStatus requires a task name");
+
   const normalizedIssues = issues.map(normalizeIssue);
   const badIssue = normalizedIssues.findIndex(issue => !issue.messageText);
   if (badIssue >= 0)

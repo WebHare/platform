@@ -25,6 +25,7 @@ PUBLIC RECORD ARRAY FUNCTION GetCurrentCheckIssues(RECORD options DEFAULTSTO DEF
     , scopes := STRING[]
     , since := DEFAULT DATETIME
     , stopped := DEFAULT DATETIME
+    , last_seen := DEFAULT DATETIME
     , jump_to := DEFAULT RECORD
     , snoozed_until := DEFAULT DATETIME
     ];
@@ -74,10 +75,10 @@ PUBLIC RECORD ARRAY FUNCTION GetCurrentCheckIssues(RECORD options DEFAULTSTO DEF
 
   RECORD ARRAY dbissues;
   OBJECT serverchecktype := OpenWRDSchema("system:config")->GetType('server_check');
-  IF(ObjectExists(serverchecktype) AND serverchecktype->HasAttribute("is_critical"))
+  IF(ObjectExists(serverchecktype) AND serverchecktype->HasAttribute("last_seen"))
   {
     dbissues := serverchecktype->RunQuery(
-        [ outputcolumns := CELL[ "type", "check_task", "metadata", "message_text", "message_tid", "jump_to", "snoozed_until", "wrd_id", since := "wrd_creationdate", "scopes", stopped := "wrd_limitdate", "is_critical" ]
+        [ outputcolumns := CELL[ "type", "check_task", "metadata", "message_text", "message_tid", "jump_to", "snoozed_until", "wrd_id", since := "wrd_creationdate", "scopes", stopped := "wrd_limitdate", "is_critical", "last_seen" ]
         , historymode := options.withhistory ? "all" : "now"
         ]);
 
