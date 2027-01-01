@@ -40,6 +40,7 @@ LOADLIB "mod::tollium/lib/internal/types.whlib";
 LOADLIB "mod::tollium/lib/todd/internal/communication.whlib";
 
 LOADLIB "mod::wrd/lib/api.whlib";
+LOADLIB "mod::wrd/lib/internal/pages/authpages.whlib";
 LOADLIB "mod::wrd/lib/pages.whlib";
 LOADLIB "mod::wrd/lib/internal/auth/oidc.whlib";
 
@@ -930,6 +931,8 @@ PUBLIC OBJECT FUNCTION TolliumPortalRouter(OBJECT webdesign) {
       /* TODO: should we still require this siteprofile option or just check if you have a loginpage= ?
                it's a bit double but also I'm not sure if we want to keep loginpage= and if it shouldn't
                be wrdauth or somewhere configuration (much easier to disable in case of problems) */
+      IF(NOT ObjectExists(currentuser)) //the custom login page won't see what was posted to us, so start a requested login method (eg. by a link from an identity provider) here
+        HandleLoginMethodRequest(webdesign, (SELECT tag := type || ":" || tag FROM config.loginmethods));
       currentuser := authplugin->RequireLoggedinUser(); //is expected to redirect as the user is not logged in
     } ELSE { //use our 'embeded' auth page
       //FIXME convert to callback? as we ONLY need to retrieve images if rendering the login page

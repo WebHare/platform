@@ -189,17 +189,33 @@ PUBLIC STATIC OBJECTTYPE LoginForm EXTEND Formbase <
   }
 >;
 
-PUBLIC OBJECT FUNCTION GetLoginPage(OBJECT webdesign, RECORD options) {
-  IF(IsRequestPost()) {
-    STRING loginmethod := GetWebVariable("wrdauth_loginmethod");
-    RECORD method := SELECT * FROM options.loginmethods WHERE tag = loginmethod;
-    STRING landing := UpdateURLVariables(GetRequestURL(), CELL[wrdauth_loginmethod := ""]);
-    IF(NOT RecordExists(method))
-      Redirect(landing);
+/** Start the external login selected by submitting a wrdauth_loginmethod. Redirects, so it only returns if this isn't such a request
+    @param webdesign Webdesign
+    @param loginmethods Available login methods. Hidden login methods can be started too
+    @cell(string) loginmethods.tag Type and tag of the login method, eg. 'oidc:MYPROVIDER'
+*/
+PUBLIC MACRO HandleLoginMethodRequest(OBJECT webdesign, RECORD ARRAY loginmethods) {
+  IF(NOT IsRequestPost())
+    RETURN;
 
-    STRING ARRAY toks := Tokenize(loginmethod,':');
-    ExecuteSubmitInstruction(webdesign->GetWRDAuthPlugin()->GenerateLoginRequest(toks[0], toks[1], landing));
-  }
+  STRING loginmethod := GetWebVariable("wrdauth_loginmethod");
+  IF(loginmethod = "")
+    RETURN;
+
+  RECORD method := SELECT * FROM loginmethods WHERE tag = loginmethod;
+  //Return to the host the visitor used. On ports without virtual hosting GetRequestURL has the host of the base URL
+  STRING landing := UpdateURLVariables(GetClientRequestURL(), CELL[wrdauth_loginmethod := ""]);
+  IF(NOT RecordExists(method))
+    Redirect(landing);
+
+  STRING ARRAY toks := Tokenize(loginmethod,':');
+  ExecuteSubmitInstruction(webdesign->GetWRDAuthPlugin()->GenerateLoginRequest(toks[0], toks[1], landing));
+}
+
+PUBLIC OBJECT FUNCTION GetLoginPage(OBJECT webdesign, RECORD options) {
+  HandleLoginMethodRequest(webdesign, options.loginmethods);
+  IF(IsRequestPost()) //not a login method we know how to start
+    Redirect(UpdateURLVariables(GetClientRequestURL(), CELL[wrdauth_loginmethod := ""]));
 
   OBJECT loginform := webdesign->OpenForm("platform:authpages#login");
   webdesign->isstandardcontentpage := TRUE;
@@ -207,7 +223,7 @@ PUBLIC OBJECT FUNCTION GetLoginPage(OBJECT webdesign, RECORD options) {
 
   //TODO: extract loginmethods from WRD instead of requiring an option.  we can do this as soon as siteprofile <loginmethods> is dropped
   RECORD wittyvars := [ ...webdesign->GetWRDAuthPlugin()->GetWRDAuthRouterWittyData(GetWRDPagesCleanURL())
-                      , loginmethods := (SELECT action := UpdateURLVariables(GetRequestURL(), CELL["wrdauth_loginmethod" := tag])
+                      , loginmethods := (SELECT action := UpdateURLVariables(GetClientRequestURL(), CELL["wrdauth_loginmethod" := tag])
                                               , title
                                               , icon
                                               , formid := "sso" || #loginmethods

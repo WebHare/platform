@@ -441,6 +441,55 @@ async function verifyLoginReturnURL() {
   }
 }
 
+async function verifyLoginMethodWithCustomLoginPage() {
+  const testsite = await test.getTestSiteJS();
+  const portalURL = testsite.webRoot + "portal1-oidc/customloginpage/";
+  const schemaSP = wrd<WRDSchemaLike["wrd:testschema"]>("webhare_testsuite:oidc-sp");
+
+  async function getRedirect(loginMethod?: string) {
+    const response = await fetch(portalURL, {
+      redirect: "manual",
+      ...loginMethod !== undefined ? { method: "POST", body: new URLSearchParams({ wrdauth_loginmethod: loginMethod }) } : {}
+    });
+    const location = response.headers.get("location");
+    test.assert(location, `Expected a redirect, got status ${response.status}`);
+    return new URL(location, portalURL);
+  }
+
+  //STORY: a portal with usewrdauthloginpage sends us to its login page
+  const loginPage = await getRedirect();
+  test.eq("/.wrd/auth/gologin", loginPage.pathname);
+
+  async function startsProviderLogin(tag: string) {
+    const authorize = await getRedirect(`oidc:${tag}`);
+    if (authorize.searchParams.get("client_id") !== clientId)
+      return false;
+
+    const session = await getServerSession("system:oauth2", authorize.searchParams.get("state")!);
+    test.eq(portalURL, (session?.user_data as { redirect: string }).redirect);
+    return true;
+  }
+
+  //STORY: ... but directly starts a login method posted to it
+  await test.wait(() => startsProviderLogin("TESTFW_OIDC_SP")); //wait, as the portal configuration is cached
+
+  //STORY: ... even if that method is hidden. This needs its own provider, a cached configuration might still have an existing one as visible
+  const hiddenProvider = await runInWork(() => schemaSP.insert("wrdauthServer", {
+    isIdp: true,
+    wrdTag: "TESTFW_OIDC_SP_HIDDEN",
+    wrdTitle: "OIDC self sp (hidden)",
+    metadataUrl: testsite.webRoot + ".well-known/openid-configuration",
+    clientId,
+    clientSigning: { type: "client_secret", secret: clientSecret },
+    visibility: "hidden"
+  }));
+  await test.wait(() => startsProviderLogin("TESTFW_OIDC_SP_HIDDEN"));
+  await runInWork(() => schemaSP.delete("wrdauthServer", hiddenProvider));
+
+  //STORY: unknown methods just get us back to the portal
+  test.eq(portalURL, (await getRedirect("oidc:NOSUCHPROVIDER")).toString());
+}
+
 async function verifyAsOpenIDSP() {
   const starttest = new Date();
   const testsite = await test.getTestSiteJS();
@@ -696,6 +745,7 @@ test.runTests([
   verifyRoutes_TSClient,
   verifyOpenIDClient,
   verifyLoginReturnURL,
+  verifyLoginMethodWithCustomLoginPage,
   verifyAsOpenIDSP,
   verifyCustomOpenIDFlow,
   testUserAutoCreation,
