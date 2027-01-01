@@ -84,8 +84,11 @@ MACRO MockUsingClientInfo(RECORD clientinfo) {
     binding := 0,
     //callbacks
     resetresponse := PTR MyResetResponse,
-    sendwebfile := PTR MySendWebFile
+    sendwebfile := PTR MySendWebFile,
+    clientinfo.requestbody
   ]);
+  webvarcache := SELECT name, value, data := StringToBlob(value), filename := "", ispost FROM clientinfo.vars;
+  downloaded_webvarcache := TRUE;
   ProcessMockedWHDebugVariables();
 }
 

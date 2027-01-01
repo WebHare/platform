@@ -65,6 +65,12 @@ PUBLIC MACRO StartMacroTestPage() {
     CASE "!/page" {
       NEW StartMacroPage->RunPage();
     }
+    CASE "!/request" {
+      Print(EncodeJSON([ body := BlobToString(GetRequestBody())
+                       , vars := (SELECT name, value, ispost, data := BlobToString(data) FROM GetAllWebVariables() ORDER BY name)
+                       , length := GetWebVariableLength("b")
+                       ]));
+    }
     CASE "!/teapot" {
       AddHTTPHeader("Status", "418", FALSE);
       Print("I'm a teapot");

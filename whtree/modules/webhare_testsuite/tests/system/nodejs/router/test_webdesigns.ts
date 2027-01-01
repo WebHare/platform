@@ -344,6 +344,18 @@ async function testDynamicStartMacro() {
     test.eq(link + "?redirected=1", redirectResult.headers.get("location"));
 
     ////////////////////////////////////////////////////////////////
+    // STORY: The macro can read all variables and the raw request body
+    const varsResult = await fetch(link + "!/request?a=1", { method: "POST", body: new URLSearchParams({ b: "post" }) });
+    test.eq({
+      body: "b=post",
+      vars: [{ name: "a", value: "1", ispost: false, data: "1" }, { name: "b", value: "post", ispost: true, data: "post" }],
+      length: 4
+    }, await varsResult.json());
+
+    const bodyResult = await fetch(link + "!/request", { method: "POST", body: "<x>\u20AC</x>", headers: { "content-type": "text/xml" } });
+    test.eq({ body: "<x>\u20AC</x>", vars: [], length: 0 }, await bodyResult.json());
+
+    ////////////////////////////////////////////////////////////////
     // STORY: The macro can run a page that does use the webdesign
     for (const reset of ["", "1"]) {
       const pageText: string = await (await fetch(link + "!/page?reset=" + reset)).text();
