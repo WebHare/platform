@@ -6,6 +6,16 @@
   <jstest name="testappbar-jsonrpc" file="testappbar.ts">
     <arg value="jsonrpc" />
   </jstest>
+  <jstest name="testunload-websocket" file="testunload.ts">
+    <arg value="websocket" />
+  </jstest>
+  <jstest name="testunload-websocket-retry" file="testunload.ts">
+    <arg value="websocket" />
+    <arg value="rejectbatch" />
+  </jstest>
+  <jstest name="testunload-jsonrpc" file="testunload.ts">
+    <arg value="jsonrpc" />
+  </jstest>
   <jstest file="testappstart.ts" />
   <jstest name="testlinkprotocol-websocket" file="testlinkprotocol.ts">
     <arg value="websocket" />
