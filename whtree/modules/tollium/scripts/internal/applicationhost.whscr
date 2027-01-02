@@ -16,7 +16,10 @@ BOOLEAN sent_initial_message;
 // Callback for initial message (will be sent with response of app start service)
 MACRO SendInitialMessage(RECORD data)
 {
-  parentlink->SendMessage([ type := "appstart", data := data ]);
+  //The user is for the application starter (which reports it to the tollium:apps service), not for the browser
+  RECORD authrec := GetAuthenticationRecord();
+  RECORD user := CellExists(authrec, "tollium") ? authrec.tollium.user : DEFAULT RECORD;
+  parentlink->SendMessage([ type := "appstart", data := data, user := user ]);
   sent_initial_message := TRUE;
 }
 

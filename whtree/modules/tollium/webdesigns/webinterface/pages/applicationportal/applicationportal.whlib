@@ -202,6 +202,12 @@ PUBLIC RECORD FUNCTION GetApplicationPortalConfig(INTEGER fileid)
 }
 
 
+/// The frontend id the shell sends with its calls (see shell.ts)
+STRING FUNCTION GetFrontendIdOption(RECORD options)
+{
+  RETURN CellExists(options, "frontendid") AND TypeID(options.frontendid) = TypeID(STRING) ? options.frontendid : "";
+}
+
 PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
   PUBLIC STRING title;
   //Root for assets that should remain as static as possible, even without allow jscache
@@ -512,17 +518,42 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
     RETURN CELL[ appname, parameters, inapppath];
   }
 
-  //Get user specific event groups.
-  STRING ARRAY FUNCTION GetEventGroups()
+  /** Register this page's frontend with the tollium:apps service, which pushes shell messages (eg. notifications and
+      menu refreshes) and the status of its applications to it
+      @param frontendid Frontend id the shell got with the page
+      @param anonymous Register a frontend without a logged in user, which only gets the status of its applications.
+             For portals without login
+      @return The frontend link for the shell to connect to, a record with a 'linkid' cell. A non-existing record
+              when not logged in (and not anonymous), as the shell settings are also sent to the login screen, or when
+              the service refused or couldn't register the frontend. The shell then runs without a link (and registers
+              again later), so starting applications and loading the shell settings don't depend on the service */
+  RECORD FUNCTION RegisterFrontend(STRING frontendid, BOOLEAN anonymous DEFAULTSTO FALSE)
   {
-    IF(NOT ObjectExists(this->currentuser)) //the shell settings are also sent to the login screen, which mustn't learn any groups
-      RETURN STRING[];
+    IF(frontendid NOT LIKE "?*")
+      RETURN DEFAULT RECORD;
 
-    STRING ARRAY groups := [ GetBroadcastAllTarget() ];
-    STRING groupname := this->currentuser->GetBroadcastTarget(); //ADDME use impersonated or our user ?
-    IF (groupname != "")
-      INSERT groupname INTO groups AT END;
-    RETURN groups;
+    STRING userkey := ObjectExists(this->currentuser) ? this->currentuser->GetBroadcastTarget() : ""; //ADDME use impersonated or our user ?
+    IF (userkey = "" AND NOT anonymous)
+      RETURN DEFAULT RECORD;
+
+    OBJECT service;
+    TRY
+    {
+      service := WaitForPromise(OpenWebHareService("tollium:apps"));
+      STRING ARRAY groups := userkey != "" ? [ GetBroadcastAllTarget(), userkey ] : STRING[];
+      RECORD result := WaitForPromise(service->RegisterFrontend(frontendid, userkey, groups));
+      RETURN CELL[ result.linkid ];
+    }
+    CATCH (OBJECT e)
+    {
+      LogHarescriptException(e);
+      RETURN DEFAULT RECORD;
+    }
+    FINALLY
+    {
+      IF (ObjectExists(service))
+        service->CloseService();
+    }
   }
 
   PUBLIC RECORD ARRAY FUNCTION GetApplications()
@@ -682,14 +713,14 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
         ];
   }
 
-  RECORD FUNCTION GetCurrentShellSettings()
+  RECORD FUNCTION GetCurrentShellSettings(STRING frontendid)
   {
     BOOLEAN issysop := ObjectExists(this->currentuser) AND this->currentuser->HasRight("system:sysop");
     BOOLEAN issupervisor := issysop OR (ObjectExists(this->currentuser) AND this->currentuser->HasRight("system:supervisor"));
 
     RECORD portalsettings :=
             [ lang := GetTidLanguage()
-            , eventgroups := this->GetEventGroups()
+            , frontendlink := this->RegisterFrontend(frontendid, NOT ObjectExists(this->wrdauthplugin))
             , now := FormatISO8601Datetime(GetCurrentDatetime(), "day", "milliseconds")
             , apps := this->GetAppMenu()
             , newsitems := this->GetNewsItems()
@@ -736,7 +767,7 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
   PUBLIC RECORD FUNCTION WDS_GetCurrentShellSettings(RECORD options)
   {
     this->SetupPortal();
-    RETURN this->GetCurrentShellSettings();
+    RETURN this->GetCurrentShellSettings(GetFrontendIdOption(options));
   }
 
   PUBLIC RECORD FUNCTION WDS_StartPortal(RECORD options) {
@@ -752,7 +783,7 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
       RECORD ARRAY loginmethods := SELECT *, title := GetTid(tid) FROM this->config.loginmethods;
       RETURN CELL[
         isloggedin := FALSE,
-        settings := this->GetCurrentShellSettings(),
+        settings := this->GetCurrentShellSettings(GetFrontendIdOption(options)),
         loginconfig := CELL[
           loginmethods,
           this->config.passwordlogin,
@@ -762,7 +793,7 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
       ];
     } ELSE {
       RETURN [ isloggedin := TRUE
-            , settings := this->GetCurrentShellSettings()
+            , settings := this->GetCurrentShellSettings(GetFrontendIdOption(options))
             ];
     }
   }
@@ -860,7 +891,17 @@ PUBLIC STATIC OBJECTTYPE TolliumInterfacePage EXTEND WebPageBase <
         invoke.lang := app.supportedlanguages[0];
     }
 
-    RETURN BootApp(app, invoke);
+    //The application starter sends the status of the application (eg. that it crashed) over the frontend's link
+    RECORD frontendlink := this->RegisterFrontend(options.frontendid, NOT ObjectExists(this->wrdauthplugin));
+    RECORD result := BootApp(app, invoke);
+    IF (CellExists(result, "status") AND result.status = "ok")
+    {
+      IF (CellExists(result, "linkid"))
+        DELETE CELL linkid FROM result;
+      IF (RecordExists(frontendlink))
+        INSERT CELL linkid := frontendlink.linkid INTO result;
+    }
+    RETURN result;
   }
 
   ///Execute an action through the portal

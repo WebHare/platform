@@ -49,7 +49,6 @@ export interface TSAppInvoke {
 /** The response for the browser's StartApp call, as gotApplication in application.tsx expects it */
 export interface TSAppStartResponse {
   status: "ok";
-  linkid: string;
   frontendid: string;
   appid: string;
   appdata: {
@@ -165,7 +164,6 @@ export class TolliumTSApp {
 
   private readonly dispatcher: LinkDispatcher;
   private readonly appLink: LinkEndpoint;
-  private readonly metaLink: LinkEndpoint;
   private readonly windows = new Map<string, TolliumWindow>();
   private instructions: ToddInstruction[] = [];
   private replies: number[] = [];
@@ -190,16 +188,14 @@ export class TolliumTSApp {
     this.context = new CodeContext("tollium:tsapp", { app: invoke.app, appId });
     this.context.setScopedResource(appResourceKey, this);
 
-    //The meta link carries status messages about the application. We don't send any yet, but the browser closes the
-    //application when both links are gone
-    this.metaLink = dispatcher.createEndpoint(`${dispatcher.portId}/meta`, invoke.frontendid, linkTimeoutMs);
+    //The portal returns the frontend's shell link (from the tollium:apps service) for status messages about the
+    //application. The application host sends the message that the application ended over it (see reportAppEnded)
     this.appLink = dispatcher.createEndpoint(`${dispatcher.portId}/app`, invoke.frontendid, linkTimeoutMs);
     this.appLink.onMessage = (data, seqnr) => {
       //Handle messages one at a time, in order, even if the application's handlers are asynchronous
       this.messageQueue = this.messageQueue.then(() => this.context.run(() => this.handleMessage(data as unknown as ToddRequest, seqnr))).catch(e => this.fail(e));
     };
     this.appLink.onTimeout = () => this.close();
-    this.metaLink.onTimeout = () => this.close();
 
     this.queueInstruction({ instr: "init", whsid: this.appLink.linkId, lang: this.lang });
   }
@@ -330,7 +326,6 @@ export class TolliumTSApp {
       return;
     this.closed = true;
     this.appLink.close();
-    this.metaLink.close();
     this.dispatcher.close();
     //Only report the end once the context's disposers are done: the host closes the worker then. Don't wait forever for
     //a disposer that never settles, or the worker would never be closed
@@ -396,7 +391,6 @@ export class TolliumTSApp {
     this.responsePending = false;
     return {
       status: "ok",
-      linkid: this.metaLink.linkId,
       frontendid: this.appLink.frontendId,
       appid: this.appId,
       appdata: { type: "appstart", data: this.appLink.getInitialMessage() as unknown as IPCMarshallableRecord }

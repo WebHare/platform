@@ -657,7 +657,6 @@
       <text tid="timestarted">Start time</text>
       <text tid="title">Users</text>
       <text tid="total_appcount">Number of applications</text>
-      <text tid="total_appmemory">Memory usage</text>
       <text tid="total_onlineusers">Online users</text>
       <text tid="username">User name</text>
       <textgroup gid="menus">   <!-- monitor.users.menus -->

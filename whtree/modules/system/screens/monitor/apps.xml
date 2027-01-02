@@ -51,7 +51,6 @@
               <column name="usercount" type="integer" width="10x" align="right" />  <!-- amount of users -->
               <column name="runcount" type="integer" width="10x" align="right" />  <!-- amount of times the app is running (at the moment each instance get's it's own session) -->
 
-              <!-- <column name="appmemory" type="text"    width="12x" align="right" /> -->
             </list>
           </cell>
           <cell spacers="left right">
@@ -82,7 +81,6 @@
 
               <!-- column name="typename" type="text" -->
 
-              <!-- <column name="memusage" type="text" width="15x" align="right" /> -->
               <column name="browser" type="text" width="2pr" />
             </list>
           </cell>

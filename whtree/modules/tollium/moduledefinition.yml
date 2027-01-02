@@ -12,3 +12,7 @@ managedServices:
   tsapphost: # Hosts TypeScript Tollium applications (<application onstart=...>), one worker per application
     script: js/internal/tolliumapps/apphost.ts
     run: on-demand
+
+backendServices:
+  apps: # tracks the open backend shells (frontends) and pushes messages to them
+    onCreateController: js/internal/tolliumapps/service.ts#createTolliumAppsService
