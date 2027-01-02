@@ -95,11 +95,15 @@ function encodeEntities(str: string, html: boolean) {
   return s;
 }
 
+function decodeCodePoint(code: number) {
+  return code <= 0x10FFFF ? String.fromCodePoint(code) : "\uFFFD"; //fromCodePoint throws on codes outside the Unicode range
+}
+
 function decodeEntities(str: string, html: boolean) {
   if (html)
     str = str.replace(/<br *\/?>/g, "\n");
 
-  str = str.replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(dec))
+  str = str.replace(/&#(\d+);/g, (_, dec) => decodeCodePoint(Number(dec)))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')

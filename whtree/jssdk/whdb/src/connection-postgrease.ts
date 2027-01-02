@@ -46,7 +46,8 @@ export const codecRegistry = new CodecRegistry([
   MoneyTypeArray,
 ]);
 
-// Don't have a WHDBPgClient object when calling this function, so use this version instad of the meta.ts one
+/* Can't be shared with getPGType in metadata.ts: that one needs a PostgresPoolClient, but we're still configuring the raw
+   connection that such a client will use. We also need the typarray, to register the array type */
 async function getPGTypeRaw(pg: PGConnection, schema: string, type: string): Promise<{ oid: number; typname: string; typarray: number } | null> {
   const result = await pg.query(`
     SELECT t.oid, t.typname, t.typarray

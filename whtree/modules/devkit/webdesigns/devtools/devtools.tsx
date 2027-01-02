@@ -8,6 +8,7 @@ import * as dompack from '@webhare/dompack';
 import * as bundlewatcher from "./bundlewatcher/bundlewatcher";
 import { getToolsSocketPromise, toolssocketdefer } from "./support/connection";
 import type { ValidationMessageWithType } from "@mod-platform/js/devsupport/validation";
+import { formatValidationMessage } from "@mod-platform/js/devsupport/messages";
 import { debugFlags } from "@webhare/env";
 import { ToolbarWidget } from "./toolbar/widget";
 import { getToolsOrigin } from "./support/dtsupport";
@@ -85,10 +86,6 @@ function setInfoNode(data: { wait?: string; messages?: ValidationMessageWithType
   } else {
     infonode.textContent = data.wait || '';
   }
-}
-
-function formatValidationMessage(msg: ValidationMessageWithType): string {
-  return `${msg.resourcename}:${msg.line}:${msg.col}: ${msg.type[0].toUpperCase()}${msg.type.substring(1)}: ${msg.message}`;
 }
 
 function handleAssetPackStatus(newPacks: bundlewatcher.SocketBundleStatus[]) {

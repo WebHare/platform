@@ -2,6 +2,7 @@ import { isAbsoluteResource, resolveResource } from "@webhare/services";
 import { addModule, type ModuleQualifiedName } from "@webhare/services/src/naming";
 import type { ModDefYML } from "@webhare/services/src/moduledefparser";
 import type { GenerateContext } from "./shared";
+import { compare } from "@webhare/std";
 
 /** Behavior hints for MCP clients, as defined by the MCP ToolAnnotations */
 export type MCPToolAnnotations = {
@@ -73,18 +74,13 @@ export type MCPExtract = {
   skills: MCPSkillDescriptor[];
 };
 
-/** Compare strings by code unit, so the order doesn't depend on a locale */
-function compareCodeUnits(a: string, b: string) {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
 /** Collect the instructions modules contribute to MCP servers (mcpInstructions), ordered by module name and then by key so
     the text a server returns is stable between requests and installations */
 export function collectMCPInstructions(moduleDefs: Array<Pick<ModDefYML, "module" | "mcpInstructions">>): MCPInstructionsDescriptor[] {
   const instructions: MCPInstructionsDescriptor[] = [];
 
-  for (const mod of moduleDefs.toSorted((a, b) => compareCodeUnits(a.module, b.module)))
-    for (const [key, contribution] of Object.entries(mod.mcpInstructions || {}).sort((a, b) => compareCodeUnits(a[0], b[0]))) {
+  for (const mod of moduleDefs.toSorted((a, b) => compare(a.module, b.module)))
+    for (const [key, contribution] of Object.entries(mod.mcpInstructions || {}).sort((a, b) => compare(a[0], b[0]))) {
       if (!Array.isArray(contribution?.addToServers) || typeof contribution.instructions !== "string" || !contribution.instructions.trim())
         continue; //invalid declaration, the moduledefinition validation reports it
 
@@ -119,8 +115,8 @@ export function resolveSkillPath(base: string, path: string): string | null {
     skills with the same name on a server, the server offers the first valid one (see getOfferedSkills) */
 export function collectMCPSkills(moduleDefs: Array<Pick<ModDefYML, "module" | "mcpSkills" | "baseResourcePath">>): MCPSkillDescriptor[] {
   const skills: MCPSkillDescriptor[] = [];
-  for (const mod of moduleDefs.toSorted((a, b) => compareCodeUnits(a.module, b.module)))
-    for (const [key, skill] of Object.entries(mod.mcpSkills || {}).sort((a, b) => compareCodeUnits(a[0], b[0]))) {
+  for (const mod of moduleDefs.toSorted((a, b) => compare(a.module, b.module)))
+    for (const [key, skill] of Object.entries(mod.mcpSkills || {}).sort((a, b) => compare(a[0], b[0]))) {
       const path = typeof skill?.path === "string" && skill.path ? resolveSkillPath(mod.baseResourcePath, skill.path) : null;
       if (!Array.isArray(skill?.addToServers) || !path)
         continue; //invalid declaration, the moduledefinition validation reports it

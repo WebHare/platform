@@ -1,17 +1,10 @@
-import { getRepoInfo } from '@mod-devkit/lib/internal/deploy/git';
+import { getRepoInfo, shortLogMessage } from '@mod-devkit/lib/internal/deploy/git';
 import process from 'node:process';
 import { Gitlab } from '@gitbeaker/rest';
 import { runCli } from "@webhare/cli";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getAutomergeConfig } from '@mod-devkit/lib/internal/deploy/devsupport';
-
-function shortLogMessage(text: string) {
-  text = text.split('\n')[0];
-  if (text.length > 50)
-    text = text.slice(0, 50) + '…';
-  return text;
-}
 
 runCli({
   flags: {

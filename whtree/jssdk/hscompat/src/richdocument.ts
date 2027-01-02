@@ -1,11 +1,11 @@
 import { WebHareBlob } from "@webhare/services/src/webhareblob.ts";
 import { RichTextDocument, type RTDInlineItem, type RTDSourceBlock, rtdTextStyles, type RTDInlineItems, isValidRTDClassName, type RTDBlock, rtdBlockDefaultClass, type RTDParagraphType, rtdParagraphTypes, type RTDListItems, rtdListTypes, type RTDAnonymousParagraph, type RTDParagraph, type RTDList, type RTDBaseInlineImageItem, type RTDBaseLink, type RTDImageFloat, type RTDBaseTable, type RTDBaseTableCell } from "@webhare/services/src/richdocument";
 import { buildInstance, type Instance } from "@webhare/services/src/instance";
-import { generateRandomId, isTruthy, nameToSnakeCase, throwError, toSnakeCase, typedEntries } from "@webhare/std";
+import { generateRandomId, nameToSnakeCase, throwError, toSnakeCase, typedEntries } from "@webhare/std";
 import { describeWHFSType } from "@webhare/whfs/src/describe";
 import type { WHFSTypeMember } from "@webhare/whfs/src/contenttypes";
 import { Node, type Element } from "@xmldom/xmldom";
-import { elements, parseDocAsXML } from "@mod-system/js/internal/generation/xmlhelpers";
+import { elements, parseDocAsXML, parseXSList } from "@mod-system/js/internal/generation/xmlhelpers";
 import { IntExtLink } from "@webhare/services/src/intextlink";
 import { ResourceDescriptor, isPlaceholderFileName } from "@webhare/services/src/descriptor";
 import { CompoundDocument } from "@webhare/services/src/compound-document";
@@ -65,13 +65,6 @@ export function groupByLink(items: RTDInlineItems): Array<(RTDBaseLink<"inMemory
     }
   }
   return blocks;
-}
-
-function parseXSList(input: string | null): string[] {
-  if (!input)
-    return [];
-
-  return input.replaceAll(/\s+/g, ' ').split(' ').filter(isTruthy);
 }
 
 async function rebuildInstanceDataFromHSStructure(members: WHFSTypeMember[], data: Record<string, unknown>) {
@@ -154,7 +147,9 @@ function isHTMLUnrepresentableChar(curch: number) {
     || (curch >= 128 && curch <= 159);
 }
 
-// Entity encoder that mimics the way RTD's are returned by the editor
+/* Entity encoder that mimics the way RTD's are returned by the editor. Don't replace this with encodeString from
+   @webhare/std: the result is stored, and any difference with how the editor and HareScript encode a document would make
+   it look modified when it isn't */
 function encodeEntities(str: string, mode: "attribute" | "xhtml") {
   /* differences from @webhare/std version:
      - <br/> instead of <br> for xml encoding
@@ -512,6 +507,12 @@ export async function exportAsHareScriptRTD(rtd: RichTextDocument): Promise<Hare
  * @param options - Options
  * @param options.recurse - If true, recursively encode embedded widgets. This is usually needed when sending the data off to a HareScript API, but our encoders (WHFS/WRD) will recurse by themselves
 */
+/* This walks through the blocks and inline items much like renderRTD in @webhare/services does, but they can't share
+   code. We write the storage format, which has to stay readable for HareScript, older versions and the editor: widgets
+   and images are references (data-instanceid and cid:), internal links are x-richdoclink: urls, blocks keep their own
+   tag and class, and empty paragraphs get a 'bogus' br. renderRTD writes HTML for visitors: widgets are rendered, images
+   are resized, links are resolved, and the RTD type decides on tags, classes and allowed styles. Nearly every step
+   differs, so a change to the public HTML must not end up in stored documents through shared code */
 export async function exportRTDAsCompoundDocument(rtd: RichTextDocument, { recurse } = { recurse: true }): Promise<CompoundDocument> {
   const instancemapping = rtd["__instanceIds"];
   const imagemapping = rtd["__imageIds"];

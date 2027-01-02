@@ -1,4 +1,5 @@
 import { compare, isDate, Money, type ComparableType } from "@webhare/std";
+import { binarySearchImpl } from "@webhare/std/src/collections";
 import { defaultDateTime } from "./datetime";
 
 export { compare, type ComparableType }; //for backwards compatibility - some external modules directly take compare from @webhare/hscompat/src/algorithms
@@ -67,44 +68,20 @@ function binaryRecordSearchImpl<
   S extends (string extends K ? Any : Pick<T, K & keyof T>),
   K extends (UnknownNonNullish extends T ? keyof S : string extends keyof T ? keyof S : keyof T)
 >(searchin: readonly T[], searchrecord: Readonly<S | T>, keys: K[], upper_bound: boolean): { found: boolean; position: number } {
-
-  let first = 0;
-  let len = searchin.length;
-  let found = false;
-
-  const cmpbound = upper_bound ? 1 : 0;
-  let unsorted_cmp = 0; // if this is non-0 and cmp is this value, we have an unsorted list
-  while (len > 0) {
-    const half = Math.floor(len / 2);
-    const middle = first + half;
-    const cmp = groupCompare(searchin[middle], searchrecord, keys, middle);
-    if (cmp === 0) {
-      found = true;
-      unsorted_cmp = upper_bound ? -1 : 1;
-    } else if (cmp === unsorted_cmp)
-      throw new Error(`The provided array was not properly sorted!`);
-
-    if (cmp < cmpbound) {
-      first = middle + 1;
-      len -= half;
-      --len;
-    } else {
-      len = half;
-    }
-  }
-  return { found, position: first };
+  const { present, index } = binarySearchImpl((element: T) => groupCompare(element, searchrecord, keys, searchin), searchin, searchrecord, upper_bound);
+  return { found: present, position: index };
 }
 
 function groupCompare<
   T extends (string extends K ? Any : { [P in K]: ComparableType }),
   S extends (string extends K ? Any : Pick<T, K & keyof T>),
   K extends (UnknownNonNullish extends T ? keyof S : string extends keyof T ? keyof S : keyof T)
->(searchin: Readonly<T>, searchrecord: Readonly<S | T>, keys: Array<K & keyof T>, idx: number) {
+>(searchin: Readonly<T>, searchrecord: Readonly<S | T>, keys: Array<K & keyof T>, array: readonly T[]) {
   for (const key of keys) {
     const searchinvalue = searchin[key];
     const searchrecordvalue = searchrecord[key];
     if (searchinvalue === undefined)
-      throw new Error(`Missing key ${JSON.stringify(key)} in array[${idx}]`);
+      throw new Error(`Missing key ${JSON.stringify(key)} in array[${array.indexOf(searchin)}]`);
     if (searchrecordvalue === undefined)
       throw new Error(`Missing key ${JSON.stringify(key)} in search record`);
 
@@ -151,37 +128,10 @@ export function omitHareScriptDefaultValues<T extends object, K extends keyof T>
 }
 
 export function lowerBound(searchin: readonly ComparableType[], searchfor: ComparableType): { found: boolean; position: number } {
-  return binarySearchImpl(searchin, searchfor, false);
+  const { present, index } = binarySearchImpl(compare, searchin, searchfor, false);
+  return { found: present, position: index };
 }
 
 export function upperBound(searchin: readonly ComparableType[], searchfor: ComparableType): number {
-  return binarySearchImpl(searchin, searchfor, true).position;
-}
-
-function binarySearchImpl(searchin: readonly ComparableType[], searchfor: ComparableType, upper_bound: boolean): { found: boolean; position: number } {
-  let first = 0;
-  let len = searchin.length;
-  let found = false;
-
-  const cmpbound = upper_bound ? 1 : 0;
-  let unsorted_cmp = 0; // if this is non-0 and cmp is this value, we have an unsorted list
-  while (len > 0) {
-    const half = Math.floor(len / 2);
-    const middle = first + half;
-    const cmp = compare(searchin[middle], searchfor);
-    if (cmp === 0) {
-      found = true;
-      unsorted_cmp = upper_bound ? -1 : 1;
-    } else if (cmp === unsorted_cmp)
-      throw new Error(`The provided array was not properly sorted!`);
-
-    if (cmp < cmpbound) {
-      first = middle + 1;
-      len -= half;
-      --len;
-    } else {
-      len = half;
-    }
-  }
-  return { found, position: first };
+  return binarySearchImpl(compare, searchin, searchfor, true).index;
 }

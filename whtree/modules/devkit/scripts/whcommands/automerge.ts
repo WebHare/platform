@@ -1,4 +1,4 @@
-import { executeGitCommand, executeGitCommandForeground, getRepoInfo } from '@mod-devkit/lib/internal/deploy/git';
+import { executeGitCommand, executeGitCommandForeground, getRepoInfo, shortLogMessage } from '@mod-devkit/lib/internal/deploy/git';
 import process from 'node:process';
 import { Gitlab, type MergeRequestSchema, type PipelineSchema } from '@gitbeaker/rest';
 import { GitbeakerRequestError } from '@gitbeaker/requester-utils';
@@ -11,13 +11,6 @@ import { join } from "node:path";
 import { getAutomergeConfig } from '@mod-devkit/lib/internal/deploy/devsupport';
 import { automergeGitHub, isGitHubForge } from '@mod-devkit/lib/internal/deploy/github';
 import { getMergeRequestText, keepDraftPrefix } from '@mod-devkit/lib/internal/deploy/mergerequesttext';
-
-function shortLogMessage(text: string) {
-  text = text.split('\n')[0];
-  if (text.length > 50)
-    text = text.substr(0, 50) + '…';
-  return text;
-}
 
 async function handleError<T, X>(req: Promise<T>, errorMap: Record<number, X>): Promise<T | X> {
   try {

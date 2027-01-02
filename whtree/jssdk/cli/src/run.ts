@@ -163,6 +163,9 @@ type CamelCase<S extends string> = S extends `${infer P1}${"_" | "-"}${infer P2}
   ? `${Lowercase<P1>}${Uppercase<P2>}${CamelCase<P3>}`
   : Lowercase<S>;
 
+/* Not the same as nameToCamelCase in @webhare/std: option names are usually separated by '-', so we convert these too (see
+   CamelCase above, which does the same for the types). The version in std can't do that, as it has to match its ToCamelCase
+   type and be the inverse of nameToSnakeCase, and would change property names that contain a '-' */
 function nameToCamelCase(name: string) {
   return name.replaceAll(/[-_][a-z]/g, c => c[1].toUpperCase());
 }

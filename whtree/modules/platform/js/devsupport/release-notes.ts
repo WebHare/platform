@@ -13,6 +13,7 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { compare } from "@webhare/std";
 
 export interface ReleaseNoteFragment {
   /** File name of the fragment, eg. `openid-issuer.md` */
@@ -44,10 +45,6 @@ interface ParsedNotes {
   /** Lines before the first ## heading (the title and any introduction) */
   preamble: string[];
   sections: Section[];
-}
-
-function compareCodePoints(lhs: string, rhs: string): number {
-  return lhs < rhs ? -1 : lhs > rhs ? 1 : 0;
 }
 
 function isSameHeading(lhs: string, rhs: string): boolean {
@@ -151,7 +148,7 @@ export function mergeReleaseNotes(version: string, notes: string | null, fragmen
 
   const merged = notes !== null ? parseNotes(notes) : { preamble: [`# WebHare ${version} release notes`], sections: [] };
   const warnings: string[] = [];
-  for (const fragment of fragments.toSorted((lhs, rhs) => compareCodePoints(lhs.name, rhs.name))) {
+  for (const fragment of fragments.toSorted((lhs, rhs) => compare(lhs.name, rhs.name))) {
     const parsed = parseNotes(fragment.text, fragment.name);
     if (trimBlankLines(parsed.preamble).length || !parsed.sections.length)
       throw new Error(`Release note fragment '${fragment.name}' must start with a '## <section>' heading`);
@@ -175,7 +172,7 @@ export async function listReleaseNoteVersions(releaseNotesDir: string): Promise<
   const toParts = (version: string) => version.split(".").map(Number);
   return [...versions].sort((lhs, rhs) => {
     const [lhsMajor, lhsMinor] = toParts(lhs), [rhsMajor, rhsMinor] = toParts(rhs);
-    return lhsMajor - rhsMajor || lhsMinor - rhsMinor || compareCodePoints(lhs, rhs);
+    return lhsMajor - rhsMajor || lhsMinor - rhsMinor || compare(lhs, rhs);
   });
 }
 
@@ -198,7 +195,7 @@ export async function readReleaseNotes(releaseNotesDir: string, version: string)
         throw new Error(`Unexpected '${entry.name}' in '${fragmentDir}': release note fragments must be files with a '.md' extension`);
       fragmentNames.push(entry.name);
     }
-    fragmentNames.sort(compareCodePoints);
+    fragmentNames.sort(compare);
   }
 
   const notes = existsSync(notesFile) ? await readFile(notesFile, "utf-8") : null;

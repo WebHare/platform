@@ -7,11 +7,11 @@ import { debugFlags, type NavigateInstruction } from "@webhare/env";
 import { backendConfig, closeServerSession, createServerSession, getServerSession, logDebug, logNotice, subscribe, type SessionScopes } from "@webhare/services";
 import type { GrantTypesSupported, OAuth2Tokens, OpenIdConfiguration, ResponseModesScopes, ResponseType } from "./types";
 import { runInWork } from "@webhare/whdb/src/impl";
-import * as crypto from "node:crypto";
 import type { WebRequestInfo, WebResponseInfo } from "@mod-system/js/internal/types";
 import { newWebRequestFromInfo } from "@webhare/router/src/request";
 import { createRedirectResponse, createWebResponse, type WebRequest, type WebResponse } from "@webhare/router";
 import type { JWTPayload } from "./customizer";
+import { createCodeChallenge } from "./pkce";
 
 declare module "@webhare/services" {
   interface SessionScopes {
@@ -106,21 +106,6 @@ let crudeMetadataCache: Record<string, OIDCMetadata> | undefined;
 
 export function getDefaultOAuth2RedirectURL() {
   return backendConfig.backendURL + ".wh/common/oauth2/";
-}
-
-function createCodeChallenge(verifier: string, method: "plain" | "S256"): string {
-  switch (method) {
-    case "plain": {
-      return verifier;
-    }
-    case "S256": {
-      return crypto.createHash("sha256").update(verifier).digest().toString('base64url');
-    }
-    default: {
-
-      throw new Error(`Invalid code challenge method '${method}', allowed are 'plain' or 'S256`);
-    }
-  }
 }
 
 async function getOpenIDConnectMetadata(metadataurl: string) {

@@ -5,7 +5,15 @@ export interface EmplaceHandler<ValueType> {
   update?: (current: ValueType) => ValueType;
 }
 
-function binarySearchImpl<A, K>(compareFn: (element: A, key: K) => number, contents: A[], searchfor: K, upper_bound: boolean): { present: boolean; index: number } {
+/** Search a sorted array. Not part of the public API, shared with \@webhare/hscompat
+ * @param compareFn - Compares an element to the key. Must return -1, 0 or 1
+ * @param contents - Array to search, sorted according to compareFn
+ * @param searchfor - Key to look for
+ * @param upper_bound - Return the position after the last match instead of the position of the first match
+ * @returns Whether the key was found, and its position or the position where it should be inserted
+ * @throws If the array turns out not to be sorted
+ */
+export function binarySearchImpl<A, K>(compareFn: (element: A, key: K) => number, contents: readonly A[], searchfor: K, upper_bound: boolean): { present: boolean; index: number } {
   let first = 0;
   let len = contents.length;
   let present = false;

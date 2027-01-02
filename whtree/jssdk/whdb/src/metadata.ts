@@ -47,6 +47,7 @@ export async function columnExists(pg: PostgresPoolClient, schema: string, table
   return Boolean(result.rows?.length);
 }
 
+/* getPGTypeRaw in connection-postgrease.ts runs a similar query on a raw connection, before there is a PostgresPoolClient */
 export async function getPGType(pg: PostgresPoolClient, schema: string, type: string): Promise<{ oid: number; typname: string } | null> {
   const result = await pg.query<{ oid: number; typname: string }>(`
     SELECT t.oid, t.typname

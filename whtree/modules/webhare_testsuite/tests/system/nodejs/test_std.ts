@@ -423,12 +423,14 @@ async function testStrings() {
   testValue("\nd\t", "&#10;d&#9;");
   testValue("", "");
   testValue("\u01E5", "&#485;");
+  testValue("\u{1F600}", "&#128512;");
   testValue("<&>", "&lt;&amp;&gt;");
   testValue("hey blaat", "hey blaat");
   testValue(`'"`, "&apos;&quot;");
   test.eq("hey", std.encodeString("\x04hey\x05", "attribute"));
   test.eq("heylaat", std.encodeString("hey\blaat", "attribute"));
   test.eq("<&>", std.decodeString("&#60;&#38;&#62;", "attribute"));
+  test.eq("\uFFFD", std.decodeString("&#1114112;", "attribute"), "Codes beyond the Unicode range are replaced");
   test.eq("<br>", std.decodeString("<br>", "attribute"));
   test.eq("<br/>", std.decodeString("<br/>", "attribute"));
   test.eq("<br />", std.decodeString("<br />", "attribute"));
@@ -437,6 +439,7 @@ async function testStrings() {
   testHTML("\nd\t", "<br>d&#9;");
   testHTML("", "");
   testHTML("\u01E5", "&#485;");
+  testHTML("\u{1F600}", "&#128512;");
   testHTML("<&>", "&lt;&amp;&gt;");
   testHTML("hey blaat", "hey blaat");
   testHTML(`'"`, `'"`);

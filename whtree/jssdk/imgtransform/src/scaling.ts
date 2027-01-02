@@ -28,8 +28,6 @@ class PhotoRotate extends SurfaceTool {
   constructor(surface: ImageSurface, options?: PhotoRotateOptions) {
     super(surface);
 
-    console.log(`new rotator`, surface, options);
-
     this.options = {
       ...options
     };

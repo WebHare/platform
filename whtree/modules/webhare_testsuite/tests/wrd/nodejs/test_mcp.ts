@@ -9,7 +9,8 @@ import { backendConfig, broadcast, decryptForThisServer, toResourcePath } from "
 import { throwError, updateURL } from "@webhare/std";
 import { runInWork } from "@webhare/whdb";
 import { getSchemaSettings, updateSchemaSettings, wrd, type WRDSchemaLike } from "@webhare/wrd";
-import { createCodeChallenge, retrieveTokens, returnAuthorizeFlow, startAuthorizeFlow } from "@mod-platform/js/auth/openid";
+import { createCodeChallenge } from "@webhare/auth/src/pkce";
+import { retrieveTokens, returnAuthorizeFlow, startAuthorizeFlow } from "@mod-platform/js/auth/openid";
 import { getMCPToolName } from "@mod-platform/js/mcp/toolnames";
 import { matchMCPRedirectURI } from "@mod-platform/js/mcp/clients";
 import { getMCPServerForPath, getMCPServersForSchema, getMCPServerWRDSchema } from "@mod-platform/js/mcp/servers";
