@@ -2,7 +2,7 @@ import { compare, isDate, isMoney, isTemporalInstant, isTemporalPlainDate, isTem
 import { baseAttrCells, type AllowedFilterConditions } from "./types";
 import type { AttrRec, EntityPartialRec, EntitySettingsRec, EntitySettingsWHFSLinkRec } from "./db";
 import type { AnyWRDType } from "./schema";
-import type { SelectQueryBuilder } from "kysely";
+import type { Expression, ExpressionBuilder, SelectQueryBuilder, SqlBool } from "kysely";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import type { AwaitableEncodedValue, EncodedSetting } from "./accessors";
 import type { ExportOptions, ImportOptions } from "@webhare/services/src/descriptor";
@@ -43,6 +43,51 @@ export type AddToQueryResponse<O> = {
   query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>;
 } | null;
 
+type SettingsSelectBuilder = SelectQueryBuilder<PlatformDB, "wrd.entities" | "wrd.entity_settings", { id: number }>;
+export type SettingsExpressionBuilder = ExpressionBuilder<PlatformDB, "wrd.entities" | "wrd.entity_settings">;
+
+/** Returns a subquery over wrd.entity_settings on a wrd.entities where, joined on the entity id
+ * @param qb - Query over wrd.entities
+ * @returns Subquery over wrd.entity_settings, with the column `id` already selected.
+*/
+function getSettingsSelect(qb: ExpressionBuilder<PlatformDB, "wrd.entities">, attr: number): SettingsSelectBuilder {
+  return qb
+    .selectFrom("wrd.entity_settings")
+    .select(["wrd.entity_settings.id"])
+    .whereRef("wrd.entity_settings.entity", "=", "wrd.entities.id")
+    .where("wrd.entity_settings.attribute", "=", attr);
+}
+
+/** Adds query filters to a query for simple query matches
+ * Given the query
+ * ```
+ * SELECT ...
+ *   FROM wrd.entities
+ * ```
+ * this function adds the following condition
+ *  WHERE (EXISTS (SELECT FROM wrd.entity_settings WHERE entity = entities.id AND (...part added by builder callback))
+ *         OR NOT EXISTS (SELECT FROM entity_settings WHERE entity = entities.id) // only if defaultmatches === true
+ * @param query - Query to extend
+ * @param defaultmatches - If TRUE, entities that have no matching settings records (aka have a default value) should also be returned
+ * @param builder - Function that add the relevant conditions on the first subquery to identify matching settings records
+ * @returns Updated query
+*/
+export function addQueryFilter2<O>(query: SelectQueryBuilder<PlatformDB, "wrd.entities", O>, attr: number, defaultmatches: boolean, builder?: (b: SettingsExpressionBuilder) => Expression<SqlBool>): SelectQueryBuilder<PlatformDB, "wrd.entities", O> {
+  return query.where((oqb) => {
+    let subquery = getSettingsSelect(oqb, attr);
+    if (builder)
+      subquery = subquery.where(sqb => builder(sqb));
+
+    const valueTest = oqb.exists(subquery);
+    if (defaultmatches) {
+      return oqb.or([
+        valueTest,
+        oqb.not(oqb.exists(eqb => getSettingsSelect(eqb, attr)))
+      ]);
+    }
+    return valueTest;
+  });
+}
 
 /** Compare values */
 export function cmp<T extends ComparableType>(a: T, condition: "=" | ">=" | ">" | "!=" | "<" | "<=", b: T) {
