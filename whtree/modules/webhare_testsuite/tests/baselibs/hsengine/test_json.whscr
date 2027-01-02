@@ -439,6 +439,7 @@ MACRO TestSTDType()
   TestEQ(`{\n  "$stdType": "Money",\n  "money": "0"\n}\n`, EncodeJSON(0m, DEFAULT RECORD, [ typed := TRUE, formatted := TRUE ]));
   TestEQ(`{\n  "$stdType": "Date",\n  "date": "2020-01-01T00:00:00.000Z"\n}\n`, EncodeJSON(MakeDate(2020, 1, 1), DEFAULT RECORD, [ typed := TRUE, formatted := TRUE ]));
   TestEQ(6i64, DecodeJSON(`{\n  "$stdType": "BigInt",\n  "bigint": "6"\n}`, DEFAULT RECORD, [ typed := TRUE ]));
+  TestEQ(6i64, DecodeJSON('{"$stdType":"bigint","bigint":"6"}', DEFAULT RECORD, [ typed := TRUE ]));
 
   //Also ensure we can at least decode, if not encode, the Temporal types
   TestEq(MakeDatetime(2020, 6, 5, 4, 3, 2, 1), DecodeJSON('{"$stdType":"Instant","instant":"2020-06-05T04:03:02.001Z"}', DEFAULT RECORD, [ typed := TRUE ]));

@@ -848,14 +848,15 @@ PUBLIC OBJECTTYPE TolliumScreenBase EXTEND TolliumScope <
       @cell(string) options.mutex Name of mutex to lock (optional)
       @cell(object array) options.validate List of components to validate (recursively)
       @cell(boolean) options.database Whether to open a database transaction
+      @cell(boolean) options.js Run the work in JavaScript, so it's shared with CallJS calls. See BeginWork on the transaction
       @return A transactional work object */
   PUBLIC OBJECT FUNCTION BeginWork(RECORD options DEFAULTSTO DEFAULT RECORD)
   {
     IF(CellExists(options,'validate') AND TypeID(options.validate)=TypeID(BOOLEAN) AND options.validate = FALSE) //temp workaround for webcrawler
       options := CELL[...options, validate := DEFAULT OBJECT ARRAY ];
 
-    options := ValidateOptions([ mutex := "", validate := OBJECT[this->frame], database := TRUE], options);
-    OBJECT workobj := NEW TolliumFeedbackObject(this->tolliumscreenmanager, options.database ? GetPrimary() : DEFAULT OBJECT, options.mutex);
+    options := ValidateOptions([ mutex := "", validate := OBJECT[this->frame], database := TRUE, js := FALSE], options);
+    OBJECT workobj := NEW TolliumFeedbackObject(this->tolliumscreenmanager, options.database ? GetPrimary() : DEFAULT OBJECT, options.mutex, options.js);
     IF(RecordExists(this->__tolliumtrackwork))
       this->__tolliumtrackwork.obj := workobj;
 
