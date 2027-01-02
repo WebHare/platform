@@ -26,11 +26,13 @@ export async function verifyUser(req: OpenAPIRequest): Promise<OpenAPIAuthorizat
 export async function getMeta(req: TypedRestRequest<AuthorizedWRDAPIUser, "get /meta">): Promise<OpenAPIResponse> {
   const wrdschema = wrd<AnySchemaType>(req.authorization.wrdSchema);
   //TODO get the proper type and email/auth info from the wrdschema settings
-  const user = await wrdschema.getFields("wrdPerson", req.authorization.userId, ["wrdContactEmail", "wrdGuid"]);
+  const user = await wrdschema.getFields("wrdPerson", req.authorization.userId, ["wrdContactEmail", "wrdGuid", "wrdFirstName", "wrdLastName"]);
   return req.createJSONResponse(HTTPSuccessCode.Ok, {
     user: {
       guid: user.wrdGuid,
-      email: user.wrdContactEmail
+      email: user.wrdContactEmail,
+      firstName: user.wrdFirstName,
+      lastName: user.wrdLastName
     },
     applicability: getSharedApplicabilityInfo()
   });

@@ -1,0 +1,180 @@
+# Definitions shared by the WebHare API (openapi/api/) and other OpenAPI services. The code they share is in wrd.ts next
+# to this file
+openapi: 3.1.0
+info:
+  title: Shared WRD definitions
+  version: 1.0.0
+paths: {}
+components:
+  schemas:
+    User:
+      type: object
+      additionalProperties: false
+      properties:
+        guid:
+          type: string
+          description: User's unique identifier
+          format: uuid
+        email:
+          type: string
+          description: The email address of the user
+        firstName:
+          type: string
+          description: The first name of the user
+        lastName:
+          type: string
+          description: The last name of the user
+
+    MetaType:
+      type: string
+      enum: [object, attachment, link, domain]
+
+    CreateEntityBody:
+      type: object
+      additionalProperties: false
+      required: [fields]
+      properties: # NOTE wrap the fields so we have room for other import parameters, eg 'temp' or something like ifnew/entitykey for upsert like actions
+        fields:
+          $ref: "#/components/schemas/EntityFields"
+
+    UpdateEntityBody:
+      type: object
+      additionalProperties: false
+      required: [fields]
+      properties: # NOTE wrap the fields so we have room for other import parameters, eg de-temp. historymode?
+        fields:
+          $ref: "#/components/schemas/EntityFields"
+
+    EntityFields:
+      type: object
+      additionalProperties: true
+      properties:
+        wrdGuid:
+          type: string
+          description: The entity's guid
+          format: uuid
+        wrdTag:
+          type: string
+          description: The entity's tag
+          pattern: "^[A-Z][A-Z0-9_]{1,63}$"
+
+    CreateEntityResult:
+      type: object
+      additionalProperties: false
+      properties:
+        wrdGuid:
+          type: string
+          description: The new entity's guid
+          format: uuid
+
+    Type:
+      type: object
+      additionalProperties: false
+      required: [metaType]
+      properties:
+        metaType:
+          $ref: "#/components/schemas/MetaType"
+        fields:
+          type: array
+          description: The type's fields. Only returned by APIs that describe the fields (eg. the paddock API)
+          items:
+            $ref: "#/components/schemas/Field"
+
+    Field:
+      type: object
+      additionalProperties: false
+      required: [tag, attributeType, isRequired, isReadOnly]
+      properties:
+        tag:
+          type: string
+          description: The field's camelcased tag
+        attributeType:
+          type: string
+          description: The kind of value (eg. string, dateTime, domain, array)
+        isRequired:
+          type: boolean
+        isReadOnly:
+          type: boolean
+          description: Whether the field can't be set (eg. wrdId, wrdCreationDate)
+        domain:
+          type: string
+          description: For references (domain, domainArray), the type they refer to
+        fields:
+          type: array
+          description: For arrays, the fields of their rows (each a Field; not a $ref, as the schema can't refer to itself)
+          items:
+            type: object
+
+    Types:
+      type: object
+      #patternProperties: # "^[a-z][A-Z0-9_]{0,63}$": # the type's camelcased tag
+      additionalProperties: # the type's camelcased tag
+        $ref: "#/components/schemas/Type"
+
+    TypeQuery:
+      type: object
+      additionalProperties: false
+      properties:
+        filters:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+              - field
+              - matchType
+              - value
+            properties:
+              field:
+                type: string
+                description: The field to filter on
+              matchType:
+                type: string
+                description: The match type (e.g., '=', '!=', '>', '<', etc.)
+              value:
+                oneOf:
+                  - const: null
+                  - type: string
+                  - type: number
+                  - type: boolean
+                  - type: array
+                    items:
+                      type: string
+                  - type: array
+                    items:
+                      type: number
+                description: The value to match against the field
+        fields:
+          type: array
+          items:
+            type: string
+        historyMode:
+          type: string
+          enum: [now, active, all, unfiltered]
+          description: |
+            Which entities to consider. Defaults to 'now' (entities that are live right now).
+            'active' adds temporary entities, 'all' returns all non-temporary entities including closed and
+            future ones, 'unfiltered' returns everything
+        pageSize:
+          type: integer
+          minimum: 1
+          maximum: 1000
+          description: The number of results to return per page. Defaults to 1000
+        nextToken:
+          type: string
+          description: The token received from your previous query. The rest of the query should be resent unchanged.
+
+    TypeQueryResult:
+      type: object
+      additionalProperties: false
+      required: [results]
+      properties:
+        results:
+          type: array
+          description: The matching entities, each containing the requested fields
+          items:
+            type: object
+            additionalProperties: true
+        nextToken:
+          type: string
+          description: A token to retrieve the next page of results. If not present, there are no more results.
