@@ -54,16 +54,23 @@ PUBLIC RECORD FUNCTION TestFunc5(RECORD keydata)
   RETURN
       [ value :=                [ result := 14, now := GetCurrentDateTime() ]
       , lastuseroundfactor :=   "1ms"
-      , discardunusedtimeout := "1000ms"
+      , discardunusedtimeout := "5000ms"
       ];
 }
 
 PUBLIC RECORD FUNCTION TestFunc6(RECORD keydata)
 {
   Sleep(keydata.sleep);
-  IF (GetCurrentDateTime() > keydata.crashat)
-    THROW NEW Exception("crashing!");
-  IF(ReadRegistryKey("webhare_testsuite.tests.response") = "crash")
+
+  // the test can keep us running by setting the response to 'hold'. give up after a while so a failed test doesn't keep us running forever
+  DATETIME holduntil := AddTimeToDate(30000, GetCurrentDateTime());
+  STRING response := ReadRegistryKey("webhare_testsuite.tests.response");
+  WHILE (response = "hold" AND GetCurrentDateTime() < holduntil) {
+    Sleep(10);
+    response := ReadRegistryKey("webhare_testsuite.tests.response");
+  }
+
+  IF (response = "crash")
     THROW NEW Exception("crashing by regkey!");
   RETURN
       [ value :=              [ result := 15, now := GetCurrentDateTime() ]

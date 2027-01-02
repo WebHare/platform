@@ -35,14 +35,56 @@ ASYNC FUNCTION GetPrecalcMetadata(RECORD keydata, STRING func)
     link->CloseService();
 }
 
+/// Control what the calculation functions do: 'crash', 'discard', 'hold' (keep running until the response changes) or '' (return a value)
+MACRO SetTestResponse(STRING response) {
+  testfw->BeginWork();
+  WriteRegistryKey("webhare_testsuite.tests.response", response);
+  testfw->CommitWork();
+}
+
+/// Wait for an item to get the specified cache state. This doesn't count as a use of the item
+ASYNC MACRO WaitForCacheState(RECORD keydata, STRING func, STRING cachestate) {
+  DATETIME waituntil := AddTimeToDate(30000, GetCurrentDateTime());
+  WHILE (TRUE) {
+    STRING currentstate := (AWAIT GetPrecalcMetadata(keydata, func)).cachestate;
+    IF (currentstate = cachestate)
+      BREAK;
+    IF (GetCurrentDateTime() > waituntil)
+      THROW NEW Exception(`Timeout waiting for cache state '${cachestate}', current state is '${currentstate}'`);
+    AWAIT Delay(10);
+  }
+}
+
+/// Look up an item until it returns a newer value than 'oldvalue', and return that value
+ASYNC FUNCTION WaitForNewValue(RECORD keydata, STRING func, RECORD oldvalue) {
+  DATETIME waituntil := AddTimeToDate(30000, GetCurrentDateTime());
+  WHILE (TRUE) {
+    RECORD newvalue := AWAIT GetPrecalculatedData(keydata, func);
+    IF (newvalue.now != oldvalue.now)
+      RETURN newvalue;
+    IF (GetCurrentDateTime() > waituntil)
+      THROW NEW Exception("Timeout waiting for the value to be refreshed");
+    AWAIT Delay(10);
+  }
+}
+
+/** Start a lookup and wait until the service is processing it
+    @return Lookup
+    @cell(object) return.result Promise for the looked up value (in a record, as returning just the promise would wait for it) */
+ASYNC FUNCTION StartLookup(OBJECT link, RECORD keydata, STRING func, RECORD options DEFAULTSTO CELL[]) {
+  OBJECT result := link->GetPrecalculatedData(keydata, func, options);
+  // the service handles the messages on a link in order, so once it answers this one it has started on the lookup
+  AWAIT link->DescribePrecalculatedData(keydata, func);
+  RETURN CELL[ result ];
+}
+
 ASYNC MACRO PrecalcTest()
 {
+  OBJECT link := AWAIT OpenWebHareService("system:precalc"); // for StartLookup
   RegisterEventCallback("webhare_testsuite:system.precalc.*", PTR GotTestFuncRun);
 
   DATETIME timetag := GetCurrentDateTime();
-  testfw->BeginWork();
-  WriteRegistryKey("webhare_testsuite.tests.response", "");
-  testfw->CommitWork();
+  SetTestResponse("");
 
   OBJECT data1 := GetPrecalculatedData(CELL[ type := "test1", timetag ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc");
   OBJECT data2 := GetPrecalculatedData(CELL[ type := "test1", timetag ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc");
@@ -54,46 +96,40 @@ ASYNC MACRO PrecalcTest()
   DATETIME stoprefreshat;
 
   // softttl
-  stoprefreshat := AddTimeToDate(1000, GetCurrentDateTime());
+  stoprefreshat := AddTimeToDate(20000, GetCurrentDateTime());
   testfuncruns := STRING[];
-  val1 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, softttl := 100 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
+  val1 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, softttl := 2000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
   TestEQ(11, val1.result);
-  AWAIT Delay(10); // no refresh in 10ms
-  RECORD val2 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, softttl := 100 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
+  AWAIT Delay(10); // no refresh yet, well within the 2000ms softttl
+  RECORD val2 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, softttl := 2000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
   TestEQ(val1.now, val2.now);
-  AWAIT Delay(190); // after 70ms, expect refreshed
-  val2 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, softttl := 100 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
-  TestEQ(FALSE, val1.now = val2.now);
+  val2 := AWAIT WaitForNewValue(CELL[ type := "test1", stoprefreshat, softttl := 2000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2", val1);
+  TestEQ(TRUE, GetMsecsDifference(val1.now, val2.now) >= 2000); // not refreshed too early
 
   // ttl
-  stoprefreshat := AddTimeToDate(1000, GetCurrentDateTime());
+  stoprefreshat := AddTimeToDate(20000, GetCurrentDateTime());
   testfuncruns := STRING[];
   BroadcastEvent("webhare_testsuite:system.precalc.lookup1", DEFAULT RECORD);
-  val1 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, ttl := 100 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
+  val1 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, ttl := 2000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
   TestEQ(11, val1.result);
   BroadcastEvent("webhare_testsuite:system.precalc.lookup2", DEFAULT RECORD);
-  val2 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, ttl := 100 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
+  val2 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, ttl := 2000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
   TestEQ(val1.now, val2.now);
-  AWAIT Delay(200); // after 200ms, expect refreshed
   BroadcastEvent("webhare_testsuite:system.precalc.lookup3", DEFAULT RECORD);
-  val2 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat, ttl := 100 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2");
-  TestEQ(FALSE, val1.now = val2.now);
+  val2 := AWAIT WaitForNewValue(CELL[ type := "test1", stoprefreshat, ttl := 2000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc2", val1);
+  TestEQ(TRUE, GetMsecsDifference(val1.now, val2.now) >= 2000); // not refreshed too early
 
   // soft expire by eventmasks
   val1 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc3");
   TestEQ(12, val1.result);
   BroadcastEvent("webhare_testsuite:test.system.precalc.cache.f3.soft", DEFAULT RECORD);
-  AWAIT Delay(200); // after 50ms, expect refreshed
-  val2 := AWAIT GetPrecalculatedData(CELL[ type := "test1", stoprefreshat ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc3");
-  TestEQ(FALSE, val1.now = val2.now);
+  AWAIT WaitForNewValue(CELL[ type := "test1", stoprefreshat ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc3", val1);
 
   // hard expire by eventmasks
   val1 := AWAIT GetPrecalculatedData(CELL[ type := "test2", stoprefreshat ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc3");
   TestEQ(12, val1.result);
   BroadcastEvent("webhare_testsuite:test.system.precalc.cache.f3.hard", DEFAULT RECORD);
-  AWAIT Delay(200); // after 50ms, expect refreshed
-  val2 := AWAIT GetPrecalculatedData(CELL[ type := "test2", stoprefreshat ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc3");
-  TestEQ(FALSE, val1.now = val2.now);
+  AWAIT WaitForNewValue(CELL[ type := "test2", stoprefreshat ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc3", val1);
 
   //DumpValue(AWAIT GetPrecalculatedData(CELL[ type := "test1" ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc4"));
   // crash at first lookup should persist
@@ -110,135 +146,139 @@ ASYNC MACRO PrecalcTest()
   testEQ("valid", val2.cachestate);
   TestEQ(TRUE, val2.lastuse >= pre AND val2.lastuse <= post);
 
-  // after 1000ms without use, it should be gone. GetPrecalcMetadata doesn't count as a use
-  DATETIME waituntil := AddTimeToDate(30000, GetCurrentDateTime());
-  WHILE ((AWAIT GetPrecalcMetadata(CELL[ type := "test5" ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc5")).cachestate != "n/a") {
-    IF (GetCurrentDateTime() > waituntil)
-      THROW NEW Exception("Timeout waiting for the unused item to be discarded");
-    AWAIT Delay(50);
-  }
-  TestEQ(TRUE, GetMsecsDifference(val2.lastuse, GetCurrentDateTime()) >= 1000); // the discard timeout counts from lastuse, which is set before the calculation starts
+  // after 5000ms without use, it should be gone. GetPrecalcMetadata doesn't count as a use
+  AWAIT WaitForCacheState(CELL[ type := "test5" ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc5", "n/a");
+  TestEQ(TRUE, GetMsecsDifference(val2.lastuse, GetCurrentDateTime()) >= 5000); // the discard timeout counts from lastuse, which is set before the calculation starts
 
   // Test if calculated requests during which are reset during first calculation give back correct value
-  OBJECT pval1 := GetPrecalculatedData(CELL[ type := "test6-1", sleep := 100, liverefreshtimeout := 0, crashat := MAX_DATETIME ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
-  AWAIT Delay(50); // wait for calc to start
-  ResetCache();
-  TestEQ(15, (AWAIT pval1).result);
+  RECORD lookup := AWAIT StartLookup(link, CELL[ type := "test6-1", sleep := 100, liverefreshtimeout := 0 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
+  AWAIT ResetCache();
+  TestEQ(15, (AWAIT lookup.result).result);
 
   // make sure that value is in cache
-  AWAIT GetPrecalculatedData(CELL[ type := "test6-1", sleep := 100, liverefreshtimeout := 0, crashat := MAX_DATETIME ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
+  AWAIT GetPrecalculatedData(CELL[ type := "test6-1", sleep := 100, liverefreshtimeout := 0 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
 
   // run hard expire, then lookup which timeouts
   BroadcastEvent("webhare_testsuite:test.system.precalc.cache.f6.hard", DEFAULT RECORD);
-  pval1 := GetPrecalculatedData(CELL[ type := "test6-1", sleep := 100, liverefreshtimeout := 0, crashat := MAX_DATETIME ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
-  AWAIT Delay(50); // wait for calc to start
-  ResetCache();
-  TestEQ(15, (AWAIT pval1).result);
+  lookup := AWAIT StartLookup(link, CELL[ type := "test6-1", sleep := 100, liverefreshtimeout := 0 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
+  AWAIT ResetCache();
+  TestEQ(15, (AWAIT lookup.result).result);
 
   // make sure that value is in cache
-  AWAIT GetPrecalculatedData(CELL[ type := "test6-2", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
+  AWAIT GetPrecalculatedData(CELL[ type := "test6-2", sleep := 100, liverefreshtimeout := 1000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
 
   // run hard expire, then lookup which succeeds
   BroadcastEvent("webhare_testsuite:test.system.precalc.cache.f6.hard", DEFAULT RECORD);
-  pval1 := GetPrecalculatedData(CELL[ type := "test6-2", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
-  AWAIT Delay(50); // wait for calc to start
-  ResetCache();
-  TestEQ(15, (AWAIT pval1).result);
+  lookup := AWAIT StartLookup(link, CELL[ type := "test6-2", sleep := 100, liverefreshtimeout := 1000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
+  AWAIT ResetCache();
+  TestEQ(15, (AWAIT lookup.result).result);
 
   // make sure that value is in cache
-  DATETIME crashat := AddTimeToDate(150, GetCurrentDateTime());
-  AWAIT GetPrecalculatedData(CELL[ type := "test6-3", sleep := 100, liverefreshtimeout := 1000, crashat := crashat ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
+  val1 := AWAIT GetPrecalculatedData(CELL[ type := "test6-3", sleep := 100, liverefreshtimeout := 10000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
 
-  // run hard expire, then lookup which crashes
+  // run hard expire, then lookup which crashes. hold the recalculation until the lookup is waiting for it
+  SetTestResponse("hold");
   BroadcastEvent("webhare_testsuite:test.system.precalc.cache.f6.hard", DEFAULT RECORD);
-  pval1 := GetPrecalculatedData(CELL[ type := "test6-3", sleep := 100, liverefreshtimeout := 1000, crashat := crashat ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
-  AWAIT Delay(50); // wait for calc to start
-  ResetCache();
-  TestEQ(15, (AWAIT pval1).result);
+  AWAIT WaitForCacheState(CELL[ type := "test6-3", sleep := 100, liverefreshtimeout := 10000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6", "expired");
+  lookup := AWAIT StartLookup(link, CELL[ type := "test6-3", sleep := 100, liverefreshtimeout := 10000 ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
+  AWAIT ResetCache();
+  SetTestResponse("crash");
+  val2 := AWAIT lookup.result;
+  TestEQ(15, val2.result);
+  TestEQ(val1.now, val2.now); // the recalculation crashed, so we got the stale value
+  SetTestResponse("");
 
   {
     // waitforrefresh ignoring soft-expired data
-    ResetCache();
+    AWAIT ResetCache();
     // Place data in cache
     val1 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ],
+          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000 ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
 
+    SetTestResponse("hold"); // keep the recalculation running until we've seen the old value
     BroadcastEvent("webhare_testsuite:test.system.precalc.cache.f6.soft", DEFAULT RECORD);
-    // In the next 100ms, recalc will be running. Normal lookup will return cached data immediately
+    AWAIT WaitForCacheState(
+          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000 ],
+          "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6", "softexpired");
+    // Recalc is running. Normal lookup will return cached data immediately
     val2 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ],
+          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000 ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
     TestEQ(TRUE, val1.now = val2.now);
 
     // waitforrefresh will wait until data is recalculated, so 'now' will differ
-    val2 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ],
+    lookup := AWAIT StartLookup(link,
+          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000 ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6",
           [ waitforrefresh := TRUE ]);
+    SetTestResponse("");
+    val2 := AWAIT lookup.result;
     TestEQ(FALSE, val1.now = val2.now);
 
     // subsequent normal lookup should return the new version
     RECORD val3 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ],
+          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000 ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
     TestEQ(TRUE, val2.now = val3.now);
 
     // should be able to force a refresh
     RECORD val4 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ],
+          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000 ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6", [ forcerefresh := TRUE ]);
 
     TestEq(FALSE, val2.now = val4.now);
     TestEq(TRUE, val2.result = val4.result);
 
     //crash the refresh
-    testfw->BeginWork();
-    WriteRegistryKey("webhare_testsuite.tests.response", "crash");
-    testfw->CommitWork();
+    SetTestResponse("crash");
 
     TestRejectedLike("crashing by regkey!", GetPrecalculatedData(
-                    CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ],
+                    CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000 ],
                     "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6", [ forcerefresh := TRUE ]));
 
     //should not have broken the previous unexpired value
     RECORD val5 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ],
+          CELL[ type := "test7", sleep := 100, liverefreshtimeout := 1000 ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
     TestEq(TRUE, val4.now = val5.now);
     TestEq(TRUE, val4.result = val5.result);
 
-    testfw->BeginWork();
-    WriteRegistryKey("webhare_testsuite.tests.response", "");
-    testfw->CommitWork();
+    SetTestResponse("");
   }
 
   {
     // ignoring liverefreshtimeout by liverefreshtimeout
-    ResetCache();
+    AWAIT ResetCache();
     // Place data in cache (new item, so indefinite wait)
     val1 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test8", sleep := 100, liverefreshtimeout := 10, crashat := MAX_DATETIME ],
+          CELL[ type := "test8", sleep := 100, liverefreshtimeout := 10 ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
     // hard expire with data in cache
+    SetTestResponse("hold"); // keep the recalculation running until we've seen the old value
     BroadcastEvent("webhare_testsuite:test.system.precalc.cache.f6.hard", DEFAULT RECORD);
-    // normal get will wait for new value, but liverefreshtimeout is much smaller than sleep, so will get stale data
+    AWAIT WaitForCacheState(
+          CELL[ type := "test8", sleep := 100, liverefreshtimeout := 10 ],
+          "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6", "expired");
+    // normal get will wait for new value, but not longer than liverefreshtimeout, so will get stale data
     val2 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test8", sleep := 100, liverefreshtimeout := 10, crashat := MAX_DATETIME ],
+          CELL[ type := "test8", sleep := 100, liverefreshtimeout := 10 ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6");
     TestEQ(TRUE, val1.now = val2.now);
 
     // waitforrefresh will wait until data is recalculated, ignoring liverefreshtimeout, so will get new data
-    val2 := AWAIT GetPrecalculatedData(
-          CELL[ type := "test8", sleep := 100, liverefreshtimeout := 1000, crashat := MAX_DATETIME ],
+    lookup := AWAIT StartLookup(link,
+          CELL[ type := "test8", sleep := 100, liverefreshtimeout := 10 ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc6",
           [ waitforrefresh := TRUE ]);
+    SetTestResponse("");
+    val2 := AWAIT lookup.result;
     TestEQ(FALSE, val1.now = val2.now);
   }
 
   {
     // a recalculation throwing PrecalcDiscardQueryException discards the query
-    ResetCache();
+    AWAIT ResetCache();
 
     // Place data in cache (new item, so indefinite wait)
     val1 := AWAIT GetPrecalculatedData(
@@ -248,32 +288,24 @@ ASYNC MACRO PrecalcTest()
     TestEQ(17, val1.result);
 
     // make the recalculation discard the query
-    testfw->BeginWork();
-    WriteRegistryKey("webhare_testsuite.tests.response", "discard");
-    testfw->CommitWork();
+    SetTestResponse("discard");
 
     // hard expire with data in cache
     BroadcastEvent("webhare_testsuite:test.system.precalc.cache.f7.hard", DEFAULT RECORD);
 
     // the service recalculates the expired item by itself. wait until that discarded the item, while it's running
     // we'd still get the stale value
-    waituntil := AddTimeToDate(30000, GetCurrentDateTime());
-    WHILE ((AWAIT GetPrecalcMetadata(CELL[ type := "test9" ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc7")).cachestate != "n/a") {
-      IF (GetCurrentDateTime() > waituntil)
-        THROW NEW Exception("Timeout waiting for the recalculation to discard the item");
-      AWAIT Delay(10);
-    }
+    AWAIT WaitForCacheState(CELL[ type := "test9" ], "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc7", "n/a");
 
     TestRejectedLike("*discarded*",GetPrecalculatedData(
           CELL[ type := "test9" ],
           "mod::webhare_testsuite/tests/system/precalc/precalcprovider.whlib#TestFunc7"));
 
-    testfw->BeginWork();
-    WriteRegistryKey("webhare_testsuite.tests.response", "");
-    testfw->CommitWork();
+    SetTestResponse("");
   }
 
-  ResetCache();
+  link->CloseService();
+  AWAIT ResetCache();
 }
 
 STRING ARRAY statechanged;
@@ -281,6 +313,13 @@ STRING ARRAY statechanged;
 MACRO GotStateChange(STRING hash, RECORD olditem, RECORD item)
 {
   INSERT hash INTO statechanged AT END;
+}
+
+/// Wait until we've seen the specified number of state changes
+ASYNC MACRO WaitForStateChanges(INTEGER count) {
+  DATETIME waituntil := AddTimeToDate(30000, GetCurrentDateTime());
+  WHILE (LENGTH(statechanged) < count AND GetCurrentDateTime() < waituntil)
+    AWAIT Delay(10);
 }
 
 ASYNC MACRO TestCache()
@@ -302,12 +341,12 @@ ASYNC MACRO TestCache()
   TestEQ(STRING[], statechanged);
 
   BroadcastEvent("webhare_testsuite:test.system.precalc.cache.h1.soft", DEFAULT RECORD);
-  AWAIT Delay(100);
+  AWAIT WaitForStateChanges(1);
   TestEQ([ "h1" ], statechanged);
   TestEQ("softexpired", cache->LookupItem("h1").state);
 
   BroadcastEvent("webhare_testsuite:test.system.precalc.cache.h1.hard", DEFAULT RECORD);
-  AWAIT Delay(100);
+  AWAIT WaitForStateChanges(2);
   TestEQ([ "h1", "h1" ], statechanged);
   TestEQ("expired", cache->LookupItem("h1").state);
 
