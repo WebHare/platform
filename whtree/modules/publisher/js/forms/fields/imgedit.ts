@@ -6,6 +6,7 @@ import { emplace } from '@webhare/std';
 import { getTid } from '@webhare/gettid';
 import { getFileAsDataURL } from '@webhare/upload';
 import { setFieldError } from '@mod-publisher/js/forms/internal/customvalidation';
+import type { FormFileValue } from '@webhare/forms/src/types';
 
 let revoker: FinalizationRegistry<string> | undefined;
 const cachedURLs = new WeakMap<File, string>();
@@ -30,6 +31,23 @@ async function getImageDimensions(file: File): Promise<{ width: number; height: 
 
 interface ImgEditTexts {
   explainUpload?: string;
+  selectFile?: string;
+}
+
+/** Get the name to show for an image, falling back to the last part of its link for images without a filename
+    (only for http(s) links, the path of eg. a data: or blob: URL isn't a name) */
+function getDisplayName(file: FormFileValue): string {
+  if (file.fileName || !file.link)
+    return file.fileName;
+
+  try {
+    const url = new URL(file.link, location.href);
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      return "";
+    return decodeURIComponent(url.pathname.split("/").pop() || "");
+  } catch {
+    return "";
+  }
 }
 
 export class ImgEditElement extends FileEditElement {
@@ -44,9 +62,8 @@ export class ImgEditElement extends FileEditElement {
 
   constructor() {
     super();
-    // this.addEventListener("keypress", evt => this.checkForUploadOrClear(evt)); // handle space+enter to active
-
     this.maindiv.classList.add("images");
+    this.maindiv.setAttribute("part", "images");
 
     this.minWidth = parseInt(this.getAttribute("min-width") || "0") || 0;
     this.maxWidth = parseInt(this.getAttribute("max-width") || "0") || 0;
@@ -111,13 +128,16 @@ export class ImgEditElement extends FileEditElement {
   refresh() {
     const nodes = [];
     for (const [idx, file] of this.currentFiles.entries()) {
-      const imgholder = dompack.create("div", { class: "image", part: "image" });
-      const img = dompack.create("img", { class: 'image__img', src: file.link ?? createFileURL(file.file) });
+      const imgholder = dompack.create("div", { class: "image", part: "image filled" });
+      /* the filename is hidden by default, show it using eg ::part(filename) { display: block }. hidden using the
+         attribute and not controls.css, so it stays hidden if a browser still has an older controls.css cached */
+      const filename = dompack.create("div", { class: "image__filename", part: "filename", hidden: true, textContent: getDisplayName(file) });
+      const img = dompack.create("img", { class: 'image__img', part: "thumbnail", src: file.link ?? createFileURL(file.file) });
 
       const deletebutton = dompack.create("button", { part: "button deletebutton", class: "deletebutton image__deletebutton" });
       this.setupDeleteButton(deletebutton, idx);
 
-      imgholder.append(img, deletebutton);
+      imgholder.append(filename, img, deletebutton);
       nodes.push(imgholder);
     }
 
@@ -128,11 +148,37 @@ export class ImgEditElement extends FileEditElement {
       const uploadicon = dompack.create("div", { class: "image__uploadicon", part: "uploadicon" });
       const explain = dompack.create("div", {
         class: "image__explain",
+        part: "explain",
         textContent: ImgEditElement.texts?.explainUpload || getTid("publisher:site.forms.imgedit-explain-upload")
       });
-      imgholder.append(contentwrapper);
+      /* the select button is hidden by default (like the filename above), show it using eg
+         ::part(selectbutton) { display: inline-block }. it's not focusable by itself:
+         the placeholder is the control, clicks on the button bubble to the placeholder's upload handler.
+         not part="button": existing ::part(button) rules were written for the delete button */
+      const selectbutton = dompack.create("button", {
+        type: "button",
+        class: "image__selectbutton wh-form__button wh-form__uploadfieldselect",
+        part: "selectbutton",
+        hidden: true,
+        tabIndex: -1
+      });
+      selectbutton.setAttribute("aria-hidden", "true");
+      selectbutton.append(dompack.create("span", {
+        class: "wh-form__buttonlabel",
+        textContent: ImgEditElement.texts?.selectFile || getTid("publisher:site.forms.selectfile")
+      }));
+      imgholder.append(contentwrapper, selectbutton);
       contentwrapper.append(uploadicon, explain);
       imgholder.tabIndex = 0;
+      imgholder.setAttribute("role", "button");
+      imgholder.addEventListener("keydown", evt => {
+        if ((evt.key !== "Enter" && evt.key !== " ") || evt.ctrlKey || evt.metaKey || evt.altKey)
+          return;
+
+        evt.preventDefault(); //also for repeats, or holding space would scroll the page
+        if (!evt.repeat)
+          void this.uploadFile(evt);
+      });
       this.setupUploadButton(imgholder);
       nodes.push(imgholder);
     }
