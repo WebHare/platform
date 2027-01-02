@@ -24,7 +24,7 @@ import * as PostgreaseConnectionLib from './connection-postgrease';
 import { KyselyInToAnyPlugin } from './kysely-transforms';
 import type { BackendEvents } from '@webhare/services';
 import { escapePGIdentifier } from './metadata';
-import { isError, isPromise, sleep, type WaitPeriod } from '@webhare/std';
+import { ErrorCollector, isError, isPromise, sleep, type WaitPeriod } from '@webhare/std';
 import type { PoolClient, WHDBClientInterface } from './connectionbase';
 import type { PGPassthroughQueryCallback } from '@webhare/postgrease';
 import type { StoreDiskFileSource } from '@webhare/system-tools';
@@ -90,14 +90,13 @@ class Work implements WorkObject {
   }
 
   /* Gather and invoke finish handlers. These work on the current code context and are designed to invoke the handlers in the right order
-     even when callback handlers open new work during their execution. Runs any precommit handlers immediately */
-  private async prepareFinish(commit: boolean): Promise<void> {
+     even when callback handlers open new work during their execution. Runs any precommit handlers immediately.
+     With 'errors' (used when rolling back), a failing handler doesn't skip the others: its failure is recorded there */
+  private async prepareFinish(commit: boolean, errors?: ErrorCollector): Promise<void> {
+    const run = (toTry: () => unknown) => errors ? errors.attempt(toTry) : toTry();
     for (const h of this.finishhandlers.values())
-      if (commit)
-        await h.onBeforeCommit?.();
-      else
-        await h.onBeforeRollback?.();
-    await Promise.all(Array.from(this.finishhandlers.values()).map(h => h.onAfterPrepare?.()));
+      await run(() => commit ? h.onBeforeCommit?.() : h.onBeforeRollback?.());
+    await Promise.all(Array.from(this.finishhandlers.values()).map(h => run(() => h.onAfterPrepare?.())));
   }
 
   private async invokeFinishHandlers(stage: "onCommit" | "onRollback") {
@@ -249,14 +248,22 @@ class Work implements WorkObject {
     if (!this.conn.client)
       throw new Error(`Connection was already closed`);
 
-    await this.prepareFinish(false);
+    // A failing handler can't stop the rollback: we still roll back the transaction, release the mutexes and invoke the
+    // onRollback handlers, and report the failure afterwards
+    const errors = new ErrorCollector;
+    await this.prepareFinish(false, errors);
     this.open = false;
-    try {
-      await sql`ROLLBACK`.execute(this.conn._db);
-      await this.invokeFinishHandlers("onRollback");
-    } finally {
-      this.clearWork();
-    }
+    await errors.attempt(() => sql`ROLLBACK`.execute(this.conn._db));
+    await errors.attempt(() => this.invokeFinishHandlers("onRollback"));
+    this.clearWork();
+    errors.throwIfAny("Rolling back work failed");
+  }
+
+  /** Drop the work after its connection was closed (which rolls it back in PostgreSQL). Releases its mutexes, but
+      doesn't invoke its finish handlers */
+  abandon() {
+    this.open = false;
+    this.clearWork();
   }
 
   async [Symbol.asyncDispose]() {
@@ -563,7 +570,13 @@ export class WHDBConnectionImpl implements WHDBConnection {
     // Take the client before closing it, so concurrent close() calls don't close it twice
     const client = this.client;
     this.client = undefined;
-    await client?.close();
+    try {
+      await client?.close();
+    } finally {
+      // Work that's still open (eg. stashed work, or work whose rollback failed) is gone with the connection, but it
+      // would keep its mutexes locked
+      this.openwork?.abandon();
+    }
   }
 
   async __getConfiguration() {
@@ -588,10 +601,12 @@ export function getConnection(): WHDBConnection {
   return ensureScopedResource(connsymbol, () => new WHDBConnectionImpl, async (conn) => {
     // While the code context closes, the connection is already removed from it when this runs. So an onFinishWork
     // handler run by this rollback that calls getConnection() (eg. through db() or isWorkOpen()) gets a fresh connection
+    // The connection is closed even if the rollback fails, or the PostgreSQL session would stay alive
+    const errors = new ErrorCollector;
     if (conn.isWorkOpen())
-      await conn.rollbackWork();
-
-    return await conn.close();
+      await errors.attempt(() => conn.rollbackWork());
+    await errors.attempt(() => conn.close());
+    errors.throwIfAny("Closing the database connection failed");
   });
 }
 
@@ -599,8 +614,12 @@ export function getConnection(): WHDBConnection {
 export function stashWork() {
   const conn = getScopedResource<WHDBConnectionImpl>(connsymbol);
   const stack = ensureScopedResource<Array<WHDBConnectionImpl | undefined>>(workqueuesymbol, () => new Array<WHDBConnectionImpl>, async (curstack) => {
+    // Stashed work is only closed, not rolled back: its finish handlers could wait for locks held by other stashed work
+    const errors = new ErrorCollector;
     for (const c of curstack)
-      await c?.close();
+      if (c)
+        await errors.attempt(() => c.close());
+    errors.throwIfAny("Closing stashed database connections failed");
   });
   stack.push(conn);
   setScopedResource(connsymbol, undefined);

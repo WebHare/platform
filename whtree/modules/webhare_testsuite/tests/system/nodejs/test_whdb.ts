@@ -13,6 +13,10 @@ import { WebHareMemoryBlob, WebHareNativeBlob } from "@webhare/services/src/webh
 import { AsyncWorker } from "@mod-system/js/internal/worker";
 import { workHasMutex, isDatabaseError, overrideValueType, getConnection, type WHDBConnection, type WHDBConnectionImpl, type FinishHandler } from "@webhare/whdb/src/impl";
 import { getCurrentPGVersion } from "@webhare/whdb/src/management";
+import * as net from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
 
 async function cleanup() {
   await beginWork();
@@ -769,59 +773,200 @@ function runPassthroughQuery(conn: WHDBConnection, packets: Buffer) {
   return result.promise;
 }
 
+/** A connection accepted by PGProxy */
+interface ProxiedConnection {
+  /** Forward the data held so far and everything after it */
+  release: () => void;
+  /** Set when the client closed its side of the connection */
+  clientClosed: boolean;
+}
+
+/** A unix socket proxy in front of our PostgreSQL server, to control when or whether connections get opened */
+class PGProxy {
+  /** What to do with the next connection: forward it, hold its data until released or refuse it */
+  nextConnection: "forward" | "hold" | "refuse" = "forward";
+  readonly connections: ProxiedConnection[] = [];
+
+  readonly socketDir: string;
+  private readonly server: net.Server;
+
+  private constructor(socketDir: string, server: net.Server) {
+    this.socketDir = socketDir;
+    this.server = server;
+  }
+
+  static async create() {
+    const port = parseInt(process.env.PGPORT!) || 5432;
+    const upstream = path.join(process.env.WEBHARE_PGHOST ?? process.env.PGHOST ?? "", `.s.PGSQL.${port}`);
+    const socketDir = await mkdtemp(path.join(tmpdir(), "whpg-"));
+    const server = net.createServer();
+    const proxy = new PGProxy(socketDir, server);
+    server.on("connection", client => proxy.accept(client, upstream));
+    await new Promise<void>(resolve => server.listen(path.join(socketDir, `.s.PGSQL.${port}`), resolve));
+    return proxy;
+  }
+
+  private accept(client: net.Socket, upstream: string) {
+    const mode = this.nextConnection;
+    this.nextConnection = "forward";
+    if (mode === "refuse") {
+      client.destroy();
+      return;
+    }
+
+    const server = net.connect(upstream);
+    const held: Array<Buffer | string> = [];
+    let released = false;
+    const conn: ProxiedConnection = {
+      release: () => {
+        if (released)
+          return;
+        released = true;
+        for (const data of held)
+          server.write(data);
+        client.pipe(server);
+      },
+      clientClosed: false
+    };
+    client.on("data", data => {
+      if (!released)
+        held.push(data);
+    });
+    client.on("close", () => {
+      conn.clientClosed = true;
+      server.destroy();
+    });
+    server.on("close", () => client.destroy());
+    client.on("error", () => { });
+    server.on("error", () => { });
+    server.pipe(client);
+    this.connections.push(conn);
+    if (mode === "forward")
+      conn.release();
+  }
+
+  /** Start a worker that connects to the database through this proxy */
+  createWorker() {
+    const savedPGHost = process.env.WEBHARE_PGHOST;
+    process.env.WEBHARE_PGHOST = this.socketDir; //a worker gets a copy of our environment when it's created
+    try {
+      return new AsyncWorker;
+    } finally {
+      if (savedPGHost === undefined)
+        delete process.env.WEBHARE_PGHOST;
+      else
+        process.env.WEBHARE_PGHOST = savedPGHost;
+    }
+  }
+
+  async close() {
+    for (const conn of this.connections)
+      conn.release();
+    await new Promise(resolve => this.server.close(resolve));
+    await rm(this.socketDir, { recursive: true, force: true });
+  }
+}
+
+/* Closing a code context whose database connection is still being opened. The connections of the worker go through a
+   PGProxy, so we can delay or refuse them like a slow or unreachable PostgreSQL server would */
+async function testConnectingConnectionClose() {
+  const helpers = `${__dirname}/data/whdb-connect-tests.ts`;
+  const proxy = await PGProxy.create();
+  const worker = proxy.createWorker();
+  try {
+    await worker.callRemote("@mod-webhare_testsuite/tests/system/nodejs/data/context-tests.ts#testQueryInNewContext"); //lets the worker do its own setup
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Closing waits for a connection that is still being opened, and closes it
+    {
+      proxy.nextConnection = "hold";
+      let closed = false;
+      const before = proxy.connections.length;
+      const closing = worker.callRemote(`${helpers}#closeWhileConnecting`).then(() => closed = true);
+      const conn = await test.wait(() => proxy.connections[before]);
+      await sleep(250);
+      test.eq(false, closed, "close() returned while the connection was still being opened");
+      conn.release();
+      await closing;
+      await test.wait(() => conn.clientClosed, "The connection should be closed after it has been opened");
+    }
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Closing stops waiting for a connection that takes too long to open, but closes it once opened
+    {
+      proxy.nextConnection = "hold";
+      await worker.callRemote(`${helpers}#closeWhileConnecting`); //takes 5 seconds, WHDBConnectionImpl's closeConnectWaitMs
+      const conn = proxy.connections.at(-1)!;
+      test.eq(false, conn.clientClosed);
+      conn.release();
+      await test.wait(() => conn.clientClosed, "The connection should be closed after it has been opened");
+    }
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: A failed connection attempt is reported to a passthrough query waiting for it, and doesn't break close()
+    {
+      proxy.nextConnection = "refuse";
+      const error = await worker.callRemote<string>(`${helpers}#passthroughWhileConnecting`);
+      test.assert(error !== "no error", "The passthrough query should report the failed connection attempt");
+      // An unhandled rejection of the connection attempt would have crashed the worker
+      await worker.callRemote("@mod-webhare_testsuite/tests/system/nodejs/data/context-tests.ts#testQueryInNewContext");
+    }
+  } finally {
+    worker.close();
+    await proxy.close();
+  }
+}
+
+/* A rollback handler that fails while a code context closes doesn't keep the database connection open. The connections
+   of the worker go through a PGProxy, so we can see whether the worker really closes them */
+async function testCloseWithFailingRollbackHandler() {
+  const helpers = `${__dirname}/data/whdb-connect-tests.ts`;
+  const mutex = "webhare_testsuite:closefailingrollback";
+  const stashedMutex = "webhare_testsuite:closefailingrollback_stashed";
+  const proxy = await PGProxy.create();
+  const worker = proxy.createWorker();
+  try {
+    await worker.callRemote("@mod-webhare_testsuite/tests/system/nodejs/data/context-tests.ts#testQueryInNewContext"); //lets the worker do its own setup
+
+    for (const stage of ["onBeforeRollback", "onRollback"] as const) {
+      ////////////////////////////////////////////////////////////////
+      // STORY: A failing rollback handler is reported by close(), which still closes the connection and releases the mutex
+      const before = proxy.connections.length;
+      test.eq(`Simulated ${stage} failure`, await worker.callRemote<string>(`${helpers}#closeWithFailingRollbackHandler`, stage, mutex));
+      const conns = proxy.connections.slice(before);
+      test.eq(1, conns.length);
+      // Before, the PostgreSQL session stayed alive, and with a failing onBeforeRollback even kept its transaction open
+      await test.wait(() => conns[0].clientClosed, { timeout: 5000, annotation: `The connection should be closed after a failing ${stage}` });
+      const lock = await lockMutex(mutex, { timeout: 0 });
+      test.assert(lock, `The mutex should be released after a failing ${stage}`);
+      lock.release();
+    }
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Stashed work is closed too, and releases its mutex, when the current work fails to roll back
+    {
+      const before = proxy.connections.length;
+      test.eq("Simulated onBeforeRollback failure", await worker.callRemote<string>(`${helpers}#closeWithFailingRollbackHandler`, "onBeforeRollback", mutex, stashedMutex));
+      const conns = proxy.connections.slice(before);
+      test.eq(2, conns.length);
+      await test.wait(() => conns.every(conn => conn.clientClosed), { timeout: 5000, annotation: "Both connections should be closed" });
+      for (const name of [mutex, stashedMutex]) {
+        const lock = await lockMutex(name, { timeout: 0 });
+        test.assert(lock, `Mutex '${name}' should be released`);
+        lock.release();
+      }
+    }
+  } finally {
+    worker.close();
+    await proxy.close();
+  }
+}
+
 async function testDeferredConnectionHandling() {
   // Parse, Bind, Describe, Execute and Sync for 'select 1'
   const selectOne = Buffer.from("50000000100073656c6563742031000000420000000e0000000000000001000144000000065000450000000900000000005300000004", "hex");
   // Only the Parse message, this query is rejected because it doesn't end with a Sync
   const parseOnly = Buffer.from("50000000100073656c6563742031000000", "hex");
-
-  // STORY: Closing a connection that is still being opened waits for it and closes it
-  {
-    const context = new CodeContext("test_whdb: close while connecting");
-    const conn = context.run(() => getConnection()) as WHDBConnectionImpl;
-    const opening = context.run(() => conn.waitConnected());
-    test.assert(isPromise(opening), "Connection should still be opening");
-    await context.close();
-    test.eq(true, conn.connected, "close() should have waited for the connection to be opened");
-    test.eq(undefined, conn.client, "close() should have closed the new connection");
-    await opening; // this waiter was registered before close(), so it still gets the connection, which is closed now
-  }
-
-  // STORY: Closing doesn't wait indefinitely for a connection that takes too long to open, but closes it once opened
-  {
-    const context = new CodeContext("test_whdb: close while connecting slowly");
-    const conn = context.run(() => getConnection()) as WHDBConnectionImpl;
-    // A stalling connection attempt (eg. PostgreSQL being unreachable or stalling during startup) is hard to provoke,
-    // so simulate one that we finish ourselves
-    const opened = Promise.withResolvers<void>();
-    let closed = false;
-    const fakeClient = { close: async () => { closed = true; } } as unknown as NonNullable<WHDBConnectionImpl["client"]>;
-    conn.clientPromise = (async () => {
-      await opened.promise;
-      conn.connected = true;
-      conn.client = fakeClient;
-      return fakeClient;
-    })();
-    conn.closeConnectWaitMs = 50;
-    await context.close();
-    test.eq(false, conn.connected, "close() should have stopped waiting for the connection");
-    opened.resolve();
-    await test.wait(() => closed, "The connection should be closed once it has been opened");
-    test.eq(undefined, conn.client);
-  }
-
-  // STORY: A failing connection attempt is reported to a deferred passthrough query and doesn't break close()
-  {
-    const context = new CodeContext("test_whdb: failed connection attempt");
-    const conn = context.run(() => getConnection()) as WHDBConnectionImpl;
-    // A real connection failure (eg. PostgreSQL being unreachable or refusing the login) is hard to provoke, so
-    // simulate a connection attempt that fails
-    const failure = new Error("Simulated connection failure");
-    conn.clientPromise = Promise.reject(failure);
-    test.eq(failure, await runPassthroughQuery(conn, selectOne));
-    await context.close(); // this used to leave an unhandled rejection of the connection attempt
-    await sleep(1);
-  }
 
   // STORY: A deferred passthrough query that fails to dispatch reports that through its callback
   {
@@ -930,6 +1075,47 @@ async function testFailingCommitHandler() {
   }
 
   await runInWork(() => db<WebHareTestsuiteDB>().deleteFrom("webhare_testsuite.exporttest").where("id", "=", id).execute());
+}
+
+/* A failing rollback handler doesn't stop the rollback: the work is still rolled back, its mutex is released and the
+   onRollback handlers run, and the failure is reported afterwards */
+async function testFailingRollbackHandler() {
+  const mutex = "webhare_testsuite:failingrollbackhandler";
+  await beginWork({ mutex });
+  const id = await nextVal("webhare_testsuite.exporttest.id");
+  await db<WebHareTestsuiteDB>().insertInto("webhare_testsuite.exporttest").values({ id, text: "rolled back despite a failing handler" }).execute();
+  const invoked: string[] = [];
+  onFinishWork({ onBeforeRollback: () => { throw new Error("onBeforeRollback handler failed"); } });
+  onFinishWork({
+    onBeforeRollback: () => { invoked.push("onBeforeRollback"); },
+    onAfterPrepare: () => { invoked.push("onAfterPrepare"); },
+    onRollback: () => { invoked.push("onRollback"); }
+  });
+
+  await test.throws(/onBeforeRollback handler failed/, rollbackWork());
+  test.eq(false, isWorkOpen());
+  test.eq(["onBeforeRollback", "onAfterPrepare", "onRollback"], invoked, "The other handlers should still run");
+  test.eq([], await db<WebHareTestsuiteDB>().selectFrom("webhare_testsuite.exporttest").select("id").where("id", "=", id).execute());
+  const lock = await lockMutex(mutex, { timeout: 0 });
+  test.assert(lock, "The mutex of the work should be released");
+  lock.release();
+
+  // A throwing or rejecting onAfterPrepare handler doesn't skip the other onAfterPrepare handlers, and the rollback waits for them
+  await beginWork({ mutex });
+  invoked.length = 0;
+  onFinishWork({ onAfterPrepare: () => { throw new Error("onAfterPrepare handler threw"); } });
+  onFinishWork({ onAfterPrepare: () => Promise.reject(new Error("onAfterPrepare handler rejected")) });
+  onFinishWork({
+    onAfterPrepare: async () => { await sleep(50); invoked.push("onAfterPrepare"); },
+    onRollback: () => { invoked.push("onRollback"); }
+  });
+
+  await test.throws(/Rolling back work failed/, rollbackWork());
+  test.eq(false, isWorkOpen());
+  test.eq(["onAfterPrepare", "onRollback"], invoked, "The other onAfterPrepare handler should finish before the rollback");
+  const lock2 = await lockMutex(mutex, { timeout: 0 });
+  test.assert(lock2, "The mutex of the work should be released");
+  lock2.release();
 }
 
 async function testDeadlockDetection() {
@@ -1140,9 +1326,12 @@ test.runTests([
   testPreparedStatementsAcrossVMs,
   testHSCommitHandlers, //moving this higher triggers races around commit handlers and VM shutdowns
   testClosedConnectionHandling,
+  testConnectingConnectionClose,
+  testCloseWithFailingRollbackHandler,
   testDeferredConnectionHandling,
   testSeparatePrimaryLeak,
   testFailingCommitHandler,
+  testFailingRollbackHandler,
   testDeadlockDetection,
   testOtherTypes,
 ]);
