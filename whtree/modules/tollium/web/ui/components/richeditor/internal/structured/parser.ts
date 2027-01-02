@@ -332,7 +332,11 @@ export class ContentParser {
               this.addItemToBlockNodes(block, { type: 'br' });
             }
 
-            block = this.parseContainerContentsRecursive(child, block, topblocklist, textstyles, null, options);
+            // Content inside an unknown inline element (eg. the span browsers wrap copied text in) can still start the first block, so it needs the initial block style too
+            const prevblock = block, prevblockcount = topblocklist.length;
+            block = this.parseContainerContentsRecursive(child, block, topblocklist, textstyles, initialblockstyle, options);
+            if (block !== prevblock || topblocklist.length !== prevblockcount)
+              initialblockstyle = null;
 
             if (block && displayblockblock === block && block.nodes[block.nodes.length - 1].type !== 'br' && !block.deferredbr)
               this.addItemToBlockNodes(block, { type: 'br' });
