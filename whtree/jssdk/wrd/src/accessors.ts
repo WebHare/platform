@@ -320,8 +320,7 @@ class WRDDBStringValue extends WRDAttributeValueBase<string, string, string, str
   }
 
   validateInput(value: string, checker: ValueQueryChecker, attrPath: string): string {
-    if (this.attr.required && !value && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     if (typeof value !== "string")
       throw new Error(`Expected string for attribute ${checker.typeTag}.${attrPath}${this.attr.tag} but got ${stdTypeOf(value)}`);
     if (value && this.attr.isunique)
@@ -452,8 +451,7 @@ class WRDDBBaseStringValue extends WRDAttributeValueBase<string, string, string,
   }
 
   validateInput(value: string, checker: ValueQueryChecker, attrPath: string): string {
-    if (this.attr.required && !value && !checker.importMode)
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     if (value.length > 256)
       throw new Error(`Value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag} is too long (${value.length} characters, maximum is 256)`);
     if (value && this.attr.isunique)
@@ -639,8 +637,7 @@ class WRDDBBooleanValue extends WRDAttributeValueBase<boolean, boolean, boolean,
   }
 
   validateInput(value: boolean, checker: ValueQueryChecker, attrPath: string): boolean {
-    if (this.attr.required && !value && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     return value;
   }
 
@@ -706,8 +703,7 @@ class WRDDBIntegerValue<Required extends boolean = true> extends WRDAttributeVal
   }
 
   validateInput(value: number, checker: ValueQueryChecker, attrPath: string): number {
-    if (this.attr.required && !value && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     if (value && this.attr.isunique)
       checker.addUniqueCheck(this.attr.fullTag, value, attrPath + this.attr.tag);
     return value;
@@ -772,8 +768,7 @@ class WRDDBBaseIntegerValue extends WRDAttributeValueBase<number, number, number
   }
 
   validateInput(value: number, checker: ValueQueryChecker, attrPath: string): number {
-    if (this.attr.required && !value && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     if (value && this.attr.isunique)
       checker.addUniqueCheck(this.attr.fullTag, value, attrPath + this.attr.tag);
     return value;
@@ -876,8 +871,7 @@ class WRDDBDomainValue<Required extends boolean> extends WRDAttributeValueBase<
   }
 
   validateInput(value: number | NullIfNotRequired<Required>, checker: ValueQueryChecker, attrPath: string): number | NullIfNotRequired<Required> {
-    if (this.attr.required && !value && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     if (value && this.attr.domain) {
       checker.addRefCheck(this.attr.domain, value, attrPath + this.attr.tag);
       if (this.attr.isunique)
@@ -992,8 +986,7 @@ class WRDDBBaseDomainValue<Required extends boolean, ExportOut extends string | 
   }
 
   validateInput(value: number | NullIfNotRequired<Required>, checker: ValueQueryChecker, attrPath: string): number | NullIfNotRequired<Required> {
-    if (this.attr.required && !value && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
 
     if (value && this.attr.domain && (this.attr.tag === "wrdLeftEntity" || this.attr.tag === "wrdRightEntity")) {
       if (value === checker.entityId)
@@ -1196,8 +1189,7 @@ class WRDDBDomainArrayValue extends WRDAttributeValueBase<number[], number[], nu
   }
 
   validateInput(value: number[], checker: ValueQueryChecker, attrPath: string): number[] {
-    if (this.attr.required && !value.length && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(() => !value.length, checker, attrPath);
     if (value.includes(0))
       throw new Error(`Value may not include the number 0 for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
 
@@ -1333,8 +1325,7 @@ abstract class WRDDBEnumValueBase<
   }
 
   validateInput(value: GetEnumAllowedValues<Options, Required>, checker: ValueQueryChecker, attrPath: string): GetEnumAllowedValues<Options, Required> {
-    if (this.attr.required && (!value || !value.length) && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(() => !value || !value.length, checker, attrPath);
     if (value) {
       if (this.attr.isunique)
         checker.addUniqueCheck(this.attr.fullTag, value, attrPath + this.attr.tag);
@@ -1383,8 +1374,7 @@ class WRDDBBaseGenderValue extends WRDDBEnumValueBase<{ allowedValues: WRDGender
   }
 
   validateInput(value: GetEnumAllowedValues<{ allowedValues: WRDGender }, false> | null, checker: ValueQueryChecker, attrPath: string): GetEnumAllowedValues<{ allowedValues: WRDGender }, false> | null {
-    if (this.attr.required && (!value || !value.length) && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(() => !value || !value.length, checker, attrPath);
     if (value) {
       if (!["male", "female", "other"].includes(value))
         throw new Error(`Invalid value ${JSON.stringify(value)} for gender attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
@@ -1440,8 +1430,7 @@ class WRDDBEnumArrayValue<Options extends { allowedValues: string }> extends WRD
   }
 
   validateInput(value: Array<GetEnumArrayAllowedValues<Options>>, checker: ValueQueryChecker, attrPath: string): Array<GetEnumArrayAllowedValues<Options>> {
-    if (this.attr.required && !value.length && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(() => !value.length, checker, attrPath);
 
     for (const v of value)
       if (!v)
@@ -1501,8 +1490,7 @@ class WRDDBStatusRecordValue<Options extends { allowedValues: string; type: obje
   }
 
   validateInput(value: GetStatusRecordValues<Options, Required>, checker: ValueQueryChecker, attrPath: string): GetStatusRecordValues<Options, Required> {
-    if (this.attr.required && !value?.status.length && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(() => !value?.status.length, checker, attrPath);
     return value;
   }
 
@@ -1784,8 +1772,7 @@ class WRDDBJSONValue<Required extends boolean, JSONType extends object> extends 
   }
 
   validateInput(value: JSONType | NullIfNotRequired<Required>, checker: ValueQueryChecker, attrPath: string): JSONType | NullIfNotRequired<Required> {
-    if (!value && this.attr.required && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     return value;
   }
 
@@ -1810,8 +1797,7 @@ class WRDDBRecordValue extends WRDAttributeUncomparableValueBase<object | null, 
   }
 
   validateInput(value: object | null, checker: ValueQueryChecker, attrPath: string): object | null {
-    if (!value && this.attr.required && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     return value;
   }
 
@@ -1855,8 +1841,7 @@ class WRDDBPaymentProviderValue<Required extends boolean> extends WRDAttributeUn
   }
 
   validateInput(value: PaymentProviderValue | PaymentProviderValueExport | NullIfNotRequired<Required>, checker: ValueQueryChecker, attrPath: string): PaymentProviderValue | PaymentProviderValueExport | NullIfNotRequired<Required> {
-    if (!value && this.attr.required && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     return value;
   }
 
@@ -1932,8 +1917,7 @@ class WRDDBPaymentValue<Required extends boolean> extends WRDAttributeUncomparab
   }
 
   validateInput(value: PaymentValue | PaymentValueExport | NullIfNotRequired<Required>, checker: ValueQueryChecker, attrPath: string): PaymentValue | PaymentValueExport | NullIfNotRequired<Required> {
-    if (!value && this.attr.required && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     return value;
   }
 
@@ -2009,8 +1993,7 @@ class WHDBResourceAttributeBase<Required extends boolean> extends WRDAttributeUn
   validateInput(value: ResourceDescriptor | NullIfNotRequired<Required>, checker: ValueQueryChecker, attrPath: string): ResourceDescriptor | NullIfNotRequired<Required> {
     if (value && (("data" in value && value.data instanceof Buffer) || ("file" in value && value.file instanceof Buffer)))
       throw new Error(`Invalid value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}, use ResourceDescriptor instead of Buffer`);
-    if (!value && this.attr.required && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     return value;
   }
 
@@ -2100,8 +2083,7 @@ class WRDDBRichDocumentValue extends WRDAttributeUncomparableValueBase<RichTextD
   }
 
   validateInput(value: RichTextDocument | null, checker: ValueQueryChecker, attrPath: string): RichTextDocument | null {
-    if (!value && this.attr.required && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     return value;
   }
 
@@ -2226,8 +2208,7 @@ class WRDDBWHFSLinkValue extends WRDAttributeUncomparableValueBase<number | null
   }
 
   validateInput(value: number | null, checker: ValueQueryChecker, attrPath: string) {
-    if (!value && this.attr.required && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     return value;
   }
 
@@ -2272,8 +2253,7 @@ class WRDDBWHFSIntextlinkValue extends WRDAttributeUncomparableValueBase<IntExtL
   }
 
   validateInput(value: IntExtLink | null, checker: ValueQueryChecker, attrPath: string) {
-    if (!value && this.attr.required && !checker.importMode && (!checker.temp || attrPath))
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     return value;
   }
 
@@ -2363,8 +2343,7 @@ class WRDDBInteger64Value extends WRDAttributeValueBase<bigint | number | string
   validateInput(value: bigint | number, checker: ValueQueryChecker, attrPath: string) {
     if (typeof value === "number")
       value = BigInt(value);
-    if (this.attr.required && !value && !checker.importMode)
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(!value, checker, attrPath);
     if (value >= 2n ** 63n)
       throw new Error(`Integer64 out of range for ${checker.typeTag}.${attrPath}${this.attr.tag}: ${value} > 2^63-1`);
     if (value < -(2n ** 63n))
@@ -2452,8 +2431,7 @@ class WRDDBMoneyValue extends WRDAttributeValueBase<Money | string, Money, Money
   }
 
   validateInput(value: Money, checker: ValueQueryChecker, attrPath: string) {
-    if (this.attr.required && (!value || !Money.cmp(value, "0")) && !checker.importMode)
-      throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+    this.checkRequired(() => !value || !Money.cmp(value, "0"), checker, attrPath);
     return value;
   }
 
@@ -2546,8 +2524,7 @@ class WRDDBAddressValue<Required extends boolean> extends WRDAttributeUncomparab
 
   validateInput(value: AddressValue | NullIfNotRequired<Required>, checker: ValueQueryChecker, attrPath: string): AddressValue | NullIfNotRequired<Required> {
     if (!value) {
-      if (this.attr.required && !checker.importMode)
-        throw new Error(`Provided default value for attribute ${checker.typeTag}.${attrPath}${this.attr.tag}`);
+      this.checkRequired(true, checker, attrPath);
       return value;
     }
     if ("nr_detail" in value)

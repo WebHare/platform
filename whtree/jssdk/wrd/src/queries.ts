@@ -8,7 +8,7 @@ import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { recordLowerBound, recordUpperBound, recordRange } from "@webhare/hscompat/src/algorithms";
 import { maxDateTime } from "@webhare/hscompat/src/datetime";
 import { getUnifiedCC, type ExportOptions } from "@webhare/services/src/descriptor";
-import { isPromise } from "@webhare/std";
+import { compare, isPromise } from "@webhare/std";
 
 
 export type ReturnMap<T> = Array<{
@@ -53,8 +53,6 @@ function addAccessorPositions<T extends string>(m: ReturnMap<T>, accpos: Map<str
   }
 }
 
-function cmp<T extends number | string>(a: T, b: T) { return a === b ? 0 : a < b ? -1 : 1; }
-
 function createSelectMap<S extends SchemaTypeDefinition, T extends keyof S & string, O extends RecordOutputMap<S[T]>>(type: WRDType<S, T>, selects: O, rootattrs: Map<string, AttrRec>, parentAttrMap: Map<number | null, AttrRec[]>) {
   const fieldset = new Set<keyof S[T] & string>;
   let map: ReturnMap<keyof S[T] & string>;
@@ -78,7 +76,7 @@ function createSelectMap<S extends SchemaTypeDefinition, T extends keyof S & str
     }
     accessors.push({ field, accessor: getAccessor(type, attrrec, parentAttrMap) as AnyWRDAccessor });
   }
-  accessors.sort((a, b) => cmp(a.accessor.attr.id, b.accessor.attr.id) ?? cmp(a.field, b.field));
+  accessors.sort((a, b) => compare(a.accessor.attr.id, b.accessor.attr.id) || compare(a.field, b.field));
   const accpos = new Map(accessors.map((a, idx) => [a.field, idx]));
   addAccessorPositions(map, accpos);
   return { accessors, map };

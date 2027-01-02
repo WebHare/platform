@@ -1849,6 +1849,16 @@ async function testImportMode() {
   const temp2 = await wrdschema.insert("testImportModeLink", { address: { country: "NL" } }, { temp: true });
   await test.throws(/Required attribute "array" is missing/, wrdschema.update("testImportModeLink", temp2, { wrdCreated: new Date, wrdClosed: null }));
 
+  // temporary entities also accept explicitly passed default values for required fields
+  await wrdschema.insert("testImportModeLink", {
+    string: "",
+    integer: 0,
+    integer64: 0,
+    money: new Money("0"),
+    // @ts-expect-error -- null not allowed for required fields, but allowed for temporary entities
+    address: null,
+  }, { temp: true });
+
   await wrdschema.update("testImportModeLink", temp,
     {
       wrdCreated: null,
