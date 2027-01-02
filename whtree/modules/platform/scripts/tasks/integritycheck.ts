@@ -5,9 +5,8 @@
 import { listSchemas } from '@webhare/wrd';
 import { runCli } from "@webhare/cli";
 import { checkWRDSchema, type WRDIssue } from '@webhare/wrd/src/check';
-import { loadlib } from '@webhare/harescript';
 import type { CheckResult } from '@webhare/services';
-import { toSnakeCase } from '@webhare/std';
+import { updateCheckStatus } from '@mod-platform/js/checks/issuestore';
 import { isValidWRDSchemaTag } from '@webhare/wrd/src/wrdsupport';
 import { isatty } from 'tty';
 
@@ -51,6 +50,6 @@ runCli({
   async main({ opts }) {
     const issues = await checkWRD({ metadataOnly: opts.metadataOnly, verbose: opts.verbose });
     if (!opts.metadataOnly) //only store the issues if we didn't just do a partial check
-      await loadlib("mod::system/lib/checks.whlib").UpdateCheckStatus("platform:integritycheck", toSnakeCase(issues));
+      await updateCheckStatus("platform:integritycheck", issues);
   }
 });

@@ -37,8 +37,8 @@ MACRO TestUpdateCheckStatus() {
   Cleanup();
 
   //An issue in the format HareScript has always stored
-  RECORD metadata := [ sub_id := 1, a_date := MakeDate(2026, 1, 2), nested := [ b_name := "b", a_name := "a" ] ];
-  RECORD jump_to := [ app := "system:dashboard", target := [ some_id := 42 ] ];
+  RECORD metadata := [ sub_id := 1, size := 15i64, big_size := 3000000000i64, no_date := DEFAULT DATETIME, a_date := MakeDate(2026, 1, 2), nested := [ b_name := "b", a_name := "a" ] ];
+  RECORD jump_to := [ app := "system:dashboard", target := [ some_id := 42, some_size := 15i64 ] ];
   testfw->BeginWork();
   INTEGER issueid := OpenWRDSchema("system:config")->^server_check->CreateEntity(
       CELL[ check_task := testtask
@@ -48,6 +48,10 @@ MACRO TestUpdateCheckStatus() {
           , jump_to
           ])->id;
   testfw->CommitWork();
+
+  //INTEGER64s are stored as plain numbers, so compare with what HareScript reads
+  STRING storedmetadata := EncodeJSON(ListTestIssues()[0].metadata);
+  STRING storedjumpto := EncodeJSON(ListTestIssues()[0].jump_to);
 
   //It's recognized, so nothing changes
   RECORD issue := CELL[ type := "webhare_testsuite:check1", metadata, message_text := "Test #1 failed", jump_to ];
@@ -60,8 +64,8 @@ MACRO TestUpdateCheckStatus() {
   UpdateCheckStatus(testtask, [ CELL[ ...issue, message_text := "Test #1 changed" ] ]);
   RECORD ARRAY issues := ListTestIssues();
   TestEqMembers([[ wrd_id := issueid, message_text := "Test #1 changed", wrd_limitdate := MAX_DATETIME ]], issues, "*");
-  TestEq(metadata, issues[0].metadata);
-  TestEq(jump_to, issues[0].jump_to);
+  TestEq(storedmetadata, EncodeJSON(issues[0].metadata));
+  TestEq(storedjumpto, EncodeJSON(issues[0].jump_to));
   TestEq([ "change" ], SELECT AS STRING ARRAY event FROM ListHistory(issueid));
 
   //It can't take part in work of the caller
@@ -70,9 +74,13 @@ MACRO TestUpdateCheckStatus() {
   testfw->RollbackWork();
   TestEq(MAX_DATETIME, ListTestIssues()[0].wrd_limitdate);
 
+  //Numbers that don't fit a JavaScript number can still be read
+  UpdateCheckStatus(testtask, [ issue, [ type := "webhare_testsuite:check2", message_text := "Huge", metadata := [ size := 9007199254740993i64 ] ] ]);
+  TestEqMembers([[ metadata := [ size := 9007199254740993i64 ] ]], (SELECT * FROM ListTestIssues() WHERE type = "webhare_testsuite:check2"), "*");
+
   UpdateCheckStatus(testtask, RECORD[]);
   TestEq(TRUE, ListTestIssues()[0].wrd_limitdate <= GetCurrentDatetime());
-  TestEq([ "change", "stop" ], SELECT AS STRING ARRAY event FROM ListHistory(issueid));
+  TestEq([ "change", "change", "stop" ], SELECT AS STRING ARRAY event FROM ListHistory(issueid));
 }
 
 MACRO TestSnooze() {
