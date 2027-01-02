@@ -1,0 +1,366 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ttFont sfntVersion="\x00\x01\x00\x00" ttLibVersion="4.69">
+
+  <GlyphOrder>
+    <!-- The 'id' attribute is only for humans; it is ignored when parsed. -->
+    <GlyphID id="0" name=".notdef"/>
+    <GlyphID id="1" name="space"/>
+    <GlyphID id="2" name="nbsp"/>
+    <GlyphID id="3" name="nbsp.color"/>
+    <GlyphID id="4" name="softhyphen"/>
+    <GlyphID id="5" name="softhyphen.mark"/>
+    <GlyphID id="6" name="softhyphen.color"/>
+  </GlyphOrder>
+
+  <head>
+    <!-- Most of this table will be recalculated by the compiler -->
+    <tableVersion value="1.0"/>
+    <fontRevision value="1.0"/>
+    <checkSumAdjustment value="0x3be4d353"/>
+    <magicNumber value="0x5f0f3cf5"/>
+    <flags value="00001000 00000011"/>
+    <unitsPerEm value="1000"/>
+    <created value="Sat Dec 19 19:34:05 2026"/>
+    <modified value="Sat Dec 19 19:34:05 2026"/>
+    <xMin value="35"/>
+    <yMin value="120"/>
+    <xMax value="360"/>
+    <yMax value="535"/>
+    <macStyle value="00000000 00000000"/>
+    <lowestRecPPEM value="3"/>
+    <fontDirectionHint value="2"/>
+    <indexToLocFormat value="0"/>
+    <glyphDataFormat value="0"/>
+  </head>
+
+  <hhea>
+    <tableVersion value="0x00010000"/>
+    <ascent value="800"/>
+    <descent value="-200"/>
+    <lineGap value="0"/>
+    <advanceWidthMax value="400"/>
+    <minLeftSideBearing value="35"/>
+    <minRightSideBearing value="35"/>
+    <xMaxExtent value="360"/>
+    <caretSlopeRise value="1"/>
+    <caretSlopeRun value="0"/>
+    <caretOffset value="0"/>
+    <reserved0 value="0"/>
+    <reserved1 value="0"/>
+    <reserved2 value="0"/>
+    <reserved3 value="0"/>
+    <metricDataFormat value="0"/>
+    <numberOfHMetrics value="5"/>
+  </hhea>
+
+  <maxp>
+    <!-- Most of this table will be recalculated by the compiler -->
+    <tableVersion value="0x10000"/>
+    <numGlyphs value="7"/>
+    <maxPoints value="16"/>
+    <maxContours value="2"/>
+    <maxCompositePoints value="0"/>
+    <maxCompositeContours value="0"/>
+    <maxZones value="2"/>
+    <maxTwilightPoints value="0"/>
+    <maxStorage value="0"/>
+    <maxFunctionDefs value="0"/>
+    <maxInstructionDefs value="0"/>
+    <maxStackElements value="0"/>
+    <maxSizeOfInstructions value="0"/>
+    <maxComponentElements value="0"/>
+    <maxComponentDepth value="0"/>
+  </maxp>
+
+  <OS_2>
+    <!-- The fields 'usFirstCharIndex' and 'usLastCharIndex'
+         will be recalculated by the compiler -->
+    <version value="3"/>
+    <xAvgCharWidth value="340"/>
+    <usWeightClass value="400"/>
+    <usWidthClass value="5"/>
+    <fsType value="00000000 00000100"/>
+    <ySubscriptXSize value="0"/>
+    <ySubscriptYSize value="0"/>
+    <ySubscriptXOffset value="0"/>
+    <ySubscriptYOffset value="0"/>
+    <ySuperscriptXSize value="0"/>
+    <ySuperscriptYSize value="0"/>
+    <ySuperscriptXOffset value="0"/>
+    <ySuperscriptYOffset value="0"/>
+    <yStrikeoutSize value="0"/>
+    <yStrikeoutPosition value="0"/>
+    <sFamilyClass value="0"/>
+    <panose>
+      <bFamilyType value="0"/>
+      <bSerifStyle value="0"/>
+      <bWeight value="0"/>
+      <bProportion value="0"/>
+      <bContrast value="0"/>
+      <bStrokeVariation value="0"/>
+      <bArmStyle value="0"/>
+      <bLetterForm value="0"/>
+      <bMidline value="0"/>
+      <bXHeight value="0"/>
+    </panose>
+    <ulUnicodeRange1 value="00000000 00000000 00000000 00000011"/>
+    <ulUnicodeRange2 value="00000000 00000000 00000000 00000000"/>
+    <ulUnicodeRange3 value="00000000 00000000 00000000 00000000"/>
+    <ulUnicodeRange4 value="00000000 00000000 00000000 00000000"/>
+    <achVendID value="????"/>
+    <fsSelection value="00000000 00000000"/>
+    <usFirstCharIndex value="32"/>
+    <usLastCharIndex value="173"/>
+    <sTypoAscender value="800"/>
+    <sTypoDescender value="-200"/>
+    <sTypoLineGap value="0"/>
+    <usWinAscent value="800"/>
+    <usWinDescent value="200"/>
+    <ulCodePageRange1 value="00000000 00000000 00000000 00000000"/>
+    <ulCodePageRange2 value="00000000 00000000 00000000 00000000"/>
+    <sxHeight value="0"/>
+    <sCapHeight value="0"/>
+    <usDefaultChar value="0"/>
+    <usBreakChar value="32"/>
+    <usMaxContext value="1"/>
+  </OS_2>
+
+  <hmtx>
+    <mtx name=".notdef" width="0" lsb="0"/>
+    <mtx name="nbsp" width="280" lsb="35"/>
+    <mtx name="nbsp.color" width="280" lsb="35"/>
+    <mtx name="softhyphen" width="400" lsb="40"/>
+    <mtx name="softhyphen.color" width="400" lsb="40"/>
+    <mtx name="softhyphen.mark" width="400" lsb="40"/>
+    <mtx name="space" width="280" lsb="0"/>
+  </hmtx>
+
+  <cmap>
+    <tableVersion version="0"/>
+    <cmap_format_4 platformID="0" platEncID="3" language="0">
+      <map code="0x20" name="space"/><!-- SPACE -->
+      <map code="0xa0" name="nbsp"/><!-- NO-BREAK SPACE -->
+      <map code="0xad" name="softhyphen"/><!-- SOFT HYPHEN -->
+    </cmap_format_4>
+    <cmap_format_4 platformID="3" platEncID="1" language="0">
+      <map code="0x20" name="space"/><!-- SPACE -->
+      <map code="0xa0" name="nbsp"/><!-- NO-BREAK SPACE -->
+      <map code="0xad" name="softhyphen"/><!-- SOFT HYPHEN -->
+    </cmap_format_4>
+  </cmap>
+
+  <loca>
+    <!-- The 'loca' table will be calculated by the compiler -->
+  </loca>
+
+  <glyf>
+
+    <!-- The xMin, yMin, xMax and yMax values
+         will be recalculated by the compiler. -->
+
+    <TTGlyph name=".notdef"/><!-- contains no outline data -->
+
+    <TTGlyph name="nbsp" xMin="35" yMin="325" xMax="245" yMax="535">
+      <contour>
+        <pt x="245" y="387" on="0"/>
+        <pt x="183" y="325" on="0"/>
+        <pt x="97" y="325" on="0"/>
+        <pt x="35" y="387" on="0"/>
+        <pt x="35" y="473" on="0"/>
+        <pt x="97" y="535" on="0"/>
+        <pt x="183" y="535" on="0"/>
+        <pt x="245" y="473" on="0"/>
+      </contour>
+      <contour>
+        <pt x="195" y="453" on="0"/>
+        <pt x="163" y="485" on="0"/>
+        <pt x="117" y="485" on="0"/>
+        <pt x="85" y="453" on="0"/>
+        <pt x="85" y="407" on="0"/>
+        <pt x="117" y="375" on="0"/>
+        <pt x="163" y="375" on="0"/>
+        <pt x="195" y="407" on="0"/>
+      </contour>
+      <instructions/>
+    </TTGlyph>
+
+    <TTGlyph name="nbsp.color" xMin="35" yMin="325" xMax="245" yMax="535">
+      <contour>
+        <pt x="245" y="387" on="0"/>
+        <pt x="183" y="325" on="0"/>
+        <pt x="97" y="325" on="0"/>
+        <pt x="35" y="387" on="0"/>
+        <pt x="35" y="473" on="0"/>
+        <pt x="97" y="535" on="0"/>
+        <pt x="183" y="535" on="0"/>
+        <pt x="245" y="473" on="0"/>
+      </contour>
+      <contour>
+        <pt x="195" y="453" on="0"/>
+        <pt x="163" y="485" on="0"/>
+        <pt x="117" y="485" on="0"/>
+        <pt x="85" y="453" on="0"/>
+        <pt x="85" y="407" on="0"/>
+        <pt x="117" y="375" on="0"/>
+        <pt x="163" y="375" on="0"/>
+        <pt x="195" y="407" on="0"/>
+      </contour>
+      <instructions/>
+    </TTGlyph>
+
+    <TTGlyph name="softhyphen" xMin="40" yMin="120" xMax="360" yMax="310">
+      <contour>
+        <pt x="40" y="250" on="1"/>
+        <pt x="40" y="310" on="1"/>
+        <pt x="360" y="310" on="1"/>
+        <pt x="360" y="120" on="1"/>
+        <pt x="300" y="120" on="1"/>
+        <pt x="300" y="250" on="1"/>
+      </contour>
+      <instructions/>
+    </TTGlyph>
+
+    <TTGlyph name="softhyphen.color" xMin="40" yMin="120" xMax="360" yMax="310">
+      <contour>
+        <pt x="40" y="250" on="1"/>
+        <pt x="40" y="310" on="1"/>
+        <pt x="360" y="310" on="1"/>
+        <pt x="360" y="120" on="1"/>
+        <pt x="300" y="120" on="1"/>
+        <pt x="300" y="250" on="1"/>
+      </contour>
+      <instructions/>
+    </TTGlyph>
+
+    <TTGlyph name="softhyphen.mark" xMin="40" yMin="120" xMax="360" yMax="310">
+      <contour>
+        <pt x="40" y="250" on="1"/>
+        <pt x="40" y="310" on="1"/>
+        <pt x="360" y="310" on="1"/>
+        <pt x="360" y="120" on="1"/>
+        <pt x="300" y="120" on="1"/>
+        <pt x="300" y="250" on="1"/>
+      </contour>
+      <instructions/>
+    </TTGlyph>
+
+    <TTGlyph name="space"/><!-- contains no outline data -->
+
+  </glyf>
+
+  <name>
+    <namerecord nameID="1" platformID="1" platEncID="0" langID="0x0" unicode="True">
+      WebHare RTD Markers
+    </namerecord>
+    <namerecord nameID="2" platformID="1" platEncID="0" langID="0x0" unicode="True">
+      Regular
+    </namerecord>
+    <namerecord nameID="1" platformID="3" platEncID="1" langID="0x409">
+      WebHare RTD Markers
+    </namerecord>
+    <namerecord nameID="2" platformID="3" platEncID="1" langID="0x409">
+      Regular
+    </namerecord>
+  </name>
+
+  <post>
+    <formatType value="2.0"/>
+    <italicAngle value="0.0"/>
+    <underlinePosition value="0"/>
+    <underlineThickness value="0"/>
+    <isFixedPitch value="0"/>
+    <minMemType42 value="0"/>
+    <maxMemType42 value="0"/>
+    <minMemType1 value="0"/>
+    <maxMemType1 value="0"/>
+    <psNames>
+      <!-- This file uses unique glyph names based on the information
+           found in the 'post' table. Since these names might not be unique,
+           we have to invent artificial names in case of clashes. In order to
+           be able to retain the original information, we need a name to
+           ps name mapping for those cases where they differ. That's what
+           you see below.
+            -->
+    </psNames>
+    <extraNames>
+      <!-- following are the name that are not taken from the standard Mac glyph order -->
+      <psName name="nbsp"/>
+      <psName name="nbsp.color"/>
+      <psName name="softhyphen"/>
+      <psName name="softhyphen.mark"/>
+      <psName name="softhyphen.color"/>
+    </extraNames>
+  </post>
+
+  <COLR>
+    <version value="0"/>
+    <ColorGlyph name="nbsp">
+      <layer colorID="0" name="nbsp.color"/>
+    </ColorGlyph>
+    <ColorGlyph name="softhyphen">
+      <layer colorID="0" name="softhyphen.color"/>
+    </ColorGlyph>
+    <ColorGlyph name="softhyphen.mark">
+      <layer colorID="0" name="softhyphen.color"/>
+    </ColorGlyph>
+  </COLR>
+
+  <CPAL>
+    <version value="0"/>
+    <numPaletteEntries value="1"/>
+    <palette index="0">
+      <color index="0" value="#2F80EDFF"/>
+    </palette>
+  </CPAL>
+
+  <GSUB>
+    <Version value="0x00010000"/>
+    <ScriptList>
+      <!-- ScriptCount=2 -->
+      <ScriptRecord index="0">
+        <ScriptTag value="DFLT"/>
+        <Script>
+          <DefaultLangSys>
+            <ReqFeatureIndex value="65535"/>
+            <!-- FeatureCount=1 -->
+            <FeatureIndex index="0" value="0"/>
+          </DefaultLangSys>
+          <!-- LangSysCount=0 -->
+        </Script>
+      </ScriptRecord>
+      <ScriptRecord index="1">
+        <ScriptTag value="latn"/>
+        <Script>
+          <DefaultLangSys>
+            <ReqFeatureIndex value="65535"/>
+            <!-- FeatureCount=1 -->
+            <FeatureIndex index="0" value="0"/>
+          </DefaultLangSys>
+          <!-- LangSysCount=0 -->
+        </Script>
+      </ScriptRecord>
+    </ScriptList>
+    <FeatureList>
+      <!-- FeatureCount=1 -->
+      <FeatureRecord index="0">
+        <FeatureTag value="ccmp"/>
+        <Feature>
+          <!-- LookupCount=1 -->
+          <LookupListIndex index="0" value="0"/>
+        </Feature>
+      </FeatureRecord>
+    </FeatureList>
+    <LookupList>
+      <!-- LookupCount=1 -->
+      <Lookup index="0">
+        <LookupType value="1"/>
+        <LookupFlag value="0"/>
+        <!-- SubTableCount=1 -->
+        <SingleSubst index="0">
+          <Substitution in="softhyphen" out="softhyphen.mark"/>
+        </SingleSubst>
+      </Lookup>
+    </LookupList>
+  </GSUB>
+
+</ttFont>
