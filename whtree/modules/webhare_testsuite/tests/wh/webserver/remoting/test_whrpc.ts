@@ -102,5 +102,17 @@ test.runTests(
       const call = testnoauthclient.withOptions({ signal: controller.signal }).complexResultsSlow({ x: 42 });
       controller.abort();
       await test.throws(/^RPC Aborted/, call);
+    },
+
+    "Test rate limiting with new JSONRPCClient",
+    async function () {
+      const client = createClient("webhare_testsuite:testnoauth", { wrapresult: true });
+
+      //if we listen for 429 explicitly, we'll hear it
+      test.eq({ status: 200, result: { accepted: true }, error: null, retryafter: null }, await client.withOptions({ retry429: false }).testRateLimit({ timeperiod: 200 }));
+      test.eq({ status: 429, result: null, error: null, retryafter: 1 }, await client.withOptions({ retry429: false }).testRateLimit({ timeperiod: 200 }));
+
+      //but if we don't, things "just work"
+      test.eq({ status: 200, result: { accepted: true }, error: null, retryafter: null }, await client.testRateLimit({ timeperiod: 200 }));
     }
   ]);

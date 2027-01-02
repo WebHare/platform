@@ -6,7 +6,7 @@ declare module "@webhare/rpc" {
 }
 
 import { debugFlags, backendBase } from "@webhare/env";
-import { type StackTrace, parseTrace, prependStackTrace, type PromisifyInterface } from "@webhare/js-api-tools";
+import { type StackTrace, createRPCError, fetchRPC, logRPCConsoleItems, logRPCError, normalizeBaseURLOption, parseTrace, type PromisifyInterface, type RPCConsoleLogItem } from "@webhare/js-api-tools";
 import { omit, parseTyped, stringify } from "@webhare/std";
 
 //Preload interface definitions. To solve this cleaner we would have to do some sort of auto-inject but how to robustly do that accross IDEs/Tscs ?
@@ -47,14 +47,6 @@ export interface RPCClientOptions {
   baseUrl?: string;
 }
 
-/** Map the deprecated baseUrl option to baseURL. Checks presence rather than value so an explicit `undefined` or `""` still resets an inherited base URL */
-function normalizeBaseURLOption<O extends { baseURL?: string; baseUrl?: string }>(options: O): Omit<O, "baseUrl"> {
-  if (!("baseUrl" in options))
-    return options;
-  const { baseUrl, ...rest } = options;
-  return { ...rest, baseURL: rest.baseURL ?? baseUrl } as Omit<O, "baseUrl">;
-}
-
 /** RPC Response format */
 export type RPCResponse = ({
   /** Result. Not present if the function didn't return anything */
@@ -66,145 +58,8 @@ export type RPCResponse = ({
   trace?: StackTrace;
 }) & {
   /** Captured console log entries (if 'etr' debugFlag is set) */
-  consoleLog?: Array<{
-    //TODO this is Serialized<ConsoleLogItem[]> - should probably rename it to SerializedToJSON and move to std or env ?
-    /** Date when console function was called */
-    when: string;
-    /** `console` method that was called (eg 'log') */
-    method: string;
-    /** Logged data */
-    data: string;
-    /** Location of caller */
-    location?: {
-      filename: string;
-      line: number;
-      col: number;
-      func: string;
-    };
-    /** Codecontext */
-    codeContextId?: string;
-  }>;
+  consoleLog?: RPCConsoleLogItem[];
 };
-
-class ControlledCall {
-  client: RPCClient;
-  options: RPCClientOptions;
-  abortcontroller?: AbortController;
-  timeout?: number;
-  _callurl: string;
-  _fetchoptions: RequestInit;
-  promise: Promise<unknown>;
-  timedout?: boolean;
-  aborted?: boolean;
-
-  constructor(client: RPCClient, method: string, stack: StackTrace | null, options: RPCClientOptions, callurl: URL, fetchoptions: RequestInit) {
-    this.client = client;
-    this.options = options;
-
-    if (options.timeout || options.signal) {
-      this.abortcontroller = new AbortController;
-      fetchoptions.signal = this.abortcontroller.signal;
-
-      if (options.timeout && options.timeout > 0) {
-        this.timeout = options.timeout;
-        setTimeout(() => this._handleTimeout(), options.timeout);
-      }
-      if (options.signal) {
-        options.signal.addEventListener("abort", () => this._abort());
-      }
-    }
-
-    this._callurl = callurl.toString();
-    this._fetchoptions = fetchoptions;
-
-    const fetchpromise = fetch(this._callurl, this._fetchoptions);
-    this.promise = this._completeCall(method, stack, fetchpromise) as Promise<unknown>;
-  }
-  _handleTimeout() {
-    this.timedout = true;
-    this.abortcontroller?.abort();
-  }
-  _abort() {
-    this.aborted = true;
-    this.abortcontroller?.abort();
-  }
-
-  async _completeCall(method: string, requestStack: StackTrace | null, fetchpromise: Promise<Response>) {
-    let response;
-    for (; ;) { //loop to handle "429 Conflict"s
-      try { //we should only guard the fetch call and specifically *not* the onResponse callback
-        response = await fetchpromise;
-      } catch (exception) {
-        if (this.client.debug)
-          console.log(`[rpc] Exception invoking '${method}'`, exception);
-
-        if (this.aborted)
-          throw new Error(`RPC Aborted`);
-        else if (this.timedout)
-          throw new Error(`RPC Timeout: timeout was set to ${this.timeout} milliseconds`);
-        else
-          throw new Error(`RPC Failed: exception: ${String(exception)}`, { cause: exception });
-      }
-
-      this.options.onResponse?.(response); //allow hooks to capture headers
-
-      if (response.status === 429 && !("retry429" in this.options && !this.options.retry429) && response.headers.get("Retry-After")) {
-        const retryafter = parseInt(response.headers.get("Retry-After") || "");
-        if (this.client.debug)
-          console.warn(`[rpc] We are being throttled (429 Too Many Requests) - retrying after ${retryafter} seconds`);
-
-        await new Promise(resolve => setTimeout(resolve, retryafter * 1000));
-        fetchpromise = fetch(this._callurl, this._fetchoptions);
-        continue;
-      }
-      break;
-    }
-
-    let jsonresponse: RPCResponse;
-    try {
-      jsonresponse = parseTyped(await response.text());
-      if (jsonresponse.consoleLog) {
-        for (const logitem of jsonresponse.consoleLog) {
-          //should we log 'when'? it's getting more and more noisy then though....
-          //TODO should we match the remote's method (after validating) or just keep everything at 'log' ?
-          console.log(`[remote:${logitem.method}] ${logitem.location ? `${logitem.location.filename.split("/").at(-1)}:${logitem.location.line}: ` : ''}${logitem.data}`);
-        }
-      }
-
-      if (this.client.debug)
-        console.log(`[rpc] Received response to '${method}'`, omit(jsonresponse, ["consoleLog", "trace"]));
-    } catch (exception) {
-      if (this.client.debug)
-        console.warn(`[rpc] Response was not valid JSON`, exception);
-      throw new Error("RPC Failed: Invalid response received", { cause: exception });
-    }
-
-    if ("error" in jsonresponse) {
-      const err = new Error(`RPC Error: ${jsonresponse.error}`);
-      if (jsonresponse.trace) {
-        try {
-          prependStackTrace(err, jsonresponse.trace);
-        } catch (err2) {
-          //ignore stacktrace manipulation error
-        }
-      }
-
-      if (this.options.debug) {
-        console.group();
-        console.warn("RPC failed:", err);
-        if (requestStack) {
-          console.warn("Stack at calling point");
-          console.log(requestStack);
-        }
-        console.groupEnd();
-      }
-
-      throw err;
-    }
-
-    return jsonresponse.result;
-  }
-}
 
 class RPCClient {
   readonly url: string;
@@ -221,9 +76,6 @@ class RPCClient {
 
   get debug() {
     return this.options.debug || debugFlags.rpc;
-  }
-
-  _tryLogError(requestStack: StackTrace | null, error: Error) {
   }
 
   invoke(method: string, params: unknown[]) {
@@ -253,7 +105,34 @@ class RPCClient {
     }
 
     this.options.onBeforeRequest?.(callurl, fetchoptions);
-    return new ControlledCall(this, method, requestStack, this.options, callurl, fetchoptions).promise;
+    return this.completeCall(method, requestStack, callurl.toString(), fetchoptions);
+  }
+
+  private async completeCall(method: string, requestStack: StackTrace | null, callurl: string, fetchoptions: RequestInit): Promise<unknown> {
+    const response = await fetchRPC(callurl, fetchoptions, { ...this.options, method, debug: this.debug, logPrefix: "[rpc]" });
+
+    let jsonresponse: RPCResponse;
+    try {
+      jsonresponse = parseTyped(await response.text());
+      if (jsonresponse.consoleLog)
+        logRPCConsoleItems(jsonresponse.consoleLog);
+
+      if (this.debug)
+        console.log(`[rpc] Received response to '${method}'`, omit(jsonresponse, ["consoleLog", "trace"]));
+    } catch (exception) {
+      if (this.debug)
+        console.warn(`[rpc] Response was not valid JSON`, exception);
+      throw new Error("RPC Failed: Invalid response received", { cause: exception });
+    }
+
+    if ("error" in jsonresponse) {
+      const err = createRPCError(jsonresponse.error, jsonresponse.trace);
+      if (this.options.debug)
+        logRPCError(err, requestStack);
+      throw err;
+    }
+
+    return jsonresponse.result;
   }
 }
 

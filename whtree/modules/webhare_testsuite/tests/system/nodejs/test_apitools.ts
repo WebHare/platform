@@ -1,5 +1,7 @@
 import * as test from "@webhare/test";
 import * as apitools from "@webhare/js-api-tools";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 
 function reallyThrowIt(addtrace?: apitools.StackTrace) {
   const err = new Error("We're throwing it");
@@ -65,7 +67,58 @@ async function testDidYouMean() {
   test.typeAssert<test.Equals<apitools.PromisifyFunctionReturnType<() => Promise<number>>, () => Promise<number>>>();
 }
 
+//Verify fetchRPC against a server that throttles the first request to every path
+async function testFetchRPC() {
+  const requests: string[] = [];
+  const server = createServer((req, res) => {
+    const throttle = !requests.includes(req.url!);
+    requests.push(req.url!);
+    res.writeHead(throttle ? 429 : 200, throttle ? { "Retry-After": req.url === "/retry" ? "1" : "30" } : {});
+    res.end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+
+  try {
+    const baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const options = { method: "test", logPrefix: "[test]" };
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: A throttled request is retried, unless disabled
+    test.eq(429, (await apitools.fetchRPC(baseURL + "/noretry", {}, { ...options, retry429: false })).status);
+    test.eq(["/noretry"], requests);
+
+    const statuses: number[] = [];
+    test.eq(200, (await apitools.fetchRPC(baseURL + "/retry", {}, { ...options, onResponse: response => statuses.push(response.status) })).status);
+    test.eq([429, 200], statuses);
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: A signal that's already aborted prevents the request
+    requests.splice(0);
+    await test.throws(/^RPC Aborted$/, apitools.fetchRPC(baseURL + "/aborted", {}, { ...options, signal: AbortSignal.abort() }));
+    test.eq([], requests);
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: A timeout or abort ends the wait for Retry-After
+    const start = Date.now();
+    await test.throws(/^RPC Timeout:/, apitools.fetchRPC(baseURL + "/timeout", {}, { ...options, timeout: 200 }));
+
+    const waitController = new AbortController;
+    await test.throws(/^RPC Aborted$/, apitools.fetchRPC(baseURL + "/abortwait", {}, { ...options, signal: waitController.signal, onResponse: () => setTimeout(() => waitController.abort(), 50) }));
+
+    //aborting before the wait has even started
+    const responseController = new AbortController;
+    await test.throws(/^RPC Aborted$/, apitools.fetchRPC(baseURL + "/abortresponse", {}, { ...options, signal: responseController.signal, onResponse: () => responseController.abort() }));
+
+    test.assert(Date.now() - start < 20_000, "We shouldn't have waited for the 30 seconds in Retry-After");
+    test.eq(["/timeout", "/abortwait", "/abortresponse"], requests, "None of these should have been retried");
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
 test.runTests([
   testDidYouMean,
-  testApiTools
+  testApiTools,
+  testFetchRPC
 ]);
