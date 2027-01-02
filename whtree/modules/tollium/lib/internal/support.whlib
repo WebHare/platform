@@ -44,18 +44,25 @@ PUBLIC OBJECTTYPE FeedbackObjectBase
   ///(@type boolean) If true, this work has been explicitly Cancel()-ed
   PUBLIC PROPERTY cancelled(_cancelled, -);
 
-  MACRO NEW(OBJECT transaction, STRING mutex)
+  MACRO NEW(OBJECT transaction, STRING mutex, BOOLEAN js DEFAULTSTO FALSE)
   {
     IF(mutex!="" AND NOT ObjectExists(transaction))
       THROW NEW Exception("Cannot use a mutex if we're not connecting to a database"); //Fixable, but entrypoint just isn't there yet...
+    IF(js AND NOT ObjectExists(transaction))
+      THROW NEW Exception("Cannot share work with JavaScript if we're not connecting to a database");
 
     this->transaction := transaction;
     this->mutex := mutex;
     IF(ObjectExists(transaction))
     {
+      //JavaScript can't delay the readonly error, so then we fail right away. Our caller should check HasFailed() before using CallJS
+      BOOLEAN jsreadonly := js AND NOT IsDatabaseWritable();
       transaction->BeginWork([ mutexes := mutex != "" ? [mutex] : STRING[]
                              , delayreadonlyerror := TRUE //we'll fix it in Finish
+                             , js := js AND NOT jsreadonly
                              ]);
+      IF(jsreadonly)
+        this->AddError(GetTid("tollium:common.errors.databasereadonly"));
     }
   }
 
@@ -216,8 +223,8 @@ PUBLIC OBJECTTYPE TolliumFeedbackObject EXTEND FeedbackObjectBase
 <
   OBJECT screenmgr;
 
-  MACRO NEW(OBJECT screenmgr, OBJECT transaction, STRING mutex)
-  : FeedbackObjectBase(transaction, mutex)
+  MACRO NEW(OBJECT screenmgr, OBJECT transaction, STRING mutex, BOOLEAN js DEFAULTSTO FALSE)
+  : FeedbackObjectBase(transaction, mutex, js)
   {
     this->screenmgr := screenmgr;
   }

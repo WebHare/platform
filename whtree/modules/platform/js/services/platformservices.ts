@@ -2,6 +2,7 @@ import type { AssetPackControlClient } from "../assetpacks/control";
 import type { ServiceManagerClient } from "../bootstrap/servicemanager/main";
 import type { NodeServicesClient } from "../nodeservices/nodeservices";
 import type { ConfigClient } from "../configure/configservice";
+import type { RuntimeIssuesClient } from "../checks/runtimeissueservice";
 
 /** Describes HareScript-based services */
 declare module "@webhare/services" {
@@ -17,6 +18,7 @@ declare module "@webhare/services" {
     };
     "platform:assetpacks": AssetPackControlClient;
     "platform:configuration": ConfigClient;
+    "platform:runtimeissues": RuntimeIssuesClient;
     "platform:services.core": NodeServicesClient;
     "platform:services.node": NodeServicesClient;
     "platform:services.web": NodeServicesClient;

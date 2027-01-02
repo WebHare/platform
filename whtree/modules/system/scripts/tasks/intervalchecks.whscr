@@ -27,3 +27,4 @@ RECORD ARRAY checkresults :=
 
 
 UpdateCheckStatus("system:intervalchecks", checkresults CONCAT RECORD ARRAY(WaitForPromise(tscheckspromise)));
+CallJS("@mod-platform/js/checks/runtimeissuestore.ts#closeExpiredRuntimeIssues");

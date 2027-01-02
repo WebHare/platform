@@ -156,6 +156,8 @@
       <json tag="jump_to" description="Jump instruction to application which can provide more information" />
       <datetime tag="snoozed_until" description="Time until we start actively reporting this error again" />
       <enumarray tag="scopes" allowedvalues="gdpr policy" description="Special scopes for some checks" />
+      <datetime tag="last_seen" description="When this issue was last reported (runtime issues only, updated at most once an hour)" />
+      <datetime tag="expires" description="Close this issue if it isn't reported again before this time (runtime issues only)" />
       <obsolete tag="more_info_link" />
     </attributes>
   </object>

@@ -2,8 +2,23 @@
 
 LOADLIB "wh::internet/webbrowser.whlib";
 
+LOADLIB "mod::platform/lib/captcha/support.whlib";
+
 LOADLIB "mod::system/lib/logging.whlib";
 
+/// Error codes caused by our own keys and not by the visitor's response
+CONSTANT STRING ARRAY configurationerrors := [ "missing-input-secret", "invalid-input-secret" ];
+
+/** Report a failed verification as a runtime issue if it's caused by our configuration
+    @param provider Captcha provider
+    @param result Decoded response */
+PUBLIC MACRO __CheckGoogleReCaptchaError(RECORD provider, RECORD result) {
+  FOREVERY(STRING error FROM EnforceStructure([ "error-codes" := STRING[] ], result)."error-codes")
+    IF(error IN configurationerrors) {
+      ReportCaptchaConfigurationError(provider, error);
+      RETURN;
+    }
+}
 
 PUBLIC RECORD FUNCTION VerifyGoogleReCaptchaResponse(RECORD provider, STRING response) {
   RECORD ARRAY postvars := [[ name := "secret", value := provider.privatekey ]
@@ -12,7 +27,7 @@ PUBLIC RECORD FUNCTION VerifyGoogleReCaptchaResponse(RECORD provider, STRING res
 
   OBJECT browser := NEW WebBrowser;
   IF(NOT browser->PostWebPage("https://www.google.com/recaptcha/api/siteverify", postvars, "")) {
-    LogError("socialite:recaptcha", "Unexpected response from siteverify", [ error := "UNEXPECTED-SITEVERIFY-RESPONSE", secret := provider.privatekey, response := response, status := browser->GetHTTPStatus() ]);
+    LogError("socialite:recaptcha", "Unexpected response from siteverify", [ error := "UNEXPECTED-SITEVERIFY-RESPONSE", response := response, status := browser->GetHTTPStatus() ]);
     THROW NEW Exception("Unexpected response from siteverify");
   }
 
@@ -20,5 +35,6 @@ PUBLIC RECORD FUNCTION VerifyGoogleReCaptchaResponse(RECORD provider, STRING res
   IF(result.success)
     RETURN CELL [ hostname := result.hostname ];
 
+  __CheckGoogleReCaptchaError(provider, result);
   RETURN DEFAULT RECORD;
 }

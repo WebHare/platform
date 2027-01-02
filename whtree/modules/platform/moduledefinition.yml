@@ -60,6 +60,8 @@ backendServices:
   configuration:
     onCreateController: js/configure/configservice.ts#createConfigManager
     serviceClass: core
+  runtimeissues: # Stores the issues reported by reportRuntimeIssue
+    onCreateController: js/checks/runtimeissueservice.ts#createRuntimeIssuesManager
   calljs:
     onCreateClient: "js/nodeservices/calljs.ts#getCallJSService"
   webjs: # like calljs but for dynamic pages

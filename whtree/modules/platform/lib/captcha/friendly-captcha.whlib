@@ -4,8 +4,24 @@ LOADLIB "wh::internet/http.whlib";
 LOADLIB "wh::internet/urls.whlib";
 LOADLIB "wh::internet/webbrowser.whlib";
 
+LOADLIB "mod::platform/lib/captcha/support.whlib";
+
 LOADLIB "mod::system/lib/logging.whlib";
 
+/// Error codes caused by our own keys and not by the visitor's response
+CONSTANT STRING ARRAY configurationerrors := [ "auth_required", "auth_invalid", "sitekey_invalid" ];
+
+/** Report an error response from siteverify as a runtime issue if it's caused by our configuration
+    @param provider Captcha provider
+    @param response Decoded response. Ignored if it isn't a record, eg. because a proxy returned the error */
+PUBLIC MACRO __CheckFriendlyCaptchaError(RECORD provider, VARIANT response) {
+  IF(TypeID(response) != TypeID(RECORD))
+    RETURN;
+
+  RECORD result := EnforceStructure([ error := [ error_code := "" ] ], response);
+  IF(result.error.error_code IN configurationerrors)
+    ReportCaptchaConfigurationError(provider, result.error.error_code);
+}
 
 PUBLIC RECORD FUNCTION VerifyFriendlyCaptchaResponse(RECORD provider, STRING response)  {
   //https://developer.friendlycaptcha.com/docs/verification
@@ -17,6 +33,7 @@ PUBLIC RECORD FUNCTION VerifyFriendlyCaptchaResponse(RECORD provider, STRING res
   IF(NOT browser->SendRawRequest("POST", "https://global.frcapi.com/api/v2/captcha/siteverify",
       RECORD[...req.headers, [ field := "X-API-KEY", value := provider.privatekey ]], req.body, DEFAULT RECORD)) {
     LogError("platform:friendlycaptcha", "Unexpected response from siteverify", [ error := "UNEXPECTED-SITEVERIFY-RESPONSE", response := response, status := browser->GetHTTPStatus() ]);
+    __CheckFriendlyCaptchaError(provider, DecodeJSONBlob(browser->content)); //errors in our keys are returned with a 4xx status
     RETURN DEFAULT RECORD; //let user retry
   }
 
@@ -44,6 +61,7 @@ PUBLIC RECORD FUNCTION VerifyFriendlyCaptchaResponse(RECORD provider, STRING res
   RECORD result := DecodeJSONBlob(browser->content);
   IF(NOT result.success) {
     LogError("platform:friendlycaptcha", "Error from siteverify", CELL[ result.error ]);
+    __CheckFriendlyCaptchaError(provider, result);
     RETURN DEFAULT RECORD;
   }
 

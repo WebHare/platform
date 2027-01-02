@@ -1,0 +1,14 @@
+<?wh
+
+LOADLIB "mod::system/lib/checks.whlib";
+
+/** Report that a captcha provider refuses our keys, which blocks every visitor. Don't use this for errors a visitor can cause
+    @param provider Provider as returned by GetCaptchaProvider
+    @param error Error code returned by the provider */
+PUBLIC MACRO ReportCaptchaConfigurationError(RECORD provider, STRING error) {
+  ReportRuntimeIssue(
+      [ type := "platform:captcha.configuration"
+      , metadata := [ provider := provider.name, site_key := provider.apikey ]
+      , message_text := `Captcha provider '${provider.name}' rejects the configuration for site key '${provider.apikey}' with error '${error}', forms using it can't be submitted`
+      ]);
+}

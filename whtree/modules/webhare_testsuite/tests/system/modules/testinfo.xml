@@ -9,6 +9,9 @@
   <test script="test_nodechecks.whscr" />
   <test script="test_formatting.whscr" />
   <test script="test_checks.ts" />
+  <test name="test_checks_hs-native" script="test_checks_hs.whscr" engine="native" />
+  <test name="test_checks_hs-wasm" script="test_checks_hs.whscr" engine="wasm" />
+  <test script="test_runtimeissues.ts" />
   <test script="test_validate_js.ts" />
   <test script="test_release_notes.ts" />
 </group>

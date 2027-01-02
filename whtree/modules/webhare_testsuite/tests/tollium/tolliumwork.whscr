@@ -1,7 +1,12 @@
 ﻿<?wh
+LOADLIB "wh::javascript.whlib";
+
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
+LOADLIB "mod::tollium/lib/backgroundtask.whlib";
 LOADLIB "mod::tollium/lib/testframework.whlib";
+
+LOADLIB "mod::webhare_testsuite/lib/database.whlib";
 
 
 MACRO TestWork()
@@ -16,4 +21,53 @@ MACRO TestWork()
   TestEq(TRUE, scr->didwork, "ensure change handler fired");
   TestEq(FALSE, GetPrimary()->IsWorkOpen());
 }
-RunTestFramework([ PTR TestWork ]);
+
+CONSTANT STRING jsworklib := "mod::webhare_testsuite/tests/system/nodejs/data/jswork.ts";
+
+OBJECTTYPE WorkTestTask EXTEND TolliumBackgroundTask <
+  UPDATE PUBLIC MACRO HandleWorkResult(RECORD workresult) {
+    //there's no screen to report the result to
+  }
+>;
+
+/// Test work shared with CallJS, for anything that offers Tollium's BeginWork
+MACRO TestJSWorkOf(OBJECT owner) {
+  testfw->BeginWork();
+  DELETE FROM webhare_testsuite.exporttest;
+  testfw->CommitWork();
+
+  //JavaScript changes are rolled back with our work
+  OBJECT work := owner->BeginWork([ js := TRUE ]);
+  TestEq(TRUE, GetPrimary()->IsJSTransaction());
+  CallJS(jsworklib || "#insertRow", "cancelled");
+  TestEq([[ text := "cancelled" ]], SELECT text FROM webhare_testsuite.exporttest);
+  work->Cancel();
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq(RECORD[], SELECT text FROM webhare_testsuite.exporttest);
+
+  //and committed with it, also when using a mutex
+  work := owner->BeginWork([ js := TRUE, mutex := "webhare_testsuite:tolliumwork" ]);
+  TestEq(TRUE, GetPrimary()->HasMutex("webhare_testsuite:tolliumwork"));
+  CallJS(jsworklib || "#insertRow", "committed");
+  TestEq(TRUE, work->Finish());
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq([[ text := "committed" ]], SELECT text FROM webhare_testsuite.exporttest);
+
+  //it's opt-in
+  work := owner->BeginWork();
+  TestEq(IsWasm(), GetPrimary()->IsJSTransaction());
+  work->Cancel();
+}
+
+MACRO TestJSWork() {
+  OBJECT scr := GetTestController()->LoadScreen("webhare_testsuite:tests/tolliumwork.worktest");
+  scr->textedit->value := "required"; //Finish fails without it
+  TestJSWorkOf(scr);
+  TestThrowsLike("*not connecting to a database*", PTR scr->BeginWork([ database := FALSE, js := TRUE ]));
+
+  TestJSWorkOf(NEW WorkTestTask);
+}
+
+RunTestFramework([ PTR TestWork
+                 , PTR TestJSWork
+                 ]);

@@ -477,9 +477,11 @@ PUBLIC STRING FUNCTION GetDecryptedWebCookie(STRING name, STRING secretkey DEFAU
     RETURN "";
 
   value:=Substring(value,2);
-  IF(secretkey != "")
+  IF(secretkey != "") {
     value := DecryptSignedData(value, "SHA-1,BLOWFISH+CBC,8", secretkey);
-  ELSE
+    IF(value != "")
+      ReportLegacyDecrypt(ToLowercase("system:webserver-cookie:" || name));
+  } ELSE
     value := DecryptForThisServer(ToLowercase("system:webserver-cookie:" || name), value);
 
   RETURN value;

@@ -1,0 +1,135 @@
+<?wh
+/* Storing check issues from HareScript, in both engines. See test_checks.ts for the other tests */
+
+LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::javascript.whlib";
+
+LOADLIB "mod::system/lib/checks.whlib";
+LOADLIB "mod::system/lib/database.whlib";
+LOADLIB "mod::system/lib/testframework.whlib";
+
+LOADLIB "mod::wrd/lib/api.whlib";
+
+CONSTANT STRING testtask := "webhare_testsuite:checks_hs";
+
+RECORD ARRAY FUNCTION ListTestIssues() {
+  RETURN SELECT * FROM OpenWRDSchema("system:config")->^server_check->RunQuery(
+      [ outputcolumns := [ "wrd_id", "type", "metadata", "message_text", "jump_to", "wrd_limitdate", "snoozed_until" ]
+      , filters := [[ field := "check_task", value := testtask ]]
+      , historymode := "all"
+      ]) ORDER BY wrd_id;
+}
+
+RECORD ARRAY FUNCTION ListHistory(INTEGER issueid) {
+  RETURN SELECT * FROM OpenWRDSchema("system:config")->^server_check_history->RunQuery(
+      [ outputcolumns := [ "wrd_id", "event", "comment", "wh_user", "snoozed_until" ]
+      , filters := [[ field := "wrd_leftentity", value := issueid ]]
+      , historymode := "all"
+      ]) ORDER BY wrd_id;
+}
+
+MACRO Cleanup() {
+  testfw->BeginWork();
+  OpenWRDSchema("system:config")->^server_check->DeleteEntities(SELECT AS INTEGER ARRAY wrd_id FROM ListTestIssues());
+  testfw->CommitWork();
+}
+
+MACRO TestUpdateCheckStatus() {
+  Cleanup();
+
+  //An issue in the format HareScript has always stored
+  RECORD metadata := [ sub_id := 1, size := 15i64, big_size := 3000000000i64, no_date := DEFAULT DATETIME, a_date := MakeDate(2026, 1, 2), nested := [ b_name := "b", a_name := "a" ] ];
+  RECORD jump_to := [ app := "system:dashboard", target := [ some_id := 42, some_size := 15i64 ] ];
+  testfw->BeginWork();
+  INTEGER issueid := OpenWRDSchema("system:config")->^server_check->CreateEntity(
+      CELL[ check_task := testtask
+          , type := "webhare_testsuite:check1"
+          , metadata
+          , message_text := "Test #1 failed"
+          , jump_to
+          ])->id;
+  testfw->CommitWork();
+
+  //INTEGER64s are stored as plain numbers, so compare with what HareScript reads
+  STRING storedmetadata := EncodeJSON(ListTestIssues()[0].metadata);
+  STRING storedjumpto := EncodeJSON(ListTestIssues()[0].jump_to);
+
+  //It's recognized, so nothing changes
+  RECORD issue := CELL[ type := "webhare_testsuite:check1", metadata, message_text := "Test #1 failed", jump_to ];
+  UpdateCheckStatus(testtask, [ issue ]);
+  TestEq(FALSE, GetPrimary()->IsWorkOpen());
+  TestEq([ issueid ], SELECT AS INTEGER ARRAY wrd_id FROM ListTestIssues());
+  TestEq(RECORD[], ListHistory(issueid));
+
+  //A change is an update of the same issue
+  UpdateCheckStatus(testtask, [ CELL[ ...issue, message_text := "Test #1 changed" ] ]);
+  RECORD ARRAY issues := ListTestIssues();
+  TestEqMembers([[ wrd_id := issueid, message_text := "Test #1 changed", wrd_limitdate := MAX_DATETIME ]], issues, "*");
+  TestEq(storedmetadata, EncodeJSON(issues[0].metadata));
+  TestEq(storedjumpto, EncodeJSON(issues[0].jump_to));
+  TestEq([ "change" ], SELECT AS STRING ARRAY event FROM ListHistory(issueid));
+
+  //It can't take part in work of the caller
+  testfw->BeginWork();
+  TestThrowsLike("*work is already open*", PTR UpdateCheckStatus(testtask, RECORD[]));
+  testfw->RollbackWork();
+  TestEq(MAX_DATETIME, ListTestIssues()[0].wrd_limitdate);
+
+  //Numbers that don't fit a JavaScript number can still be read
+  UpdateCheckStatus(testtask, [ issue, [ type := "webhare_testsuite:check2", message_text := "Huge", metadata := [ size := 9007199254740993i64 ] ] ]);
+  TestEqMembers([[ metadata := [ size := 9007199254740993i64 ] ]], (SELECT * FROM ListTestIssues() WHERE type = "webhare_testsuite:check2"), "*");
+
+  UpdateCheckStatus(testtask, RECORD[]);
+  TestEq(TRUE, ListTestIssues()[0].wrd_limitdate <= GetCurrentDatetime());
+  TestEq([ "change", "change", "stop" ], SELECT AS STRING ARRAY event FROM ListHistory(issueid));
+}
+
+MACRO TestSnooze() {
+  Cleanup();
+  UpdateCheckStatus(testtask,
+      [ [ type := "webhare_testsuite:check1", message_text := "Test #1 failed" ]
+      , [ type := "webhare_testsuite:check2", message_text := "Test #2 failed" ]
+      ]);
+  INTEGER ARRAY ids := SELECT AS INTEGER ARRAY wrd_id FROM ListTestIssues();
+  TestEq(2, Length(ids));
+
+  DATETIME until := AddDaysToDate(1, GetRoundedDatetime(GetCurrentDatetime(), 1000));
+  RECORD options := [ comment := "Not now", whuser := [ login := "sysop", entity_id := 42 ] ];
+
+  //Snoozes are part of our work
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  FOREVERY(INTEGER id FROM ids)
+    SnoozeIssue(id, until, options);
+  GetPrimary()->RollbackWork();
+  TestEq([ DEFAULT DATETIME, DEFAULT DATETIME ], SELECT AS DATETIME ARRAY snoozed_until FROM ListTestIssues());
+
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  FOREVERY(INTEGER id FROM ids)
+    SnoozeIssue(id, until, options);
+  GetPrimary()->CommitWork();
+  TestEq([ until, until ], SELECT AS DATETIME ARRAY snoozed_until FROM ListTestIssues());
+  FOREVERY(INTEGER id FROM ids)
+    TestEqMembers([ event := "snooze", comment := "Not now", wh_user := options.whuser, snoozed_until := until ], ListHistory(id)[END-1], "*");
+
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  TestThrowsLike("*longer snooze is already active*", PTR SnoozeIssue(ids[0], AddDaysToDate(-1, until)));
+  GetPrimary()->RollbackWork();
+
+  GetPrimary()->BeginWork([ js := TRUE ]);
+  UnsnoozeIssue(ids[0]);
+  GetPrimary()->CommitWork();
+  TestEq([ DEFAULT DATETIME, until ], SELECT AS DATETIME ARRAY snoozed_until FROM ListTestIssues());
+
+  //Native work can't be used without sharing it with JavaScript
+  IF(NOT IsWasm()) {
+    GetPrimary()->BeginWork();
+    TestThrowsLike("*js := TRUE*", PTR SnoozeIssue(ids[0], until));
+    TestThrowsLike("*js := TRUE*", PTR UnsnoozeIssue(ids[1]));
+    TestThrowsLike("*js := TRUE*", PTR DismissIssue(ids[1]));
+    GetPrimary()->RollbackWork();
+  }
+}
+
+RunTestframework([ PTR TestUpdateCheckStatus
+                 , PTR TestSnooze
+                 ]);

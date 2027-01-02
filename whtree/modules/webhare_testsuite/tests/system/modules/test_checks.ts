@@ -1,10 +1,10 @@
 import { wrd } from "@webhare/wrd";
-import { loadlib } from "@webhare/harescript/src/contextvm";
 import { writeRegistryKey } from "@webhare/services";
 import { scheduleTimedTask } from "@webhare/tasks";
 import { omit } from "@webhare/std";
 import * as test from "@webhare/test";
 import * as whdb from "@webhare/whdb";
+import { snoozeIssue, unsnoozeIssue, updateCheckStatus } from "@mod-platform/js/checks/issuestore";
 
 function byDateId(lhs: { wrdCreated: Temporal.Instant | null; wrdId: number }, rhs: { wrdCreated: Temporal.Instant | null; wrdId: number }) {
   return Temporal.Instant.compare(lhs.wrdCreated!, rhs.wrdCreated!) || (lhs.wrdId - rhs.wrdId);
@@ -37,13 +37,13 @@ async function testCheckAPI() {
   await whdb.commitWork();
 
   //Run some checks
-  await loadlib("mod::system/lib/checks.whlib").UpdateCheckStatus(
+  await updateCheckStatus(
     "webhare_testsuite:checks",
     [
-      { type: "webhare_testsuite:check0", message_text: "Test #0 failed" },
-      { type: "webhare_testsuite:check1", message_text: "Test #1 failed" },
-      { type: "webhare_testsuite:check2", message_text: "Test #2 failed" },
-      { type: "webhare_testsuite:check2", message_text: "should be ignored", metadata: null } //verify dupe elimination
+      { type: "webhare_testsuite:check0", messageText: "Test #0 failed" },
+      { type: "webhare_testsuite:check1", messageText: "Test #1 failed" },
+      { type: "webhare_testsuite:check2", messageText: "Test #2 failed" },
+      { type: "webhare_testsuite:check2", messageText: "should be ignored", metadata: null } //verify dupe elimination
     ]
   );
 
@@ -56,13 +56,13 @@ async function testCheckAPI() {
   test.eq(checks1[0].wrdCreated, checks1[0].history[0].wrdCreated);
   test.eq(checks1[0].wrdCreated, checks1[1].wrdCreated);
 
-  await loadlib("mod::system/lib/checks.whlib").UpdateCheckStatus(
+  await updateCheckStatus(
     "webhare_testsuite:checks",
     [
-      { type: "webhare_testsuite:check1", message_text: "Test #1 failed" },
-      { type: "webhare_testsuite:check2", message_text: "Test #2 changed" },
-      { type: "webhare_testsuite:check2", metadata: { sub: 1 }, message_text: "Test #2.1 now failing" },
-      { type: "webhare_testsuite:check2", metadata: { sub: 1 }, message_text: "should be ignored" } //verifies dupe elimination
+      { type: "webhare_testsuite:check1", messageText: "Test #1 failed" },
+      { type: "webhare_testsuite:check2", messageText: "Test #2 changed" },
+      { type: "webhare_testsuite:check2", metadata: { sub: 1 }, messageText: "Test #2.1 now failing" },
+      { type: "webhare_testsuite:check2", metadata: { sub: 1 }, messageText: "should be ignored" } //verifies dupe elimination
     ]
   );
 
@@ -88,11 +88,11 @@ async function testCheckAPI() {
   test.assert(checks2[0].wrdClosed, "should now have a set limitdate on check[0]");
   test.eq(checks2[0].wrdClosed, checks2[0].history[1].wrdCreated);
 
-  await loadlib("mod::system/lib/checks.whlib").UpdateCheckStatus(
+  await updateCheckStatus(
     "webhare_testsuite:checks",
     [
-      { type: "webhare_testsuite:check2", message_text: "Test #2 changed" },
-      { type: "webhare_testsuite:check2", metadata: { sub: 1 }, message_text: "Test #2.1 now failing" }
+      { type: "webhare_testsuite:check2", messageText: "Test #2 changed" },
+      { type: "webhare_testsuite:check2", metadata: { sub: 1 }, messageText: "Test #2.1 now failing" }
     ]
   );
 
@@ -114,12 +114,12 @@ async function testCheckAPI() {
   test.assert(checks3[1].wrdClosed, "should now have a set limitdate on check[1]");
   test.eq(checks3[0].wrdClosed, checks3[0].history[1].wrdCreated);
 
-  await loadlib("mod::system/lib/checks.whlib").UpdateCheckStatus(
+  await updateCheckStatus(
     "webhare_testsuite:checks",
     [
-      { type: "webhare_testsuite:check0", message_text: "Test #0 refailed" },
-      { type: "webhare_testsuite:check2", message_text: "Test #2 changed" },
-      { type: "webhare_testsuite:check2", metadata: { sub: 1 }, message_text: "Test #2.1 now failing" }
+      { type: "webhare_testsuite:check0", messageText: "Test #0 refailed" },
+      { type: "webhare_testsuite:check2", messageText: "Test #2 changed" },
+      { type: "webhare_testsuite:check2", metadata: { sub: 1 }, messageText: "Test #2.1 now failing" }
     ]
   );
 
@@ -139,10 +139,9 @@ async function testCheckAPI() {
   ], checks4);
 
   //snooze that first issue
-  const snoozeuntil = new Date(Date.now() + 10000);
-  const snoozedUntil = Temporal.Instant.fromEpochMilliseconds(snoozeuntil.getTime());
+  const snoozedUntil = Temporal.Instant.fromEpochMilliseconds(Date.now() + 10000);
   await whdb.beginWork();
-  await loadlib("mod::system/lib/checks.whlib").SnoozeIssue(checks4[0].wrdId, snoozeuntil, { comment: "Stop bothering us" });
+  await snoozeIssue(checks4[0].wrdId, snoozedUntil, { comment: "Stop bothering us" });
   await whdb.commitWork();
 
   const checks5 = await listTestChecks("webhare_testsuite:checks");
@@ -160,9 +159,58 @@ async function testCheckAPI() {
 
   //cancel snooze
   await whdb.beginWork();
-  await loadlib("mod::system/lib/checks.whlib").UnsnoozeIssue(checks4[0].wrdId);
+  await unsnoozeIssue(checks4[0].wrdId);
   await whdb.commitWork();
   test.eqPartial(omit(checks4, ["wrdModified"]), await listTestChecks("webhare_testsuite:checks"));
+}
+
+async function testIssueIdentity() {
+  const configSchema = wrd("system:config");
+  const task = "webhare_testsuite:checks_identity";
+  await whdb.beginWork();
+  for (const row of await listTestChecks(task))
+    await configSchema.delete("serverCheck", row.wrdId);
+  await whdb.commitWork();
+
+  const base = { type: "webhare_testsuite:check1", messageText: "Test #1 failed" };
+  await updateCheckStatus(task, [{ ...base, metadata: { aKey: 1, sub: { c: 3, b: 2 } } }]);
+  const [initial] = await listTestChecks(task);
+  test.eq({ aKey: 1, sub: { b: 2, c: 3 } }, initial.metadata);
+
+  //The order of the metadata keys doesn't matter
+  await updateCheckStatus(task, [{ ...base, metadata: { sub: { b: 2, c: 3 }, aKey: 1 } }]);
+  test.eq([initial], await listTestChecks(task));
+
+  //Nothing is stored if any of the issues is invalid
+  await test.throws(/Check #1 is missing a message_text/, updateCheckStatus(task, [
+    { type: "webhare_testsuite:check2", messageText: "Test #2 failed" },
+    { type: "webhare_testsuite:check3", messageText: "" }
+  ]));
+  test.eq(false, whdb.isWorkOpen());
+  test.eq([initial], await listTestChecks(task));
+}
+
+async function testMessageTids() {
+  const configSchema = wrd("system:config");
+  const task = "webhare_testsuite:checks_tids";
+  await whdb.beginWork();
+  for (const row of await listTestChecks(task))
+    await configSchema.delete("serverCheck", row.wrdId);
+  await whdb.commitWork();
+
+  //Repeating a translated message isn't a change, with or without parameters
+  const tid = "system:tolliumapps.dashboard.platform.noerrors";
+  for (let i = 0; i < 2; ++i)
+    await updateCheckStatus(task, [
+      { type: "webhare_testsuite:tid", messageTid: { tid } },
+      { type: "webhare_testsuite:tid_params", messageTid: { tid, params: ["x"] } }
+    ]);
+
+  const messageText = "There are no known issues";
+  test.eqPartial([
+    { type: "webhare_testsuite:tid", messageText, messageTid: { tid, params: [] }, history: [{ event: "start", messageText }] },
+    { type: "webhare_testsuite:tid_params", messageText, messageTid: { tid, params: ["x"] }, history: [{ event: "start", messageText }] }
+  ], await listTestChecks(task));
 }
 
 async function listTestSuiteIntervalIssues() {
@@ -197,5 +245,7 @@ async function testTheChecks() {
 
 test.runTests([
   testCheckAPI,
+  testIssueIdentity,
+  testMessageTids,
   testTheChecks
 ]);

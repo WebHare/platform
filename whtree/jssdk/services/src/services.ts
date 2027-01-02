@@ -7,6 +7,7 @@ import { backendConfig } from "./config";
 import type { UploadManifest } from "@webhare/upload";
 import type { AccessLogLine, PxlLogLine } from "./logging";
 import type { RichTextDocument, RTDSource } from "./richdocument";
+import type { RuntimeIssueReport } from "./runtimeissues";
 
 export { registerResourceDependency, addResourceChangeListener } from "@webhare/services/src/hmr.ts";
 export { toFSPath, toResourcePath, resolveResource, isAbsoluteResource, parseResourcePath, getResourceEventMasks } from "./resources";
@@ -22,6 +23,7 @@ export type { BackendEvent, BackendEventSubscription } from "./backendevents";
 
 export { log, logNotice, logError, logDebug, readLogLines } from "./logging";
 export type { LoggableRecord } from "./logmessages";
+export { reportRuntimeIssue, type RuntimeIssue } from "./runtimeissues";
 
 export { ResourceDescriptor, isResourceDescriptor, mapExternalWHFSRef, unmapExternalWHFSRef, exportFileAsFetch, type ExportOptions, type ExportedResource, type ResourceSource, type ResizedImage, type ResizeMethod } from "./descriptor";
 export { lockMutex, hasMutex, type Mutex } from "./mutex";
@@ -64,6 +66,10 @@ export interface BackendEvents {
   "system:modulesupdate": null;
   /** Report a file as changed to watchsourcefiles, which processes it as if its filesystem watcher had seen it change */
   "platform:invalidatefile": { path: string };
+  /** A runtime issue was reported, see reportRuntimeIssue */
+  "platform:runtimeissue": RuntimeIssueReport;
+  /** One or more runtime issues were dismissed or expired. Any next report should reopen them */
+  "platform:runtimeissueclosed": null;
   /** Invoked when completing oauth2 authorization, used to inform HareScript token getters */
   "platform:internal.peer_token_response": {
     requestId: string;

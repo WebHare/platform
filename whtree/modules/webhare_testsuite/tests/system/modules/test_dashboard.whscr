@@ -1,8 +1,14 @@
 <?wh
 
+LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::javascript.whlib";
+
+LOADLIB "mod::system/lib/checks.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 
 LOADLIB "mod::tollium/lib/testframework.whlib";
+
+LOADLIB "mod::wrd/lib/api.whlib";
 
 
 ASYNC MACRO TestDashboardApp()
@@ -18,7 +24,92 @@ ASYNC MACRO TestDashboardApp()
   AWAIT ExpectScreenChange(-1, PTR TTEScape);
 }
 
+ASYNC MACRO TestSnoozeIssues() {
+  CONSTANT STRING testtask := "webhare_testsuite:dashboard";
+  OBJECT checktype := OpenWRDSchema("system:config")->^server_check;
+
+  testfw->BeginWork();
+  checktype->DeleteEntities(SELECT AS INTEGER ARRAY wrd_id FROM checktype->RunQuery(
+      [ outputcolumns := [ "wrd_id" ]
+      , filters := [[ field := "check_task", value := testtask ]]
+      , historymode := "all"
+      ]));
+  testfw->CommitWork();
+
+  UpdateCheckStatus(testtask, [ [ type := "webhare_testsuite:check1", message_text := "Dashboard issue #1" ]
+                              , [ type := "webhare_testsuite:check2", message_text := "Dashboard issue #2" ]
+                              ]);
+
+  testfw->SetTestUser("sysop");
+  AWAIT ExpectScreenChange(+1, PTR TTLaunchApp("system:dashboard"));
+
+  OBJECT results := TT("currentmonitor")->contents->^results;
+  INTEGER ARRAY ids := SELECT AS INTEGER ARRAY rowkey FROM results->rows WHERE message_text LIKE "Dashboard issue #*";
+  TestEq(2, Length(ids));
+  results->value := ids;
+
+  AWAIT ExpectScreenChange(+1, PTR TTClick(":Snooze"));
+  DATETIME until := TT("until")->value;
+  TT("comment")->value := "Not now";
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":OK"));
+
+  FOREVERY(INTEGER id FROM ids) {
+    TestEq(until, checktype->GetEntityField(id, "snoozed_until"));
+    TestEqMembers([[ event := "snooze", comment := "Not now", snoozed_until := until, wh_user := [ login := testfw->GetUserLogin("sysop") ] ]],
+      OpenWRDSchema("system:config")->^server_check_history->RunQuery(
+        [ outputcolumns := [ "event", "comment", "snoozed_until", "wh_user" ]
+        , filters := [[ field := "wrd_leftentity", value := id ], [ field := "event", value := "snooze" ]]
+        ]), "*");
+  }
+
+  TT("currentmonitor")->contents->RefreshDashboardPanel();
+  results->value := ids;
+  AWAIT ExpectScreenChange(+1, PTR TTClick(":Cancel snooze"));
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":Yes"));
+  FOREVERY(INTEGER id FROM ids)
+    TestEq(DEFAULT DATETIME, checktype->GetEntityField(id, "snoozed_until"));
+
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+}
+
+ASYNC MACRO TestDismissIssue() {
+  CONSTANT STRING issuetype := "webhare_testsuite:dashboard_runtime";
+  OBJECT checktype := OpenWRDSchema("system:config")->^server_check;
+
+  testfw->BeginWork();
+  checktype->DeleteEntities(SELECT AS INTEGER ARRAY wrd_id FROM checktype->RunQuery(
+      [ outputcolumns := [ "wrd_id" ]
+      , filters := [[ field := "type", value := issuetype ]]
+      , historymode := "all"
+      ]));
+  testfw->CommitWork();
+
+  CallJS([ camelcase := TRUE ], "@mod-platform/js/checks/runtimeissuestore.ts#storeRuntimeIssues", [[ type := issuetype, message_text := "Runtime issue" ]]);
+
+  testfw->SetTestUser("sysop");
+  AWAIT ExpectScreenChange(+1, PTR TTLaunchApp("system:dashboard"));
+
+  OBJECT results := TT("currentmonitor")->contents->^results;
+  INTEGER issueid := SELECT AS INTEGER rowkey FROM results->rows WHERE message_text = "Runtime issue";
+  results->value := [ issueid ];
+
+  AWAIT ExpectScreenChange(+1, PTR TTClick(":Dismiss"));
+  TT("comment")->value := "Solved it";
+  AWAIT ExpectScreenChange(-1, PTR TTClick(":OK"));
+
+  TestEq(TRUE, checktype->GetEntityField(issueid, "wrd_limitdate") <= GetCurrentDatetime());
+  TestEqMembers([[ comment := "Solved it", wh_user := [ login := testfw->GetUserLogin("sysop") ] ]],
+    OpenWRDSchema("system:config")->^server_check_history->RunQuery(
+      [ outputcolumns := [ "comment", "wh_user" ]
+      , filters := [[ field := "wrd_leftentity", value := issueid ], [ field := "event", value := "dismiss" ]]
+      ]), "*");
+
+  AWAIT ExpectScreenChange(-1, PTR TTEscape);
+}
+
 RunTestframework([ PTR TestDashboardApp
+                 , PTR TestSnoozeIssues
+                 , PTR TestDismissIssue
                  ], [ testusers := [ [ login := "sysop", grantrights := ["system:sysop"] ]
                                    , [ login := "marge", grantrights := ["system:supervisor"] ]
                                    ]
