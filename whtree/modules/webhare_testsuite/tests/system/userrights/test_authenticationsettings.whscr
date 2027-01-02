@@ -91,7 +91,7 @@ ASYNC MACRO ManageAuthenticationSettings()
         , bylogin :=          "sysop@beta.webhare.net"
         , browsertriplet :=   ""
         , ip :=               ""
-        , type :=             "wrd:authsettings.disabletotp"
+        , type :=             "platform:secondfactor.disabled"
         //HS always sets impersonator to the editing user even when he's not using login-as
         , impersonator_login  := "sysop@beta.webhare.net"
         , impersonator_entity := testfw->GetUserObject("sysop")->entityid

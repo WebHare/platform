@@ -738,7 +738,7 @@ STRING FUNCTION MapAuditLogTypeValue(STRING type, FUNCTION PTR onmaptype)
     CASE "wrd:login:saml:error"                 { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.saml-error"); }
     CASE "wrd:login:secondfactor:ok"            { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.loginsecondfactor-ok"); }
     CASE "wrd:login:secondfactor:failed"        { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.loginsecondfactor-failed"); }
-    CASE "wrd:authsettings.disabletotp"         { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.disabletotp"); }
+    CASE "platform:secondfactor.disabled", "wrd:authsettings.disabletotp" { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.disabletotp"); }
     CASE "wrd:authsettings.resettotpbackupcodes"{ RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.resettotpbackupcodes"); }
     CASE "wrd:authsettings.setpassword"         { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.setpassword"); }
     CASE "wrd:authsettings.setuptotp"           { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.setuptotp"); }
