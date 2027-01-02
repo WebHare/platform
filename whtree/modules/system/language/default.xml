@@ -1375,6 +1375,15 @@
         <text tid="tasks">Tasks</text>
         <text tid="tasksfinishedretention">Save completed tasks</text>
         <text tid="trustxforwarded">IPs trusted to set X-Forwarded-For</text>
+        <text tid="uploaddiskspace">Disk space</text>
+        <text tid="uploaddiskspaceinfo">The dashboard shows a warning when the disk that holds WebHare's data is filling up. The less space is left, the smaller an upload has to be, until all uploads are refused. Leave a field empty to use its default.</text>
+        <text tid="uploadgbfree">GB is free</text>
+        <text tid="uploadinvalidlimit">Enter a whole number from 0 to <param p="1"/>, or leave the field empty to use the default.</text>
+        <text tid="uploadpercentfreeor">% or</text>
+        <text tid="uploadreserve">Refuse uploads if less than</text>
+        <text tid="uploadreserveabovewarning">The limit for refusing uploads cannot be higher than the limit for the warning.</text>
+        <text tid="uploads">Uploads</text>
+        <text tid="uploadwarnlevel">Warn if less than</text>
         <text tid="usagelog">Keep usage log</text>
         <text tid="webhareservices">WebHare services</text>
         <text tid="webhareurl">WebHare URL</text>

@@ -62,7 +62,14 @@ PUBLIC OBJECTTYPE TolliumFileDropAccepter
         CONTINUE;
       }
 
-      RECORD uploadedfile := GetUploadedFile(item.token);
+      RECORD uploadedfile;
+      TRY {
+        uploadedfile := GetUploadedFile(item.token);
+      } CATCH(OBJECT< UploadRefusedException > e) { //the disk filled up after the upload was accepted
+        this->owner->RunSimpleScreen("error", GetTid("tollium:shell.upload.messages.diskfull"));
+        RETURN CELL[...msgdata, items := RECORD[] ]; //make it look like an empty upload to properly cancel it
+      }
+
       RECORD uploaded := CELL[
         ...WrapBlob(uploadedfile.data, CellExists(item,'name') ? item.name : uploadedfile.filename),
         type := "file" ,
@@ -83,8 +90,12 @@ PUBLIC OBJECTTYPE TolliumFileDropAccepter
 
   RECORD FUNCTION OnRequestCanUpload(RECORD manifest)
   {
-    RECORD uploadsession := CallJS("@mod-tollium/js/internal/tolliumcalls.ts#createUploadSession", manifest);
-    INSERT uploadsession.session_id INTO this->contexts->controller->__uploadsessions AT END;
+    /* Sysops may upload even when the server is low on disk space: they may be uploading the fix, eg. a module through
+       the dashboard. Other users are told the server is low on disk space */
+    BOOLEAN ignoredisklimits := this->contexts->user->HasRight("system:sysop");
+    RECORD uploadsession := CallJS([ camelcase := TRUE ], "@mod-tollium/js/internal/tolliumcalls.ts#createUploadSession", manifest, [ ignore_disk_limits := ignoredisklimits ]);
+    IF(CellExists(uploadsession, "session_id"))
+      INSERT uploadsession.session_id INTO this->contexts->controller->__uploadsessions AT END;
     RETURN uploadsession;
   }
 >;

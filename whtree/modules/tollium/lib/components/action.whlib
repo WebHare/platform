@@ -838,6 +838,9 @@ PUBLIC OBJECTTYPE TolliumUploadAction EXTEND ActionBase <
       RETURN DEFAULT RECORD;
 
     RECORD ARRAY files := this->ProcessUpload(msgdata).items;
+    IF(Length(files) = 0) //refused, and the user already knows why
+      RETURN DEFAULT RECORD;
+
     IF (LENGTH(this->pvt_mimetypes) != 0)
     {
       RECORD ARRAY orgfiles := files;
