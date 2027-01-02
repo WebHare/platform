@@ -19,7 +19,7 @@ PUBLIC RECORD FUNCTION RPC_GetConnectionState(STRING token, RECORD options DEFAU
   {
     OpenPrimary();
     OBJECT userapi := GetPrimaryWebhareUserApi();
-    RECORD res := userapi->TryOAuthLogin(token);
+    RECORD res := userapi->TryOAuthLogin(token, [ "platform:wrd.export" ]); //peers may also connect just for WRD sync
     IF(res.success)
     {
       retval.isloggedin := TRUE;

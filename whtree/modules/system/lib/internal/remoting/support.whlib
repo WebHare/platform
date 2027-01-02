@@ -222,6 +222,15 @@ OBJECT FUNCTION GetServiceDefinitionNode(STRING modulename, STRING functionname)
   RETURN DEFAULT OBJECT;
 }
 
+/** Get the access token scopes a service accepts in addition to the sysop scopes. Limited tokens should only work for the services
+    they're meant for, as most services only check the rights of the user. Services that are only partially meant for such a token must
+    use VerifyAccessTokenScopes in their other functions */
+STRING ARRAY FUNCTION GetExtraTokenScopes(STRING modulename, STRING servicename) {
+  IF(ToUppercase(modulename || ":" || servicename) IN [ "WRD:SYNC", "SYSTEM:ADMIN" ]) //WRD sync invokes system:admin's RPC_Connect
+    RETURN [ "platform:wrd.export" ];
+  RETURN STRING[];
+}
+
 PUBLIC RECORD FUNCTION ParseWebServiceDefinitionNode(STRING modulename, OBJECT servicenode)
 {
   STRING servicename := servicenode->GetAttribute("name");
@@ -245,6 +254,7 @@ PUBLIC RECORD FUNCTION ParseWebServiceDefinitionNode(STRING modulename, OBJECT s
       , makeautotrans :=      makeautotrans
       , keeptrans :=          keeptrans
       , require_whauth :=     require_whauth
+      , extratokenscopes :=   GetExtraTokenScopes(modulename, servicename)
       , transports :=         ParseXSList(servicenode->GetAttribute("transports"))
       , library :=            libpath
       , service :=            MakeAbsoluteResourcePath("mod::" || modulename || "/", servicenode->GetAttribute("service"))

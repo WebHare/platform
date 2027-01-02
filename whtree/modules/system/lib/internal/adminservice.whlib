@@ -1,38 +1,30 @@
 ﻿<?wh
 
 LOADLIB "wh::datetime.whlib";
-LOADLIB "wh::files.whlib";
 LOADLIB "wh::filetypes/archiving.whlib";
-LOADLIB "wh::internet/tcpip.whlib";
 LOADLIB "wh::util/algorithms.whlib";
 
 LOADLIB "mod::system/lib/database.whlib";
 LOADLIB "mod::system/lib/configure.whlib";
-LOADLIB "mod::system/lib/userrights.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
 LOADLIB "mod::system/lib/remoting/remotable.whlib";
 LOADLIB "mod::system/lib/internal/moduleimexport.whlib";
 LOADLIB "mod::system/lib/internal/moduleupload.whlib";
 LOADLIB "mod::system/lib/internal/whcore_interface.whlib";
 LOADLIB "mod::system/lib/internal/whconfig.whlib";
-LOADLIB "mod::tollium/lib/internal/screenparser.whlib";
+LOADLIB "mod::system/lib/internal/webserver/auth.whlib";
 
 LOADLIB "mod::publisher/lib/internal/blit/support.whlib";
 LOADLIB "mod::publisher/lib/internal/blit/whfsintegration.whlib";
 
-STRING ARRAY FUNCTION GetNonlocalIps()
-{
-  RETURN
-      SELECT AS STRING ARRAY ip
-        FROM ToRecordArray(GetLocalIPs(), "IP")
-       WHERE ip NOT IN [ "127.0.0.1", "::1" ]
-         AND ip NOT LIKE "fc*:*" // IPv6 ULA
-         AND ip NOT LIKE "fd*:*" // IPv6 ULA
-         AND ip NOT LIKE "fd*:*"
-         AND ip NOT LIKE "fe*:*"; // IPv6 local addresses (should be fe80::/10)
+/** Verify that the caller is a sysop and didn't log in with a token limited to other services. This service accepts tokens that are limited
+    to WRD exports as WRD sync needs RPC_Connect, so all other functions have to refuse them */
+MACRO VerifySysopAccess(STRING errormessage) {
+  IF(NOT VerifyAccessTokenScopes(STRING[]) OR NOT GetEffectiveUser()->HasRight("system:sysop"))
+    THROW NEW Exception(errormessage);
 }
 
-
+///Get information about this server. Also used by WRD sync, so this is available to tokens that are limited to WRD exports
 PUBLIC RECORD FUNCTION RPC_Connect()
 {
   RECORD versioninfo := GetWebhareVersionInfo();
@@ -61,8 +53,7 @@ PUBLIC RECORD FUNCTION RPC_Connect()
 */
 PUBLIC RECORD ARRAY FUNCTION RPC_ListInstalledModules()
 {
-  IF(NOT GetEffectiveUser()->HasRight("system:sysop"))
-    THROW NEW Exception("Only sysops may list modules");
+  VerifySysopAccess("Only sysops may list modules");
 
   RECORD ARRAY installed := SELECT * FROM GetInstalledModulesOverview(FALSE) WHERE isinstalled;
 
@@ -89,8 +80,7 @@ PUBLIC RECORD ARRAY FUNCTION RPC_ListInstalledModules()
 */
 PUBLIC RECORD FUNCTION RPC_UploadModule(STRING modulename, BLOB moduledata)
 {
-  IF(NOT GetEffectiveUser()->HasRight("system:sysop"))
-    THROW NEW Exception("Only sysops may upload modules");
+  VerifySysopAccess("Only sysops may upload modules");
 
   RETURN InstallModuleArchive(modulename, moduledata);
 }
@@ -111,8 +101,7 @@ PUBLIC RECORD FUNCTION RPC_UploadModule(STRING modulename, BLOB moduledata)
 */
 PUBLIC RECORD FUNCTION RPC_GetModuleChangedFiles(STRING modulename)
 {
-  IF(NOT GetEffectiveUser()->HasRight("system:sysop"))
-    THROW NEW Exception("Only sysops may view module differences");
+  VerifySysopAccess("Only sysops may view module differences");
 
   RECORD moduleinfo := SELECT * FROM GetInstalledModulesOverview(FALSE) WHERE ToUppercase(name)=ToUppercase(modulename);
   IF (NOT RecordExists(moduleinfo) OR NOT moduleinfo.isinstalled)
@@ -144,8 +133,7 @@ PUBLIC RECORD FUNCTION RPC_GetModuleChangedFiles(STRING modulename)
 
 PUBLIC RECORD FUNCTION RPC_OpenSyncFolder(STRING path, RECORD options)
 {
-  IF (NOT GetEffectiveUser()->HasRight("system:sysop"))
-    THROW NEW Exception("Only sysops may download folders");
+  VerifySysopAccess("Only sysops may download folders");
 
   OBJECT root := OpenWHFSObjectByPath(path);
   IF (NOT ObjectExists(root) OR NOT root->isfolder)
@@ -245,57 +233,3 @@ STATIC OBJECTTYPE FolderRepo EXTEND RemotableObject
     RETURN res;
   }
 >;
-
-PUBLIC RECORD FUNCTION RPC_GetWebdavOpenInfo(STRING item, RECORD data)
-{
-  OBJECT user := GetEffectiveUser();
-
-  STRING apppassword;
-  IF (ObjectExists(user))
-  {
-    //Do we have a working app password?
-    apppassword := DecodeBase64(user->GetRegistryKey("system.webhareconnect.webdavpassword", ""));
-    GetPrimary()->BeginWork();
-    IF(apppassword != "")
-    {
-      RECORD status := GetPrimaryWebhareUserApi()->TryAppPasswordLogin("system:webdav", user->login, apppassword, TRUE);
-      IF(NOT RecordExists(status))
-        apppassword := "";
-    }
-    IF(apppassword = "") //generate one
-    {
-      apppassword := user->CreateAppPassword("system:webdav","WebHare Connect").password;
-      user->SetRegistryKey("system.webhareconnect.webdavpassword", EncodeBase64(apppassword));
-    }
-    GetPrimary()->CommitWork();
-  }
-
-  //TODO do we need this path resolution? we're now copying it from the todd version just because it was there
-  IF(CellExists(data,'componentpath'))
-  {
-    RECORD resolved := ResolveComponentPath(item, data.componentpath);
-    item := resolved.resourcename;
-    data := CELL[ resolved.line, resolved.col ];
-  }
-
-  STRING resourcepath := Tokenize(item,'#')[0]; //remove any screen reference
-
-  STRING file := resourcepath;
-  IF(file LIKE "wh::*")
-    file := "/system/modules/system/whlibs/" || Substring(file,4);
-  IF(file LIKE "mod::*/*")
-    file := "/system/modules/" || __GetModuleNameFromResourcePath(file) || "/" || Substring(file, SearchSubstring(file,'/')+1);
-
-  RECORD config := GetWebhareConfiguration();
-
-  RETURN [ login := ObjectExists(user) ? user->login : ""
-         , password := apppassword
-         , item := file
-         , data := data
-         , localdata :=
-              [ ips :=      GetNonlocalIps()
-              , wh :=       MergePath(config.installationroot, "bin/wh")
-              , dataroot := config.basedataroot
-              ]
-         ];
-}

@@ -10,14 +10,9 @@ LOADLIB "mod::system/lib/resources.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::system/lib/remoting/client.whlib";
 
-RECORD FUNCTION AuthHandler(STRING realm, STRING url)
-{
-  dumpvalue(cell[realm,url]);
-  RETURN
-      [ username := testfw->GetUserLogin("sysop")
-      , password := testfw->GetUserPassword("sysop")
-      ];
-}
+LOADLIB "mod::tollium/lib/internal/screenparser.whlib";
+
+LOADLIB "mod::webhare_testsuite/lib/system/webserver.whlib";
 
 INTEGER FUNCTION SearchSourceElementLine(STRING resource, STRING ARRAY searchparts)
 {
@@ -38,25 +33,25 @@ MACRO TestAdminService()
   RECORD port := testfw->GetLocalhostWebinterface(); //to ensure our wrdschema applies for webhare account lookups
   STRING adminservice := ResolveToAbsoluteURL(port.baseurl, "/wh_services/system/admin");
 
-  testfw->browser->onauth := PTR AuthHandler;
+  //An account password is not enough, it would bypass the second factor
+  testfw->browser->SetPassword(port.baseurl, testfw->GetUserLogin("sysop"), testfw->GetUserPassword("sysop"));
+  TestThrowsLike("*requires authentication*", PTR InvokeRemoteFunctionWithBrowser(testfw->browser, `${adminservice}/Connect`));
 
-  RECORD searchres := InvokeRemoteFunctionWithBrowser(testfw->browser, `${adminservice}/GetWebdavOpenInfo`, 'wh::system.whlib', DEFAULT RECORD);
-  //FIXME should be able to get 'local' paths
-  TestEq("/system/modules/system/whlibs/system.whlib", searchres.item);
-  TestEq(testfw->GetUserLogin("sysop"), searchres.login);
-  TestEqLike("????-????-????-????", searchres.password);
+  testfw->browser->SetAuthorization(port.baseurl, CreateTestUserAuthorization("sysop"));
 
-  searchres := InvokeRemoteFunctionWithBrowser(testfw->browser, `${adminservice}/GetWebdavOpenInfo`, 'mod::system/screens/userrights/userrights.xml#main',
-                                               [ componentpath := [ "todd0000000001:xxunknownelement", "todd0000000001:unitcontents!userandrolelist"] ]);
-  //dumpvalue(searchres);
-  TestEq('/system/modules/system/screens/userrights/parts/unitcontents.xml', searchres.item); // should give the <list>
-  Testeq(SearchSourceElementLine("mod::system/screens/userrights/parts/unitcontents.xml", [ '<list name="userandrolelist"', '>']), searchres.data.line);
+  RECORD connectres := InvokeRemoteFunctionWithBrowser(testfw->browser, `${adminservice}/Connect`);
+  TestEq(TRUE, connectres.issysop);
+}
 
-  searchres := InvokeRemoteFunctionWithBrowser(testfw->browser, `${adminservice}/GetWebdavOpenInfo`, 'mod::system/screens/userrights/userrights.xml#main',
-                                               [ componentpath := [ "todd0000000001:xxunknownelement" ] ]);
-  //dumpvalue(searchres);
-  TestEq('/system/modules/system/screens/userrights/userrights.xml', searchres.item); //should give us the <screen>
-  Testeq(SearchSourceElementLine("mod::system/screens/userrights/userrights.xml", [ '<screen name="main"', '>']), searchres.data.line);
+MACRO TestResolveComponentPath()
+{
+  RECORD resolved := ResolveComponentPath("mod::system/screens/userrights/userrights.xml#main", [ "todd0000000001:xxunknownelement", "todd0000000001:unitcontents!userandrolelist" ]);
+  TestEq("mod::system/screens/userrights/parts/unitcontents.xml", Tokenize(resolved.resourcename, "#")[0]); // should give the <list>. An included fragment adds its #name
+  TestEq(SearchSourceElementLine("mod::system/screens/userrights/parts/unitcontents.xml", [ '<list name="userandrolelist"', '>']), resolved.line);
+
+  resolved := ResolveComponentPath("mod::system/screens/userrights/userrights.xml#main", [ "todd0000000001:xxunknownelement" ]);
+  TestEq("mod::system/screens/userrights/userrights.xml", resolved.resourcename); //should give us the <screen>
+  TestEq(SearchSourceElementLine("mod::system/screens/userrights/userrights.xml", [ '<screen name="main"', '>']), resolved.line);
 }
 
 ASYNC MACRO TestNoticeLog()
@@ -92,6 +87,7 @@ ASYNC MACRO TestNoticeLog()
 }
 
 RunTestFramework([ PTR TestAdminService
+                 , PTR TestResolveComponentPath
                  , PTR TestNoticeLog
                  ], [ testusers := [[ login := "sysop", grantrights := ["system:sysop"] ]
                                    ,[ login := "homer" ]

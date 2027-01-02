@@ -60,6 +60,14 @@ function normalizeScopes(scopes: string[] | undefined) {
   return scopes?.length ? [...new Set(scopes.map(scope => scope === "system:sysop" ? "platform:sysop" : scope))] : ["platform:sysop"];
 }
 
+const sysopScopes = ["platform:sysop", "system:sysop"];
+
+/** Check whether a token with the given scopes can be used for a scope. Sysop tokens can also be used for WRD exports */
+function isScopeCovered(scope: string, tokenScopes: string[]) {
+  return tokenScopes.includes(scope)
+    || ([...sysopScopes, "platform:wrd.export"].includes(scope) && tokenScopes.some(tokenScope => sysopScopes.includes(tokenScope)));
+}
+
 async function getUserApiSchemaName(opts?: { schema?: string }): Promise<string> {
   if (opts?.schema)
     return opts.schema;
@@ -110,14 +118,18 @@ async function storePeerToken(userSchema: WRDSchemaType<WRDSchemaLike["system:us
   return peerId;
 }
 
-/** Look up the user's stored token for a peer server
- * @returns The token, or an error result if there's no usable stored token */
-async function getStoredPeerServerToken(remoteHost: string, userSchema: WRDSchemaType<WRDSchemaLike["system:usermgmt"]>, entityId: number, scopes: string[]): Promise<PeerServerTokenResult> {
+/** Look up the user's whuserPeerserver for a peer server, whether or not its token is still usable */
+async function findPeerServer(remoteHost: string, userSchema: WRDSchemaType<WRDSchemaLike["system:usermgmt"]>, entityId: number) {
   const peerServers = await userSchema.query("whuserPeerserver")
     .select(["wrdId", "serverurl", "currentToken"])
     .where("wrdLeftEntity", "=", entityId).execute();
 
-  const peer = peerServers.find(_ => isSamePeerServerURL(_.serverurl, remoteHost));
+  return peerServers.find(_ => isSamePeerServerURL(_.serverurl, remoteHost));
+}
+
+/** Check if the user's stored token for a peer server is usable
+ * @returns The token, or an error result if there's no usable stored token */
+function getStoredPeerServerToken(remoteHost: string, peer: Awaited<ReturnType<typeof findPeerServer>>, scopes: string[]): PeerServerTokenResult {
   if (!peer)
     return { status: "error", error: "noToken", message: `No peer server found for host ${remoteHost}` };
 
@@ -126,7 +138,7 @@ async function getStoredPeerServerToken(remoteHost: string, userSchema: WRDSchem
     return { status: "error", error: "noToken", message: `Peer server ${remoteHost} does not have a current token` };
   if (currentToken.expires.getTime() < Date.now() + 60_000) //token is expired or will expire in the next minute
     return { status: "error", error: "expired", message: `Current token for peer server ${remoteHost} has expired` };
-  const missingScopes = scopes.filter(scope => !currentToken.scopes.includes(scope));
+  const missingScopes = scopes.filter(scope => !isScopeCovered(scope, currentToken.scopes));
   if (missingScopes.length)
     return { status: "error", error: "insufficientScopes", message: `Current token for peer server ${remoteHost} lacks scopes ${missingScopes.join(" ")}` };
 
@@ -499,7 +511,8 @@ async function getOAuth2PeerServerTokenURL(remoteHost: string, userSchema: WRDSc
 
 /** Get a token for a peer server, starting an authorization at the remote if the user has no usable stored token.
  *
- * A stored token is used if it hasn't expired and has all requested scopes, unless `prompt` is set.
+ * A stored token is used if it hasn't expired and covers all requested scopes, unless `prompt` or `ignoreStoredToken` is set.
+ * As a new token replaces the stored one, we also request sysop access if the stored token had that, unless `prompt` is set.
  * @param remoteHost Remote WebHare base URL
  * @returns `ok` with the token, `interactionRequired` with the URL the user must visit and a promise for the outcome,
  *   or `error` if no token is available and `interactive` is false
@@ -513,6 +526,8 @@ export async function getPeerServerToken(remoteHost: string, options?: {
   prompt?: OAuth2PromptFlag;
   /** Scopes the token needs. Defaults to platform:sysop */
   scopes?: string[];
+  /** Always request a new token, eg. because the remote no longer accepts the stored token */
+  ignoreStoredToken?: boolean;
   /** Set to false to only return a stored token, and never start an authorization (defaults to true) */
   interactive?: boolean;
 }): Promise<GetPeerServerTokenResult> {
@@ -521,10 +536,19 @@ export async function getPeerServerToken(remoteHost: string, options?: {
   const scopes = normalizeScopes(options?.scopes);
 
   if (!options?.prompt) {
-    const stored = await getStoredPeerServerToken(remoteHost, userSchema, entityId, scopes);
-    if (stored.status === "ok" || options?.interactive === false)
-      return stored;
-  } else if (options?.interactive === false)
+    const peerServer = await findPeerServer(remoteHost, userSchema, entityId);
+    if (!options?.ignoreStoredToken) {
+      const stored = getStoredPeerServerToken(remoteHost, peerServer, scopes);
+      if (stored.status === "ok" || options?.interactive === false)
+        return stored;
+    }
+
+    //The new token replaces the stored one, so don't lose sysop access when eg. WRD sync is the first to renew an expired token
+    if (!scopes.includes("platform:sysop") && peerServer?.currentToken?.scopes.some(scope => sysopScopes.includes(scope)))
+      scopes.push("platform:sysop");
+  }
+
+  if (options?.interactive === false)
     return { status: "error", error: "interactionRequired", message: `A new token for ${remoteHost} requires interaction` };
 
   //Attempt V2 connection first
@@ -564,11 +588,12 @@ export async function startPeerTokenRequestHS(remoteHost: string, userEntity: nu
   baseUrl: string;
   scopes: string[];
   prompt: OAuth2PromptFlag;
+  ignoreStoredToken: boolean;
 }): Promise<{ peerid: number; requestUrl: string; requestId: string }> {
   const requestId = generateRandomId();
   const userSchema = wrd<WRDSchemaLike["system:usermgmt"]>(options.userSchema);
 
-  const result = await getPeerServerToken(remoteHost, { userSchema, userEntity, baseUrl: options.baseUrl, scopes: options.scopes });
+  const result = await getPeerServerToken(remoteHost, { userSchema, userEntity, baseUrl: options.baseUrl, scopes: options.scopes, ignoreStoredToken: options.ignoreStoredToken });
   if (result.status === "ok")
     return { peerid: result.token.peerId, requestUrl: "", requestId: "" };
   if (result.status !== "interactionRequired")

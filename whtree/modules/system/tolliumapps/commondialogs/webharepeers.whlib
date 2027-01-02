@@ -103,7 +103,9 @@ PUBLIC STATIC OBJECTTYPE ReauthServer EXTEND TolliumScreenBase <
     this->options := data.options;
   }
   MACRO DoAuthServer(OBJECT urlreceiver) {
-    RECORD resp := GetWebHareRequestTokenURL(this, ^url->value, [ scopes := this->options.scopes ]);
+    RECORD resp := GetWebHareRequestTokenURL(this, ^url->value, [ scopes := this->options.scopes
+                                                                   , ignorestoredtoken := TRUE //we're only opened if the stored token isn't good enough
+                                                                   ]);
     IF(resp.peerid != 0) {
       urlreceiver->Cancel();
       this->tolliumresult := "ok";

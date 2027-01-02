@@ -28,7 +28,7 @@ MACRO VerifyLogin()
     STRING user := TrimWhitespace(auth_params.username);
 
     GetPrimary()->BeginWork();
-    RECORD result := userapi->TryAppPasswordLogin("consilio:opensearch", user, TrimWhitespace(auth_params.password), FALSE);
+    RECORD result := userapi->TryAppPasswordLogin("consilio:opensearch", user, TrimWhitespace(auth_params.password));
     GetPrimary()->CommitWork();
 
     IF(RecordExists(result))
