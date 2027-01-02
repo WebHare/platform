@@ -1,10 +1,10 @@
 import { littyToString, rawLitty, type Litty } from "@webhare/litty";
-import { type WebResponse, createWebResponse } from "./response";
+import { type WebResponse, createWebResponse, nullBodyStatuses } from "./response";
 import type { ContentPageRequest, CPageRequest, PageBuildRequest } from "./siterequest";
 import { loadlib, type HSVMObject } from "@webhare/harescript";
 import { appendToArray, generateRandomId, parseTyped, toCamelCase, toCLocaleLowercase } from "@webhare/std";
 import type { CSPDynamicExecution } from "@webhare/whfs/src/siteprofiles";
-import type { WebHareBlob } from "@webhare/services";
+import { WebHareBlob } from "@webhare/services";
 import type { WebRequest } from "./request";
 import type { WebHareDBLocation } from "@webhare/services/src/descriptor";
 import type { PageBuilderDataTypes } from "@webhare/router";
@@ -64,23 +64,25 @@ type RunPageResult = RunPageResultCommon & (RunPageResultContent | RunPageResult
 async function getVariables(webRequest: WebRequest) {
   const vars: Array<{
     name: string;
+    /** Empty for files, hs-pagehost.whlib fills it */
     value: string;
+    data: WebHareBlob;
+    filename: string;
+    ispost: boolean;
   }> = [];
 
   const url = new URL(webRequest.url);
   for (const [key, value] of url.searchParams.entries())
-    vars.push({ name: key, value });
+    vars.push({ name: key, value, data: WebHareBlob.from(value), filename: "", ispost: false });
 
   const ctype = webRequest.headers.get("content-type");
   if (ctype?.includes("application/x-www-form-urlencoded") || ctype?.includes("multipart/form-data")) {
     const formdata = await webRequest.formData();
     for (const [key, value] of formdata.entries()) {
-      if (typeof value === "string") {
-        vars.push({ name: key, value });
-      } else {
-        //FIXME files
-        // vars.push({ name: key, value: "" });
-      }
+      if (typeof value === "string")
+        vars.push({ name: key, value, data: WebHareBlob.from(value), filename: "", ispost: true });
+      else
+        vars.push({ name: key, value: "", data: await WebHareBlob.fromBlob(value), filename: value.name, ispost: true });
     }
   }
   return vars;
@@ -133,6 +135,7 @@ export async function runHareScriptPage(contReq: ContentPageRequest, how:
     const webClientInfo = {
       headers: Array.from(contReq.webRequest.headers.entries()).map(h => ({ field: h[0], value: h[1] })),
       vars: await getVariables(contReq.webRequest),
+      requestbody: await WebHareBlob.fromBlob(await contReq.webRequest.blob()),
       method: contReq.webRequest.method,
       url: contReq.webRequest.url.toString(),
       remoteip: contReq.webRequest.clientIp,
@@ -173,7 +176,7 @@ export async function runHareScriptPage(contReq: ContentPageRequest, how:
     setupRequestFromResult(contReq, result);
     response = await contReq.buildWebPage(rawLitty(result.content)); //FIXME statuscode
   } else {
-    response = createWebResponse(result.sendfile, { status: statusCode });
+    response = createWebResponse(nullBodyStatuses.includes(statusCode) ? undefined : result.sendfile, { status: statusCode });
   }
 
   for (const header of result.headers)

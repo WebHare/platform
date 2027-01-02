@@ -4,6 +4,8 @@ import { createContentPageRequest, type WebResponse } from "@webhare/router";
 import { coreWebHareRouter } from "@webhare/router/src/corerouter";
 import { captureJSPage } from "@mod-publisher/js/internal/capturejsdesign";
 import { IncomingWebRequest } from "@webhare/router/src/request";
+import { renderContentPage } from "@webhare/router/src/siterequest";
+import { CodeContext } from "@webhare/services/src/codecontexts";
 import { getTidLanguage } from "@webhare/gettid";
 import { parseDocAsXML } from "@mod-system/js/internal/generation/xmlhelpers";
 import { litty, littyToString } from "@webhare/litty";
@@ -15,6 +17,7 @@ import { getTestSiteJS } from "@mod-webhare_testsuite/js/wts-backend.ts";
 import { openSite } from "@webhare/whfs";
 import { beginWork, commitWork, runInWork } from "@webhare/whdb";
 import { getAssetBase } from "@webhare/env";
+import { createHash } from "node:crypto";
 
 async function verifyMarkdownResponse(markdowndoc: whfs.WHFSObject, response: WebResponse) {
   const doc = parseDocAsXML(await response.text(), "text/html", { rewriteHTML: true });
@@ -287,6 +290,25 @@ async function testDynamicPage() {
     test.eq([/^cookie1=eins/, /^cookie2=zwei/], fetchResult.headers.getSetCookie());
   }
 
+  { //Verify ResetWebResponse only discards what the page itself printed so far
+    const finalurl = (await getTestSiteJS()).webRoot + "testpages/dynrouter/?test=reset";
+    const text = await (await fetch(finalurl)).text();
+    test.eq(/Basetest title.*After reset/s, text, finalurl);
+    test.assert(!text.includes("Should be discarded"));
+  }
+
+  { //Verify a router can redirect after a static HS page was rendered in the same code context (and so in the same HSVM)
+    const staticPage = await whfs.openFile("site::webhare_testsuite.testsitejs/testpages/staticpage.html");
+    const routerPage = await whfs.openFileOrFolder("site::webhare_testsuite.testsitejs/testpages/dynrouter");
+    await using context = new CodeContext("static page and redirect");
+    await context.run(async () => {
+      test.eq(/HTML CODE/, await (await renderContentPage(staticPage)).text());
+      const redirect = await renderContentPage(routerPage, { url: routerPage.link + "?test=redirect" });
+      test.eq(303, redirect.status);
+      test.eq("https://www.example.net/redirected", redirect.headers.get("location"));
+    });
+  }
+
   { //Verify HS RunPageWithContents in a TS design
     const testurl = backendConfig.backendURL + "tollium_todd.res/webhare_testsuite/tests/webdesign.shtml?type=RunPageWithContents";
     const fetchResult = await fetch(testurl);
@@ -294,6 +316,107 @@ async function testDynamicPage() {
     const text = await fetchResult.text();
     test.eq(/Basetest title.*This is RunPageWithContents/s, text, "Verifies both the template 'Basetest title' and content 'This is RunPageWithContents' appears");
     test.eq(2, text.split("<html").length, "Response should not contain nested html tags");
+  }
+}
+
+/** startMacro pages generate the whole response themselves. Verify they work the same in a HS and a TS webdesign */
+async function testDynamicStartMacro() {
+  for (const tmp of [await test.getTestSiteHSTemp(), await test.getTestSiteJSTemp()]) {
+    await beginWork();
+    const page = await tmp.createFile("startmacro", { type: "webhare_testsuite:base_test.startmacro_page", publish: true });
+    await commitWork();
+    await test.waitForPublishCompletion(tmp.id);
+    const link = page.link;
+    test.assert(link);
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Printed output and headers are returned, without the webdesign around it
+    const getResult = await fetch(link + "?echo=get");
+    test.eq(200, getResult.status, link);
+    test.eq("application/json", getResult.headers.get("content-type"));
+    test.eq("1", getResult.headers.get("x-wts-startmacro"));
+    test.eq({ absolutebaseurl: link, subpath: "", append: "?echo=get", method: "GET", echo: "get", scriptid: page.id }, await getResult.json());
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Subpaths and POST variables reach the macro
+    const postResult = await fetch(link + "!/sub/path", { method: "POST", body: new URLSearchParams({ echo: "post" }) });
+    test.eq({ absolutebaseurl: link, subpath: "!/sub/path", append: "", method: "POST", echo: "post", scriptid: page.id }, await postResult.json());
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: The macro controls the status code and can discard or replace its output
+    const teapotResult = await fetch(link + "!/teapot");
+    test.eq(418, teapotResult.status);
+    test.eq("I'm a teapot", await teapotResult.text());
+
+    test.eq("After reset", await (await fetch(link + "!/reset")).text());
+
+    const fileResult = await fetch(link + "!/sendwebfile");
+    test.eq("text/plain", fileResult.headers.get("content-type"));
+    test.eq("A web file", await fileResult.text());
+
+    const redirectResult = await fetch(link + "!/redirect", { redirect: "manual" });
+    test.eq(303, redirectResult.status);
+    test.eq(link + "?redirected=1", redirectResult.headers.get("location"));
+
+    test.eq(204, (await fetch(link + "!/nocontent")).status);
+    test.eq(304, (await fetch(link + "!/notmodified")).status);
+
+    const forbiddenResult = await fetch(link + "!/forbidden");
+    test.eq(403, forbiddenResult.status);
+    test.eq("Not allowed", await forbiddenResult.text());
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: The macro can read all variables and the raw request body
+    const varsResult = await fetch(link + "!/request?a=1", { method: "POST", body: new URLSearchParams({ b: "post" }) });
+    test.eq({
+      body: "b=post",
+      vars: [{ name: "a", value: "1", ispost: false, data: "1" }, { name: "b", value: "post", ispost: true, data: "post" }],
+      length: 4
+    }, await varsResult.json());
+
+    const bodyResult = await fetch(link + "!/request", { method: "POST", body: "<x>\u20AC</x>", headers: { "content-type": "text/xml" } });
+    test.eq({ body: "<x>\u20AC</x>", vars: [], length: 0 }, await bodyResult.json());
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: The macro receives uploaded files
+    const bigFile = Buffer.alloc(200_000, "0123456789");
+    const upload = new FormData;
+    upload.append("big", new File([bigFile], "big.bin"));
+    upload.append("empty", new File([], "")); //this is what browsers send if no file is selected
+    upload.append("field", "a field");
+    upload.append("text", new File(["text \u20AC"], "t\u00E9st.txt", { type: "text/plain" }));
+    const hash = (data: string | Buffer) => createHash("sha256").update(data).digest("hex").toUpperCase();
+    const uploadResult = await fetch(link + "!/upload", { method: "POST", body: upload });
+    test.eq({
+      vars: [
+        { name: "big", value: "0123456789", valuelength: 4096, filename: "big.bin", ispost: true, hash: hash(bigFile) },
+        { name: "empty", value: "", valuelength: 0, filename: "", ispost: true, hash: hash("") },
+        { name: "field", value: "a field", valuelength: 7, filename: "", ispost: true, hash: hash("a field") },
+        { name: "text", value: "text \u20AC", valuelength: 8, filename: "t\u00E9st.txt", ispost: true, hash: hash("text \u20AC") }
+      ],
+      value: "text \u20AC",
+      filename: "t\u00E9st.txt",
+      content: "text \u20AC",
+      length: 200_000
+    }, await uploadResult.json());
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: The macro can run a page that does use the webdesign
+    for (const reset of ["", "1"]) {
+      const pageText: string = await (await fetch(link + "!/page?reset=" + reset)).text();
+      test.eq(/Page run by a startMacro/, pageText);
+      test.assert(!pageText.includes("Should be discarded"));
+      if (!reset) //resetting a page in a HS webdesign also discards the start of the page
+        test.eq(2, pageText.split("<html").length, "Expect the webdesign around the page exactly once");
+    }
+
+    ////////////////////////////////////////////////////////////////
+    // STORY: Running the webdesign itself isn't supported in a TS webdesign. Expect an error, not a page without its design
+    const isTSDesign = tmp.id === (await test.getTestSiteJSTemp()).id;
+    const webdesignResult = await fetch(link + "!/webdesign");
+    const webdesignText = await webdesignResult.text();
+    test.eq(isTSDesign ? 500 : 200, webdesignResult.status);
+    test.eq(!isTSDesign, webdesignText.includes("Contents run by a startMacro"));
   }
 }
 
@@ -754,6 +877,7 @@ test.runTests([
   testRenderRTDType,
   testPaths,
   testDynamicPage,
+  testDynamicStartMacro,
   testPageResponseApplies,
   testPageResponseMarkdown,
   testPageResponsePlainPages,

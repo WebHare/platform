@@ -163,6 +163,9 @@ export function createWebResponseFromTransferData(data: WebResponseForTransfer):
   });
 }
 
+/** Statuses that may not have a body ('null body status' in the fetch standard) */
+export const nullBodyStatuses: readonly number[] = [101, 103, 204, 205, 304];
+
 /** Create a webresponse
  *
  * If a body is set but no content-type header is explicitly added, the content-type will be set to text/html; charset=utf-8

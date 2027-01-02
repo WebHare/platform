@@ -5,11 +5,13 @@ LOADLIB "wh::internal/wasm.whlib";
 LOADLIB "wh::internet/urls.whlib";
 
 LOADLIB "mod::publisher/lib/siteprofiles.whlib";
+LOADLIB "mod::publisher/lib/internal/siteprofiles/reader.whlib";
 LOADLIB "mod::publisher/lib/internal/webdesign/webpagebase.whlib";
 LOADLIB "mod::publisher/lib/internal/webdesign/webcontext.whlib";
 
 LOADLIB "mod::system/lib/cache.whlib";
 LOADLIB "mod::system/lib/whfs.whlib";
+LOADLIB "mod::system/lib/internal/harescript/preload.whlib";
 LOADLIB "mod::system/lib/internal/webserver/support.whlib";
 LOADLIB "mod::system/lib/webserver.whlib";
 LOADLIB "mod::system/lib/webserver/whdebug.whlib";
@@ -51,25 +53,26 @@ RECORD FUNCTION EncodeWebdesignResponse(OBJECT webdesign, BLOB content, RECORD A
   ];
 }
 
-PUBLIC RECORD FUNCTION RunStaticHarescriptPage(STRING hspageobjecttype, INTEGER targetid, INTEGER contentid) {
-  OBJECT webdesign := GetWebDesign(targetid, CELL[ contentobject := contentid != targetid ? OpenWHFSObject(contentid) : DEFAULT OBJECT]);
-
-  capturing_stream := CreateStream();
-  RedirectOutputTo(capturing_stream);
-  __pageinfo := CELL[...__pageinfo, pagefolder := GetDirectoryFromPath(Tokenize(hspageobjecttype,'#')[0])];
-
+MACRO RunStaticPageObject(STRING hspageobjecttype, OBJECT webdesign) {
   OBJECT pageobject := MakeObject(hspageobjecttype, webdesign->contentobject);
   pageobject->PrepareForPageConfig(webdesign);
   pageobject->PrepareForRendering(webdesign);
   webdesign->CallWithScope(PTR pageobject->RunBody(webdesign));
+}
 
-  RedirectOutputTo(0);
-  RETURN EncodeWebdesignResponse(webdesign, MakeBlobFromStream(capturing_stream), RECORD[]);
+PUBLIC RECORD FUNCTION RunStaticHarescriptPage(STRING hspageobjecttype, INTEGER targetid, INTEGER contentid) {
+  OBJECT webdesign := GetWebDesign(targetid, CELL[ contentobject := contentid != targetid ? OpenWHFSObject(contentid) : DEFAULT OBJECT]);
+
+  __pageinfo := CELL[...__pageinfo, pagefolder := GetDirectoryFromPath(Tokenize(hspageobjecttype,'#')[0])];
+
+  RETURN RunAndCaptureHSBody(webdesign, PTR RunStaticPageObject(hspageobjecttype, webdesign));
 }
 
 MACRO MockUsingClientInfo(RECORD clientinfo) {
+  //as in the webserver, the value of an uploaded file is the start of its contents
+  RECORD ARRAY webvars := SELECT name, value := value ?? BlobToString(data, 4096), data, filename, ispost FROM clientinfo.vars;
   MockSHTMLContext( CELL[
-    variables := clientinfo.vars,
+    variables := webvars,
     headers := clientinfo.headers,
     requesturl := clientinfo.url,
     requestmethod := clientinfo.method,
@@ -82,15 +85,25 @@ MACRO MockUsingClientInfo(RECORD clientinfo) {
     binding := 0,
     //callbacks
     resetresponse := PTR MyResetResponse,
-    sendwebfile := PTR MySendWebFile
+    sendwebfile := PTR MySendWebFile,
+    clientinfo.requestbody
   ]);
+  webvarcache := webvars;
+  downloaded_webvarcache := TRUE;
   ProcessMockedWHDebugVariables();
 }
 
 MACRO MySendWebFile(BLOB data) {
+  IF(Length(data) = 0 AND capturing_stream != 0) { //as in the webserver, an empty file sends what was already printed. AbortWithHTTPError relies on this
+    RedirectOutputTo(0);
+    data := MakeBlobFromStream(capturing_stream);
+    capturing_stream := 0;
+  }
   EM_Syscall("terminateHSVM", CELL[data, sendhttpheaders]);
 }
 
+/* ResetWebResponse can't be used inside GetPrintedAsBlob: this redirects the output to the new stream instead of to the blob, and
+   GetPrintedAsBlob then restores the output to the stream closed here */
 MACRO MyResetResponse() {
   IF(capturing_stream != 0) {
     MakeBlobFromStream(capturing_stream); //and discard it
@@ -99,24 +112,27 @@ MACRO MyResetResponse() {
   }
 }
 
-PUBLIC RECORD FUNCTION RunAndCaptureHSBody(OBJECT webdesign, MACRO PTR renderfunc) {
-  INTEGER capture := CreateStream();
-  INTEGER saveredirect := RedirectOutputTo(capture);
+/* Like GetPrintedAsBlob, but shares the stream through capturing_stream: ResetWebResponse has to replace it
+   and an empty SendWebFile has to send what was printed so far */
+BLOB FUNCTION CaptureOutput(MACRO PTR renderfunc) {
+  INTEGER savecapturing := capturing_stream;
+  capturing_stream := CreateStream();
+  INTEGER saveredirect := RedirectOutputTo(capturing_stream);
+  BLOB content;
 
   TRY {
     renderfunc();
-
-    BLOB content := MakeBlobFromStream(capture);
-    RedirectOutputTo(saveredirect);
-    capture := 0;
-
-    RETURN EncodeWebdesignResponse(webdesign, content, RECORD[]);
   } FINALLY {
-    IF(capture != 0) {
-      RedirectOutputTo(saveredirect);
-      MakeBlobFromStream(capture); //and discard it
-    }
+    RedirectOutputTo(saveredirect);
+    content := MakeBlobFromStream(capturing_stream); //MyResetResponse may have replaced the stream we created
+    capturing_stream := savecapturing;
   }
+  RETURN content;
+}
+
+PUBLIC RECORD FUNCTION RunAndCaptureHSBody(OBJECT webdesign, MACRO PTR renderfunc) {
+  BLOB content := CaptureOutput(renderfunc);
+  RETURN EncodeWebdesignResponse(webdesign, content, RECORD[]);
 }
 
 PUBLIC RECORD FUNCTION RunInstantiatedDynHSPage(OBJECT webdesign, OBJECT pageobject) {
@@ -133,18 +149,24 @@ PUBLIC RECORD FUNCTION RunInstantiatedDynHSPage(OBJECT webdesign, OBJECT pageobj
   RETURN RunAndCaptureHSBody(webdesign, PTR webdesign->CallWithScope(renderfunc));
 }
 
-PUBLIC RECORD FUNCTION RunDynamicHarescriptPage(RECORD webclientinfo, RECORD how, INTEGER targetid, INTEGER contentid) {
-  MockUsingClientInfo(webclientinfo);
+/* Run a startMacro. These generate the complete response themselves, so (as in HS designs) their output isn't wrapped in the
+   site's webdesign. Must match @webhare/router/src/hswebdesigndriver.ts#RunPageResultFile */
+RECORD FUNCTION RunStartMacro(STRING startmacro, INTEGER targetid) {
+  STRING objurlpath := UnpackURL(GetApplyTesterForObject(targetid)->__Deprecated_GetObjInfo().obj.url).urlpath;
+  __pageinfo := CELL[
+    ...__SplitBaseAndSubUrl(GetClientRequestURL(), objurlpath),
+    pagefolder := GetDirectoryFromPath(Tokenize(startmacro,'#')[0])
+    ];
 
+  BLOB sendfile := CaptureOutput(MakeFunctionPtr(startmacro));
+  RETURN CELL[ sendfile ];
+}
+
+RECORD FUNCTION RunDynamicPageObject(RECORD how, INTEGER targetid, INTEGER contentid) {
   OBJECT webdesign := GetWebDesign(targetid, CELL[ contentobject := contentid != targetid ? OpenWHFSObject(contentid) : DEFAULT OBJECT]);
 
   RECORD dynamicexecution := CellExists(how, 'dynamicexecution') ? how.dynamicexecution : DEFAULT RECORD;
   RECORD pagerouter := CellExists(how, 'pagerouter') ? how.pagerouter : DEFAULT RECORD;
-
-  IF(RecordExists(dynamicexecution)) {
-    IF(dynamicexecution.startmacro != "")
-      ABORT('implement startmacro ' || dynamicexecution.startmacro); //is this still used and relevant for new TS designs?
-  }
 
   STRING objurlpath := UnpackURL(webdesign->targetapplytester->__Deprecated_GetObjInfo().obj.url).urlpath;
   __pageinfo := CELL[
@@ -152,7 +174,6 @@ PUBLIC RECORD FUNCTION RunDynamicHarescriptPage(RECORD webclientinfo, RECORD how
     webdesign
     ];
 
-  //NOTE: Any use of SendWebFile (and Redirect) by the code below will trigger a terminateHSVM EM_Syscall - which will abort the VM and be handled directly in hswebdesigndriver.ts
   OBJECT pageobject;
   IF(RecordExists(dynamicexecution)) {
     IF(dynamicexecution.routerfunction != "")
@@ -184,8 +205,21 @@ PUBLIC RECORD FUNCTION RunDynamicHarescriptPage(RECORD webclientinfo, RECORD how
     }
   }
 
-  RECORD result := RunInstantiatedDynHSPage(webdesign, pageobject);;
-  result.headers := sendhttpheaders;
+  RETURN RunInstantiatedDynHSPage(webdesign, pageobject);
+}
+
+PUBLIC RECORD FUNCTION RunDynamicHarescriptPage(RECORD webclientinfo, RECORD how, INTEGER targetid, INTEGER contentid) {
+  MockUsingClientInfo(webclientinfo);
+  __currentwhfsscriptid := targetid;
+
+  //NOTE: Any use of SendWebFile (and Redirect) by the code below will trigger a terminateHSVM EM_Syscall - which will abort the VM and be handled directly in hswebdesigndriver.ts
+  RECORD result;
+  IF(CellExists(how, 'dynamicexecution') AND how.dynamicexecution.routerfunction = "" AND how.dynamicexecution.startmacro != "") //precedence: routerfunction, startmacro, webpageobjectname
+    result := RunStartMacro(how.dynamicexecution.startmacro, targetid);
+  ELSE
+    result := RunDynamicPageObject(how, targetid, contentid);
+
+  result := CELL[ ...result, headers := sendhttpheaders ];
   sendhttpheaders := RECORD[];
   HandleEndOfMockedRequest();
   RETURN result;
