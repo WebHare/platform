@@ -4,9 +4,10 @@ import * as whfs from "@webhare/whfs";
 import { loadlib } from "@webhare/harescript";
 import bridge from "@mod-system/js/internal/whmanager/bridge";
 import { pick } from "@mod-system/js/internal/util/algorithms";
+import { whconstant_whfsid_webhare_tests } from "@mod-system/js/internal/webhareconstants";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { whfsFinishHandler } from "@webhare/whfs/src/finishhandler";
-import { subscribe } from "@webhare/services";
+import { openBackendService, subscribe } from "@webhare/services";
 
 
 class EventListener {
@@ -113,7 +114,8 @@ async function testWHFSEvents() {
     });
     await whdb.commitWork();
 
-    await test.waitForOutputAnalyzer([rootFolder.id], Temporal.Now.instant().add({ seconds: 30 }));
+    // Recycling the site schedules a recursive scan of its parent, which schedules the scan of the site itself. Wait for both
+    await test.waitForOutputAnalyzer([whconstant_whfsid_webhare_tests, rootFolder.id], Temporal.Now.instant().add({ seconds: 60 }));
     await test.waitForPublishCompletion(testFile.parent);
 
     await assertLastPublishDateAfter(testFile.id, beforeCreate);
@@ -157,6 +159,10 @@ async function testWHFSEvents() {
     await testFile.update({ name: "testfile2.txt" });
     await whdb.commitWork();
 
+    // Don't let a republish by the output analyzer end up in the next story
+    await test.waitForOutputAnalyzer([rootFolder.id], Temporal.Now.instant().add({ seconds: 60 }));
+    await test.waitForPublishCompletion(testFile.parent);
+
     listener.listenTo(rootFolder.id);
     {
       const events = await listener.expectEvents(2, { minMsgCounts: 1 });
@@ -183,6 +189,9 @@ async function testWHFSEvents() {
     await testFile.update({ publish: false });
     await whdb.commitWork();
 
+    await test.waitForOutputAnalyzer([rootFolder.id], Temporal.Now.instant().add({ seconds: 60 }));
+    await test.waitForPublishCompletion(testFile.parent, { acceptErrors: true });
+
     test.eq([
       {
         folder: rootFolder.id,
@@ -192,7 +201,6 @@ async function testWHFSEvents() {
     ], await listener.expectEvents(1));
 
     // STORY: publish
-    await test.waitForPublishCompletion(testFile.parent, { acceptErrors: true });
     await whdb.beginWork();
     await testFile.update({ publish: true });
     await whdb.commitWork();
@@ -205,7 +213,7 @@ async function testWHFSEvents() {
       }
     ], await listener.expectEvents(1));
 
-    await test.waitForOutputAnalyzer([rootFolder.id], Temporal.Now.instant().add({ seconds: 30 }));
+    await test.waitForOutputAnalyzer([rootFolder.id], Temporal.Now.instant().add({ seconds: 60 }));
     await test.waitForPublishCompletion(testFile.parent);
 
     // STORY: recycle
@@ -221,6 +229,23 @@ async function testWHFSEvents() {
       }
     ], await listener.expectEvents(1));
   }
+}
+
+async function testWaitForOutputAnalyzer() {
+  await whdb.beginWork();
+  const id = await (await loadlib("mod::system/lib/testframework.whlib").EnsureTestSite("webhare_testsuite.test_whfs_events", { recyclesite: true })).$get("id");
+  await whdb.commitWork();
+
+  using service = await openBackendService("publisher:outputanalyzer");
+  // A scan may already be done when we ask for it, so keep scheduling until we see one
+  await test.wait(async () => {
+    await service.schedule({ action: "SCAN", folderid: id, recursive: false });
+    return (await service.testFoldersScheduled([id])).includes(id);
+  }, { annotation: "A scheduled scan should be reported by testFoldersScheduled" });
+
+  // Recycling the site schedules a recursive scan of its parent, which schedules the scan of the site itself. Wait for both
+  await test.waitForOutputAnalyzer([whconstant_whfsid_webhare_tests, id], Temporal.Now.instant().add({ seconds: 60 }));
+  test.eq([], await service.testFoldersScheduled([id]));
 }
 
 async function testFinishHandler() {
@@ -265,13 +290,14 @@ async function testFinishHandler() {
     const indexFile = await rootFolder.createFile("index.html");
     await whdb.commitWork();
 
-    await test.waitForOutputAnalyzer([rootFolder.id], Temporal.Now.instant().add({ seconds: 30 }));
+    // Recycling the site schedules a recursive scan of its parent, which schedules the scan of the site itself. Wait for both
+    await test.waitForOutputAnalyzer([whconstant_whfsid_webhare_tests, rootFolder.id], Temporal.Now.instant().add({ seconds: 60 }));
     await test.waitForPublishCompletion(indexFile.parent);
 
 
     await whdb.beginWork();
     await whdb.db<PlatformDB>().updateTable("system.fs_objects").set({ indexdoc: null }).where("id", "=", rootFolder.id).execute();
-    whfsFinishHandler().siteUpdated(testSite.id);
+    whfsFinishHandler().siteUpdated(testSite.id, { analyzeOutput: true });
     await whdb.commitWork();
 
     await test.wait(async () => (await whdb.db<PlatformDB>().selectFrom("system.fs_objects").select("indexdoc").where("id", "=", rootFolder.id).executeTakeFirstOrThrow()).indexdoc, { annotation: "Waiting indexdoc to be reset by output analyzer" });
@@ -401,6 +427,7 @@ async function testFinishHandler() {
 
 test.runTests([
   test.resetWTS,
+  testWaitForOutputAnalyzer,
   testWHFSEvents,
   testFinishHandler,
 ]);

@@ -57,7 +57,7 @@ PUBLIC STATIC OBJECTTYPE OutputAnalyzerQueueController EXTEND PersistentQueueCon
     RETURN
         SELECT AS INTEGER ARRAY DISTINCT item->taskdata.folderid
           FROM ToRecordArray(state.running CONCAT state.runnable, "ITEM")
-         WHERE item->taskdata.action = "ACTION"
+         WHERE item->taskdata.action = "SCAN"
            AND item->taskdata.folderid IN folderids;
   }
 >;
