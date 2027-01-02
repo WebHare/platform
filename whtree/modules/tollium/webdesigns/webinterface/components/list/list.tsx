@@ -19,6 +19,7 @@ import type { Borders } from '../base/tools';
 import { leftsidepadding, colminwidth, rightsidepadding, smallleftsidepadding, type ListRowLayout, type ListCol } from './listsupport';
 import type { AcceptType, SelectionMatch } from '@mod-tollium/web/ui/js/types';
 import { throwError } from '@webhare/std';
+import { compareListSortValues, decodeListSortValue, formatListValue, getListSortValue, type EncodedListSortValue, type ListColumnFormat, type ListFormatSettings, type ListSortValue } from './listformat';
 import type ObjMenuItem from '../menuitem/menuitem';
 import { calcAbsWidth } from '@mod-tollium/web/ui/js/support';
 
@@ -143,7 +144,21 @@ interface DebugAction {
 }
 
 
+/** The user's format settings as the server sends them */
+type WireFormatSettings = {
+  language: string;
+  decimalseparator: string;
+  thousandseparator: string;
+  dateformat: string;
+  time24h: boolean;
+  timezone: string;
+  datetexts: string[];
+};
+
 type ListUpdate = {
+  type: "formatsettings";
+  formatsettings: WireFormatSettings;
+} | {
   type: "sortorder";
   ascending: boolean;
   col: "<ordered>" | string;
@@ -167,7 +182,7 @@ type ListUpdate = {
   icons: string[];
 } | ComponentBaseUpdate;
 
-export interface DataColumn {
+export interface DataColumn extends ListColumnFormat {
   align: string;
   checkbox: string;
   checkboxenabledidx: number;
@@ -183,6 +198,8 @@ export interface DataColumn {
   minwidth: string;
   name: string;
   overlayidx: number;
+  /** Sort the rows on the value we show ('value'), on the sort cell at sortidx ('cell') or not at all ('none') */
+  sortmode: "value" | "cell" | "none";
   sortidx: number;
   title: string;
   tree: boolean;
@@ -288,6 +305,7 @@ interface ListAttributes extends ComponentStandardAttributes {
   debugactions: DebugAction[];
   class: string;
   icons: string[];
+  formatsettings: WireFormatSettings;
 }
 
 /****************************************************************************************************************************
@@ -304,6 +322,8 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
   flatrows: FlatRow[] = [];
   datacolumns: DataColumn[] = [];
   iconnames: string[] = [];
+  /** The user's settings to format and sort values with */
+  formatsettings!: ListFormatSettings;
 
   openaction: string;
   selectmode: "none" | "single" | "multiple" = "none";
@@ -335,7 +355,8 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
   selectedidx = 0; // index of the cell containing the selected state
   expandedidx = 0;
   depthidx = 0;
-  searchidx = 0;
+  /** The column whose text is searched using find-as-you-type */
+  searchcol: DataColumn | null = null;
 
   droptypes: AcceptType[] = [];
   selectionoriginal: null | string[];
@@ -472,6 +493,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
 
     this.availableRowLayouts = data.layouts;
 
+    this.setFormatSettings(data.formatsettings);
     this.initColumns(data.columns);
 
     this.sortable = data.sortable;
@@ -480,7 +502,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
 
     this.initRows(data.rows);
 
-    this.recurseFlattenRows(this.createTreeFromFlatRows(data.footerrows), 0, undefined, this.footerrows);
+    this.recurseFlattenRows(this.createTreeFromFlatRows(data.footerrows), 0, undefined, this.footerrows, null); //footer rows aren't sorted on their values
 
     this.selectcontextmenu = data.selectcontextmenu;
     this.newcontextmenu = data.newcontextmenu;
@@ -689,8 +711,28 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     return changed;
   }
 
+  private setFormatSettings(settings: WireFormatSettings) {
+    this.formatsettings = {
+      language: settings.language,
+      decimalSeparator: settings.decimalseparator,
+      thousandSeparator: settings.thousandseparator,
+      dateFormat: settings.dateformat,
+      time24h: settings.time24h,
+      timeZone: settings.timezone,
+      dateTexts: settings.datetexts
+    };
+  }
+
   applyUpdate(data: ListUpdate) {
     switch (data.type) {
+      case "formatsettings":
+        {
+          //Values may be shown and sorted differently now
+          this.setFormatSettings(data.formatsettings);
+          this.flattenRows();
+          this.invalidateAllRows();
+        } break;
+
       case "sortorder":
         this.updateSortSetting(data.col === "<ordered>" ? null : { colName: data.col, ascending: data.ascending }, { userAction: false });
         break;
@@ -734,7 +776,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
           const rows = this.createTreeFromFlatRows(data.footerrows);
           this.footerrows = [];
           let parentkey;
-          this.recurseFlattenRows(rows, 0, parentkey, this.footerrows);
+          this.recurseFlattenRows(rows, 0, parentkey, this.footerrows, null);
 
           this.invalidateAllRows();
         } break;
@@ -1052,25 +1094,47 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     this.setDirty();
   }
 
-  compareRows(sortCol: number | null, sortAscending: boolean, lhs: FlatRow, rhs: FlatRow) {
-    let lhsdata, rhsdata, diff;
-    if (sortCol !== null) {
-      const col = this.datacolumns[sortCol];
-      lhsdata = lhs[col.sortidx];
-      rhsdata = rhs[col.sortidx];
+  /** Get the value of a row's cell in a column, as its renderer expects it */
+  getCellValue(col: DataColumn, row: FlatRow): unknown {
+    return formatListValue(col, row[col.dataidx], this.formatsettings);
+  }
 
-      if (lhsdata !== rhsdata) {
-        diff = lhsdata < rhsdata ? - 1 : 1;
-        return sortAscending ? diff : -diff;
-      }
+  /** Get the value to show for a row in a column: its value, or its 'collapsed' value if the row is collapsed and has one */
+  getShownCellValue(col: DataColumn, row: FlatRow): unknown {
+    if (this.expandedidx >= 0 && row[this.expandedidx] === false && col.collapsedidx >= 0 && row[col.collapsedidx] !== null)
+      return formatListValue(col, row[col.collapsedidx], this.formatsettings);
+    return this.getCellValue(col, row);
+  }
+
+  /** Get the value to sort a row on in a column */
+  getSortValue(col: DataColumn, row: FlatRow): ListSortValue {
+    switch (col.sortmode) {
+      case "value":
+        return getListSortValue(col, row[col.dataidx], this.formatsettings);
+      case "cell":
+        return decodeListSortValue(row[col.sortidx] as EncodedListSortValue, this.formatsettings);
+      default:
+        return null;
     }
+  }
 
-    // Fall back on original ordering to make the sort more stable
-    lhsdata = lhs[0].ordering;
-    rhsdata = rhs[0].ordering;
-
-    diff = lhsdata < rhsdata ? - 1 : lhsdata === rhsdata ? 0 : 1;
-    return sortAscending ? diff : -diff;
+  /** Sort rows
+   * @param rows - The rows, which are sorted in place
+   * @param sortcol - The column to sort on, null to keep the original order
+   * @param sortAscending - False to reverse the order
+   */
+  private sortRows(rows: FlatRow[], sortcol: DataColumn | null, sortAscending: boolean) {
+    //Getting a sort value can be expensive (eg. normalizing a text), so do it once per row instead of for every comparison
+    const sortvalues = sortcol ? new Map(rows.map(row => [row, this.getSortValue(sortcol, row)])) : null;
+    rows.sort((lhs, rhs) => {
+      let diff = sortvalues ? compareListSortValues(sortvalues.get(lhs)!, sortvalues.get(rhs)!) : 0;
+      if (!diff) { // Fall back on original ordering to make the sort more stable
+        const lhsdata = lhs[0].ordering;
+        const rhsdata = rhs[0].ordering;
+        diff = lhsdata < rhsdata ? - 1 : lhsdata === rhsdata ? 0 : 1;
+      }
+      return sortAscending ? diff : -diff;
+    });
   }
   onSelectColumnsChange() {
     this.pendingValueSubmit = true;
@@ -1091,10 +1155,12 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     return changed_selection;
   }
 
-  recurseFlattenRows(rows: FlatRow[], depth: number, parentrowkey: string | undefined, resultrows: FlatRow[]): boolean { //NOTE: taken from designfiles/ui/lists.js, may be a good candidate for the base class
+  /** Sort rows and add them and their expanded subrows to a flat list
+   * @param sortcol - The column to sort on, null to keep the original order
+   */
+  recurseFlattenRows(rows: FlatRow[], depth: number, parentrowkey: string | undefined, resultrows: FlatRow[], sortcol: DataColumn | null): boolean { //NOTE: taken from designfiles/ui/lists.js, may be a good candidate for the base class
     let changed_selection = false;
-    const sortCol = this.sort ? this.datacolumns.findIndex(c => c.name === this.sort!.colName) : null;
-    rows = rows.sort(this.compareRows.bind(this, sortCol, this.sort?.ascending ?? true));
+    this.sortRows(rows, sortcol, this.sort?.ascending ?? true);
     for (let i = 0; i < rows.length; ++i) {
       const row = rows[i];
       row[3] = depth; //depth
@@ -1104,7 +1170,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
 
       if (row[0].subrows) {
         if (row[2])
-          changed_selection = this.recurseFlattenRows(row[0].subrows, depth + 1, row[0].rowkey, resultrows) || changed_selection;
+          changed_selection = this.recurseFlattenRows(row[0].subrows, depth + 1, row[0].rowkey, resultrows, sortcol) || changed_selection;
         else
           changed_selection = this.resetSelectionRecursive(row[0].subrows) || changed_selection;
       }
@@ -1115,7 +1181,8 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     const lostselection = this.getSingleSelectionLineage();
 
     this.flatrows = [];
-    let changed_selection = this.recurseFlattenRows(this.rows, 0, undefined, this.flatrows);
+    const sortcol = this.sort ? this.datacolumns.find(c => c.name === this.sort!.colName) ?? null : null;
+    let changed_selection = this.recurseFlattenRows(this.rows, 0, undefined, this.flatrows, sortcol);
     this.rownumbykey = new Map(this.flatrows.map((row, idx) => [row[0].rowkey, idx]));
 
     if (lostselection && !this.rownumbykey.has(lostselection[0]) && this.getFirstSelectedRow() === -1)
@@ -1199,19 +1266,16 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
   //
 
   getDataStructure() {
-    // searchidx is the index of the column containing the text which is searched using find-as-you-type. Maybe this could be
-    // a setting in the future, but for now we'll take the data cell of the first 'text' column.
-    let searchidx = -1;
-    for (let i = 0; searchidx < 0 && i < this.datacolumns.length; ++i)
-      if (this.datacolumns[i].type === "text")
-        searchidx = this.datacolumns[i].dataidx;
+    // searchcol is the column containing the text which is searched using find-as-you-type. Maybe this could be
+    // a setting in the future, but for now we'll take the first 'text' column.
+    const searchcol = this.datacolumns.find(col => col.type === "text") ?? null;
 
     const retval = {
       selectedidx: 1,
       expandedidx: 2,
       depthidx: 3,
       highlightidx: this.highlightidx,
-      searchidx: searchidx,
+      searchcol,
       datacolumns: this.datacolumns,
       cols: this.cols,
     };
@@ -1574,7 +1638,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     return allowed;
   }
 
-  selectFirstMatchFromCurrent(searchregex: RegExp, searchidx: number) {
+  selectFirstMatchFromCurrent(searchregex: RegExp, searchcol: DataColumn) {
     // First first selected row
     let firstselected = 0;
     const flatrowslen = this.flatrows.length;
@@ -1593,7 +1657,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
         continue;
       }
 
-      if ((this.flatrows[i][searchidx] as FlatRowCell).toString().match(searchregex)) {
+      if ((this.getCellValue(searchcol, this.flatrows[i]) as FlatRowCell).toString().match(searchregex)) {
         // Select only the matching row
         this.startSelectionUpdateGroup();
         this.clearSelection();
@@ -2100,11 +2164,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
       ++curcell;
 
       if (col.handler) {
-        let data = rowdata.cells[col.src.dataidx];
-        if (this.expandedidx >= 0 && rowdata.cells[this.expandedidx] === false && col.src.collapsedidx >= 0 && rowdata.cells[col.src.collapsedidx] !== null)
-          data = rowdata.cells[col.src.collapsedidx];
-
-        col.handler.render(this, col.src, rowdata, cell, data, false);
+        col.handler.render(this, col.src, rowdata, cell, this.getShownCellValue(col.src, rowdata.cells), false);
       }
 
       if (!rowel.childNodes[curcell])
@@ -2412,10 +2472,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     const col = this.lv_datacolumns[cellnum];
     if (col.handler) {
       const rowdata = this.visiblerows[rownum];
-      let data = rowdata.cells[col.src.dataidx];
-      if (this.expandedidx >= 0 && rowdata.cells[this.expandedidx] === false && col.src.collapsedidx >= 0 && rowdata.cells[col.src.collapsedidx] !== null)
-        data = rowdata.cells[col.src.collapsedidx];
-
+      const data = this.getShownCellValue(col.src, rowdata.cells);
       const cell = rowdata.node.childNodes[cellnum] as HTMLSpanElement;
       if (cancel)
         col.handler.cancelEdit(this, col.src, rowdata, cell, data, cellnum);
@@ -2964,7 +3021,7 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
     this.selectedidx = structure.selectedidx;
     this.expandedidx = structure.expandedidx;
     this.depthidx = structure.depthidx;
-    this.searchidx = structure.searchidx;
+    this.searchcol = structure.searchcol;
     this.highlightidx = structure.highlightidx;
 
     const dscolumns = structure.datacolumns;
@@ -3567,12 +3624,12 @@ export default class ObjList extends ToddCompBase<ListAttributes> {
   }
 
   _onFindAsYouTypeSearch(text: string) {
-    if (!text) //reset
+    if (!text || !this.searchcol) //reset, or nothing to search in
       return;
 
     const searchregex = new RegExp("^" + text.replace(/[-[\]/{}()*+?.\\^$|]/g, "\\$&"), "i");
 
-    const newidx = this.selectFirstMatchFromCurrent(searchregex, this.searchidx);
+    const newidx = this.selectFirstMatchFromCurrent(searchregex, this.searchcol);
     if (newidx >= 0) {
       this.setCursorRow(newidx);
       this.range_start_idx = newidx;

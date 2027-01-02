@@ -1,9 +1,11 @@
 <group xmlns="http://www.webhare.net/xmlns/system/testinfo" tags="list">
   <test script="testlistcomponent.whscr" />
+  <test script="test-listformat.ts" />
   <jstest file="testbase.ts" />
   <jstest file="testjump.ts" />
   <jstest file="testresize.ts" />
   <jstest file="testcolumntypes.ts" />
+  <jstest file="testlistformat.ts" />
   <jstest file="test-list-hscroll.ts" />
   <jstest file="testmultirow.ts" />
   <jstest file="testfindasyoutype.ts" />

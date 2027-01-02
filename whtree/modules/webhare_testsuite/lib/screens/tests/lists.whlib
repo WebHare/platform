@@ -1,5 +1,6 @@
 ﻿<?wh
 LOADLIB "wh::datetime.whlib";
+LOADLIB "wh::files.whlib";
 LOADLIB "mod::tollium/lib/screenbase.whlib";
 LOADLIB "mod::system/lib/testframework.whlib";
 LOADLIB "mod::system/lib/internal/modules/json.whlib";
@@ -774,5 +775,168 @@ PUBLIC STATIC OBJECTTYPE HScroll EXTEND TolliumScreenBase <
   }
   MACRO Refresh() {
     ^liststate->value := PrettifyJSON(EncodeJSON(^list1->rows));
+  }
+>;
+
+/* Shows every column type with its formatting options, as a reference for how the list formats and sorts values.
+   The first parameter selects the user settings to format with: "nl", "us" or none for the defaults */
+PUBLIC OBJECTTYPE ListFormat EXTEND TolliumScreenBase <
+  MACRO Init(RECORD data) {
+    STRING profile := Length(data.params) > 0 ? data.params[0] : "";
+    //Set every setting, so the test doesn't depend on the defaults for new users of the server it runs on
+    this->tolliumuser->language := "en";
+    this->tolliumuser->timezone := "Europe/Amsterdam";
+    this->tolliumuser->decimalseparator := ",";
+    this->tolliumuser->thousandseparator := "";
+    this->tolliumuser->shortdateformat := "D-M-Y";
+    this->tolliumuser->timemilitary := TRUE;
+
+    IF(profile = "nl") {
+      this->tolliumuser->language := "nl";
+      this->tolliumuser->thousandseparator := ".";
+      this->tolliumuser->shortdateformat := "N B Y";
+    } ELSE IF(profile = "us") {
+      this->tolliumuser->language := "en";
+      this->tolliumuser->timezone := "America/New_York";
+      this->tolliumuser->decimalseparator := ".";
+      this->tolliumuser->thousandseparator := ",";
+      this->tolliumuser->shortdateformat := "M/D/Y";
+      this->tolliumuser->timemilitary := FALSE;
+    }
+
+    ^list->rows := [
+      [ rowkey :=        1
+      , rowid :=         "<1>"
+      , name :=          "apple"
+      , inline :=        VARIANT[ "plain ", [ text := "bold", bold := TRUE ] ]
+      , choice :=        "yes"
+      , onoff :=         TRUE
+      , keyed :=         "three"
+      , keyed_sortkey := 3m
+      , keyedinline :=   "first"
+      , keyedinline_sortkey := "zebra"
+      , email :=         "zoe@example.net"
+      , url :=           "https://www.webhare.dev/"
+      , int :=           5
+      , intempty :=      5
+      , number :=        2
+      , int64 :=         9007199254740993i64
+      , float0 :=        2.5f
+      , float2 :=        1234.565f
+      , money0 :=        1234.5m
+      , money2 :=        1234567.895m
+      , date :=          MakeDate(2024, 3, 5)
+      , dateutc :=       MakeDateTime(2024, 3, 5, 23, 30, 0)
+      , "datetime" :=    MakeDateTime(2024, 3, 5, 23, 30, 15)
+      , datetimeutc :=   MakeDateTime(2024, 3, 5, 23, 30, 15)
+      , datetimems :=    MakeDateFromParts(GetDayCount(MakeDate(2024, 3, 5)), 9 * 3600000 + 5 * 60000 + 7 * 1000 + 89)
+      , time :=          9i64 * 3600000 + 8 * 60000 + 7 * 1000
+      , timems :=        9i64 * 3600000 + 8 * 60000 + 7 * 1000 + 6
+      , blobinfo :=      [ filename := "report.pdf", mimetype := "application/pdf", data := StringToBlob(RepeatText("x", 1536)) ]
+      , blobname :=      [ filename := "report.pdf", mimetype := "application/pdf", data := StringToBlob("x") ]
+      , blobsize :=      [ filename := "report.pdf", mimetype := "application/pdf", data := StringToBlob(RepeatText("x", 1536)) ]
+      , rtd :=           [ htmltext := StringToBlob("<html><body><p>First line</p><p>Second line</p></body></html>") ]
+      , icons :=         [ 2, 1 ]
+      ]
+    , [ rowkey :=        2
+      , rowid :=         "<2>"
+      , name :=          "Zebra"
+      , inline :=        VARIANT[ [ text := "Zed", bold := TRUE ], " start" ]
+      , choice :=        "no"
+      , onoff :=         FALSE
+      , keyed :=         "ten"
+      , keyed_sortkey := 10m
+      , keyedinline :=   "second"
+      , keyedinline_sortkey := VARIANT[ "apple ", [ text := "pie", bold := TRUE ] ]
+      , email :=         "Adam@example.net"
+      , url :=           "https://example.net/"
+      , int :=           -17
+      , intempty :=      0
+      , number :=        10
+      , int64 :=         9007199254740992i64
+      , float0 :=        -0.4f
+      , float2 :=        -1.005f
+      , money0 :=        -0.00001m
+      , money2 :=        -1.005m
+      , date :=          DEFAULT DATETIME
+      , dateutc :=       MakeDateTime(2024, 7, 14, 22, 30, 0)
+      , "datetime" :=    MAX_DATETIME
+      , datetimeutc :=   MakeDateTime(2024, 7, 14, 22, 30, 15)
+      , datetimems :=    DEFAULT DATETIME
+      , time :=          0i64
+      , timems :=        86399999i64
+      , blobinfo :=      [ filename := "big.zip", mimetype := "application/zip", data := StringToBlob(RepeatText("x", 1048577)) ]
+      , blobname :=      [ filename := "Big.zip", mimetype := "application/zip", data := StringToBlob("x") ]
+      , blobsize :=      [ filename := "big.zip", mimetype := "application/zip", data := StringToBlob(RepeatText("x", 1048577)) ]
+      , rtd :=           [ htmltext := StringToBlob("<html><body><p>Only line</p></body></html>") ]
+      , icons :=         [ 1 ]
+      ]
+    , [ rowkey :=        3
+      , rowid :=         "<3>"
+      , name :=          "\u00C4rger" // "Ärger"
+      , inline :=        "simple"
+      , choice :=        "maybe"
+      , onoff :=         TRUE
+      , keyed :=         "one"
+      , keyed_sortkey := 1m
+      , keyedinline :=   "third"
+      , keyedinline_sortkey := VARIANT[ [ text := "Apple", bold := TRUE ], " cake" ]
+      , email :=         ""
+      , url :=           ""
+      , int :=           100
+      , intempty :=      -3
+      , number :=        1
+      , int64 :=         -5i64
+      , float0 :=        1000000f
+      , float2 :=        0.125f
+      , money0 :=        1000000m
+      , money2 :=        0.994m
+      , date :=          MakeDate(1999, 12, 31)
+      , dateutc :=       MakeDateTime(2023, 12, 31, 23, 0, 0)
+      , "datetime" :=    MakeDateTime(1999, 12, 31, 0, 0, 0)
+      , datetimeutc :=   MakeDateTime(2023, 12, 31, 23, 0, 0)
+      , datetimems :=    MakeDateTime(2024, 3, 5, 9, 5, 7)
+      , time :=          86399999i64
+      , timems :=        0i64
+      , blobinfo :=      DEFAULT RECORD
+      , blobname :=      DEFAULT RECORD
+      , blobsize :=      [ filename := "small.txt", mimetype := "text/plain", data := StringToBlob("x") ]
+      , rtd :=           DEFAULT RECORD
+      , icons :=         INTEGER[]
+      ]
+    , [ rowkey :=        4
+      , rowid :=         "<4>"
+      , name :=          "\u00E9clair" // "éclair"
+      , inline :=        VARIANT[ "Plain only" ]
+      , choice :=        ""
+      , onoff :=         FALSE
+      , keyed :=         "two"
+      , keyed_sortkey := 2m
+      , keyedinline :=   "fourth"
+      , keyedinline_sortkey := "mango"
+      , email :=         "bob@example.net"
+      , url :=           "http://b.example.net/"
+      , int :=           5
+      , intempty :=      12
+      , number :=        2
+      , int64 :=         0i64
+      , float0 :=        0.5f
+      , float2 :=        2f
+      , money0 :=        0.5m
+      , money2 :=        2m
+      , date :=          MakeDate(2024, 12, 1)
+      , dateutc :=       DEFAULT DATETIME
+      , "datetime" :=    DEFAULT DATETIME
+      , datetimeutc :=   DEFAULT DATETIME
+      , datetimems :=    MAX_DATETIME
+      , time :=          45296000i64
+      , timems :=        45296789i64
+      , blobinfo :=      [ filename := "tiny.txt", mimetype := "text/plain", data := StringToBlob("x") ]
+      , blobname :=      [ filename := "alpha.txt", mimetype := "text/plain", data := StringToBlob("x") ]
+      , blobsize :=      [ filename := "huge.bin", mimetype := "application/octet-stream", data := StringToBlob(RepeatText("x", 3 * 1024 * 1024)) ]
+      , rtd :=           [ htmltext := StringToBlob("<html><body><p>Another <b>bold</b> line</p><p>More</p></body></html>") ]
+      , icons :=         [ 1, 3 ]
+      ]
+    ];
   }
 >;

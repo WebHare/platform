@@ -1011,8 +1011,8 @@ MACRO OptionGids()
   FOREVERY(VARIANT ARRAY row FROM exportedrows) //FIXME row[] testing like this is very dependent on internal presentation... someone reoptimizing sorting will break it again
   {
     TestEq("{webhare_testsuite:optiongid_test.month.1}",row[4]);
-    TestEq("{webhare_testsuite:optiongid_test.columns.month.2}",row[6]);
-    TestEq("{webhare_testsuite:optiongid_test.columns.bla.startingmonth-3}", row[8]);
+    TestEq("{webhare_testsuite:optiongid_test.columns.month.2}",row[5]);
+    TestEq("{webhare_testsuite:optiongid_test.columns.bla.startingmonth-3}", row[6]);
   }
 
   STRING formtext := `<?xml version="1.0" encoding="UTF-8"?>
