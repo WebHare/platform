@@ -1319,6 +1319,32 @@ test.runTests(
       test.click(btn_sup);
       test.assert(!btn_sub.classList.contains('active'));
       test.assert(btn_sup.classList.contains('active'));
+    },
+
+    "Repeated undo and redo of the same change",
+    async function () {
+      const rte = test.getWin().rte.getEditor();
+      rtetest.setStructuredContent(test.getWin(), `<p class="normal">"a(*0*)(*1*)"</p>`);
+      const textnode = rte.getBody().querySelector("p").firstChild;
+
+      //Two changes to the same node in one undo item: undoing or redoing them in the wrong order gives "b"
+      {
+        using undolock = rte.getUndoLock();
+        void undolock;
+        textnode.nodeValue = "b";
+        textnode.nodeValue = "c";
+      }
+      await test.sleep(1); //wait for the undo stack to update
+
+      for (let repeat = 1; repeat <= 3; ++repeat) {
+        test.getDoc().execCommand("undo");
+        await test.sleep(1);
+        test.eq("a", textnode.nodeValue, `Undo #${repeat}`);
+
+        test.getDoc().execCommand("redo");
+        await test.sleep(5);
+        test.eq("c", textnode.nodeValue, `Redo #${repeat}`);
+      }
     }
 
   ]);

@@ -168,6 +168,236 @@ test.runTests(
           `<p class="normal">"1"</p><ul class="unordered"><li>"a"</li><li>"aaa"<br data-wh-rte="bogus"></li><li>(*0*)(*1*)<br data-wh-rte="bogus"></li><li>"bbb"</li></ul>`);
       }
     },
+    "Undo and redo of a pasted image and its upload",
+    async function () {
+      const win = test.getWin();
+      const rte = win.rte.getEditor();
+      const body = rte.getBody();
+      body.focus();
+
+      const canvas = document.createElement("canvas");
+      canvas.width = 20;
+      canvas.height = 10;
+      canvas.getContext("2d")!.fillRect(0, 0, 10, 10);
+      const file = new File([await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"))], "image.png", { type: "image/png" });
+      const finalurl = URL.createObjectURL(file);
+
+      //We decide when the upload of the pasted image finishes
+      let upload: PromiseWithResolvers<string>;
+      const saveOnUploadImage = rte.options.onUploadImage;
+      rte.options.onUploadImage = () => upload.promise;
+
+      /// Paste an image and wait for the paste itself (but not the upload) to be done
+      async function pasteImage() {
+        rtetest.setStructuredContent(win, `<p class="normal">"Image(*0*)(*1*)here"</p>`);
+        upload = Promise.withResolvers<string>();
+        await rtetest.paste(rte, {
+          typesdata: { "text/html": `<img src="https://nonexistent.invalid/logo.png" style="width: 20px; height: 10px">` },
+          files: [file]
+        });
+        await test.wait(() => rte.undostack.at(-1)?.finished);
+        await test.sleep(1); //wait for the undo stack to update
+        test.eq(1, body.querySelectorAll("img").length);
+        test.eq(1, body.querySelectorAll("img.wh-rtd__img--uploading").length);
+      }
+
+      async function undo() {
+        test.getDoc().execCommand("undo");
+        await test.sleep(1);
+      }
+
+      async function redo() {
+        test.getDoc().execCommand("redo");
+        await test.sleep(5);
+      }
+
+      function testFinalImage() {
+        test.eq(1, body.querySelectorAll("img").length);
+        test.eq(0, body.querySelectorAll("img.wh-rtd__img--uploading").length, "The image should not be shown as uploading");
+        test.eq(finalurl, body.querySelector("img").src);
+        test.eq(false, body.querySelector("img").hasAttribute("width"));
+        test.eq(false, body.querySelector("img").hasAttribute("height"));
+        test.assert(!rte.getValue().includes("data:"), "The value should not contain the upload placeholder");
+        test.assert(!rte.getValue().includes("wh-rtd__img--uploading"));
+      }
+
+      try {
+        test.subtest("undo and redo after the upload");
+        await pasteImage();
+        upload.resolve(finalurl);
+        await test.wait("ui");
+        testFinalImage();
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        testFinalImage();
+
+        test.subtest("undo during the upload, redo after it");
+        await pasteImage();
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        upload.resolve(finalurl);
+        await test.wait("ui");
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        testFinalImage();
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        testFinalImage();
+
+        test.subtest("undo and redo during the upload");
+        await pasteImage();
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        test.eq(1, body.querySelectorAll("img.wh-rtd__img--uploading").length);
+        upload.resolve(finalurl);
+        await test.wait("ui");
+        testFinalImage();
+
+        test.subtest("the upload finishes while another change is being recorded");
+        await pasteImage();
+        {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          rte.executeSoftEnter();
+          upload.resolve(finalurl);
+          await test.wait("ui");
+          testFinalImage();
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        test.eq(1, body.querySelectorAll("br:not([data-wh-rte])").length);
+        await undo();
+        test.eq(0, body.querySelectorAll("br:not([data-wh-rte])").length);
+        testFinalImage();
+        await redo();
+        test.eq(1, body.querySelectorAll("br:not([data-wh-rte])").length);
+        testFinalImage();
+
+        test.subtest("undo of a change to the image that was made during the upload");
+        await pasteImage();
+        {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          //what the image properties dialog does
+          body.querySelector("img").className = "wh-rtd__img wh-rtd__img--floatleft";
+          body.querySelector("img").setAttribute("width", "40");
+          body.querySelector("img").setAttribute("height", "20");
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        upload.resolve(finalurl);
+        await test.wait("ui");
+        await undo(); //restores the class and dimensions the image had during the upload, so they have to be removed again
+        test.eq(1, body.querySelectorAll("img").length, "An uploaded image should not be removed as if its upload had failed");
+        testFinalImage();
+        await redo(); //restores the dimensions set during the upload, which the upload dropped
+        testFinalImage();
+        test.assert(body.querySelector("img").classList.contains("wh-rtd__img--floatleft"));
+
+        test.subtest("undo of changes to the image during the upload that go back to an intermediate value");
+        await pasteImage();
+        for (const width of ["40", "50"]) {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          body.querySelector("img").setAttribute("width", width);
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        upload.resolve(finalurl);
+        await test.wait("ui");
+        await undo(); //restores width 40, which was neither the placeholder's width nor the one when the upload finished
+        testFinalImage();
+        await undo();
+        testFinalImage();
+        await redo();
+        testFinalImage();
+        await redo();
+        testFinalImage();
+
+        test.subtest("dimensions set after the upload are kept by undo and redo");
+        {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          body.querySelector("img").setAttribute("width", "30");
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        await undo();
+        testFinalImage();
+        await redo();
+        test.eq("30", body.querySelector("img").getAttribute("width"));
+
+        test.subtest("dimensions set after the upload equal to the ones it dropped are kept by undo and redo");
+        {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          body.querySelector("img").setAttribute("width", "40"); //set during the upload in an earlier subtest, and dropped by it
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          rte.executeSoftEnter();
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        await undo();
+        test.eq("40", body.querySelector("img").getAttribute("width"));
+        await redo();
+        test.eq("40", body.querySelector("img").getAttribute("width"));
+        await undo();
+        await undo();
+        test.eq("30", body.querySelector("img").getAttribute("width"));
+        await redo();
+        test.eq("40", body.querySelector("img").getAttribute("width"));
+
+        test.subtest("the upload fails while the paste is undone");
+        await pasteImage();
+        await undo();
+        upload.reject(new Error("Upload failed"));
+        await test.wait("ui");
+        await redo();
+        test.eq(0, body.querySelectorAll("img").length, "The placeholder of a failed upload should not come back");
+        test.eq("Imagehere", body.textContent);
+
+        test.subtest("an image inserted with the toolbar button");
+        rtetest.setStructuredContent(win, `<p class="normal">"Image(*0*)(*1*)here"</p>`);
+        upload = Promise.withResolvers<string>();
+        const placeholder = rte._createImageDownloadNode();
+        rte.replaceSelectionWithNode(placeholder, true);
+        const uploaded = rte.uploadImageToServer(file, "image.png", placeholder);
+        await test.sleep(1); //wait for the undo stack to update
+        await undo();
+        test.eq(0, body.querySelectorAll("img").length);
+        await redo();
+        test.eq(1, body.querySelectorAll("img.wh-rtd__img--uploading").length, "Still uploading, so the placeholder should be back");
+        {
+          using undolock = rte.getUndoLock();
+          void undolock;
+          body.querySelector("p").lastChild.nodeValue = "there";
+          upload.resolve(finalurl);
+          await uploaded;
+        }
+        await test.sleep(1); //wait for the undo stack to update
+        test.eq("Imagethere", body.textContent);
+        await undo();
+        test.eq("Imagehere", body.textContent);
+        testFinalImage();
+
+        rtetest.setStructuredContent(win, `<p class="normal">"Image(*0*)(*1*)here"</p>`);
+        upload = Promise.withResolvers<string>();
+        const failedplaceholder = rte._createImageDownloadNode();
+        rte.replaceSelectionWithNode(failedplaceholder, true);
+        const failed = rte.uploadImageToServer(file, "image.png", failedplaceholder);
+        await test.sleep(1); //wait for the undo stack to update
+        await undo();
+        upload.reject(new Error("Upload failed"));
+        await test.throws(/Upload failed/, failed);
+        await redo();
+        test.eq(0, body.querySelectorAll("img").length, "The placeholder of a failed upload should not come back");
+      } finally {
+        rte.options.onUploadImage = saveOnUploadImage;
+      }
+    },
+
     "Paste lists",
     async function () {
       await test.load('/.webhare_testsuite/tests/pages/rte/?editor=structured-all-links');

@@ -19,7 +19,7 @@ function undoMutationEvents(ancestor: Element, records: MutationRecord[], record
       });
   }
 
-  for (const rec of records.reverse()) {
+  for (const rec of records.toReversed()) { //not reverse(): the records are replayed again when the undo or redo is repeated
     switch (rec.type) {
       case "attributes":
         {
@@ -111,6 +111,16 @@ export class EditorUndoItem {
 
     if (this.onfinish)
       this.onfinish(this);
+  }
+
+  /** Make changes that this (unfinished) undo item must not record, so undoing or redoing it won't touch them */
+  runUnrecorded(callback: () => void) {
+    this.undoRecords.push(...(this.undoChangeObserver?.takeRecords() ?? []));
+    try {
+      callback();
+    } finally {
+      this.undoChangeObserver?.takeRecords();
+    }
   }
 
   undo() {
