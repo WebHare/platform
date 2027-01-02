@@ -26,6 +26,31 @@ OBJECT FUNCTION GetFormObject(RECORD submitinfo)
   RETURN form;
 }
 
+/** Check whether a value holds a blob anywhere
+    @param val Value to check
+    @return TRUE if the value is a blob, or a record or array that contains one */
+BOOLEAN FUNCTION ContainsBlob(VARIANT val) {
+  IF(TYPEID(val) = TYPEID(BLOB))
+    RETURN TRUE;
+  IF(TYPEID(val) = TYPEID(BLOB ARRAY))
+    RETURN Length(val) > 0;
+
+  IF(TYPEID(val) = TYPEID(RECORD)) {
+    FOREVERY(RECORD unpacked FROM UnpackRecord(val))
+      IF(ContainsBlob(unpacked.value))
+        RETURN TRUE;
+  } ELSE IF(TYPEID(val) = TYPEID(RECORD ARRAY)) {
+    FOREVERY(RECORD row FROM val)
+      IF(ContainsBlob(row))
+        RETURN TRUE;
+  } ELSE IF(TYPEID(val) = TYPEID(VARIANT ARRAY)) {
+    FOREVERY(VARIANT element FROM val)
+      IF(ContainsBlob(element))
+        RETURN TRUE;
+  }
+  RETURN FALSE;
+}
+
 PUBLIC RECORD FUNCTION RPC_FormSubmit(RECORD submitinfo)
 {
   OpenPrimary();
@@ -38,6 +63,15 @@ PUBLIC RECORD FUNCTION RPC_FormSubmit(RECORD submitinfo)
   RECORD submitres := form->FormExecuteSubmit(CELL[extradata]);
   submitres.errors :=  SELECT name := Objectexists(comp) ? comp->name : "", message, metadata FROM submitres.errors;
   submitres.warnings :=  SELECT name := Objectexists(comp) ? comp->name : "", message, metadata FROM submitres.warnings;
+
+  /* The submission has been handled, so whatever the form wanted to keep of the uploaded files has been stored. Release
+     them now instead of leaving them on disk until their session expires. After a failed submission we keep them: the
+     browser reuses its upload when the visitor submits again. We also keep them if the form returns a blob: that may be
+     an uploaded file, whose data is only read from the upload session when our response is encoded */
+  IF(submitres.success AND NOT ContainsBlob(submitres.result))
+    FOREVERY(STRING uploadsession FROM form->__formuploadsessions)
+      CloseWebSession(uploadsession, "platform:uploadsession");
+
   RETURN submitres;
 }
 

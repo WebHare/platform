@@ -51,7 +51,7 @@ class FormSubmitter {
     if (this.offline)
       throw new Error("Cannot upload files in offline mode"); //TODO convert to dataurl and test it
 
-    //TODO what if the server discarded the token? we should negotiate with the server which files it (still) wants
+    //TODO what if the server discarded the token (eg. it expired)? we should negotiate with the server which files it (still) wants
     const completed = this.cache.get(file);
     if (completed)
       return completed;
@@ -103,6 +103,7 @@ export async function buildRPCFormSubmission<DataShape extends object = Record<s
   {
     extraSubmit?: unknown;
     offline?: boolean;
+    /** Uploads to reuse. The server releases uploaded files once it has accepted a submission, so don't reuse a cache after that */
     uploadCache?: WeakMap<Blob, UploadResult>;
     __setupEvent?: FormSubmitDetails<DataShape>;
   }): Promise<RPCFormSubmission> {
@@ -370,6 +371,9 @@ export default class RPCFormBase<DataShape extends object = Record<string, unkno
       const result = await this.submitForm(submitparameters);
       insubmitrpc = false;
 
+      if (result.success) //The server has released the uploaded files, so a next submission has to upload them again
+        this.#completedUploads = new WeakMap;
+
       if (debugFlags.fhv)
         console.log('[fhv] received response', result);
 
@@ -429,6 +433,9 @@ export default class RPCFormBase<DataShape extends object = Record<string, unkno
       }
       return pick(result, ["result"]);
     } catch (e) {
+      if (insubmitrpc) //The server may have accepted the submission (and released the uploaded files) before the response got lost
+        this.#completedUploads = new WeakMap;
+
       this.sendFormEvent({ event: 'exception', exception: String(e), errorsource: insubmitrpc ? 'server' : 'client' });
 
       if (dompack.dispatchCustomEvent(this.node, "wh:form-exception", { bubbles: true, cancelable: true, detail: eventdetail }))

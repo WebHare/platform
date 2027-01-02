@@ -9,6 +9,22 @@ function getUploadField2() { //get the replament field, not the original input
   return test.qR('#rtdtest-file2').shadowRoot!;
 }
 
+const uploadLib = "@mod-webhare_testsuite/tests/wh/jscomponents/compat/testupload2-lib.ts";
+let sessionsBeforeSubmit: string[] = [];
+
+/** Get the upload sessions created since sessionsBeforeSubmit was taken */
+async function getNewUploadSessions() {
+  const sessions: string[] = await test.invoke(`${uploadLib}#listUploadSessions`);
+  return sessions.filter(session => !sessionsBeforeSubmit.includes(session));
+}
+
+/** Submit the form with failsubmit=1, which makes the server refuse it */
+async function submitAndExpectFailure() {
+  test.click('#submitbutton');
+  await test.waitForUI();
+  test.eq("Submission refused by failsubmit=1", test.qR('[data-wh-form-group-for=showfile2] .wh-form__error').textContent);
+}
+
 interface RTDForm {
   file: FormFileValue[];
   file2: FormFileValue[];
@@ -40,15 +56,26 @@ test.runTests(
         test.eq('mytestfile.txt', formdata.file[0].fileName);
         test.eq('This is a test.\n', await formdata.file[0].file?.text());
 
+        sessionsBeforeSubmit = await test.invoke(`${uploadLib}#listUploadSessions`);
         test.click('#submitbutton');
         await test.waitForUI();
       }
     },
     {
-      test: function () {
+      test: async function () {
         const serverreponse = JSON.parse(test.qR('#rtdformresponse').textContent!);
         test.eq('.txt', serverreponse.file.extension);
         test.eq('text/plain', serverreponse.file.mimetype);
+
+        //The file was uploaded during the submit. Its upload session must be gone now that the form has stored the file
+        test.eq([], await getNewUploadSessions());
+
+        //Submitting again must upload the file again, as the server released the earlier upload
+        test.qR('#rtdformresponse').textContent = '';
+        test.click('#submitbutton');
+        await test.waitForUI();
+        test.eq('mytestfile.txt', JSON.parse(test.qR('#rtdformresponse').textContent!).file.filename);
+        test.eq([], await getNewUploadSessions());
       }
     },
     {
@@ -75,6 +102,30 @@ test.runTests(
         }, 'should be no more file present after delete');
         test.assert(!test.qS(getUploadField(), '.file__deletebutton'), 'delete button still present');
       }
+    },
+
+    "Failed submissions keep their uploads",
+    async function () {
+      await test.load(test.getTestSiteRoot() + 'testpages/formtest/?rtd=1&store=testrte&mode=writeonly&failsubmit=1');
+      prepareUpload(['/tollium_todd.res/webhare_testsuite/tollium/mytestfile.txt']);
+      test.click(test.qR(getUploadField(), '.wh-form__uploadfieldselect'));
+      await test.waitForUI();
+
+      sessionsBeforeSubmit = await test.invoke(`${uploadLib}#listUploadSessions`);
+      await submitAndExpectFailure();
+      const uploadsessions = await getNewUploadSessions();
+      test.eq(1, uploadsessions.length, "The upload must be kept after a failed submission");
+
+      //Submitting again must reuse that upload
+      await submitAndExpectFailure();
+      test.eq(uploadsessions, await getNewUploadSessions());
+
+      //If the upload is gone by the next submission, the visitor is asked to upload the file again
+      await test.invoke(`${uploadLib}#closeUploadSession`, uploadsessions[0]);
+      await submitAndExpectFailure();
+      const filegroup = test.qR('#rtdtest-file').closest('.wh-form__fieldgroup')!;
+      test.assert(filegroup.classList.contains('wh-form__fieldgroup--error'), 'field should be in error');
+      test.eq("Dit bestand is niet meer beschikbaar. Upload het opnieuw", test.qR(filegroup, ".wh-form__error").textContent);
     },
 
     "test limited allowed types",

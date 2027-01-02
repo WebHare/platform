@@ -60,6 +60,8 @@ PUBLIC STRING FUNCTION __GetLinkToAttachment(STRING hash, INTEGER id) //seen som
 PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
 <
   RECORD ARRAY pvt_files;
+  /// Whether the submitted value referred to an uploaded file that is no longer available
+  BOOLEAN pvt_uploadgone;
 
   ///Acceptable mimetype masks
   PUBLIC STRING ARRAY accept; //TODO: suport extensions too?
@@ -179,6 +181,11 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
   }
   UPDATE PUBLIC MACRO ValidateValue(OBJECT work)
   {
+    IF(this->pvt_uploadgone) {
+      work->AddErrorFor(this, GetTid("publisher:site.forms.commonerrors.upload_gone"));
+      RETURN;
+    }
+
     FormFieldBase::ValidateValue(work);
     IF(Length(this->accept) > 0) //mimetype filter is active
       FOREVERY(RECORD file FROM this->pvt_files)
@@ -224,6 +231,7 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
     ELSE IF(TYPEID(jsdata) != TYPEID(VARIANT ARRAY) OR Length(jsdata) > 0)
       THROW NEW Exception(`Invalid type for upload field '${this->name}'`);
 
+    this->pvt_uploadgone := FALSE;
     FOREVERY(RECORD file FROM infiles)
     {
       IF(CellExists(file,'link') AND TYPEID(file.link) = TYPEID(STRING))
@@ -246,8 +254,24 @@ PUBLIC STATIC OBJECTTYPE FileEditFieldBase EXTEND FormFieldBase
       ELSE IF(CellExists(file,'file') AND CellExists(file.file,'token'))
       {
         //refers to an uploaded file
-       RECORD upload := GetUploadedFile(file.file.token);
+       RECORD upload;
+       TRY {
+         upload := GetUploadedFile(file.file.token);
+       } CATCH(OBJECT e) {
+         /* The upload session expired or was released by an earlier successful submission (eg. the browser didn't
+            receive its response). Ask the visitor to upload the file again instead of failing the whole request.
+            This relies on validation: ValidateValue reports the missing file, so a form whose Submit doesn't
+            validate this field (no BeginWork, or an empty 'validate') continues without the file */
+         IF(e->what NOT LIKE "No file found for token*")
+           THROW;
+         this->pvt_uploadgone := TRUE;
+         CONTINUE;
+       }
        INSERT CELL[...WrapBlob(upload.data, file.file.name),link := ""] INTO setfiles AT END;
+
+       STRING uploadsession := Tokenize(file.file.token, "#")[0];
+       IF(uploadsession NOT IN this->form->__formuploadsessions)
+         INSERT uploadsession INTO this->form->__formuploadsessions AT END;
       }
     }
     this->pvt_files := setfiles;
