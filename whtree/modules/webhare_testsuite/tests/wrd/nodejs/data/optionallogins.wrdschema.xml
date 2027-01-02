@@ -1,0 +1,14 @@
+<schemadefinition xmlns="http://www.webhare.net/xmlns/wrd/schemadefinition"
+                  accountloginfield="login"
+                  accountpasswordfield="password"
+                  accounttype="wrd_person">
+
+  <!-- A schema whose logins aren't email addresses (so they can look like a wrdId) and aren't required -->
+  <object tag="wrd_person">
+    <attributes>
+      <free tag="login" title="Login" unique="1" />
+      <authenticationsettings tag="password" title="Password" />
+    </attributes>
+  </object>
+
+</schemadefinition>

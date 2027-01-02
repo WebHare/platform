@@ -923,7 +923,7 @@ export class IdentityProvider<SchemaType extends SchemaTypeDefinition> {
   }
 
   /** Create a password reset link for email, with optionally a raw code-enty for verification
-      @param baseurl - Base url to redirect the user to
+      @param targetUrl - URL to redirect the user to
       @param user - Userid to reset
       @returns Password reset link data
   */
@@ -947,9 +947,13 @@ export class IdentityProvider<SchemaType extends SchemaTypeDefinition> {
     link: string;
     /** The verification code (should be sent to the user through a separate channel) */
     verifier: string | null;
+    /** When the link expires */
+    expires: Temporal.Instant;
   }> {
     const iat = Date.now();
     const exp = convertWaitPeriodToDate(options?.expires || defaultPasswordResetExpiry).getTime();
+    if (exp <= iat)
+      throw new Error(`A password reset link must expire in the future`);
     const verifier = options?.separateCode ? ((options?.prefix || "") + generateRandomId("hex", 6)).toUpperCase() : undefined;
     const tok = encryptForThisServer("platform:passwordreset", { iat, exp, user, verifier, returnURL: targetUrl, isSet: options?.isSetPassword || undefined });
 
@@ -969,7 +973,8 @@ export class IdentityProvider<SchemaType extends SchemaTypeDefinition> {
 
     return {
       link: link.toString(),
-      verifier: verifier || null
+      verifier: verifier || null,
+      expires: Temporal.Instant.fromEpochMilliseconds(exp)
     };
   }
 

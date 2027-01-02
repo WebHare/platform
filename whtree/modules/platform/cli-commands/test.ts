@@ -3,7 +3,8 @@
 import { CLIRuntimeError, runCli } from "@webhare/cli";
 import { dtapStage } from "@webhare/env";
 import { generateTestPageToken } from "@webhare/test-backend/src/support";
-import { createTestUser, createTestUserLoginLink, findTestUser, TestUserError } from "@webhare/auth/src/testusers";
+import { createTestUser, createTestUserLoginLink, findTestUser } from "@webhare/auth/src/testusers";
+import { UserManagementError } from "@webhare/auth/src/users";
 import YAML from "yaml";
 
 function refuseOnProduction() {
@@ -16,7 +17,7 @@ async function reportErrors(task: () => Promise<void>) {
   try {
     await task();
   } catch (e) {
-    if (e instanceof TestUserError)
+    if (e instanceof UserManagementError) //includes TestUserError
       throw new CLIRuntimeError(e.message);
     throw e;
   }
