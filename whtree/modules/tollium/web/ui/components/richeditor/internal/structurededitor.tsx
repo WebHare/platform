@@ -1833,7 +1833,10 @@ export default class StructuredEditor extends EditorBase {
           }
         }
 
-        this.checkDomStructure(Range.fromLocator(newpos), []);
+        // checkDomStructure doesn't select the range it's given. Without selecting the new position, the browser leaves the cursor where the removed block was, possibly directly next to an embedded object
+        const newrange = Range.fromLocator(newpos);
+        this.checkDomStructure(newrange, []);
+        this.selectRange(newrange);
         return true;
       }
 
