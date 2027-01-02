@@ -1,7 +1,7 @@
 import * as test from "@mod-webhare_testsuite/js/wts-backend";
 import * as whdb from "@webhare/whdb";
 import * as whfs from "@webhare/whfs";
-import { getApplyTesterForMockedObject, getApplyTesterForObject, getApplyTesterForURL } from "@webhare/whfs/src/applytester";
+import { getApplyTesterForMockedObject, getApplyTesterForObject, getApplyTesterForURL, getWRDPlugindata } from "@webhare/whfs/src/applytester";
 
 async function getApplyTester(path: string) {
   return await getApplyTesterForObject(await whfs.openFile(path));
@@ -113,6 +113,18 @@ async function testSiteProfiles() {
 
   const testsite = await test.getTestSiteHS();
   const testobj = await testsite.openFolder("testpages");
+
+  { //[siteslug] and [sitename] are expanded like HareScript does. The siteprofile applies these to folders in tmp
+    const tmpfolder = await testsite.openFolder("tmp");
+    const siteslug = testsite.name.replaceAll(" ", "-").toLowerCase();
+    test.eqPartial({ wrdSchema: `webhare_testsuite:${siteslug}`, cookieName: `webharelogin-${siteslug}` },
+      await (await getApplyTesterForMockedObject(tmpfolder, true, "platform:foldertypes.default", "testfolder-for-siteslug")).getWRDAuth());
+    test.eqPartial({ wrdSchema: `webhare_testsuite:${testsite.name}` },
+      await (await getApplyTesterForMockedObject(tmpfolder, true, "platform:foldertypes.default", "testfolder-for-sitename")).getWRDAuth());
+    //HareScript only lowercases A-Z
+    test.eqPartial({ wrdSchema: "webhare_testsuite:École-site" },
+      getWRDPlugindata([{ source: { siteProfile: "mod::webhare_testsuite/data/webhare_testsuite.siteprl.xml" }, wrdSchema: "webhare_testsuite:[siteslug]" }], "École Site"));
+  }
 
   await whdb.beginWork();
   await whfs.whfsType("webhare_testsuite:base_test.site_settings").set(testsite.id, { mode: "", setting: "", when: null });

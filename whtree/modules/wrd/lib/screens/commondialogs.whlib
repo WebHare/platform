@@ -702,11 +702,11 @@ PUBLIC STATIC OBJECTTYPE EditAddress EXTEND TolliumScreenBase
    ------------------------------------------------------------------*/
 
 STRING ARRAY wrdauth_success_types :=
-    [ "wrd:login:ok", "wrd:logincookie", "wrd:loginbyid:ok" ]
+    [ "platform:login", "wrd:login:ok", "wrd:logincookie", "wrd:loginbyid:ok" ]
     CONCAT [ "WRDAUTH:LOGIN", "WRDAUTH:LOGINCOOKIE", "WRDAUTH:LOGINID", "WRDAUTH:PWDRESETOK" ]; //legacy events, can go in 2020
 STRING ARRAY wrdauth_warning_types := [ "wrd:forgotpassword", "wrd:getresetlink", "wrd:updatepassword", "wrd:resetpassword:ok", "wrd:resetpassword:failed" ];
 STRING ARRAY wrdauth_failure_types :=
-    [ "wrd:login:failed", "wrd:loginbyid:failed" ]
+    [ "platform:login-failed", "wrd:login:failed", "wrd:loginbyid:failed" ]
     CONCAT [ "WRDAUTH:INCORRECTPASSWORD", "WRDAUTH:LOGINDENIED", "WRDAUTH:PWDRESETFAILED", "WRDAUTH:UNKNOWNLOGIN" //legacy events, can go in 2020
     , "WRDAUTH:UNKNOWNLOOKUPLOGIN" ];
 
@@ -742,6 +742,8 @@ STRING FUNCTION MapAuditLogTypeValue(STRING type, FUNCTION PTR onmaptype)
     CASE "wrd:authsettings.resettotpbackupcodes"{ RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.resettotpbackupcodes"); }
     CASE "wrd:authsettings.setpassword"         { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.setpassword"); }
     CASE "wrd:authsettings.setuptotp"           { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.setuptotp"); }
+    CASE "platform:login"                       { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.login"); }
+    CASE "platform:login-failed"                { RETURN GetTid("wrd:commondialogs.auditlog.wrdauth.logindenied"); }
     CASE "platform:createuser"                  { RETURN GetTid("wrd:commondialogs.auditlog.platform.createduser"); }
     CASE "platform:updateuser"                  { RETURN GetTid("wrd:commondialogs.auditlog.platform.updateduser"); }
     CASE "platform:accountstatus"               { RETURN GetTid("wrd:commondialogs.auditlog.platform.accountstatus"); }

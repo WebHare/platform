@@ -649,7 +649,7 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
   */
   PUBLIC INTEGER FUNCTION LookupLogin(STRING loginname)
   {
-    RETURN this->GetSupportObject()->LookupLogin(loginname);
+    RETURN this->accounttype->Search(this->wrdschema->accountlogintag, TrimWhitespace(loginname), [ matchcase := FALSE ]);
   }
 
   /** Logs in a user by ID
@@ -731,8 +731,8 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
   /** Logs in a user by password
       @param loginname Login name
       @param password Password
-      @param options Options (passed to support object / wrdauth)
-      @cell options.rawlogin Login directly to WRD, do not use supportobject alternative logins. You may need this if your support callback requires a 'standard' login as its fallback
+      @param options Options
+      @cell options.rawlogin Ignored, support objects can no longer override logins
       @cell options.logincontrol Encrypted logincontrol token (passed in webvariable 'wrdauth_logincontrol')
       @cell options.browsertriplet Browser triplet
       @cell options.loginhost The loginpage that can understand totp and other complete account requests
@@ -764,8 +764,6 @@ PUBLIC STATIC OBJECTTYPE WRDAuthPlugin EXTEND WebDesignPluginBase <
       INSERT CELL firstloginfield := this->pvt_config.first_login_field INTO options;
     IF(NOT CellExists(options,"lastloginfield"))
       INSERT CELL lastloginfield := this->pvt_config.last_login_field ?? this->wrdauthconfig.fallback_lastloginfield INTO options;
-
-    INSERT CELL lookuplogin := PTR this->LookupLogin INTO options;
 
     RECORD logincontrol := this->__DecryptLoginControlToken(options.logincontrol);
 

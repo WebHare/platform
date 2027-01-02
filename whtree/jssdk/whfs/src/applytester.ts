@@ -2,7 +2,7 @@ import type { CSPApplyTo, CSPApplyRule, CSPApplyToTo, RawPluginSettings, CSPDyna
 import { db, type Selectable } from "@webhare/whdb";
 import type { PlatformDB } from "@mod-platform/generated/db/platform";
 import { isLike, isNotLike } from "@webhare/hscompat/src/strings";
-import { emplace, nameToSnakeCase, omit, pick, slugify, toCamelCase } from "@webhare/std";
+import { emplace, nameToSnakeCase, omit, pick, slugify, toCamelCase, toCLocaleLowercase } from "@webhare/std";
 import { getExtractedConfig, getExtractedHSConfig } from "@mod-system/js/internal/configuration";
 import { openFileOrFolder, openFolder, type WHFSFolder, type WHFSObject } from "./objects";
 import type { SiteRow } from "./sites";
@@ -97,12 +97,27 @@ export function parseYamlPluginConfig<T = Record<string, unknown>>(rows: RawPlug
   return settings as T;
 }
 
-export function getWRDPlugindata(rows: RawPluginSettings[]): WRDAuthPluginSettings {
+/** Expand the [sitename] and [siteslug] variables in wrdauth settings. Must match ExpandContextVariables in mod::wrd/lib/internal/auth/pluginhelpers.whlib */
+function expandSiteVariables(value: string, siteName: string): string {
+  if (!value.includes("["))
+    return value;
+
+  return value.
+    replaceAll("[sitename]", () => siteName).
+    replaceAll("[siteslug]", () => toCLocaleLowercase(siteName.replaceAll(" ", "-"))).
+    replaceAll("[[", "["); //support simple escaping
+}
+
+/** Get the wrdauth settings
+ * @param rows - Plugin settings from the siteprofiles
+ * @param siteName - Name of the site the settings apply to, for the [sitename] and [siteslug] variables
+ */
+export function getWRDPlugindata(rows: RawPluginSettings[], siteName: string): WRDAuthPluginSettings {
   const data = parseYamlPluginConfig<ApplyAuth>(rows, { resolveAttributes: ["supportObjectName", "customizer", "authPagesWitty"] });
 
-  const wrdSchema = data?.wrdSchema as string || null;
+  const wrdSchema = expandSiteVariables(data?.wrdSchema as string || "", siteName) || null;
   // TODO More users should probably rely on automatic cookieName selection!
-  const cookieName = (data?.cookieName as string | null) || (wrdSchema ? "webharelogin-" + slugify(wrdSchema.replaceAll(":", "-")) : "webharelogin");
+  const cookieName = expandSiteVariables(data?.cookieName as string || "", siteName) || (wrdSchema ? "webharelogin-" + slugify(wrdSchema.replaceAll(":", "-")) : "webharelogin");
 
   /* Unparsed so far:
   - servicemailtemplate := siteprofile->ParseFSPath(node, "servicemailtemplate")
@@ -560,7 +575,7 @@ export class WHFSApplyTester {
 
   async getWRDAuth() {
     const data = await this.getPluginSettings("auth");
-    return getWRDPlugindata(data);
+    return getWRDPlugindata(data, this.objinfo.site?.name || "");
   }
 
   /** Get the site language. Returns 'en' if no siteprofile sets the language

@@ -285,7 +285,7 @@ async function verifyRoutes_TSClient() {
     const login = await loginClient.createLoginRequest("https://attacker.example.net\\@www.example.com/portal/");
     test.assert(login.type === "redirect");
     const session = await getServerSession("system:oauth2", new URL(login.url).searchParams.get("state")!);
-    test.eq("https://attacker.example.net/.wrd/endpoints/oidc.shtml", session?.finalreturnurl);
+    test.eq("https://attacker.example.net/.wh/auth/oidc", session?.finalreturnurl);
     test.eq("https://attacker.example.net/@www.example.com/portal/", (session?.user_data as { redirect: string }).redirect);
     test.eq("https://attacker.example.net", (await loadlib("wh::internet/urls.whlib").UnpackURL((session?.user_data as { redirect: string }).redirect)).origin);
   }
@@ -407,7 +407,7 @@ async function consentToTestfwScope(page: Puppeteer.Page) {
 
 async function verifyLoginReturnURL() {
   const testsite = await test.getTestSiteJS();
-  const oidcLandingURL = new URL("/.wrd/endpoints/oidc.shtml", testsite.webRoot);
+  const oidcLandingURL = new URL("/.wh/auth/oidc", testsite.webRoot);
 
   { //STORY: the caller of the startLogin RPC can't choose the host to return to
     const response = await fetch(new URL("/wh_services/wrd/auth", testsite.webRoot), {
@@ -419,6 +419,12 @@ async function verifyLoginReturnURL() {
     const session = await getServerSession("system:oauth2", new URL(result.url).searchParams.get("state")!);
     test.eq(oidcLandingURL.toString(), session?.finalreturnurl);
     test.eq(testsite.webRoot + "portal1-oidc/", (session?.user_data as { redirect: string }).redirect);
+  }
+
+  { //STORY: logins started before the upgrade to 6.2 still return to oidc.shtml
+    const response = await fetch(new URL("/.wrd/endpoints/oidc.shtml?oauth2session=a%26b", testsite.webRoot), { redirect: "manual" });
+    test.eq(303, response.status);
+    test.eq(oidcLandingURL.href + "?oauth2session=a%26b", response.headers.get("location"));
   }
 
   //STORY: the landing page only accepts logins that return to its own host, and to a page that uses the provider's schema
@@ -529,7 +535,7 @@ async function verifyAsOpenIDSP() {
   }
 
   { //the login can't be redeemed again by someone else, not with the state (known to whoever started the login) nor with the URL the user landed on
-    const landingUrl = recorder.urls.find(_ => _.pathname === "/.wrd/endpoints/oidc.shtml");
+    const landingUrl = recorder.urls.find(_ => _.pathname === "/.wh/auth/oidc");
     test.assert(landingUrl);
     const state = authrequest.searchParams.get("state");
     test.assert(state);
@@ -548,15 +554,17 @@ async function verifyAsOpenIDSP() {
   test.assert(whuserLastlogin && whuserLastlogin.epochMilliseconds > starttest.getTime(), "Last login not set by OIDC login flow");
 
   //and verify audit event
+  const providerId = await schemaSP.find("wrdauthServer", { wrdTag: "TESTFW_OIDC_SP" });
+  test.assert(providerId);
   test.eqPartial({
     entity: wrdId,
-    type: "wrd:loginbyid:ok",
+    type: "platform:login",
     clientIp: /^.+$/,
+    browserTriplet: /^.+$/,
     entityLogin: "sysop@beta.webhare.net",
-    impersonatedBy: wrdId,
-    actionBy: wrdId,
-    actionByLogin: "sysop@beta.webhare.net"
-  }, await test.getLastAuthAuditEvent(schemaSP));
+    impersonatedBy: null,
+    data: { client: providerId }
+  }, await test.getLastAuthAuditEvent(schemaSP, { type: "platform:login" }));
 
   //analyze the login cookies so we can verify the expiration.
   const loginCookie = (await context.cookies()).find(c => c.name.endsWith("webharelogin-portal1-oidc"));
@@ -602,11 +610,27 @@ async function verifyAsOpenIDSP() {
 
   await runInWork(() => schemaSP.update("wrdPerson", wrdId, { wrdauthAccountStatus: { status: "blocked", reason: "test" } }));
 
-  const portal1LoginRequestBlocked = testsite.webRoot + "portal1-oidc/wrdauthtest/?tryoidc=TESTFW_OIDC_SP";
+  const portal1LoginRequestBlocked = testsite.webRoot + "portal1-oidc/wrdauthtest/?tryoidc=TESTFW_OIDC_SP&keep=me";
   console.log(`portal1LoginRequestBlocked: ${portal1LoginRequestBlocked}`);
   await page.goto(portal1LoginRequestBlocked);
   await runWebHareLoginFlow(page, { password: newPassword });
   test.eq(/The account has been disabled/, await (await (await page.waitForSelector("div.wh-wrdauth-extloginfailure"))?.getProperty("textContent"))?.jsonValue());
+  test.eqPartial({
+    entity: wrdId,
+    type: "platform:login-failed",
+    clientIp: /^.+$/,
+    data: { code: "account-disabled", client: providerId }
+  }, await test.getLastAuthAuditEvent(schemaSP, { type: "platform:login-failed" }));
+  test.eq(testsite.webRoot + "portal1-oidc/wrdauthtest/?keep=me", await page.$eval(".wh-wrdauth-extloginfailure__retrybutton", el => (el as HTMLAnchorElement).href), "Retry should keep the query of the page we tried to log in to");
+
+  //Test a user refused by isAllowedToLogin. The audit log has the actual reason
+  await runInWork(() => schemaSP.update("wrdPerson", wrdId, { wrdauthAccountStatus: { status: "active" }, whuserComment: "DENYME" }));
+  await page.goto(portal1LoginRequestBlocked);
+  test.eq(/The account has been disabled/, await (await (await page.waitForSelector("div.wh-wrdauth-extloginfailure"))?.getProperty("textContent"))?.jsonValue());
+  test.eqPartial({
+    entity: wrdId,
+    data: { code: "require-external-login", error: "you're DENYME", client: providerId }
+  }, await test.getLastAuthAuditEvent(schemaSP, { type: "platform:login-failed" }));
 
   await context.close();
 }
@@ -640,12 +664,39 @@ async function verifyCustomOpenIDFlow() {
   //We're blocked so this should show Login failed page
   const heading = await page.waitForSelector("h2");
   test.eq("Login failed", await page.evaluate(el => el?.textContent, heading));
+  const schemaSP = wrd<WRDSchemaLike["wrd:testschema"]>("webhare_testsuite:oidc-sp");
+  test.eqPartial({ type: "platform:login-failed", entity: null, data: { code: "account-disabled", error: "you're BLOCKME" } }, await test.getLastAuthAuditEvent(schemaSP, { type: "platform:login-failed" }));
 
   //Test NavigateInstruction now
   await runInWork(() => oidcAuthSchema.update("wrdPerson", test.getUser("marge").wrdId, { wrdLastName: "REDIRECTME" }));
   await page.goto(portal1LoginRequest);
 
   await test.wait(() => page.url().endsWith("/redirected-away"));
+
+  //Test an account that can't be found
+  await runInWork(() => oidcAuthSchema.update("wrdPerson", test.getUser("marge").wrdId, { wrdLastName: "UNKNOWNME" }));
+  await page.goto(portal1LoginRequest);
+  const unknownAccountText = await (await (await page.waitForSelector("div.wh-wrdauth-extloginfailure"))?.getProperty("textContent"))?.jsonValue();
+  const unknownAccount = unknownAccountText?.match(/The account '(.+)' is unknown/)?.[1];
+  test.assert(unknownAccount, `Unexpected failure text: '${unknownAccountText}'`);
+
+  //The page should mention the same login name as the audit log
+  test.eqPartial({ type: "platform:login-failed", entity: null, entityLogin: unknownAccount, clientIp: /^.+$/, data: { code: "unknown-account" } }, await test.getLastAuthAuditEvent(schemaSP, { type: "platform:login-failed" }));
+
+  //Test a customizer returning an id that isn't an account
+  await runInWork(() => oidcAuthSchema.update("wrdPerson", test.getUser("marge").wrdId, { wrdLastName: "NOACCOUNTME" }));
+  await page.goto(portal1LoginRequest);
+  test.eq(/The account '.+' is unknown/, await (await (await page.waitForSelector("div.wh-wrdauth-extloginfailure"))?.getProperty("textContent"))?.jsonValue());
+  test.eqPartial({ type: "platform:login-failed", entity: null, data: { code: "unknown-account", error: /is not an active 'wrdPerson'/ } }, await test.getLastAuthAuditEvent(schemaSP, { type: "platform:login-failed" }));
+  await runInWork(() => oidcAuthSchema.update("wrdPerson", test.getUser("marge").wrdId, { wrdLastName: "UNKNOWNME" }));
+
+  //Test a provider that doesn't send the configured login field
+  await runInWork(() => schemaSP.update("wrdauthServer", { wrdTag: "TESTFW_OIDC_SP" }, { loginField: "nosuchclaim" }));
+  await page.goto(portal1LoginRequest);
+  await page.waitForSelector("div.wh-wrdauth-extloginfailure");
+  test.eqPartial({ type: "platform:login-failed", entity: null, data: { code: "internal-error", error: /missing expected login field 'nosuchclaim'/ } }, await test.getLastAuthAuditEvent(schemaSP, { type: "platform:login-failed" }));
+  await runInWork(() => schemaSP.update("wrdauthServer", { wrdTag: "TESTFW_OIDC_SP" }, { loginField: "" }));
+
   await context.close();
 }
 

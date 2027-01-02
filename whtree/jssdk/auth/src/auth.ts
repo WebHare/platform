@@ -19,7 +19,13 @@ export type WRDAuthAccountStatus = {
 
 /** Auth audit log event formats */
 export interface AuthEventData {
-  "platform:login": { tokenHash: string; tokenId: number; scopes?: string[] };
+  "platform:login": {
+    tokenHash: string;
+    tokenId: number;
+    scopes?: string[];
+    /** External identity provider (wrdauthServer) that authenticated the user */
+    client?: number;
+  };
   "platform:login-failed": {
     code: LoginErrorCode;
     client?: number;

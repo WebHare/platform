@@ -596,6 +596,19 @@ OBJECT ASYNC FUNCTION TestAuditDialog()
   TestEq(testfw->GetUserWRDId("sysop"), onshowdata.entity);
   TestEq("platform:logout", onshowdata.type);
 
+  // Logins are successes, so they should disappear when hiding those
+  TestEq(TRUE, RecordExists(SELECT FROM topscreen->events->rows WHERE wrdaudit_type = "Logged in"));
+  topscreen->show_success->value := FALSE;
+  TestEq(FALSE, RecordExists(SELECT FROM topscreen->events->rows WHERE wrdaudit_type = "Logged in"));
+
+  AWAIT ExpectScreenChange(-1, PTR topscreen->TolliumExecuteCancel);
+
+  // Show only the failures of all users
+  AWAIT ExpectScreenChange(+1, PTR RunWRDAuditLogDialog(GetTestController(), [ wrdschema := testfw->GetWRDSchema() ]));
+  topscreen->show_success->value := FALSE;
+  topscreen->show_warning->value := FALSE;
+  topscreen->show_other->value := FALSE;
+  TestEq(TRUE, RecordExists(SELECT FROM topscreen->events->rows WHERE wrdaudit_type = "Login was denied"));
   AWAIT ExpectScreenChange(-1, PTR topscreen->TolliumExecuteCancel);
   RETURN TRUE;
 }

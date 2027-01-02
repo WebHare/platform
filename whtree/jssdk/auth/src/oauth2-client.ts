@@ -184,7 +184,7 @@ export class OAuth2Client {
     /* Store the URL as we (and browsers) parse it. HareScript's UnpackURL sees another host in eg. 'https://a.example\@b.example/',
        so the landing would look up the login for b.example after we sent the user (and the session id) to a.example */
     redirectTo = new URL(redirectTo).toString();
-    const finalurl = options?.rawLanding ? redirectTo : new URL("/.wrd/endpoints/oidc.shtml", redirectTo).toString();
+    const finalurl = options?.rawLanding ? redirectTo : new URL("/.wh/auth/oidc", redirectTo).toString();
 
     return await this.createAuthorizeLink(finalurl, {
       ...options,

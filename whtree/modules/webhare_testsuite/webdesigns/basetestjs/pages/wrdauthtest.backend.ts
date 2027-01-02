@@ -1,4 +1,4 @@
-import { type LookupUsernameParameters, type AuthCustomizer, type OpenIdAuthenticationParameters, type LoginDeniedInfo, fetchUserInfo } from "@webhare/auth";
+import { type LookupUsernameParameters, type AuthCustomizer, type OpenIdAuthenticationParameters, type IsAllowedToLoginParameters, type LoginDeniedInfo, fetchUserInfo } from "@webhare/auth";
 import { wrd, type WRDSchemaLike } from "@webhare/wrd";
 import { runInWork } from "@webhare/whdb";
 import type { NavigateInstruction } from "@webhare/env";
@@ -17,6 +17,11 @@ export class MultisiteCustomizer implements AuthCustomizer {
 
 
 export class OIDCTestCustomizer implements AuthCustomizer {
+  async isAllowedToLogin(params: IsAllowedToLoginParameters): Promise<LoginDeniedInfo | null> {
+    const { whuserComment } = await wrd<WRDSchemaLike["wrd:testschema"]>("webhare_testsuite:oidc-sp").getFields("wrdPerson", params.user, ["whuserComment"]);
+    return whuserComment === "DENYME" ? { code: "require-external-login", error: "you're DENYME" } : null;
+  }
+
   async processOpenIdAuth(params: OpenIdAuthenticationParameters): Promise<number | null | LoginDeniedInfo | NavigateInstruction> {
     if (!params.jwtPayload?.testfw_email)
       throw new Error("No testfw_email in payload");
@@ -27,6 +32,11 @@ export class OIDCTestCustomizer implements AuthCustomizer {
       return { code: "account-disabled", error: "you're BLOCKME" };
     if (params.jwtPayload.testfw_lastname === "REDIRECTME")
       return { type: "redirect", url: backendConfig.backendURL + "/redirected-away" };
+
+    if (params.jwtPayload.testfw_lastname === "UNKNOWNME")
+      return null; //fall back to the normal lookup, which won't find this user
+    if (params.jwtPayload.testfw_lastname === "NOACCOUNTME")
+      return params.provider; //an entity in the right schema, but not an account
 
     const schemaSP = wrd<WRDSchemaLike["wrd:testschema"]>("webhare_testsuite:oidc-sp");
     const matchUser = await schemaSP.search("wrdPerson", "wrdContactEmail", params.jwtPayload.testfw_email);

@@ -28,6 +28,12 @@ async function testRouterAPIs() {
     test.eq("https://www.webhare.dev/", redirect.headers.get("location"));
   }
 
+  {
+    const response = createRedirectResponse({ type: "postmessage", message: { name: "Zoë" } });
+    test.eq("text/html;charset=utf-8", response.headers.get("content-type"));
+    test.eq(/"Zoë"/, await response.text());
+  }
+
   //Test getOriginURL
   const baseinfo: WebRequestInfo = { sourceip: '127.0.0.1', body: services.WebHareBlob.from(''), method: "POST", url: "https://www.example.net/subpage/?page=123", headers: {}, binding: 0, webserver: 0 };
   test.eq('https://www.example.net/suburl', (await newWebRequestFromInfo({ ...baseinfo })).getOriginURL('/suburl'));
