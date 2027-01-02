@@ -1,11 +1,10 @@
 import { wrd } from "@webhare/wrd";
-import { loadlib } from "@webhare/harescript/src/contextvm";
 import { writeRegistryKey } from "@webhare/services";
 import { scheduleTimedTask } from "@webhare/tasks";
 import { omit } from "@webhare/std";
 import * as test from "@webhare/test";
 import * as whdb from "@webhare/whdb";
-import { updateCheckStatus } from "@mod-platform/js/checks/issuestore";
+import { snoozeIssue, unsnoozeIssue, updateCheckStatus } from "@mod-platform/js/checks/issuestore";
 
 function byDateId(lhs: { wrdCreated: Temporal.Instant | null; wrdId: number }, rhs: { wrdCreated: Temporal.Instant | null; wrdId: number }) {
   return Temporal.Instant.compare(lhs.wrdCreated!, rhs.wrdCreated!) || (lhs.wrdId - rhs.wrdId);
@@ -140,10 +139,9 @@ async function testCheckAPI() {
   ], checks4);
 
   //snooze that first issue
-  const snoozeuntil = new Date(Date.now() + 10000);
-  const snoozedUntil = Temporal.Instant.fromEpochMilliseconds(snoozeuntil.getTime());
+  const snoozedUntil = Temporal.Instant.fromEpochMilliseconds(Date.now() + 10000);
   await whdb.beginWork();
-  await loadlib("mod::system/lib/checks.whlib").SnoozeIssue(checks4[0].wrdId, snoozeuntil, { comment: "Stop bothering us" });
+  await snoozeIssue(checks4[0].wrdId, snoozedUntil, { comment: "Stop bothering us" });
   await whdb.commitWork();
 
   const checks5 = await listTestChecks("webhare_testsuite:checks");
@@ -161,7 +159,7 @@ async function testCheckAPI() {
 
   //cancel snooze
   await whdb.beginWork();
-  await loadlib("mod::system/lib/checks.whlib").UnsnoozeIssue(checks4[0].wrdId);
+  await unsnoozeIssue(checks4[0].wrdId);
   await whdb.commitWork();
   test.eqPartial(omit(checks4, ["wrdModified"]), await listTestChecks("webhare_testsuite:checks"));
 }

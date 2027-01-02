@@ -162,7 +162,13 @@ PUBLIC STATIC OBJECTTYPE PlatformPanel EXTEND DashboardPanelBase <
     IF(this->RunSimpleScreen("confirm", this->GetTid(".confirm-unsnooze")) != "yes")
       RETURN;
 
-    OBJECT work := this->BeginUnvalidatedWork();
+    OBJECT work := this->BeginWork([ validate := OBJECT[], js := TRUE ]);
+    IF (work->HasFailed()) //database is read-only
+    {
+      work->Finish();
+      RETURN;
+    }
+
     FOREVERY (INTEGER id FROM ^results->value)
       UnsnoozeIssue(id);
 
@@ -239,7 +245,7 @@ PUBLIC STATIC OBJECTTYPE Snooze EXTEND DashboardPanelBase
 
   BOOLEAN FUNCTION Submit()
   {
-    OBJECT work := this->BeginWork();
+    OBJECT work := this->BeginWork([ js := TRUE ]);
     IF (^until->value < GetCurrentDateTime())
       work->AddErrorFor(^until, this->GetTid(".untilinpast"));
     IF (work->HasFailed())

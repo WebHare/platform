@@ -3,7 +3,7 @@
 import { getTid } from "@webhare/gettid";
 import { defaultDateTime } from "@webhare/hscompat";
 import type { CheckResult } from "@webhare/services";
-import { isDate, stdTypeOf, stringify } from "@webhare/std";
+import { convertFlexibleInstantToDate, isDate, stdTypeOf, stringify, type FlexibleInstant } from "@webhare/std";
 import { runInWork } from "@webhare/whdb";
 import { wrd } from "@webhare/wrd";
 
@@ -162,4 +162,41 @@ export async function updateCheckStatus(task: string, issues: CheckResult[]): Pr
     for (const issueId of toClose)
       await stopIssue(issueId, now);
   }, { mutex: `system:updatechecks.${task}`, __skipNameCheck: true }); //task is a module-qualified name itself, so this isn't a valid mutex name
+}
+
+/** Don't actively report an issue for a while. Requires open work
+    @param issueId - Issue to snooze
+    @param until - Snooze until this moment. Throws if the issue is already snoozed for longer
+    @param options - comment: Comment to add to the history. whUser: User snoozing the issue, as returned by GetUserDataForLogging
+*/
+export async function snoozeIssue(issueId: number, until: FlexibleInstant, options?: { comment?: string; whUser?: object | null }): Promise<void> {
+  const configSchema = getConfigSchema();
+  const snoozedUntil = Temporal.Instant.fromEpochMilliseconds(convertFlexibleInstantToDate(until).getTime());
+  const current = await configSchema.getFields("serverCheck", issueId, ["snoozedUntil"], { historyMode: "all" });
+  if (current.snoozedUntil && Temporal.Instant.compare(current.snoozedUntil, snoozedUntil) > 0)
+    throw new Error(`A longer snooze is already active for check issue #${issueId}`);
+
+  await configSchema.update("serverCheck", issueId, { snoozedUntil });
+  await configSchema.insert("serverCheckHistory", {
+    wrdLeftEntity: issueId,
+    event: "snooze",
+    comment: options?.comment ?? "",
+    snoozedUntil,
+    whUser: options?.whUser ?? null
+  });
+}
+
+/** Report a snoozed issue again. Requires open work */
+export async function unsnoozeIssue(issueId: number): Promise<void> {
+  //We don't really bother to log 'unsnoozing' as a history event
+  const configSchema = getConfigSchema();
+  const activeSnoozes = await configSchema.query("serverCheckHistory")
+    .select("wrdId")
+    .where("wrdLeftEntity", "=", issueId)
+    .where("event", "=", "snooze")
+    .where("snoozedUntil", ">=", getStorableNow())
+    .execute();
+
+  await configSchema.close("serverCheckHistory", activeSnoozes);
+  await configSchema.update("serverCheck", issueId, { snoozedUntil: null });
 }
