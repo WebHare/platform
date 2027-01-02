@@ -48,6 +48,30 @@ MACRO TestTableSpans()
   TestEq("2", cells[2]->GetAttribute("rowspan"));
 }
 
+MACRO TestNestedTables()
+{
+  OBJECT parseddoc := NEW PublishableRichDocument;
+  parseddoc->ImportFromRecord([ htmltext := StringToBlob(`<html><body>
+ <table class="table"><tbody>
+    <tr>
+      <td><table class="table"><tbody><tr><td><p class="normal">Inner R1</p></td></tr><tr><td><p class="normal">Inner R2</p></td></tr></tbody></table></td>
+    </tr>
+    <tr>
+      <td><p class="normal">Outer R2</p></td>
+    </tr>
+ </tbody></table>
+</body></html>`), instances := RECORD[], embedded := RECORD[], links := RECORD[] ]);
+  parseddoc->ApplyRTDType(GetRTDType("http://www.webhare.net/xmlns/publisher/defaultrtdtype"));
+
+  //The rows of the inner table should only appear in the inner table
+  OBJECT output := parseddoc->RenderAllAsHTMLDocument();
+  TestEq(2, Length(output->GetElements("table")));
+  TestEq(4, Length(output->GetElements("tr")));
+  OBJECT ARRAY paragraphs := output->GetElements("p");
+  TestEq([ "Inner R1", "Inner R2", "Outer R2" ], SELECT AS STRING ARRAY paragraph->textcontent FROM ToRecordArray(paragraphs, "paragraph"));
+}
+
 RunTestframework([ PTR TestTableSpans
+                 , PTR TestNestedTables
                  ]);
 

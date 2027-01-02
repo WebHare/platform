@@ -47,6 +47,14 @@ function isElement(node: Node): node is Element {
   return node.nodeType === Node.ELEMENT_NODE;
 }
 
+/** Get the innermost table an element is in */
+function getParentTable(el: Element): Node | null {
+  let parent = el.parentNode;
+  while (parent && !(isElement(parent) && parent.tagName.toLowerCase() === "table"))
+    parent = parent.parentNode;
+  return parent;
+}
+
 function isSameLink(lhs: { link?: IntExtLink; target?: string }, rhs: { link?: IntExtLink; target?: string }): boolean {
   if (!lhs.link)
     return rhs.link ? false : true;
@@ -333,20 +341,23 @@ class HSRTDImporter {
       colGroups: [{ cols: [] }],
       rowGroups: [{ rows: [] }]
     };
-    const captionNode = node.getElementsByTagName("caption")[0];
+    //getElementsByTagName also returns the parts of tables nested in our cells, so skip those
+    const getOwnElements = (parent: Element, tag: string) => elements<Element>(parent.getElementsByTagName(tag)).filter(el => getParentTable(el) === node);
+
+    const captionNode = getOwnElements(node, "caption").at(0);
     if (captionNode?.textContent)
       newblock.caption = captionNode.textContent;
 
-    const colgroup = node.getElementsByTagName("colgroup")[0];
+    const colgroup = getOwnElements(node, "colgroup").at(0);
     if (colgroup) {
-      for (const col of elements(colgroup.getElementsByTagName("col"))) {
+      for (const col of getOwnElements(colgroup, "col")) {
         const width = parseInt(col.getAttribute("style")?.match(/width\s*:\s*(\d+)px/)?.[1] || "0", 10);
         newblock.colGroups[0].cols.push({ width });
       }
     }
 
-    const tbody = node.getElementsByTagName("tbody")[0] || node; //allow tables without tbody
-    for (const row of tbody.getElementsByTagName("tr")) {
+    const tbody = getOwnElements(node, "tbody").at(0) || node; //allow tables without tbody
+    for (const row of getOwnElements(tbody, "tr")) {
       const newRow = { cells: [] as Array<RTDBaseTableCell<"build">> };
       for (const cell of elements(row.childNodes)) {
         if (!isElement(cell))
