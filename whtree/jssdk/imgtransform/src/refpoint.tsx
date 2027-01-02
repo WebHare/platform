@@ -5,11 +5,10 @@ import Keyboard from "dompack/extra/keyboard";
 import { getTid } from "@webhare/gettid";
 import * as toddImages from "@mod-tollium/js/icons";
 import { ToolbarButton, type Toolbar } from "@mod-tollium/web/ui/components/toolbar/toolbars";
-import type { RefPoint } from "@mod-tollium/web/ui/js/dialogs/imgeditcontroller";
 
 import type { ImageSurface } from "./surface";
 import { SurfaceTool } from "./surfacetool";
-import type { Size } from "./imageeditor";
+import type { RefPoint, Size } from "./imageeditor";
 import { ImageToolbarPanel } from "./toolbarpanel";
 
 // Set to true to activate 'inline' mode, without the modal toolbar

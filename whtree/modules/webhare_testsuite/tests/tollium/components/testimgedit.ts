@@ -51,6 +51,25 @@ const TestImageEditor =
         const cropbox = editor.querySelector(".wh-cropbox");
         test.assert(cropbox);
 
+        // The handles should stay on the cropbox when the dialog resizes
+        const getHandleOffset = () => {
+          const handle = test.qR("t-custom[data-name='imageeditor'] .wh-cropbox-dragger-nw").getBoundingClientRect();
+          const box = cropbox.getBoundingClientRect();
+          return { left: Math.round(handle.left - box.left), top: Math.round(handle.top - box.top) };
+        };
+        const initialBoxLeft = cropbox.getBoundingClientRect().left;
+        const initialOffset = getHandleOffset();
+        const testFrame = test.getWin().frameElement as HTMLIFrameElement;
+        const initialWidth = testFrame.style.width;
+        testFrame.style.width = Math.round(testFrame.getBoundingClientRect().width * 0.6) + "px";
+        await test.wait(() => cropbox.getBoundingClientRect().left !== initialBoxLeft);
+        await test.wait("ui");
+        test.eq(initialOffset, getHandleOffset());
+        testFrame.style.width = initialWidth;
+        await test.wait(() => cropbox.getBoundingClientRect().left === initialBoxLeft);
+        await test.wait("ui");
+        test.eq(initialOffset, getHandleOffset());
+
         const coords = cropbox.getBoundingClientRect();
         await test.sendMouseGesture([
           { down: 0, clientx: coords.left + 4, clienty: coords.top + 4 },

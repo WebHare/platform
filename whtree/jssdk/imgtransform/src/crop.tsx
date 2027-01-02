@@ -61,6 +61,7 @@ class PhotoCrop extends SurfaceTool {
       onExecute: () => this.smartCrop()
     });
     this.cropPanel.addButton(this.autoButton);
+    this.surface.eventTarget.addEventListener("tollium-imageeditor:resized", () => this.onSurfaceResized());
   }
 
   startCropping(toolbar: Toolbar) {
@@ -533,17 +534,34 @@ class PhotoCrop extends SurfaceTool {
     return isValid;
   }
 
+  /** Put the draggers on the crop box. They're outside the crop box so the surface doesn't clip them, but that also means
+      they don't move along with it */
+  private positionDraggers() {
+    const cropboxOffset = dompack.getRelativeBounds(this.cropBox!, this.draggers[0].offsetParent!);
+    for (const dragger of this.draggers) {
+      dragger.style.top = dragger[DraggerPos].y + cropboxOffset.top + 'px';
+      dragger.style.left = dragger[DraggerPos].x + cropboxOffset.left + 'px';
+    }
+  }
+
+  private onSurfaceResized() {
+    if (!this.cropBox?.isConnected)
+      return; //not cropping
+
+    //The crop box is centered in the surface, so it has moved
+    const cropBoxPos = this.cropBox.getBoundingClientRect();
+    this.reference = { x: cropBoxPos.left, y: cropBoxPos.top };
+    this.positionDraggers();
+  }
+
   showCrop() {
     let x1 = this.draggers[0][DraggerPos].x;
     let y1 = this.draggers[0][DraggerPos].y;
     let x2 = x1;
     let y2 = y1;
 
-    const cropboxOffset = dompack.getRelativeBounds(this.cropBox!, this.draggers[0].offsetParent!);
+    this.positionDraggers();
     for (let c = 0; c < this.draggers.length; c++) {
-      this.draggers[c].style.top = this.draggers[c][DraggerPos].y + cropboxOffset.top + 'px';
-      this.draggers[c].style.left = this.draggers[c][DraggerPos].x + cropboxOffset.left + 'px';
-
       if (c > 0) {
         if (this.draggers[c][DraggerPos].x > x2)
           x2 = this.draggers[c][DraggerPos].x;
@@ -585,6 +603,8 @@ class PhotoCrop extends SurfaceTool {
   stop() {
     this.surface.showPreviewCanvas();
     this.cropBox!.remove();
+    for (const dragger of this.draggers) //they're not inside the cropBox
+      dragger.remove();
     this.refreshSurface();
   }
 

@@ -143,7 +143,7 @@ export class ImageEditor {
   setImg(img: HTMLImageElement, options: ImageSurfaceSettings & {
     mimetype: string;
     filename: string;
-    orgblob: null;
+    orgblob: Blob | null;
   }) {
     this.mimeType = options.mimetype;
     this.fileName = options.filename;
@@ -234,7 +234,7 @@ export class ImageEditor {
   }
 }
 
-function resizeCanvasWithMethod(canvas: HTMLCanvasElement, imgSize: LegacyImgSize, refPoint: RefPoint | boolean, forUpload?: boolean) {
+export function resizeCanvasWithMethod(canvas: HTMLCanvasElement, imgSize: LegacyImgSize, refPoint: RefPoint | boolean, forUpload?: boolean) {
   let resizeMethod = imgSize.method;
   if (!resizeMethod)
     return;
