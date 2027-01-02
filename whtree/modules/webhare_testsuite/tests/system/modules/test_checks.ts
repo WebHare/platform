@@ -165,6 +165,33 @@ async function testCheckAPI() {
   test.eqPartial(omit(checks4, ["wrdModified"]), await listTestChecks("webhare_testsuite:checks"));
 }
 
+async function testIssueIdentity() {
+  const configSchema = wrd("system:config");
+  const task = "webhare_testsuite:checks_identity";
+  await whdb.beginWork();
+  for (const row of await listTestChecks(task))
+    await configSchema.delete("serverCheck", row.wrdId);
+  await whdb.commitWork();
+
+  const base = { type: "webhare_testsuite:check1", message_text: "Test #1 failed" };
+  await loadlib("mod::system/lib/checks.whlib").UpdateCheckStatus(task, [{ ...base, metadata: { a_key: 1, sub: { c: 3, b: 2 } } }]);
+  const [initial] = await listTestChecks(task);
+  test.eq({ aKey: 1, sub: { b: 2, c: 3 } }, initial.metadata);
+
+  //The order of the metadata keys doesn't matter
+  await loadlib("mod::system/lib/checks.whlib").UpdateCheckStatus(task, [{ ...base, metadata: { sub: { b: 2, c: 3 }, a_key: 1 } }]);
+  test.eq([initial], await listTestChecks(task));
+
+  //Nothing is stored if any of the issues is invalid
+  await test.throws(/Check #1 is missing a message_text/, loadlib("mod::system/lib/checks.whlib").UpdateCheckStatus(task, [
+    { type: "webhare_testsuite:check2", message_text: "Test #2 failed" },
+    { type: "webhare_testsuite:check3" }
+  ]));
+  if (whdb.isWorkOpen()) //FIXME UpdateCheckStatus leaves its work open when it fails
+    await whdb.rollbackWork();
+  test.eq([initial], await listTestChecks(task));
+}
+
 async function listTestSuiteIntervalIssues() {
   return (await listTestChecks("system:intervalchecks")).filter(_ => _.type.startsWith("webhare_testsuite:") && !_.wrdClosed);
 }
@@ -197,5 +224,6 @@ async function testTheChecks() {
 
 test.runTests([
   testCheckAPI,
+  testIssueIdentity,
   testTheChecks
 ]);
