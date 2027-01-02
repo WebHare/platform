@@ -298,6 +298,7 @@ STATIC OBJECTTYPE WHFSCommitHandler EXTEND TransactionFinishHandlerBase <
             SELECT id
                  , isfolder
                  , isdelete := FALSE
+                 , recursive := FALSE // only the object itself was changed
                  , events := [ "update" ]
               FROM system.fs_objects
              WHERE id IN additional

@@ -564,6 +564,13 @@ MACRO PublisherSearchTest()
   TestEq(file_5->id, result.results[0].mod_webhare_testsuite.contenttypefield);
   TestEq(ToString(file_5->id), result.results[0].mod_webhare_testsuite.libraryfield);
 
+  // Explicitly reindexing a folder (which is what a silent update does) should not reindex its contents
+  testfw->BeginWork();
+  GetWHFSCommitHandler()->TriggerReindexOnCommit(testroot->id);
+  OBJECT reindexpromise := GetWHFSCommitHandler()->WaitForChangesIndexed();
+  testfw->CommitWork();
+  TestEq(INTEGER[ testroot->id ], WaitForPromise(reindexpromise).updated);
+
   // It should now be found again by the file's id and by the libraryfield
   result := search_obj->SearchQuery(CQMatch("mod_webhare_testsuite.contenttypefield", "=", file_5->id), 0, -1);
   TestEq(1, result.totalcount);
