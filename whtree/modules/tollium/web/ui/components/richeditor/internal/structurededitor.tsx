@@ -1625,7 +1625,8 @@ export default class StructuredEditor extends EditorBase {
   //
 
   executeHardEnter(): boolean {
-    const range = this.getSelectionRange();
+    // the selection may not have been constrained yet (eg. when it wasn't made with the mouse or keyboard), and removing a range that ends inside a table breaks that table
+    const range = this._constrainRangeCrossTDSelections(this.getSelectionRange()).range;
     return this._executeHardEnterOnRange(range);
   }
 

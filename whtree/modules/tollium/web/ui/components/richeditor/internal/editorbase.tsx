@@ -799,7 +799,10 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
     for (const node of endpath) {
       if (node.nodeType === Node.ELEMENT_NODE && node.nodeName.toLowerCase() === "table") {
         const locator = domlevel.Locator.newPointingTo(node);
-        locator.scanBackward(this.getBody(), { whitespace: true, blocks: true }); // if we set past the last block elt, we'll delete that linebreak too, too dangerous
+        const res = locator.scanBackward(this.getBody(), { whitespace: true, blocks: true }); // if we set past the last block elt, we'll delete that linebreak too, too dangerous
+        // don't end after the bogus br of an empty block: normalizing the range would move that position forward, back into the table
+        if (res.type === "br" && res.bogussegmentbreak)
+          --locator.offset;
         if (range.start.compare(locator) <= 0)
           range.end.assign(locator);
         else
@@ -1443,7 +1446,8 @@ export default abstract class EditorBase extends RTECompBase implements RTECompo
   //
 
   executeSoftEnter() {
-    const range = this.getSelectionRange();
+    // the selection may not have been constrained yet (eg. when it wasn't made with the mouse or keyboard), and removing a range that ends inside a table breaks that table
+    const range = this._constrainRangeCrossTDSelections(this.getSelectionRange()).range;
     using undolock = this.getUndoLock();
     void undolock;
 
