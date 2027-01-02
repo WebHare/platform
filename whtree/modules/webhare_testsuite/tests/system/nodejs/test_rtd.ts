@@ -652,6 +652,51 @@ async function testBuilder() {
   }
 }
 
+async function testTableColGroups() {
+  const rowGroups = [
+    {
+      rows: [
+        { cells: [{ cellItems: [{ p: "R1C1" }] }, { cellItems: [{ p: "R1C2" }] }] },
+        { cells: [{ cellItems: [{ p: "R2C1" }] }, { cellItems: [{ p: "R2C2" }] }] }
+      ]
+    }
+  ];
+  const expectHead = '<html><body><table class="table wh-rtd__table">';
+  const expectTail = '<tbody>'
+    + '<tr><td class="wh-rtd__tablecell"><p class="normal">R1C1</p></td><td class="wh-rtd__tablecell"><p class="normal">R1C2</p></td></tr>'
+    + '<tr><td class="wh-rtd__tablecell"><p class="normal">R2C1</p></td><td class="wh-rtd__tablecell"><p class="normal">R2C2</p></td></tr>'
+    + '</tbody></table></body></html>';
+  const expectCols = '<colgroup class="wh-tableeditor-colgroup"><col style="width: 50px;"/><col style="width: 70px;"/></colgroup>';
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: The stored HTML of a table with one column group doesn't change, as it's compared with existing documents
+  const single = await buildRTD([{ tag: "table", colGroups: [{ cols: [{ width: 50 }, { width: 70 }] }], rowGroups }]);
+  test.eq(expectHead + expectCols + expectTail, await exportRTDToRawHTML(single));
+  await verifyRoundTrip(single);
+
+  const noCols = await buildRTD([{ tag: "table", colGroups: [{ cols: [] }], rowGroups }]);
+  test.eq(expectHead + '<colgroup class="wh-tableeditor-colgroup"></colgroup>' + expectTail, await exportRTDToRawHTML(noCols));
+  await verifyRoundTrip(noCols);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: A table without column groups keeps its rows
+  const noGroups = await buildRTD([{ tag: "table", colGroups: [], rowGroups }]);
+  test.eq(expectHead + expectTail, await exportRTDToRawHTML(noGroups));
+  //The importer always creates a column group
+  test.eq(noCols.blocks, (await buildRTDFromHareScriptRTD(await exportAsHareScriptRTD(noGroups))).blocks);
+
+  ////////////////////////////////////////////////////////////////
+  // STORY: Multiple column groups are stored as one, keeping all column widths and without repeating the rows
+  const multipleGroups = await buildRTD([{ tag: "table", colGroups: [{ cols: [{ width: 50 }] }, { cols: [{ width: 70 }] }], rowGroups }]);
+  test.eq(expectHead + expectCols + expectTail, await exportRTDToRawHTML(multipleGroups));
+  test.eq(single.blocks, (await buildRTDFromHareScriptRTD(await exportAsHareScriptRTD(multipleGroups))).blocks);
+
+  //A group without columns covers one column, so the width after it still applies to the second column
+  const emptyFirstGroup = await buildRTD([{ tag: "table", colGroups: [{ cols: [] }, { cols: [{ width: 70 }] }], rowGroups }]);
+  test.eq(expectHead + '<colgroup class="wh-tableeditor-colgroup"><col/><col style="width: 70px;"/></colgroup>' + expectTail, await exportRTDToRawHTML(emptyFirstGroup));
+  test.eqPartial([{ colGroups: [{ cols: [{ width: 0 }, { width: 70 }] }] }], (await buildRTDFromHareScriptRTD(await exportAsHareScriptRTD(emptyFirstGroup))).blocks);
+}
+
 async function testBuildWHFSInstance() {
   const htmlwidget = await buildInstance({ whfsType: "platform:widgets.html", data: { html: "<b>BOLD</b> HTML" } });
   test.eq("platform:widgets.html", htmlwidget.whfsType);
@@ -1711,6 +1756,7 @@ test.runTests(
     testHSReader,
     testHSReaderTables,
     testBuilder,
+    testTableColGroups,
     testBuildWHFSInstance,
     testBuildingRTDsWithInstances,
     testImageFileNames,
