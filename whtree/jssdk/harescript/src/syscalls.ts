@@ -207,8 +207,9 @@ export async function jsCall(hsvm: HareScriptVM, calljs: { lib: string; name: st
 
   const args = calljs.options.camelcase ? toCamelCase(calljs.args) : calljs.args;
   const retval = calljs.options.runinseparatework ? await runInSeparateWork(() => func(...args)) : await func(...args);
-  const fixedRetval = await fixBlobs(hsvm, retval); //load blobs into memory as setJSValue is sync
-  return calljs.options.camelcase && typeof fixedRetval === 'object' ? toSnakeCase(fixedRetval) : fixedRetval;
+  //convert names before fixBlobs: it replaces blobs with HSVM variables, which toSnakeCase would see as objects to convert
+  const recodedRetval = calljs.options.camelcase && typeof retval === 'object' ? toSnakeCase(retval) : retval;
+  return await fixBlobs(hsvm, recodedRetval); //load blobs into memory as setJSValue is sync
 }
 
 export function startSeparatePrimary() {
