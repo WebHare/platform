@@ -132,6 +132,12 @@
              lastloginfield="whuser_lastlogin" />
   </apply>
 
+  <!-- A portal that sends you to the configured loginpage (/portal1-oidc/) instead of offering the login itself -->
+  <apply>
+    <to type="all" pathmask="/portal1-oidc/customloginpage/*" />
+    <portal xmlns="http://www.webhare.net/xmlns/tollium" usewrdauthloginpage="true" />
+  </apply>
+
   <!-- Activate our YML counterpart -->
   <applysiteprofile path="./basetestjs.siteprl.yml" />
 
