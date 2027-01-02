@@ -130,9 +130,7 @@ export async function updateWebHareConfigFile(options?: { verbose?: boolean; nod
         });
       }
 
-      //    (await import("@webhare/services")).broadcast("system:configupdate"); //TODO resolveplugin doesn't intercept moduleloader yet so can't await
-      // eslint-disable-next-line @typescript-eslint/no-require-imports -- we can't await import yet, see above
-      const backendEvents = require("@webhare/services/src/backendevents");
+      const backendEvents = await import("@webhare/services/src/backendevents");
 
       backendEvents.broadcast("system:configupdate");
       for (const module of changedModules)

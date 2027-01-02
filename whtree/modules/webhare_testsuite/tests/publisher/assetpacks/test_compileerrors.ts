@@ -344,6 +344,31 @@ async function testCompileerrors() {
   }
 }
 
+async function testSassPackageExports() {
+  // A package path that gives a JavaScript file should not hide the stylesheet with the same name
+  const baseconfig = getYMLAssetPacks(await parseAndValidateModuleDefYMLText(`
+    assetPacks:
+      adhoc:
+        entryPoint: webfeatures/dummy/dummy
+    `))[0];
+
+  const basedir = toFSPath("storage::webhare_testsuite/sass-package-exports");
+  const packagedir = path.join(basedir, "node_modules/stylepkg");
+  fs.rmSync(basedir, { recursive: true, force: true });
+  fs.mkdirSync(packagedir, { recursive: true });
+  fs.writeFileSync(path.join(packagedir, "package.json"), JSON.stringify({
+    name: "stylepkg",
+    exports: { "./theme": { import: "./theme.js" }, "./theme.scss": "./theme.scss" }
+  }));
+  fs.writeFileSync(path.join(packagedir, "theme.js"), `export const theme = 1;\n`);
+  fs.writeFileSync(path.join(packagedir, "theme.scss"), `.fromstylepkg { color: red; }\n`);
+  fs.writeFileSync(path.join(basedir, "main.scss"), `@use "stylepkg/theme";\n`);
+
+  const result = await compileAdhocTestBundle({ ...baseconfig, entryPoint: "storage::webhare_testsuite/sass-package-exports/main.scss" }, true);
+  test.eq([], result.errors);
+  test.assert(mapDepPaths(result.fileDependencies).some(dep => dep.endsWith("/stylepkg/theme.scss")));
+}
+
 async function testPlugins() {
   const packs = getYMLAssetPacks(await parseAndValidateModuleDefYMLText(`
   assetPacks:
@@ -397,5 +422,6 @@ async function testPlugins() {
 test.runTests([
   testConfigParser,
   testCompileerrors,
+  testSassPackageExports,
   testPlugins,
 ]);

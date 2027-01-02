@@ -81,14 +81,13 @@ export async function autoCompleteCLIRunScript(cwd: string, path: string, args: 
 
     loading = path;
 
-    /* Require the module. If not loaded yet, it will be loaded and the run()
+    /* Import the module. If not loaded yet, it will be loaded and the run()
        invocation will register the autocomplete handler for that module.
        If already loaded, the old handler is reused.
        Hot reloading will cause the module to reload and re-register
        the definitions.
     */
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require(path);
+    await import(path);
 
     const autoCompleteData = registeredModules?.get(path);
     if (!autoCompleteData) {

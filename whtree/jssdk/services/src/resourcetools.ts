@@ -56,8 +56,7 @@ export class JSLibraryImporter {
     if (got)
       return got as ImportedJSLibrary;
 
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const lib = require(name);
+    const lib = await import(name);
     const loadedLib = new ImportedJSLibrary(name, lib);
     this.libmap.set(name, loadedLib);
     return loadedLib as ImportedJSLibrary;
@@ -86,8 +85,7 @@ function getExportNameParts(name: string): { libraryURI: string; symbolName: str
 export async function importJSExport<T = unknown>(name: string): Promise<T> {
   const { libraryURI, symbolName } = getExportNameParts(name);
 
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- TODO - our require plugin doesn't support await import yet
-  const library = require(libraryURI);
+  const library = await import(libraryURI);
   if (!Object.hasOwn(library, symbolName)) {
     if (symbolName === "default") { //or do we need to look at __esModule to determine whether the default export is the module?
       if (!library)

@@ -7,8 +7,13 @@ import { type Loader, transformSync, version as esbuildversion } from "esbuild";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 let debug = false;
+
+/** Version of the format of the cached files. Increase this whenever _transform changes what it generates for the same
+    source, node and esbuild version (eg. when changing its options), so earlier cache entries are no longer used */
+const cacheVersion = 2;
 
 type PatchedModule = InternalModule & {
   _extensions: Record<string, (mod: PatchedModule, filename: string) => void>;
@@ -24,6 +29,7 @@ export function getCachePathForFile(cachepath: string, filename: string): string
     .update(path.resolve(filename)) //ensures its absolute
     .update(process.version) //also keys on node version
     .update(esbuildversion) //and esbuild's version
+    .update(`cacheVersion:${cacheVersion}`) //and on what we tell esbuild to generate
     .digest("hex");
 
   return path.resolve(cachepath, `${hash}.js`);
@@ -49,6 +55,15 @@ function _transform(
     format: "cjs",
     logLevel: "error",
     target: [`node${process.version.slice(1)}`],
+    /* Have esbuild rewrite `import(x)` to a `require(x)` wrapped in a promise. Node would handle a real import() with its
+       ESM loader, which we don't hook: the imported TypeScript file wouldn't be transpiled by us (so no enums, no .js to .ts
+       fallback), it would be a second instance next to the one require() and static imports give, and HMR couldn't see or
+       reload it as it's not in require.cache. The price is that import() can't load an ES module that uses top-level await,
+       and only accepts what require() or our _resolveFilename below accepts (so no URL objects or data: URLs).
+       esbuild also moves the argument into the promise callback (`Promise.resolve().then(() => __toESM(require(x)))`), so
+       variables in it are read a microtask later, and an `await` in it is a SyntaxError that prevents the whole file from
+       loading. Storing the path in a const first avoids both */
+    supported: { "dynamic-import": false },
     minify: false,
     sourcemap: "inline",
     loader: loadersmap[path.extname(filename)],
@@ -118,6 +133,8 @@ export function installResolveHook(config: { debug: boolean; cachePath: string }
      TODO should we also try .tsx? or only for .jsx?
   */
   const oldresolve = Module._resolveFilename.bind(Module);
+  // The "exports" conditions that node uses to resolve an import
+  const importConditions = new Set(["node", "import", "module-sync", "node-addons"]);
   Module._resolveFilename = function (request: string, parent: unknown, isMain: boolean, options?: unknown): string {
     const isUnique = Object.keys(noDuplicates).find(key => request === key || request.startsWith(key + "/"));
     if (isUnique) {
@@ -128,9 +145,25 @@ export function installResolveHook(config: { debug: boolean; cachePath: string }
         console.error('[runner] rewriting noDuplicates request', oldReQuest, 'as', request);
     }
 
+    // import() accepts file: URLs, require() doesn't. As we compile import() to require() we need to accept them here
+    if (request.startsWith("file:"))
+      request = fileURLToPath(request);
+
     try {
       return oldresolve(request, parent, isMain, options);
     } catch (e) {
+      if (["ERR_PACKAGE_PATH_NOT_EXPORTED", "ERR_PACKAGE_IMPORT_NOT_DEFINED"].includes((e as NodeJS.ErrnoException).code ?? "")) {
+        /* The package's "exports" (or "imports", for a '#name') has nothing for require(), it probably only has an "import" entry.
+           Look it up the way import does. We also get here for import() (as we compile that to require()) and require()
+           can load ES modules, unless they use top-level await */
+        if (debug)
+          console.error('[runner] retrying', request, 'with the conditions used for import');
+        try {
+          return oldresolve(request, parent, isMain, { ...(options as object | undefined), conditions: importConditions });
+        } catch (e2) {
+          //ignoring this error, we'll just throw the original exception
+        }
+      }
 
       if (request.endsWith(".js") && !request.includes("/node_modules/")) { //this may be an attempt at including a *.ts file, so retry
         if (debug)

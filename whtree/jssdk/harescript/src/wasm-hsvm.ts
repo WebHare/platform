@@ -869,8 +869,7 @@ async function createHarescriptModule() {
   let useCreateModule = createModule;
   if (process.env["WEBHARE_WASMMODULEDIR"]) {
     const modulePath = path.join(process.env["WEBHARE_WASMMODULEDIR"], "harescript.js");
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    useCreateModule = require(modulePath);
+    useCreateModule = (await import(modulePath)).default;
   }
 
   const wasmmodule = await useCreateModule(modulefunctions) as WASMModule;

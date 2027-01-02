@@ -10,6 +10,9 @@
     "prepack": "./bin/prepack.sh",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
+  "engines": {
+    "node": ">=22.15.0"
+  },
   "dependencies": {
     "esbuild": "^0.28.2"
   },
